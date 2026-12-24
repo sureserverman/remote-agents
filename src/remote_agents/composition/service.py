@@ -2155,7 +2155,7 @@ def compose_service(
             noted=NotedAsks(
                 ask_cards(descriptors),
                 ask_notes.latest,
-                partial(terminal.capture, styled=True),
+                terminal.styled_screen,
                 ask_notes.sweep,
             ),
         ),

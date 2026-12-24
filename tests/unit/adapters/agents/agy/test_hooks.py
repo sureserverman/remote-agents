@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
+from remote_agents.adapters.agents.agy.ask_card import card_on
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import ask_cards, profiles_watched_by_title
@@ -300,7 +301,7 @@ _WHOLE = hook_licence("agy").longest_payload
 def test_what_no_payload_tells_from_a_nested_agent_is_a_known_limit(host: Host) -> None:
     """A key ended the first turn, and nothing told it (`turn_markers`). A new conversation then
     looks like another `agy` that the turn runs: the first one stays recorded, so that one never
-    can replace it, until the screen is seen idle and the service ends the mark."""
+    can replace it, until the service ends the mark: at an Interrupt, a message sent or a stop."""
     first = saved("pre_invocation")
     other = saved("pre_invocation", **dict.fromkeys(_IDS, "another-conversation"))
     host.hook(first)
@@ -311,6 +312,19 @@ def test_what_no_payload_tells_from_a_nested_agent_is_a_known_limit(host: Host) 
     FileTurnMarkers(host.spool).end(SESSION)
     host.hook(other)
     assert host.conversation == "another-conversation"
+
+
+def test_another_agent_that_outlives_the_turn_is_recorded_until_the_next(host: Host) -> None:
+    """The other half of that limit: no turn of the session holds its place then."""
+    main = saved("pre_invocation")
+    other = dict.fromkeys(_IDS, "another-conversation")
+    host.hook(main, saved("stop_background", **{name: main[name] for name in _IDS}))
+
+    host.hook(main | other, saved("stop_finished") | other)
+    assert host.conversation == "another-conversation"
+
+    host.hook(main)
+    assert host.conversation == main["conversationId"]
 
 
 def _long(payload: dict[str, object], length: int = _WHOLE) -> dict[str, object]:
@@ -611,8 +625,9 @@ def test_the_same_card_is_told_once(host: Host) -> None:
     assert host.look() == ()
     assert host.look(screen=RuntimeError("no pane")) == ()
     assert host.look(screen=drawn("command_card")) == ()
-    # The main conversation goes on beside a card: a call that draws none is no news.
-    host.hook(a_call("run_command", CommandLine="ls"))
+    # A subagent goes on beside a card, and its call is no news.
+    aside = dict(conversationId="a-subagent")
+    host.hook(a_call("run_command", CommandLine="ls") | aside)
     assert host.look() == ()
 
 
@@ -655,10 +670,66 @@ def test_the_second_question_of_one_call_is_told_as_a_guess(host: Host) -> None:
 
 
 def test_a_guess_is_not_told_again_when_its_card_can_be_matched_later(host: Host) -> None:
-    host.look(WAITING, drawn("command_card"))
     host.hook(COMMAND)
+    (told,) = host.look(WAITING, RuntimeError("no pane"))
+    assert _told(told) == _GUESSED
+
+    assert host.look(screen=drawn("command_card")) == ()
+
+
+@pytest.mark.parametrize("card", ["edit_card_50", "command_card_long"])
+def test_a_card_drawn_like_the_one_before_is_another_when_a_call_came_between(
+    host: Host, card: str
+) -> None:
+    """Two files whose paths are cut alike, one of them edited twice, or one long command twice."""
+    for _ in range(2):
+        host.hook(an_edit("hello.txt"))
+        (told,) = host.look(WAITING, pane(card))
+        assert _told(told) == _GUESSED
+        assert host.look() == ()
+    assert told.asked_anew
+
+
+def test_a_call_beside_a_subagent_s_question_is_no_other_question(host: Host) -> None:
+    """The conversation itself goes on there."""
+    assert len(host.look(WAITING, pane("subagent_card"))) == 1
+
+    host.hook(an_edit("hello.txt"))
 
     assert host.look() == ()
+
+
+def test_the_owner_is_alerted_to_each_question_and_not_to_one_twice(host: Host) -> None:
+    """Two that carry no words, then the same words twice: nothing else tells them apart."""
+    heard: tuple[AgentActivity, ...] = ()
+    asks = [(an_edit("hello.txt"), "edit_card_50")] * 2 + [(COMMAND, "command_card")] * 2
+    for call, card in asks:
+        host.hook(call)
+        host.look(CLEAR, pane("busy"))
+        now = merged(heard, host.look(WAITING, drawn(card)))
+        assert ActivityKind.NEEDS_ANSWER in unheard(heard, now), card
+        heard = now
+        assert unheard(heard, merged(heard, ())) == ()
+
+
+@pytest.mark.parametrize(
+    ("row", "noted", "matches"),
+    [
+        ("/a/notes  +3 -1", "/a/notes", True),
+        ("/a/notes +1  +3 -1", "/a/notes +1", True),
+        ("/a/notes +1  +3 -1", "/a/notes", False),
+        ("/a/config.json", "/a/config.json", True),
+        ("/" + "a" * 48 + "/config.json", "/" + "a" * 48 + "/config.json", False),
+        ("/" + "a" * 47 + "/", "/" + "a" * 47 + "/", False),
+    ],
+)
+def test_only_a_path_that_is_shown_whole_is_matched(row: str, noted: str, matches: bool) -> None:
+    """One that fills its row may be the beginning of another file's."""
+    rows = pane("edit_card_50").split("\n")
+    at = next(index for index, held in enumerate(rows) if held.startswith("/tmp/"))
+    card = card_on("\n".join([*rows[:at], row[:50], *rows[at + 1 :]]))
+
+    assert card is not None and card.shows(noted[:50]) is matches
 
 
 def test_a_title_that_could_not_be_read_repeats_nothing(host: Host) -> None:

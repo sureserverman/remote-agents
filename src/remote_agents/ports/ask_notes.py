@@ -21,6 +21,9 @@ class AskNote:
     ask: str | None
     """The class of thing it would ask about, as a token `ask_class` reads."""
 
+    aside: bool = False
+    """Whether a subagent made the call, which goes on while the conversation itself waits."""
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class AskCard:
@@ -31,6 +34,9 @@ class AskCard:
 
     shows: Callable[[str], bool]
     """Whether the question is about this note's `detail`, as far as the screen shows it all."""
+
+    holds_up: bool = True
+    """Whether the conversation itself asks, and so makes no other call until it is answered."""
 
 
 class AskNotes(Protocol):

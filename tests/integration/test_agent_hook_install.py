@@ -34,12 +34,16 @@ from remote_agents.adapters.agents.hook_settings import (
     _without_our_groups,
     read_settings_document,
 )
+from remote_agents.adapters.agents.opencode.plugin import rendered_by_this_build
 from remote_agents.adapters.agents.pi.extension import EXTENSION_MARKER, extension_source
 from remote_agents.adapters.agents.registry import (
     agent_event_command,
     default_settings_path,
+    grok_hook_state,
     hook_state,
+    hooks_missing,
     install_agent_hooks,
+    opencode_plugin_state,
     provider_descriptors,
     remove_agent_hooks,
 )
@@ -1461,7 +1465,9 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
             activity_directory=spool,
         )
         assert upgraded.changed, generation
-        assert opencode_plugin_state(settings) == "current"
+        # Its text is this build's; it reports to this test's own spool, not the service's.
+        assert opencode_plugin_state(settings) == "out_of_date"
+        assert rendered_by_this_build((settings.parent / PLUGIN_RELATIVE_PATH).read_text("utf-8"))
         assert not (settings.parent / LEGACY_PLUGIN_PATH).exists()
         assert (settings.parent / PLUGIN_RELATIVE_PATH).is_file()
         installed_plugin = settings.parent / PLUGIN_RELATIVE_PATH
@@ -2518,3 +2524,40 @@ def test_a_module_beside_antigravity_s_file_changes_nothing(tmp_path: Path) -> N
     remove_agent_hooks(path, provider="agy")
 
     assert (path.read_bytes(), theirs.read_text()) == (before, "print('mine')")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'then run remote-agents agent-event' >> /dev/null",
+        "true # remote-agents agent-event is off",
+        "remote-agents agent-event --provider claude",
+    ],
+)
+def test_an_owner_s_antigravity_hook_that_only_names_our_command_is_not_ours(
+    tmp_path: Path, command: str
+) -> None:
+    path = _agy_home(tmp_path)
+    _agy_file(path, {"mine": {"Stop": [{"type": "command", "command": command}]}})
+    assert _doctor(path) is HookState.MISSING
+    assert hooks_missing("agy", tmp_path)
+
+    before = path.read_bytes()
+    assert "twice" not in install_agent_hooks(path, provider="agy").summary
+    assert _doctor(path) is HookState.INSTALLED
+    assert '"mine"' not in remove_agent_hooks(path, provider="agy").summary
+    assert path.read_bytes() == before
+
+
+@pytest.mark.usefixtures("_no_agent_folders")
+def test_doctor_s_two_lines_about_one_agent_agree_on_an_older_command(tmp_path: Path) -> None:
+    for provider, state, current in (
+        ("grok", grok_hook_state, "installed"),
+        ("opencode", opencode_plugin_state, "current"),
+    ):
+        path = _installed_at(tmp_path, provider)
+        assert (state(path), hook_state(provider, path)) == (current, HookState.INSTALLED)
+        for file in [item for item in tmp_path.rglob("*") if item.is_file()]:
+            older = file.read_bytes().replace(b" -I -m ", b" -m ").replace(b'"-I", ', b"")
+            file.write_bytes(older)
+        assert (state(path), hook_state(provider, path)) == ("out_of_date", HookState.STALE)

@@ -46,7 +46,12 @@ class FileAskNotes:
             if open_private_directory(self._directory) is None:
                 return
             content = json.dumps(
-                {"at": note.at.isoformat(), "detail": note.detail, "ask": note.ask}
+                {
+                    "at": note.at.isoformat(),
+                    "detail": note.detail,
+                    "ask": note.ask,
+                    "aside": note.aside,
+                }
             ).encode("ascii")
             descriptor, pending = tempfile.mkstemp(dir=self._directory, prefix=_PENDING)
             with os.fdopen(descriptor, "wb") as handle:
@@ -122,4 +127,4 @@ def _note(content: bytes) -> AskNote | None:
         return None
     if ask is not None and not (isinstance(ask, str) and _TOKEN.fullmatch(ask)):
         return None
-    return AskNote(at, detail, ask)
+    return AskNote(at, detail, ask, aside=document.get("aside") is not False)

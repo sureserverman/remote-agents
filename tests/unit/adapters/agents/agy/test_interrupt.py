@@ -239,6 +239,25 @@ async def test_a_turn_its_own_hook_ended_was_not_interrupted(
     assert pane.keys == ["Escape"]
 
 
+@pytest.mark.parametrize("line", [False, True], ids=["it runs on", "the line"])
+@pytest.mark.parametrize("width", ["", "_50"])
+async def test_another_agent_started_as_the_key_goes_ends_no_turn(
+    tmp_path, line: bool, width: str
+) -> None:
+    """One the turn runs as a command: it starts under the session's own marker."""
+
+    def another(pane: InterruptPane) -> None:
+        pane.markers.start(str(pane.session_id), "another-conversation")
+
+    after = _screen(f"idle_interrupted{width}" if line else f"busy{width}")
+    pane = InterruptPane(tmp_path, "agy", _screen(f"busy{width}"), after, on_key=another)
+
+    said = await _press(pane)
+
+    assert said is (InterruptOutcome.INTERRUPTED if line else InterruptOutcome.UNAVAILABLE)
+    assert (pane.markers.started_at(str(pane.session_id)) is None) is line
+
+
 @pytest.mark.parametrize("width", ["", "_50"])
 async def test_no_key_while_a_subagent_asks_beside_a_running_turn(tmp_path, width: str) -> None:
     """Put together from two captures: what `Escape` does there was not measured."""

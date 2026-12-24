@@ -34,9 +34,12 @@ from remote_agents.adapters.agents.hook_settings import (
 from remote_agents.ports.hook_review import HookState
 
 _LARGEST = 1024 * 1024
-#: The spool command however an owner spelled it: by the interpreter, or by the program's name.
+#: The spool command for Antigravity, the one agent with a named entry, however an owner spelled it:
+#: by the interpreter, or by the program's name. Without its `--provider` the words are somebody's
+#: text, or report for another agent.
 _OUR_COMMAND = re.compile(
-    r"(?:-m\s+remote_agents|(?:^|[\s/'\"])remote-agents['\"]?)\s+agent-event\b"
+    r"(?:-m\s+remote_agents|(?:^|[\s/'\"])remote-agents['\"]?)\s+agent-event\s"
+    r"[^;&|#\n]*--provider[\s=]+['\"]?agy\b"
 )
 
 

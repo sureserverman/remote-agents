@@ -1285,9 +1285,7 @@ def prepare_hook_downgrade(provider: str, spool: Path) -> None:
     prepare(spool)
 
 
-def opencode_plugin_state(
-    settings_path: Path, current: Callable[[str], bool] = rendered_by_this_build
-) -> str | None:
+def opencode_plugin_state(settings_path: Path) -> str | None:
     """Whether the OpenCode plugin beside this settings file is this build's, for `doctor`.
 
     `"current"`; `"out_of_date"` -- ours by the installer's own test (a regular file that begins
@@ -1299,10 +1297,13 @@ def opencode_plugin_state(
     Read as the turn markers are: without following a link, without blocking on a pipe, a
     regular file only, and bounded, so no file at this path can hang or exhaust `doctor`. A
     folder this user may not search raises `HookInstallError`: what it holds is not known.
-
-    `current` is what of a generated file's text counts as this build's.
     """
     _refuse_closed_folders(settings_path, _OPENCODE)
+    written = _agent_event_argv(Path(sys.executable), None, _OPENCODE)
+
+    def current(text: str) -> bool:
+        return rendered_by_this_build(text) and embedded_command(text) == written
+
     path = _plugin_path(settings_path, _OPENCODE)
     state = _plugin_file_state(path, PLUGIN_MARKER, current)
     if state is None:
@@ -1481,7 +1482,9 @@ def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) ->
 
 
 def grok_hook_state(path: Path) -> str:
-    """Whether the owned entry is there for every event the Grok licence reads, and runnable."""
+    """Whether the owned entry is there for every event the Grok licence reads, and runnable.
+
+    `out_of_date` is one that reports still, by another command than this build would write."""
     try:
         _refuse_closed_folders(path, GROK_PROVIDER)
         _check_dedicated_hook_path(path)
@@ -1509,7 +1512,9 @@ def grok_hook_state(path: Path) -> str:
                 return "unusable"
             if not os.access(binary, os.X_OK):
                 return "unusable"
-        return "installed"
+        written = agent_event_command(Path(sys.executable), provider=GROK_PROVIDER.name)
+        commands = {shlex.join(shlex.split(group["hooks"][0]["command"])) for group in owned}
+        return "installed" if commands == {written} else "out_of_date"
     except (OSError, ValueError, TypeError, AttributeError, KeyError, HookInstallError):
         return "unusable"
 
@@ -1584,10 +1589,7 @@ def _owned_file_state(path: Path, owned: _OwnedFile, written: list[str]) -> Hook
 
 def _plugin_state(path: Path, document: Mapping[str, object], provider: _HookProvider) -> HookState:
     """The plugin file and the entry that names it: a file nothing points at is not loaded."""
-    written = _agent_event_argv(Path(sys.executable), None, provider)
-    file = opencode_plugin_state(
-        path, lambda text: rendered_by_this_build(text) and embedded_command(text) == written
-    )
+    file = opencode_plugin_state(path)
     if file == "not_ours":
         return HookState.UNREADABLE
     assert provider.plugin is not None

@@ -567,6 +567,9 @@ class HookLicence:
     the noted call against; None for a provider whose events note none (`EventLicence.notes_ask`).
     A turn that ends with nothing running forgets its note."""
 
+    noted_aside: Callable[[Mapping[str, object]], bool] | None = None
+    """A predicate naming a noted call that a subagent made (`AskNote.aside`), or None for none."""
+
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
 

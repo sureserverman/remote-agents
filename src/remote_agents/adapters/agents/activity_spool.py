@@ -401,7 +401,9 @@ def spool_agent_event(
 
                 FileAskNotes(activity_directory).forget(session_id)
         if entry is not None and entry.notes_ask:
-            _note_ask(activity_directory, session_id, document, entry, now())
+            aside = found is not None and found.noted_aside is not None
+            aside = aside and found.noted_aside(document)
+            _note_ask(activity_directory, session_id, document, entry, now(), aside=aside)
             return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
         if found is not None and found.started_event is not None and event == found.started_event:
@@ -453,6 +455,8 @@ def _note_ask(
     document: Mapping[str, object],
     entry: EventLicence,
     moment: datetime,
+    *,
+    aside: bool,
 ) -> None:
     """Keep this call as the session's last, or nothing when it says nothing a surface could use.
 
@@ -467,7 +471,7 @@ def _note_ask(
         notes.forget(session_id)
         return
     ask = _first(document, entry.ask_fields, _plain_token)
-    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask))
+    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside))
 
 
 def _first_end_of_parent_turn(

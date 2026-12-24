@@ -318,6 +318,9 @@ class AgentActivity:
     one recorded before the window was kept, or one nothing could classify -- so a reader never
     has to tell "not a limit stop" from "a stop with nothing known" by this field alone.
     """
+    asked_anew: bool = False
+    """A `NEEDS_ANSWER` known to be another question than the one told before it, by a watch that
+    tells each once (DEC-194). Not stored: after a restart nobody knows it any more."""
     paused: bool = False
     """A `COMPLETED` whose turn only paused for the agent's own background work (DEC-129).
 

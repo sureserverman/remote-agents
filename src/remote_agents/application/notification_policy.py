@@ -301,7 +301,8 @@ def unheard(
     Two exceptions, each a second fact the kind does not carry. A new question is news (DEC-048).
     One without words cannot be compared, so a hook's later report of one counts as new: Grok
     sends exactly one per card. A later *inferred* one does not, since a watch may only be seeing
-    the same question again. So is a limit stop on a window the message does not already name
+    the same question again -- unless the watch knows that it is another one (`asked_anew`), which
+    is news whatever its words. So is a limit stop on a window the message does not already name
     (BL-110): a session stopped by its 5-hour window and then by its weekly one is told twice,
     because the second wait is a different length. Only a window both sides name counts -- a stop
     with no window never alerts, and neither does any stop while the message names no window, so a
@@ -313,6 +314,14 @@ def unheard(
     heard_questions = {
         activity.detail for activity in standing if activity.kind is ActivityKind.NEEDS_ANSWER
     }
+    last_asked = max(
+        (
+            activity.observed_at
+            for activity in standing
+            if activity.kind is ActivityKind.NEEDS_ANSWER
+        ),
+        default=None,
+    )
     wordless_heard = max(
         (
             activity.observed_at
@@ -340,6 +349,7 @@ def unheard(
             and wordless_heard is not None
             and activity.observed_at > wordless_heard
         )
+        or (activity.asked_anew and last_asked is not None and activity.observed_at > last_asked)
         or (
             activity.kind is ActivityKind.LIMIT_REACHED
             and activity.limit is not None

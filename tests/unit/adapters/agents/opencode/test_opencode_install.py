@@ -838,7 +838,7 @@ def _planted(settings: Path) -> Path:
 
 def test_a_plugin_this_build_installed_reads_current(tmp_path: Path) -> None:
     settings = _config(tmp_path)
-    install_agent_hooks(settings, executable=Path("/old/python"), provider="opencode")
+    install_agent_hooks(settings, provider="opencode")
 
     assert opencode_plugin_state(settings) == "current"
 

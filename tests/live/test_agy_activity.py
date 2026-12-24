@@ -1,7 +1,7 @@
 """Opt-in: what the real Antigravity does reaches the service, through the entry its owner installs.
 
 The entry is installed by the installer, into the throwaway folder's own hook file, and reports
-through the real `agent-event` command into a throwaway spool. One session and three short turns of
+through the real `agent-event` command into a throwaway spool. Two sessions and four short turns of
 the owner's quota (`agy_terminal`).
 """
 
@@ -10,12 +10,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from agy_terminal import Drill, agy_drill
 
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
+from remote_agents.adapters.agents.registry import ask_cards, profiles_watched_by_title
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks
-from remote_agents.application.activity import drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 from remote_agents.ports.terminal import PromptOutcome
@@ -109,3 +112,32 @@ async def test_a_turn_is_told_an_interrupted_one_ends_and_a_broken_report_costs_
         assert started() is None
         assert len(await drill.history()) == 1
     assert (GLOBAL_HOOKS.read_bytes() if GLOBAL_HOOKS.exists() else None) == before
+
+
+async def test_a_real_card_is_told_with_its_words_once(tmp_path: Path) -> None:
+    async with agy_drill(tmp_path) as drill:
+        drill.report()
+        session_id = await drill.open()
+        notes = FileAskNotes(drill.spool)
+
+        async def running(_states: object = None):
+            return (SimpleNamespace(session_id=session_id, profile_id="agy"),)
+
+        watcher = CodexApprovalWatcher(
+            SimpleNamespace(list=running),
+            drill.terminal.pane_title,
+            watched_profiles=profiles_watched_by_title(),
+            noted=NotedAsks(ask_cards(), notes.latest, drill.terminal.styled_screen, notes.sweep),
+        )
+        assert await watcher.poll() == ()
+        await _say(drill, session_id, "Run this shell command: cp /dev/null made.txt")
+        for _ in range(300):
+            if told := await watcher.poll():
+                break
+            await asyncio.sleep(0.2)
+        (asked,) = told
+
+        assert (asked.kind, asked.detail) == (ActivityKind.NEEDS_ANSWER, "$ cp /dev/null made.txt")
+        assert (asked.ask, asked.asked_anew) == ("shell", False)
+        assert await watcher.poll() == ()
+        assert not (drill.project / "made.txt").exists()

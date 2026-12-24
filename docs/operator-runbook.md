@@ -1719,7 +1719,8 @@ the `cursor-agent` alias runs. It registers
 `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification` (the
 last and `StopFailure` since 0.91.0); the file is the installer's alone,
 and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
-`grok_hook` reports `missing`, `installed` or `unusable`. Since 0.89.0 the same command, with or
+`grok_hook` reports `missing`, `installed`, `out_of_date` (it still reports; since 0.95.0) or
+`unusable`. Since 0.89.0 the same command, with or
 without `--remove`, also takes out the one `stop` entry an older release may have left in
 `~/.cursor/hooks.json`, once its work on Grok's own file has succeeded. It names the file when it
 changes it, and leaves every other entry alone. With `--settings` or `GROK_HOME` pointing

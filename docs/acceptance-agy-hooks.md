@@ -67,11 +67,21 @@ came after any of seven cancels:
 alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly above the box
 (`docs/acceptance-agy-screens.md` § Interrupt).
 
-**What follows from that.** Until the service has seen the screen idle, it takes the cancelled turn for
-a running one. If you start a new conversation (`/clear`, `/resume`) and write in it before that, the
-session goes on naming the first conversation: no payload tells the new one from another `agy` that
-the turn itself started. That other `agy` has the session's variable too, so its end is told as the
-session's.
+**What follows from that.** The service goes on taking the cancelled turn for a running one until you
+press Interrupt, send a message from the bot or the terminal, or stop the session. If you start a new
+conversation (`/clear`, `/resume`) and write in it before that, the session goes on naming the first
+one, also after later turns: no payload tells the new one from another `agy` that the turn itself
+started.
+
+**Another `agy` run by the session** has the session's variable too. Its end is told as the session's.
+While a turn of the session runs, its conversation is not recorded; one that runs on after the turn
+ended is recorded in the session's place, until a turn of the session starts after it ended.
+
+**Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
+the first card. No other came while either card stood.
+
+**An ending over 4 MiB** is read only in part. Its reason stands after the owner's message and is not
+read, so a turn that ended with no error is told as finished.
 
 ## Background work
 

@@ -413,10 +413,6 @@ class NotedAsks:
     """Forget the note of every session but these (`AskNotes.sweep`)."""
 
 
-#: What a session was told of when no question could be read off its screen.
-_TOLD_UNSEEN = ("", None)
-
-
 class CodexApprovalWatcher:
     """Watch the titles of the agents whose hook cannot say that they wait: Antigravity, and Codex
     before 0.154, whose own hook may miss an approval.
@@ -439,8 +435,11 @@ class CodexApprovalWatcher:
     question off the screen once per pass, and says whether it is about the noted call. If it is,
     the note's words are the agent's own and the question is told with them. If not, it is told
     hedged and without words, as above. Each question is told once, and the next one is told though
-    the title never went. Of the screen a digest that names the question is kept, and of the note
-    its time (DEC-194).
+    the title never went: it is drawn differently, or its call was noted after the last was told.
+    One case is missed: two questions drawn alike that match no note, when no look came between and
+    no call of the conversation itself was noted between them either, as for two calls of one step,
+    or a subagent's. Of the screen a digest that names the question is kept, and
+    of the look its time (DEC-194).
     """
 
     def __init__(
@@ -455,9 +454,11 @@ class CodexApprovalWatcher:
         self._store = store
         self._title = title
         self._noted = noted
-        #: The question each session was last told of, by its card's mark and its call's time, until
-        #: its title is seen clear.
-        self._told: dict[str, tuple[str, datetime | None]] = {}
+        #: The question each session was last told of, until its title is seen clear: its card's
+        #: mark, or None when none could be read off the screen, and since when it was known.
+        self._told: dict[str, tuple[str | None, datetime]] = {}
+        #: The sessions this service told of any question, so that a later one is known as another.
+        self._asked: set[str] = set()
         # The `HYBRID` profiles and the approval title each declares, from each vertical through
         # composition: this module names no provider and spells no title (BL-050, BL-131).
         # Required, because an empty default would watch nothing and fail silent on exactly the
@@ -501,6 +502,7 @@ class CodexApprovalWatcher:
         }
         self._title_observed.intersection_update(live)
         self._told = {key: value for key, value in self._told.items() if key in live}
+        self._asked.intersection_update(live)
         if self._noted is not None:
             # What an agent was about to run is nobody's business once its session is over.
             await asyncio.to_thread(self._noted.sweep, live)
@@ -568,6 +570,7 @@ class CodexApprovalWatcher:
         assert self._noted is not None
         key = str(session_id)
         told = self._told.get(key)
+        looked = self._now()
         # The screen before the note: a card's own note is on disk before the card is drawn.
         try:
             screen = await asyncio.wait_for(
@@ -581,7 +584,7 @@ class CodexApprovalWatcher:
             if told is not None:
                 return None
             # Nobody could look, or nothing known is drawn. The title is all there is to tell.
-            self._told[key] = _TOLD_UNSEEN
+            self._told[key] = (None, looked)
             return self._ask(key, None)
         note = None
         try:
@@ -589,19 +592,24 @@ class CodexApprovalWatcher:
         except Exception:
             _LOG.warning("could not read a noted tool call while watching activity")
         shown = note if note is not None and card.shows(note.detail) else None
-        at = None if shown is None else shown.at
         if told is not None:
-            same_card = told is _TOLD_UNSEEN or told[0] == card.mark
-            # The same words asked again, from a call noted since.
-            again = told is not _TOLD_UNSEEN and None not in (at, told[1]) and at != told[1]
-            if same_card and not again:
-                if told is _TOLD_UNSEEN:
-                    self._told[key] = (card.mark, at)
+            mark, since = told
+            # A card drawn alike is another question when it is about a call noted since. One that
+            # matches no note is too, when the conversation itself has made a call since: it makes
+            # none while its card stands. A subagent's call says nothing of that.
+            of_the_card = shown is not None or (
+                note is not None and card.holds_up and not note.aside and note.at <= looked
+            )
+            again = of_the_card and note is not None and note.at > since
+            if mark in (None, card.mark) and not again:
+                self._told[key] = (card.mark, since)
                 return None
-        self._told[key] = (card.mark, at)
+        self._told[key] = (card.mark, looked if shown is None else max(looked, shown.at))
         return self._ask(key, shown)
 
     def _ask(self, key: str, note: AskNote | None) -> AgentActivity:
+        anew = key in self._asked
+        self._asked.add(key)
         return AgentActivity(
             session_id=key,
             kind=ActivityKind.NEEDS_ANSWER,
@@ -611,4 +619,5 @@ class CodexApprovalWatcher:
                 ActivityConfidence.INFERRED if note is None else ActivityConfidence.REPORTED
             ),
             ask=None if note is None else note.ask,
+            asked_anew=anew,
         )

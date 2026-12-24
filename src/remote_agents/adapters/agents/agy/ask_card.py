@@ -6,8 +6,8 @@ shows them, and anything less is a guess (`docs/acceptance-agy-permissions.md`).
 
 A command is the agent's own text and is drawn from the left edge, so it can hold rows that look
 like another card. What kind of card it is, is read off the row of keys under it, which is
-Antigravity's; and of the rows above, only those drawn bold are its own, which is why the capture is
-styled.
+Antigravity's. Of the rows above a command, only those drawn bold are its own, which is why the
+capture is styled. In the other cards a row like the header, drawn twice, makes the card a guess.
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ _FIRST_CHOICE = re.compile(r"[> ] 1\. ")
 _NUMBERED = re.compile(r"Question \d+/\d+: ")
 _BLOCK = re.compile(r" ?┃ ?(.*)")
 _NEEDS = re.compile(r"\S.* needs approval for \S")
-#: ` +3 -1` after a file's path.
-_COUNTS = re.compile(r"(?:\s+[+-]\d+)+$")
+#: ` +3 -1` after a file's path, whose own name may end like one of them.
+_COUNTS = re.compile(r"(?:\s+\+\d+)?(?:\s+-\d+)?$")
 
 
 def card_on(screen: str) -> AskCard | None:
@@ -67,7 +67,10 @@ def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> 
         width, under = len(rows[at + 1]), [row for row in rows[at + 2 :] if row]
         if kind != ("Question",):
             path = _line(_COUNTS.sub("", under[0]))
-            return AskCard(_mark(rows[at], path), lambda words: _is_path(path, words))
+            # The card cuts a path at the pane's width, often before the file's name, and says
+            # nothing of it. tmux drops a space at the end of a row, and a wide sign may not fit.
+            whole = _cells(under[0]) < width - 1
+            return AskCard(_mark(rows[at], path), lambda words: whole and _is_path(path, words))
         first = _until(under, _FIRST_CHOICE)
         if first and _NUMBERED.match(first[0]):
             said = [_NUMBERED.sub("", first[0], count=1), *first[1:]]
@@ -99,11 +102,11 @@ def _subagents(rows: list[str]) -> AskCard | None:
     heads = [index for index, row in enumerate(rows) if _NEEDS.match(row)]
     ends = [index for index, row in enumerate(rows) if row.startswith("ctrl+k approve")]
     if len(heads) != 1 or len(ends) != 1 or not heads[0] + 1 < ends[0]:
-        return AskCard(mark, lambda _words: False)
+        return AskCard(mark, lambda _words: False, holds_up=False)
     rule, said = rows[heads[0] + 1], rows[heads[0] + 2 : ends[0]]
     if _RULE.fullmatch(rule) is None:
-        return AskCard(mark, lambda _words: False)
-    return AskCard(mark, lambda words: _is_command(said, words, len(rule)))
+        return AskCard(mark, lambda _words: False, holds_up=False)
+    return AskCard(mark, lambda words: _is_command(said, words, len(rule)), holds_up=False)
 
 
 def _is_command(said: Sequence[str], words: str, width: int) -> bool:
@@ -111,8 +114,6 @@ def _is_command(said: Sequence[str], words: str, width: int) -> bool:
 
 
 def _is_path(path: str, words: str) -> bool:
-    """The card cuts a path at the pane's width, often before the file's name: then it is not the
-    whole path that is shown, and another file's can begin the same."""
     return path.startswith(words[:-1]) if _is_cut(words) else path == words
 
 
@@ -167,5 +168,6 @@ def _until(rows: list[str], end: re.Pattern[str]) -> list[str]:
 
 
 def _mark(*rows: str) -> str:
-    """What tells this card from the next: the same at another width, and no word of it."""
+    """What tells this card from the next, and no word of it: the same however its rows wrap. A card
+    of which the pane shows only a part has another at another width, and is told once more."""
     return hashlib.sha256("".join("".join(rows).split()).encode("utf-8", "replace")).hexdigest()

@@ -122,15 +122,15 @@ def _past_the_bound(prefix: Mapping[str, object]) -> dict[str, object]:
     return cut | prefix | {"error": ""}
 
 
-def _of_a_subagent(fields: Mapping[str, object]) -> bool:
-    """A subagent has a conversation of its own, and names the one that started it as the root.
+def _by_a_subagent(fields: Mapping[str, object]) -> bool:
+    """A subagent has a conversation of its own, and names the one that started it as the root."""
+    return fields.get("root_session_id") != fields.get("session_id")
 
-    Its turns are not the session's. Its tool calls are read: their question stands on this pane.
-    """
-    return (
-        fields.get("root_session_id") != fields.get("session_id")
-        and fields.get("hook_event_name") != "PreToolUse"
-    )
+
+def _of_a_subagent(fields: Mapping[str, object]) -> bool:
+    """Its turns are not the session's. Its tool calls are read: their question stands on this
+    pane."""
+    return _by_a_subagent(fields) and fields.get("hook_event_name") != "PreToolUse"
 
 
 HOOK_LICENCE = HookLicence(
@@ -166,6 +166,7 @@ HOOK_LICENCE = HookLicence(
     paused=lambda fields: fields.get("paused") is True,
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
+    noted_aside=_by_a_subagent,
     # Never an ask: the hook tells of calls, and the title watch of those that wait.
     reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
 )

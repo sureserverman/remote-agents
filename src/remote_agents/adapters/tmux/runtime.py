@@ -1423,7 +1423,8 @@ class TmuxTerminal:
 
         It is over when the marker has gone (the agent's hook ended it) or moved (it took its
         next queued message; a nested agent's own submit in these seconds would look the same).
-        For an agent whose hook says nothing of a key, the turn had finished by itself instead.
+        For an agent whose hook says nothing of a key, a marker gone means that the turn had
+        finished by itself, and one that moved means nothing: only its line on the screen counts.
         It is over too when the agent's cut-off line is newly drawn, or the prompt stands in the
         box again (Claude, before its first output). Claude fires no hook for it, so its marker is
         ended here, once the screen has stayed ended. A screen not shown over keeps it, with a new
@@ -1487,11 +1488,15 @@ class TmuxTerminal:
         try:
             while asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.1)
-                if self._turn_started(session_id) != started:
-                    if interrupt.hook_tells or (await look())[0] > drawn:
-                        return InterruptOutcome.INTERRUPTED
-                    return InterruptOutcome.ALREADY_DONE
+                marked = self._turn_started(session_id)
+                if marked != started and interrupt.hook_tells:
+                    return InterruptOutcome.INTERRUPTED
                 count, over, back = await look()
+                if marked is None:
+                    finished = count <= drawn
+                    return (
+                        InterruptOutcome.ALREADY_DONE if finished else InterruptOutcome.INTERRUPTED
+                    )
                 # Or one already there, when an older one scrolled off as this one was drawn.
                 if count > drawn or (count and over) or (back and back == returned):
                     break
@@ -1506,7 +1511,9 @@ class TmuxTerminal:
         except RuntimeError:
             over, back = False, ""
         # Asked after the look: a hook that wrote or ended the marker meanwhile has the last word.
-        if self._turn_markers is not None and self._turn_started(session_id) == started:
+        if self._turn_markers is not None and (
+            self._turn_started(session_id) == started or (over and not interrupt.hook_tells)
+        ):
             if over or (back and back == returned):
                 self._turn_markers.end(str(session_id))
             else:
@@ -2053,6 +2060,10 @@ class TmuxTerminal:
     async def capture(self, session_id: SessionId) -> str:
         """Return one managed pane's output for the presentation boundary to sanitize."""
         return await self._gateway.capture_output(session_id)
+
+    async def styled_screen(self, session_id: SessionId) -> str:
+        """One managed pane's screen with its attributes, for a reader that never shows it."""
+        return await self._gateway.capture(session_id, styled=True)
 
     async def pane_title(self, session_id: SessionId) -> str:
         """Return tmux metadata for one managed pane, never its captured output."""
