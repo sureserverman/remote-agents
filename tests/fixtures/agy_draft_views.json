@@ -843,6 +843,145 @@
      "  w0147 w0148 w0149"
     ]
    ]
+  },
+  "paragraphs_39x24": {
+   "typed": "",
+   "text": "Please read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.",
+   "rows": [
+    "> Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty."
+   ],
+   "size": 12,
+   "views": [
+    [
+     "> ↑ 3 more lines",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty."
+    ],
+    [
+     "> Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  ↓ 3 more lines"
+    ],
+    [
+     "> ↑ 3 more lines",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty."
+    ]
+   ]
+  },
+  "paragraphs_not_39x24": {
+   "typed": "do not ",
+   "text": "Please read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.\n\nPlease read the payment module again and tell me why the total is wrong when the basket is empty.",
+   "rows": [
+    "> do not Please read the payment",
+    "  module again and tell me why the",
+    "  total is wrong when the basket is",
+    "  empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty.",
+    "",
+    "  Please read the payment module",
+    "  again and tell me why the total is",
+    "  wrong when the basket is empty."
+   ],
+   "size": 12,
+   "views": [
+    [
+     "> ↑ 4 more lines",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty."
+    ],
+    [
+     "> do not Please read the payment",
+     "  module again and tell me why the",
+     "  total is wrong when the basket is",
+     "  empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "  ↓ 4 more lines"
+    ],
+    [
+     "> ↑ 4 more lines",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty.",
+     "",
+     "  Please read the payment module",
+     "  again and tell me why the total is",
+     "  wrong when the basket is empty."
+    ]
+   ]
   }
  }
 }

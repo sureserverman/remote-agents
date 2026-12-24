@@ -574,7 +574,7 @@ def _view(
         return None
     if classify(capture, descriptor) is not PaneState.COMPOSING:
         return None
-    rows = [row.rstrip() for row in _draft_rows(_screen(capture, declared), declared) or [""]]
+    rows = _rows_as_drawn(capture, declared) or [""]
     first = None if at_start else re.search(declared.scrolled, rows[0])
     last = None if at_end else re.fullmatch(declared.draft_paging.below, rows[-1].strip())
     return _View(
@@ -668,9 +668,30 @@ class DraftReader:
 def _drawn_rows(capture: str, descriptor: ProviderDescriptor) -> str:
     """Every row of the composer as it is drawn, any mark of rows out of sight with them."""
     declared = descriptor.composer
-    if declared is None:
-        return ""
-    return "\n".join(_draft_rows(_screen(capture, declared), declared) or [])
+    return "" if declared is None else "\n".join(_rows_as_drawn(capture, declared))
+
+
+def _rows_as_drawn(capture: str, declared: ComposerScreen) -> list[str]:
+    """The composer's rows with its blank ones, which `_screen` leaves out.
+
+    The patterns are matched against `_screen`, so each of its lines is found again in the capture:
+    the composer goes from the line its match starts on to the one before the next line kept."""
+    match = re.search(declared.composer, screen := _screen(capture, declared), re.MULTILINE)
+    if match is None:
+        return []
+    shown = [unstyled(row).rstrip() for row in _beside_panel(capture, declared).splitlines()]
+    kept = [
+        number
+        for number, row in enumerate(shown)
+        if row and not any(re.search(pattern, row) for pattern in declared.decorations)
+    ]
+    first = screen.count("\n", 0, match.start("draft"))
+    after = screen.count("\n", 0, match.end("draft")) + 1
+    end = kept[after] if after < len(kept) else kept[after - 1] + 1
+    rows = [
+        shown[number] for number in range(kept[first], end) if number in kept or not shown[number]
+    ]
+    return [match.group("draft").splitlines()[0] if match.group("draft") else "", *rows[1:]]
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:

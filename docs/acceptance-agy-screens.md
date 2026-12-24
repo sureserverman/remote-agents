@@ -76,6 +76,10 @@ is not: it says what those sections say.
   2026-12-24).
 - A page is drawn within 0.05 s of its keys, and no half-drawn one was seen: 48 readings of three
   drafts, looked at 0.05 to 0.5 s after each key press (2026-12-24).
+- A blank line is a blank row, also at the edge of a page, and the numbers count it.
+- 14 kinds of message were read right at 39x24, 80x24 and 39x14, none submitted: paragraphs, lists,
+  code, a traceback, long addresses, a table, quotes, Chinese, Russian, rules, and lines that read
+  like the box's own marks (2026-12-24).
 - A tab is pasted as four spaces, by `prompt_text`: columns and indents are drawn as such.
 - `⚠️` counts as one cell for `agy` and is drawn two wide. A row full of them (seven `⚠️ ok` at 39
   columns) spills over to the first column, and such a message is left in the box, unconfirmed.
