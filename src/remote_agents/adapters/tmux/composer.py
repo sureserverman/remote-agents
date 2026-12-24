@@ -569,10 +569,33 @@ def starts_with_the_text(capture: str, descriptor: ProviderDescriptor, text: str
         return False
     if classify(capture, descriptor) is not PaneState.COMPOSING:
         return False
-    *drawn, last = _draft_rows(_screen(capture, declared), declared) or [""]
-    start = _letters("".join(re.sub(declared.draft_line, "", row) for row in drawn))
-    more = re.fullmatch(declared.draft_start.more, last.rstrip()) is not None
-    return more and bool(start) and _letters(text).startswith(start)
+    screen = _screen(capture, declared)
+    rows = [re.sub(declared.draft_line, "", row) for row in _draft_rows(screen, declared) or [""]]
+    if _letters("".join(rows)) == _letters(text):
+        return True  # nothing is out of sight: a row of the text reads like the bar
+    *drawn, last = rows
+    more = re.fullmatch(declared.draft_start.more, last.strip())
+    start = _letters("".join(drawn))
+    if more is None or not start or not _letters(text).startswith(start):
+        return False
+    # The same text may stand twice, and both ends then read as they should. It is at least a view
+    # longer, so a count that is a row or two off still tells.
+    width = max(map(_columns, screen.splitlines())) - declared.draft_start.margin
+    return len(drawn) + int(more["below"]) <= _rows_of(text, width) + len(drawn) // 2
+
+
+def _rows_of(text: str, width: int) -> int:
+    """About how many rows of `width` columns `text` takes, broken at its words."""
+    rows = 0
+    for line in text.split("\n"):
+        rows, used = rows + 1, 0
+        for word in re.findall(r"\S*\s|\S+", line):
+            size = _columns(word)
+            if used and used + size > width:
+                rows, used = rows + 1, 0
+            if size:
+                rows, used = rows + (used + size - 1) // width, (used + size - 1) % width + 1
+    return rows
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:

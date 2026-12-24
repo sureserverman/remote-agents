@@ -59,14 +59,15 @@ is not: it says what those sections say.
 
 - It is wrapped at a word. The box grows with it: 15 lines were drawn whole (`draft_lines.txt`).
 - A long paste is folded: 60 lines to `[Pasted text #1 +60 lines]`, 3,000 characters to
-  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 17 lines are folded too, 15 are not. At 80x24
+  `[Pasted text #2 3000 chars]` (`draft_folded.txt`). 17 lines are folded too, 15 are not; on a pane of 24 rows 13 are. At 80x24
   1,001 characters were folded and 1,000 were not.
 - **A draft the pane has no room for shows its end**, under `↑ 2 more lines` on the row of the mark:
   1,000 characters at 80x24 (`draft_scrolled_80.txt`), 800 at 39x24 (`draft_scrolled_39.txt`).
 - **`Ctrl+Home` shows its start**, over `↓ 2 more lines`, and `Ctrl+End` puts the same screen back
   (`tests/fixtures/agy_draft_views.json`). Both change nothing on an empty box, the trust question
   or the open command list. Words typed before the paste are seen only there: they can fit in the
-  first row and move no other. `Ctrl+End` and `Enter` sent as one submit the whole draft: 980
+  first row and move no other. The same text typed before it is seen only in the number:
+  `↓ 33 more lines`, where the text alone has 11. `Ctrl+End` and `Enter` sent as one submit the whole draft: 980
   characters at 80x24 through `send_prompt`, 2026-12-24.
 - tmux gives an emoji back without its joiner, and `1️⃣` without its variation mark.
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says

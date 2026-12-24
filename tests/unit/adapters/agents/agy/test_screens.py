@@ -149,6 +149,15 @@ def test_words_typed_in_front_of_a_message_are_seen_at_its_start(name: str) -> N
     assert not starts_with_the_text(end, AGY, view["text"])
 
 
+def test_a_first_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message() -> None:
+    """Nothing is out of sight here: after Ctrl+Home the box still shows the whole of it."""
+    text = "↑ 3 more lines\nthe rest of it"
+    whole = f"{RULE}\n> ↑ 3 more lines\n  the rest of it\n{CONTEXT}\n{LAST}"
+    assert enter_refusal(whole, AGY, text) is None
+    assert starts_with_the_text(whole, AGY, text)
+    assert not starts_with_the_text(whole, AGY, "the rest of it")
+
+
 def test_signs_tmux_draws_without_their_marks_are_the_same_text() -> None:
     view = VIEWS["keys39"]
     assert enter_refusal("\n".join(view["whole"]), AGY, view["text"]) is None

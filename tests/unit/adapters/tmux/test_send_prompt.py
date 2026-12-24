@@ -945,7 +945,7 @@ def test_a_start_that_is_drawn_late_is_waited_for() -> None:
     assert _keys(pane) == [("C-Home",), ("C-End", "Enter")]
 
 
-@pytest.mark.parametrize("name", ["words80t", "prose39t", "list39t"])
+@pytest.mark.parametrize("name", ["words80t", "prose39t", "list39t", "twice39t", "part39t"])
 def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: str) -> None:
     pane, text = _agy_pane(name, "end", "start")
 
@@ -953,7 +953,7 @@ def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: 
 
     assert delivery.outcome is PromptOutcome.UNCONFIRMED
     assert delivery.reason is PromptReason.DRAFT_NOT_SEEN
-    assert _keys(pane) == [("C-Home",)]
+    assert _keys(pane) == [("C-Home",), ("C-End",)], "the owner types on where they were"
 
 
 @pytest.mark.parametrize(
@@ -967,4 +967,4 @@ def test_a_start_that_was_not_seen_is_not_submitted(then: str, reason: PromptRea
     delivery = _send(pane, text)
 
     assert (delivery.outcome, delivery.reason) == (PromptOutcome.UNCONFIRMED, reason)
-    assert _keys(pane) == [("C-Home",)]
+    assert _keys(pane) == [("C-Home",), ("C-End",)]

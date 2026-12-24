@@ -119,7 +119,7 @@ class StartLook:
     """A look at the start of a draft that shows only its end, before `Enter` is pressed.
 
     `needed` is asked of the capture `Enter` was allowed on. `to_start` is pressed if so, and
-    `Enter` follows, with `to_end` before it, only on a capture that `seen` accepts.
+    `to_end` follows, and `Enter` with it only on a capture that `seen` accepts.
     """
 
     needed: Callable[[str], bool]
@@ -758,6 +758,10 @@ class TmuxGateway:
                         if start.seen(after_paste):
                             break
                     else:
+                        # Back to the end, where whoever is typing in the pane was.
+                        await self._runner.run(
+                            *self._base_argv(), "send-keys", "-t", target, start.to_end
+                        )
                         return PromptSteps(before, True, after_paste, title=title)
                     keys = [start.to_end, "Enter"]
                 await self._runner.run(*self._base_argv(), "send-keys", "-t", target, *keys)

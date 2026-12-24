@@ -172,11 +172,13 @@ class DraftStart:
     """The keys, by tmux's names, that move a draft's view to its start and back to its end.
 
     They must do nothing on a dialog that opened meanwhile. `more` matches the row the agent draws
-    under a start whose end is out of sight."""
+    under a start whose end is out of sight, without its indent, and its group `below` is the number
+    of rows that are. `margin` is how many columns of the pane the draft's rows leave free."""
 
     to_start: str
     to_end: str
     more: str
+    margin: int
 
 
 @dataclass(frozen=True, slots=True)
