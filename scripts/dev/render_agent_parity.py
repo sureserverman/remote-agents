@@ -171,7 +171,6 @@ _AGY_NOT_YET = (
     "Choose its permissions at launch",
     'The "Approve for me" choice',
     "Answer its permission question from the bot",
-    "See how full its context is",
     "See its account's limits",
     "A usage limit is read off its screen",
     "Roll a plan over to a fresh session",

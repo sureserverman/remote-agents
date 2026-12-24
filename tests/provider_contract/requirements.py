@@ -246,7 +246,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "trust_dialog": (SUPPORTED, "asks about project trust, two rows; 1.6.3, 2026-12-23"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),
         "limit_screen": (UNSUPPORTED, "its limit screen has not been seen"),
-        "context_screen": (UNSUPPORTED, "built in Task 3.4"),
+        "context_screen": (SUPPORTED, "the ` ctx 5% ` on its box's lower rule; 1.6.3"),
         "adopt_template": (UNSUPPORTED, "no handoff writer runs under Antigravity"),
         "thread_permissions": (UNSUPPORTED, "takes its preset at launch; no server to ask"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),

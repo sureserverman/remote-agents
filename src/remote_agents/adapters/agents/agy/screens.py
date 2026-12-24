@@ -34,6 +34,9 @@ _COMMANDS = r"(?:[^\n]*\n){1,8}  ↑/↓ Navigate · enter Select · tab[^\n]*\n
 _UNDER = rf"\n(?:{_BACKGROUND}|{_COMMANDS})?[^\n]*\Z"
 _MARK_AND_DRAFT = r"[^\n]*(?:\n  [^\n]*)*"
 
+#: The box at the bottom of the pane, whatever is in it, with the figure of its context mark.
+MARKED_BOX = rf"^{_RULE}\n[>!]{_MARK_AND_DRAFT}\n─+ ctx (?P<percent>\d+)% ─+{_UNDER}"
+
 AGY_COMPOSER = ComposerScreen(
     # `!` in place of `>` is shell mode. It is left in the draft, so an empty one is not idle.
     composer=(rf"^{_RULE}\n(?:>|(?=!))(?P<draft>{_MARK_AND_DRAFT})\n{_LOWER}{_UNDER}"),

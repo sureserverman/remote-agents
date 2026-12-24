@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from remote_agents.adapters.agents.agy.context import divider_context
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
 from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.agy.screens import (
@@ -47,6 +48,7 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         name="Antigravity",
         sessions=sessions,
         turn_interrupt=AGY_INTERRUPT,
+        context_screen=divider_context,
         composer=AGY_COMPOSER,
         trust_dialog=AGY_TRUST_DIALOG,
         hooks="agy",

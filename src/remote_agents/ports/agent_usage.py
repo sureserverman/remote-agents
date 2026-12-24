@@ -42,7 +42,10 @@ class ContextWindow:
     from a model name, which would be wrong the first time the owner switched models.
     """
 
-    used_tokens: int
+    used_tokens: int | None
+    """The count in use, or None for an agent that states its share alone (Antigravity draws
+    `ctx 5%` and no count): then `reported_percent` is set, and no count is made up from it."""
+
     limit_tokens: int | None = None
     limit_declared: bool = False
     """Whether the ceiling was *stated* by the owner rather than published by the provider.
@@ -76,7 +79,9 @@ class ContextWindow:
     """
 
     def __post_init__(self) -> None:
-        if self.used_tokens < 0:
+        if self.used_tokens is None and self.reported_percent is None:
+            raise ValueError("a context reading states a count, a share, or both")
+        if self.used_tokens is not None and self.used_tokens < 0:
             raise ValueError("a context window cannot have used negative tokens")
         if self.limit_tokens is not None and self.limit_tokens < 1:
             raise ValueError("a context limit must be positive when it is known")
@@ -93,7 +98,9 @@ class ContextWindow:
         """The share of the window in use, or None when the ceiling is not known."""
         if self.reported_percent is not None:
             return self.reported_percent / 100
-        return None if self.limit_tokens is None else self.used_tokens / self.limit_tokens
+        if self.limit_tokens is None or self.used_tokens is None:
+            return None
+        return self.used_tokens / self.limit_tokens
 
 
 @dataclass(frozen=True, slots=True)

@@ -1768,6 +1768,7 @@ def context_gauge(context: ContextWindow) -> str:
     """
     fraction = context.used_fraction
     if fraction is None:
+        assert context.used_tokens is not None, "a reading with no share has a count"
         return _tokens(context.used_tokens)
     # Rounded up (in `_cells`), so any use at all shows one cell: a session that has taken a
     # turn is not in the same state as one that has not, and a bar that reads empty for both
@@ -1799,13 +1800,16 @@ def _context_phrase(context: ContextWindow) -> str:
     third of a narrow terminal wide, and the detail is where a reader goes to check.
 
     Gauge first, then `used / limit`: the bar is what a reader takes in, the counts are what
-    they check it against, and the order follows the reading.
+    they check it against, and the order follows the reading. An agent that states its share alone
+    has the bar alone.
     """
+    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
+    if context.used_tokens is None:
+        return f"{context_gauge(context)}{seen}"
     used = _tokens(context.used_tokens)
     if context.limit_tokens is None or context.used_fraction is None:
         return used
     declared = " declared" if context.limit_declared else ""
-    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
     return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}{seen}"
 
 
