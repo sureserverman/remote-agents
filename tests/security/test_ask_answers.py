@@ -124,6 +124,7 @@ async def test_antigravity_gets_one_key_for_one_press_on_the_card_that_was_shown
     # Not known yet: nothing may be sent, and no word of it is shown.
     assert (await rule.read(session)).pending.resources == ()
     assert await rule.answer(session, old, PermissionAnswer.ONCE) is AskOutcome.GONE
+    notes.forget_own(str(session))  # the agent's next step
     notes.keep(
         str(session), AskNote(datetime(2026, 12, 25, tzinfo=UTC), None, None, command=second)
     )

@@ -6,22 +6,20 @@ the card was drawn, and the card says whether it asks for that one:
 
 - **Every row between the card's own is the noted command, line by line.** A row may end where the
   width asks for it; any other end is a line break.
-- **The note is of the step that asks.** Each model call takes the conversation's calls before it
-  away (`EventLicence.forgets_asks`). Which conversation is the session's own can be wrong for a
-  while (`docs/acceptance-agy-hooks.md`), so another agent's calls are never shown, and count
-  against the one that is. A second call that may be drawn like this card (`_may_be`), or more calls
-  than are kept, leave the card to the pane: the note that fits could then be of another call. It
-  still rests on the hook having noted the call that asks. If that one is missing, another call that
-  wraps to the same rows would be shown for it.
+- **It is the only command noted.** Neither the card nor a hook says which call asks, so nothing is
+  guessed: with a second command of the step, or one of a helper agent or another `agy`, the owner
+  answers in the pane (OD-40). Each model call takes the conversation's own calls away
+  (`EventLicence.forgets_asks`); the others stay until the turn ends. It still rests on the hook
+  having noted the call that asks. If that one is missing, another call that wraps to the same rows
+  would be shown for it.
 - **The digit is the one beside the answer**, and only beside `Yes, run command` and `No, cancel`.
   The others are lasting rules, and half of those are written into the owner's settings.
 - **The key goes onto the card the owner was shown**: read again under the key lock (DEC-177).
 
 Only a command card is answered. A file's card cuts its path, and shows no more of a change than
-fits, and a command of more than some 450 characters is cut. A card is told from a later one by its
-call's own note. Two calls of one step that run the very same words cannot be told apart, so both
-are left to the pane. A command card that is left to it is still told as one that waits
-(`_unshown`), so the owner reads where to answer it and an older request is seen to be over.
+fits, and a command of more than some 450 characters is cut. A command card that is left to the pane
+is still told as one that waits, without its words, so the owner reads where to answer it and an
+older request is seen to be over.
 
 A refusal ends the turn, and no hook tells of that, so the turn's mark is taken away here.
 """
@@ -33,7 +31,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from hashlib import sha256
-from unicodedata import category
+from unicodedata import category, normalize
 
 from remote_agents.adapters.agents.agy.ask_card import (
     MARGIN,
@@ -47,7 +45,6 @@ from remote_agents.adapters.agents.agy.ask_card import (
     still_asks,
 )
 from remote_agents.adapters.agents.agy.screens import MARKED_BOX
-from remote_agents.adapters.agents.ask_notes import sure_letters
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable
@@ -176,10 +173,7 @@ class AgyAskAnswers:
             shown = command_card(now)
             if shown is None or digits(shown.answers) != offered:
                 return False
-            try:
-                return self._asked(session_id, shown) == expected
-            except AskUnreadable:
-                return False
+            return self._asked(session_id, shown) == expected
 
         if not await self.pane.press_when(session_id, digit, still_asked):
             return AskDelivery.NOT_SENT
@@ -193,46 +187,46 @@ class AgyAskAnswers:
         return AskDelivery.UNCONFIRMED
 
     def _clipped(self, session_id: SessionId, screen: str, mark: str) -> PendingPermission:
-        """A command card whose top is off the pane. Where its end is that of one call, it is that
-        call's request without its words: a pane made smaller shows the same one."""
-        notes = self.notes.latest(str(session_id))
-        end = sure_letters("".join(end_of_command(screen)))
-        ends = [
-            note
-            for note in notes
-            if not note.aside
-            and (
-                _too_long(note)
-                or note.command
-                and sure_letters(note.command).endswith(end)
-                and _quoted(screen, note.command)
-            )
-        ]
-        if len(ends) != 1 or _too_long(ends[0]):
+        """A command card whose top is off the pane. Where what is left can be of the command noted,
+        it is that request without its words: a pane made smaller shows the same one."""
+        note, _ = self._noted(session_id)
+        end = _letters("".join(end_of_command(screen)))
+        if note is None or not _letters(note.command or "").endswith(end):
             return _unshown(session_id, mark)
-        return replace(_shown(session_id, ends[0]), resources=())
+        if not _quoted(screen, note.command or ""):
+            return _unshown(session_id, mark)
+        return replace(_shown(session_id, note), resources=())
 
     def _asked(self, session_id: SessionId, card: CommandCard) -> PendingPermission | None:
-        """This card as the owner reads it: with its command, or `_unshown` where that is not known
-        for certain. None for another question. `AskUnreadable` when only another agent's calls make
-        it uncertain: they come while the card waits, and it is still the one that was shown."""
+        """This card as the owner reads it, None for another question. It has its command only where
+        that is the one command noted."""
         if digits(card.answers) is None:
             return None
+        note, alone = self._noted(session_id)
+        command = "" if note is None else note.command or ""
+        if note is None or not runs(card, command) or not _drawn_as_written(command):
+            return _unshown(session_id, card.mark)
+        shown = _shown(session_id, note)
+        # Another agent may have run one while the card stands: it is the same request, and no
+        # longer certain.
+        return shown if alone else replace(shown, resources=())
+
+    def _noted(self, session_id: SessionId) -> tuple[AskNote | None, bool]:
+        """The session's own command, when it is the only one of its own, and whether nobody else
+        ran any. With as many calls as are kept, one may be gone."""
         notes = self.notes.latest(str(session_id))
         own = [note for note in notes if not note.aside]
         aside = [note for note in notes if note.aside]
-        fitting = [note for note in own if note.command is not None and runs(card, note.command)]
-        if len(fitting) != 1 or not _drawn_as_written(fitting[0].command or ""):
-            return _unshown(session_id, card.mark)
-        (asks,) = fitting
-        if len(own) >= CALLS_KEPT or any(_may_be(card, note) for note in own if note is not asks):
-            return _unshown(session_id, card.mark)
-        # The very same command of a helper is what the owner reads and allows, whoever asks.
-        if len(aside) >= ASIDE_CALLS_KEPT or any(
-            _may_be(card, note) for note in aside if note.command != asks.command
-        ):
-            raise AskUnreadable("the card may be about another agent's call")
-        return _shown(session_id, asks)
+        commands = [note for note in own if _runs_a_command(note)]
+        if len(commands) != 1 or commands[0].command is None or len(own) >= CALLS_KEPT:
+            return None, False
+        alone = len(aside) < ASIDE_CALLS_KEPT and not any(map(_runs_a_command, aside))
+        return commands[0], alone
+
+
+def _runs_a_command(note: AskNote) -> bool:
+    """One too long to be kept is told by its class alone."""
+    return note.command is not None or note.ask == "shell"
 
 
 def _drawn_as_written(command: str) -> bool:
@@ -244,43 +238,25 @@ def _drawn_as_written(command: str) -> bool:
     )
 
 
-def _too_long(note: AskNote) -> bool:
-    return note.command is None and note.ask == "shell"
-
-
-def _may_be(card: CommandCard, note: AskNote) -> bool:
-    """Whether this call could be drawn as the card is. One that is not drawn as it is written, or
-    that the card cuts, is held against it by the letters alone that are sure to be drawn."""
-    if note.command is None:
-        return _too_long(note) and (
-            note.letters is None  # it can draw over them, or its note is of an older hook
-            or len(sure_letters("".join(card.said))) >= note.letters
-            or any(row.endswith(_CUT) for row in card.said)
-        )
-    if any(category(sign) == "Cc" and sign not in "\n\t" for sign in note.command):
-        return True  # it can move the cursor, and draw over what is there
-    if runs(card, note.command):
-        return True
-    said = sure_letters(note.command)
-    if not _drawn_as_written(note.command) and said == sure_letters("".join(card.said)):
-        return True
-    return any(
-        said.startswith(sure_letters("".join(card.said[: row + 1]).removesuffix(_CUT)))
-        for row, text in enumerate(card.said)
-        if text.endswith(_CUT)
+def _letters(text: str) -> str:
+    """A text without its spaces, its accents and all that may not be drawn."""
+    return "".join(
+        sign
+        for sign in normalize("NFKD", text)
+        if sign.isprintable() and not sign.isspace() and category(sign) not in ("Mn", "Me")
     )
 
 
 def _quoted(screen: str, command: str) -> bool:
     """Whether what the card's last lasting answer quotes can be of this command: how it begins, as
     much as is on the pane. True too when none of that is."""
-    said, persists, _ = sure_letters("".join(rows_of_answers(screen))).rpartition("'(Persist")
+    said, persists, _ = _letters("".join(rows_of_answers(screen))).rpartition("'(Persist")
     if not persists:
         return True
     _, opens, quoted = said.rpartition("with'")
     if not opens:
         quoted = said.removeprefix("'")
-    return quoted.removesuffix(_CUT) in sure_letters(command)
+    return quoted.removesuffix(_CUT) in _letters(command)
 
 
 def _box(screen: str) -> bool:

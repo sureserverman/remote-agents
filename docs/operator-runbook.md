@@ -955,10 +955,11 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read is
   the one its hook noted, and the card must show that very command. Antigravity cuts a long command
   on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a card
-  on which you pressed `Tab` to add your own words, one that two commands of the step would draw
-  alike or that asks for the same command twice in one step, or a command that holds a tab or
-  another sign that a screen does not show as it is.
-  After 32 commands in one step, or 128 by helper agents in one turn, there are none either.
+  on which you pressed `Tab` to add your own words, or a command that holds a tab or another sign
+  that a screen does not show as it is. The card does not say which command it asks for, so there
+  must be only one: when Antigravity asks for two commands in one step, or once a helper agent or
+  another `agy` ran a command in the turn, you answer in the pane. The same goes after 32 calls in
+  one step, or 128 by helper agents in one turn.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the

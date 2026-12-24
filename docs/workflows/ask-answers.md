@@ -41,14 +41,15 @@ required before these become canonical.
   - No text is typed and `Enter` is not pressed. Only Grok and Antigravity get a key, and only onto
     that very card.
   - Antigravity's card wraps a command without a mark. The request shown is the command its hook
-    noted in the step that asks, and only while every row of the card is that command. There are no
-    buttons without such a note, with a second call that could look like this card, with the same
-    command twice in one step, on a card that cuts the command, or for a command that itself holds a
-    tab or another sign that a screen does not show as it is. Nor are there after 32 calls in
-    one step, or 128 of helper agents and other `agy`s in one turn: older ones are not kept. The notice
-    then says "Cannot be shown whole here", unless a call of a helper agent or of another `agy` is what makes it uncertain. This
-    rests on the hook having noted the call: if it could not, and another noted call wraps to the same
-    rows, that other one would be shown.
+    noted, only when it is the only command noted, and only while every row of the card is that
+    command. So there are no buttons with a second command in the same step, or once a helper agent
+    or another `agy` ran a command in the turn, whatever it was. Nor are there without a note, on a
+    card that cuts the command, for a command that itself holds a tab or another sign that a screen
+    does not show as it is, or after 32 calls in one step or 128 of the others in one turn: older ones
+    are not kept. The notice then says "Cannot be shown whole here". If a helper agent or another `agy`
+    runs a command while a card with buttons waits, the request stays, and a press sends nothing. This
+    rests on the hook having noted the call that asks: if it could not, and the one command noted wraps
+    to the same rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
 - **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a

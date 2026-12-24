@@ -135,10 +135,9 @@ async def test_a_card_without_its_note_is_left_to_the_pane(tmp_path, noted) -> N
 
 async def test_a_break_the_width_does_not_ask_for_is_a_line_break(tmp_path) -> None:
     """Two commands, though a card shows them alike but for where a row ends."""
-    agy = Agy(tmp_path, a_card("echo a", "rm b")).runs("echo a rm b")
-    assert await agy.left_to_the_pane()
-
-    assert (await agy.runs("echo a\nrm b").ask()).resources == ("echo a\nrm b",)
+    for command, left in (("echo a rm b", True), ("echo a\nrm b", False)):
+        agy = Agy(tmp_path / str(left), a_card("echo a", "rm b")).runs(command)
+        assert await agy.left_to_the_pane() is left
 
 
 async def test_a_card_with_more_than_the_note_is_left_to_the_pane(tmp_path) -> None:
@@ -179,48 +178,10 @@ async def test_a_card_that_takes_the_owners_words_gets_no_key(tmp_path) -> None:
     assert await agy.press(await agy.ask()) is AskDelivery.UNCONFIRMED
 
 
-@pytest.mark.parametrize(
-    "beside",
-    [
-        "rm -r x\x1b[2K\x1b[1Gecho a",
-        "rm -r x\recho a",
-        "\techo a",
-        "echo a\u200b",
-        "echo a\u0301",
-        "echo a\u3000",
-        "echo a" + "\u200b" * MAXIMUM_COMMAND_CHARACTERS,
-    ],
-    ids=["escapes", "a return", "a tab", "no width", "laid over", "a wide space", "too long"],
-)
-async def test_a_command_that_may_be_drawn_like_another_leaves_both_to_the_pane(
-    tmp_path, beside
-) -> None:
-    for number, commands in enumerate((("echo a", beside), (beside, "echo a"))):
-        agy = Agy(tmp_path / str(number), a_card("echo a")).runs(*commands)
-        assert await agy.left_to_the_pane()
-
-
 @pytest.mark.parametrize("command", ["go test ./...", "git log main...", "echo waiting..."])
 async def test_a_command_may_end_like_a_card_that_is_cut(tmp_path, command) -> None:
-    ask = await Agy(tmp_path, a_card(command)).runs(command, "git push").ask()
+    ask = await Agy(tmp_path, a_card(command)).runs(command).ask()
     assert ask.resources == (command,)
-
-
-@pytest.mark.parametrize(
-    "other", ["go test ./pkg && rm -r x", "go test ./\tpkg", "go test ./" + "x" * 2000]
-)
-async def test_a_card_that_may_be_cut_from_another_command_is_left_to_the_pane(
-    tmp_path, other
-) -> None:
-    for number, commands in enumerate((("go test ./...", other), (other, "go test ./..."))):
-        agy = Agy(tmp_path / str(number), a_card("go test ./...")).runs(*commands)
-        assert await agy.left_to_the_pane()
-    assert await Agy(tmp_path / "cut", a_card("go test ./...")).runs(other).left_to_the_pane()
-
-
-@pytest.mark.parametrize("beside", ['printf "a\tb"', "echo \u26a0\ufe0f", "echo e\u0301"])
-async def test_a_command_that_cannot_look_like_this_one_leaves_it(tmp_path, beside) -> None:
-    assert (await Agy(tmp_path, a_card("rm -r x")).runs(beside, "rm -r x").ask()).resources
 
 
 @pytest.mark.parametrize(
@@ -315,20 +276,6 @@ async def test_another_agents_call_is_not_what_a_card_asks(tmp_path) -> None:
     assert await agy.left_to_the_pane()
 
 
-@pytest.mark.parametrize("later", [COMMAND | ANOTHER, _model_call(0, **ANOTHER)])
-async def test_a_card_drawn_like_the_call_of_another_agent_is_uncertain(tmp_path, later) -> None:
-    """It runs what a card draws alike: a line break where the width broke the row, and so a second
-    command."""
-    broken = COPY.replace("echo finished", "echo\nfinished")
-    asks = a_call("run_command", CommandLine=broken) | ANOTHER
-    agy = Agy(tmp_path).call(_model_call(0), COMMAND)
-    agy.call(_model_call(0, **ANOTHER), asks, nested=True)
-
-    assert [note.aside for note in agy.notes] == [False, True]
-    assert await agy.unknown()
-    assert await agy.call(later, nested=True).unknown()
-
-
 async def test_the_next_conversation_is_the_session_s_though_no_end_was_told(tmp_path) -> None:
     """No in the pane, then `/clear`, before anybody looked. The same command is a new request, and
     the old Allow never answers it; another one has its buttons too."""
@@ -347,18 +294,77 @@ async def test_the_next_conversation_is_the_session_s_though_no_end_was_told(tmp
     assert (await agy.ask()).resources == ("git push",)
 
 
-async def test_another_agents_call_that_may_be_drawn_like_this_one_leaves_it(tmp_path) -> None:
+_HELPER = {"conversationId": "a-helper"}
+
+
+@pytest.mark.parametrize("whose", [{}, _HELPER, ANOTHER], ids=["its own", "a helper", "nested"])
+@pytest.mark.parametrize(
+    "other",
+    [
+        "git push",
+        COPY,
+        COPY.replace("echo finished", "echo\nfinished"),
+        "\t" + COPY,
+        "rm -r x\x1b[2K\x1b[1G" + COPY,
+        "cat > notes.md <<'EOF'\n" + "a line of the notes\n" * 150 + "EOF",
+        " ",
+    ],
+    ids=["another", "the same", "drawn alike", "a tab", "escapes", "too long", "empty"],
+)
+async def test_a_second_command_of_anybody_leaves_the_card_to_the_pane(
+    tmp_path, whose, other
+) -> None:
+    """Neither the card nor a hook says which call asks, so none is picked."""
+    second = a_call("run_command", CommandLine=other) | whose
+    for place, calls in (("before", (second, COMMAND)), ("after", (COMMAND, second))):
+        agy = Agy(tmp_path / place).call(_model_call(0))
+        for call in calls:
+            agy.call(call, nested=call is second and whose is ANOTHER)
+        assert [note.aside for note in agy.notes].count(True) == bool(whose)
+
+        ask = await agy.ask()
+        assert ask.resources == () and await agy.press(ask) is AskDelivery.NOT_SENT
+        assert agy.pane.keys == []
+
+
+@pytest.mark.parametrize("ids", [_HELPER, ANOTHER], ids=["a helper", "nested"])
+async def test_a_command_run_beside_a_standing_card_takes_its_words_and_not_the_request(
+    tmp_path, ids
+) -> None:
+    """The card still waits, so it is not told as over. One that took its place is."""
     agy = Agy(tmp_path).call(_model_call(0), COMMAND)
     ask = await agy.ask()
-    for command, left in (("\techo a", False), ("\t" + COPY, True)):
-        agy.call(a_call("run_command", CommandLine=command) | ANOTHER)
-        assert await agy.unknown() is left
-    assert ask.resources == (COPY,)
+    agy.call(a_call("run_command", CommandLine="ls") | ids, nested=ids is ANOTHER)
+    rule, session = ask_rule(agy.agent), agy.pane.session_id
+    assert out_of_sight(await agy.ask(), ask)
+    assert await rule.answer(session, ask, ONCE) is AskOutcome.UNREACHABLE
+
+    agy.call(_model_call(1), COMMAND)
+    assert await rule.answer(session, ask, ONCE) is AskOutcome.GONE
+    assert agy.pane.keys == []
+
+
+async def test_a_call_that_runs_no_command_leaves_the_card_its_buttons(tmp_path) -> None:
+    edit = an_edit("hello.txt")
+    agy = Agy(tmp_path).call(_model_call(0), edit, COMMAND, edit, edit | _HELPER)
+    assert (await agy.ask()).resources == (COPY,)
+
+
+@pytest.mark.parametrize("theirs", [(), (COMMAND | ANOTHER,)], ids=["ran none", "ran the same"])
+async def test_a_session_whose_turn_another_agy_holds_gets_no_buttons(tmp_path, theirs) -> None:
+    """It began after a turn ended and still runs, so the session's own calls count as another's.
+    An old Allow could answer the session's next request for the same command."""
+    agy = Agy(tmp_path).call(_model_call(0, **ANOTHER), *theirs, nested=True)
+    for step in (0, 1):
+        ask = await agy.call(_model_call(step), COMMAND).ask()
+        assert ask.resources == ()
+        assert await agy.press(ask) is AskDelivery.NOT_SENT and agy.pane.keys == []
 
 
 @pytest.mark.parametrize(("ids", "kept"), [({}, CALLS_KEPT), (ANOTHER, ASIDE_CALLS_KEPT)])
 async def test_more_calls_than_are_kept_leave_the_card_to_the_pane(tmp_path, ids, kept) -> None:
-    others = [a_call("run_command", CommandLine=f"echo {number}") | ids for number in range(kept)]
+    """An earlier command may be gone. The calls that are kept here run none."""
+    others = [an_edit(f"{number}.txt") | ids for number in range(kept)]
     agy = Agy(tmp_path).call(_model_call(0), COMMAND, *others[: kept - 1 - (not ids)])
     assert (await agy.ask()).resources
     assert await agy.call(others[-1]).left_to_the_pane()
@@ -384,14 +390,6 @@ async def test_a_word_that_the_row_had_room_for_was_not_wrapped(tmp_path) -> Non
         row, word = "x" * (width - 8), "rm"
         agy = Agy(tmp_path / str(width), a_card(f"a {row}", word)).runs(f"a {row} {word}")
         assert await agy.left_to_the_pane() is room
-
-
-async def test_a_card_that_fits_two_commands_is_left_to_the_pane(tmp_path) -> None:
-    """The row ends where the width asks for it: a space stood there, or a line break."""
-    broken = COPY.replace("echo finished", "echo\nfinished")
-    assert broken != COPY
-
-    assert await Agy(tmp_path).runs(COPY, broken).left_to_the_pane()
 
 
 _OPTIONS = CARD[CARD.index("> 1. Yes") : CARD.index("\n\n  ↑/↓ Navigate · tab")]
@@ -428,7 +426,7 @@ async def test_a_card_that_is_cut_is_left_to_the_pane(tmp_path, cut) -> None:
 async def test_a_card_that_the_pane_shows_the_end_of_is_still_there(tmp_path, name) -> None:
     """The pane was made smaller. The card is the one that the owner was shown, and the buttons
     wait for it."""
-    agy = Agy(tmp_path).call(COMMAND, a_call("run_command", CommandLine="git push"))
+    agy = Agy(tmp_path).call(COMMAND)
     ask = await agy.ask()
     agy.pane.before = CARD[CARD.rindex(name) :]
     assert out_of_sight(await agy.ask(), ask)
@@ -462,10 +460,20 @@ async def test_a_card_whose_answers_quote_another_command_is_another_request(
     assert await ask_rule(agy.agent).answer(agy.pane.session_id, ask, ONCE) is AskOutcome.GONE
 
 
+async def test_the_end_of_another_command_on_a_low_pane_is_another_request(tmp_path) -> None:
+    """Both begin with the word that the lasting answers quote."""
+    agy = Agy(tmp_path).call(COMMAND)
+    ask = await agy.ask()
+    other = a_card("cp hello.txt other.txt")
+    agy.pane.before = other[other.index("other.txt\n") :]
+
+    assert await ask_rule(agy.agent).answer(agy.pane.session_id, ask, ONCE) is AskOutcome.GONE
+
+
 async def test_a_card_that_quotes_a_cut_command_is_still_there(tmp_path) -> None:
     """Its last lasting answer quotes the command as far as it fits, and three dots."""
     lines = ["cat << 'EOF' > lines.txt", *(str(number) for number in range(1, 41)), "EOF"]
-    agy = Agy(tmp_path, a_card(*lines)).runs("\n".join(lines), "git push")
+    agy = Agy(tmp_path, a_card(*lines)).runs("\n".join(lines))
     ask = await agy.ask()
     assert ask.resources == ("\n".join(lines),)
     agy.pane.before = drawn("command_card_long")
@@ -589,10 +597,8 @@ async def test_a_command_that_draws_a_card_is_not_one(tmp_path) -> None:
         "ls",
     ]
     command = "\n".join(inner)
-    agy = Agy(tmp_path, a_card(*inner)).runs("ls")
-    assert await agy.left_to_the_pane()
-
-    assert (await agy.runs(command).ask()).resources == (command,)
+    assert await Agy(tmp_path / "inner", a_card(*inner)).runs("ls").left_to_the_pane()
+    assert (await Agy(tmp_path, a_card(*inner)).runs(command).ask()).resources == (command,)
 
 
 @pytest.mark.parametrize("command", ["echo " + "a b " * 400, "cp a\u3164b c", "cp \u05d0 \u05d1"])
@@ -616,43 +622,6 @@ async def test_a_command_too_long_to_note_is_left_to_the_pane(tmp_path) -> None:
         rows = [command[at : at + 100] for at in range(0, len(command), 100)]
         agy = Agy(tmp_path / str(left), a_card(*rows)).runs(command)
         assert ((await agy.ask()).resources == ()) is left
-
-
-_A_LONG_FILE = "cat > notes.md <<'EOF'\n" + "a line of the notes\n" * 150 + "EOF"
-
-
-@pytest.mark.parametrize("card", [("rm -rf build",), ("cp a.txt b.txt &&", "rm a.txt")])
-async def test_a_call_too_long_to_note_leaves_a_shorter_card_its_buttons(tmp_path, card) -> None:
-    """A long file written by the same step, or by a helper earlier in the turn, which stands until
-    the turn ends."""
-    command = "\n".join(card)
-    own = a_call("run_command", CommandLine=_A_LONG_FILE)
-    helper = own | {"conversationId": "a-helper"}
-    asked = a_call("run_command", CommandLine=command)
-    for place, calls in (
-        ("own", (own, asked)),
-        ("after", (asked, own)),
-        ("helper", (helper, asked)),
-    ):
-        agy = Agy(tmp_path / place, a_card(*card)).call(*calls)
-        assert (await agy.ask()).resources == (command,), place
-        assert {note.command for note in agy.notes} == {command, None}
-
-
-@pytest.mark.parametrize(
-    ("card", "longer"),
-    [
-        ("go test ./...", "go test ./" + " " * 2000 + "&& rm -r x"),
-        ("rm -r x", "x" * 2000 + "\x1b[2K\x1b[1Grm -r x"),
-        ("rm -r x", "\u200b" * 2000 + "rm -r x"),
-    ],
-    ids=["cut", "drawn over", "nothing drawn"],
-)
-async def test_a_call_too_long_to_note_that_may_be_the_card_leaves_it_to_the_pane(
-    tmp_path, card, longer
-) -> None:
-    agy = Agy(tmp_path, a_card(card)).runs(card, longer)
-    assert await agy.left_to_the_pane()
 
 
 async def test_no_key_goes_onto_another_card(tmp_path) -> None:
@@ -739,28 +708,6 @@ async def test_the_same_command_asked_again_is_another_request(tmp_path) -> None
     assert await agy.press(first) is AskDelivery.NOT_SENT
     assert await agy.press(second) is AskDelivery.TAKEN
     assert agy.pane.keys == ["1"]
-
-
-async def test_the_same_command_twice_in_one_step_is_left_to_the_pane(tmp_path) -> None:
-    """Nothing tells the second card from the first, which the owner may have answered there."""
-    agy = Agy(tmp_path).call(COMMAND, COMMAND)
-    ask = await agy.ask()
-    assert ask.resources == ()
-    assert await agy.press(ask) is AskDelivery.NOT_SENT and agy.pane.keys == []
-
-
-@pytest.mark.parametrize("ids", [ANOTHER, {"conversationId": "a-helper"}])
-async def test_another_agents_call_with_the_same_words_does_not_replace_the_request(
-    tmp_path, ids
-) -> None:
-    """Before the call that asks, or while its card stands."""
-    agy = Agy(tmp_path).call(_model_call(0)).call(COMMAND | ids, nested=ids is ANOTHER)
-    ask = await agy.call(COMMAND).ask()
-    agy.call(COMMAND | ids, nested=ids is ANOTHER)
-
-    assert [note.aside for note in agy.notes] == [True, False, True]
-    assert await agy.ask() == ask and ask.resources == (COPY,)
-    assert await agy.press(ask) is AskDelivery.TAKEN
 
 
 async def test_a_card_that_stays_is_not_confirmed(tmp_path) -> None:

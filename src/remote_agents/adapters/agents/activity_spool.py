@@ -476,20 +476,15 @@ def _note_ask(
 ) -> None:
     """Keep this call among the session's last, with no words when it has none to use: that it was
     made tells that the question before it was answered."""
-    from remote_agents.adapters.agents.ask_notes import (
-        FileAskNotes,
-        letters_of_longer,
-        whole_command,
-    )
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes, whole_command
     from remote_agents.ports.ask_notes import AskNote
 
     notes = FileAskNotes(activity_directory)
     detail = _detail(document, entry)
     ask = _first(document, entry.ask_fields, _plain_token)
     said = document.get("tool_input") if entry.detail_from_tool_input else None
-    told = said.get(_ASK_COMMAND_FIELD) if isinstance(said, Mapping) else None
-    command, letters = whole_command(told), letters_of_longer(told)
-    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command, letters))
+    command = whole_command(said.get(_ASK_COMMAND_FIELD)) if isinstance(said, Mapping) else None
+    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command))
 
 
 def _first_end_of_parent_turn(
