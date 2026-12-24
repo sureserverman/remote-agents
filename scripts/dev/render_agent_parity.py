@@ -167,14 +167,6 @@ _MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 #: The agents whose command has only ever named one program.
 _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
 #: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
-_AGY_NOT_YET = (
-    "A usage limit is read off its screen",
-    "Roll a plan over to a fresh session",
-    "Roll over with a note",
-    "Reach it from its maker's own app",
-    "A new version's screens are checked",
-)
-
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Checked before a restart resumes it that its conversation still exists", _ONE_PROGRAM): (
@@ -265,13 +257,27 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "DEC-193",
         "Pi has no such app.",
     ),
-    **{
-        (title, ("agy",)): (
-            "DEC-061",
-            "Not wired for Antigravity yet, and declared absent until it is.",
-        )
-        for title in _AGY_NOT_YET
-    },
+    ("A usage limit is read off its screen", ("agy",)): (
+        "BL-188",
+        "Antigravity's words at a limit have not been seen yet.",
+    ),
+    ("Roll a plan over to a fresh session", ("agy",)): (
+        "BL-186",
+        "staged-planning cannot write a handoff under Antigravity yet.",
+    ),
+    ("Roll over with a note", ("agy",)): (
+        "BL-186",
+        "Antigravity has not been measured writing a note, or going on from one.",
+    ),
+    ("Reach it from its maker's own app", ("agy",)): (
+        "BL-187",
+        "Antigravity has one. The switch for it is planned next.",
+    ),
+    ("A new version's screens are checked", ("agy",)): (
+        "DEC-196",
+        "The check runs in an empty home, and there Antigravity stops at terms that only you can "
+        "accept.",
+    ),
 }
 
 

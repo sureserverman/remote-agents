@@ -23,12 +23,12 @@ reasons are below the table.
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, off its screen | yes, off its screen |
 | See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
-| A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (DEC-061) |
-| Roll a plan over to a fresh session | yes | yes | yes | yes | **no** (BL-183) | **no** (DEC-061) |
-| Roll over with a note | yes | yes | yes | yes | **no** (BL-183) | **no** (DEC-061) |
-| Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | **no** (BL-173) | **no** (DEC-193) | **no** (DEC-061) |
+| A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |
+| Roll a plan over to a fresh session | yes | yes | yes | yes | **no** (BL-183) | **no** (BL-186) |
+| Roll over with a note | yes | yes | yes | yes | **no** (BL-183) | **no** (BL-186) |
+| Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | **no** (BL-173) | **no** (DEC-193) | **no** (BL-187) |
 | Where its turns run | in its pane | in its shared daemon | on its server | in its pane | in its pane | in its pane |
-| A new version's screens are checked | yes | yes | yes | yes | yes | **no** (DEC-061) |
+| A new version's screens are checked | yes | yes | yes | yes | yes | **no** (DEC-196) |
 | The program in its pane is verified before keys | **no** (DEC-177) | **no** (DEC-177) | **no** (DEC-177) | yes | **no** (DEC-177) | **no** (DEC-177) |
 
 ## Why not
@@ -50,13 +50,13 @@ reasons are below the table.
 - **A usage limit is read off its screen** (OpenCode): A limit is read only from words that were measured, and OpenCode's were not. DEC-107.
 - **A usage limit is read off its screen** (Grok): Grok's words at a limit have not been seen yet. BL-112.
 - **A usage limit is read off its screen** (Pi): The words differ by provider, and none have been seen yet. BL-184.
-- **A usage limit is read off its screen** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
+- **A usage limit is read off its screen** (Antigravity): Antigravity's words at a limit have not been seen yet. BL-188.
 - **Roll a plan over to a fresh session** (Pi): staged-planning cannot write a handoff under Pi yet. BL-183.
-- **Roll a plan over to a fresh session** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
+- **Roll a plan over to a fresh session** (Antigravity): staged-planning cannot write a handoff under Antigravity yet. BL-186.
 - **Roll over with a note** (Pi): Pi has not been measured writing a note, or going on from one. BL-183.
-- **Roll over with a note** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
+- **Roll over with a note** (Antigravity): Antigravity has not been measured writing a note, or going on from one. BL-186.
 - **Reach it from its maker's own app** (Grok): Grok has a switch for it. Whether to offer it here is your decision. BL-173.
 - **Reach it from its maker's own app** (Pi): Pi has no such app. DEC-193.
-- **Reach it from its maker's own app** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
-- **A new version's screens are checked** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
+- **Reach it from its maker's own app** (Antigravity): Antigravity has one. The switch for it is planned next. BL-187.
+- **A new version's screens are checked** (Antigravity): The check runs in an empty home, and there Antigravity stops at terms that only you can accept. DEC-196.
 - **The program in its pane is verified before keys** (Claude, Codex, OpenCode, Pi, Antigravity): Only `cursor-agent` has named two different programs. The others are known by their own command. DEC-177.

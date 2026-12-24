@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import runpy
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -74,12 +75,22 @@ def test_every_reason_names_an_entry_and_not_only_words() -> None:
     assert [r for r in references if not re.fullmatch(r"DEC-\d{3}|BL-\d{3}", r)] == []
 
 
-def test_every_named_entry_exists() -> None:
-    if not _REGISTERS.exists():  # pragma: no cover - the vault is not always mounted
+def _register(name: str) -> str:
+    """One register's text. The vault is a network drive that can stop answering, and a read then
+    never returns: so a process of its own reads it, which can be killed."""
+    try:
+        ran = subprocess.run(["cat", str(_REGISTERS / name)], capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:  # pragma: no cover - the drive did not answer
+        pytest.skip("the drive that holds the decision and backlog registers does not answer")
+    if ran.returncode != 0:  # pragma: no cover - the vault is not always mounted
         pytest.skip("the decision and backlog registers are not mounted on this host")
+    return ran.stdout.decode()
+
+
+def test_every_named_entry_exists() -> None:
     headings = set()
     for register in ("decisions.md", "backlog.md"):
-        text = (_REGISTERS / register).read_text(encoding="utf-8")
+        text = _register(register)
         headings |= set(re.findall(r"^## ((?:DEC|BL)-\d{3}) ", text, re.MULTILINE))
     named = {reference for reference, _reason in _RENDERER["GAPS"].values()}
     assert named - headings == set()

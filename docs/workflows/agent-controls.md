@@ -84,7 +84,8 @@ still required before these become canonical.
 
 - **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
 - **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
-  command menu that can be read (Claude, Codex, Grok), or that a pasted command opens none (Pi).
+  command menu that can be read (Claude, Codex, Grok, Antigravity), or that a pasted command opens
+  none (Pi).
   OpenCode declares neither and refuses before anything is typed.
 - **Steps:**
   1. The text is pasted into the agent's input, whole.
@@ -104,4 +105,5 @@ still required before these become canonical.
 - **See also:** DEC-099, DEC-103, DEC-176.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
   private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
-  `pi-agent`, on the real Pi 0.85.1 with a stand-in model.
+  `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
+  `agy-agent`, `docs/acceptance-agy-screens.md` § Command menu, and by the relay tests.
