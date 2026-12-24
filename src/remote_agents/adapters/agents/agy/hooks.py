@@ -34,10 +34,11 @@ _STOPPED = "stopped"
 _ASKS = {"run_command": "shell", "edit_file": "Edit", "write_file": "Edit", "ask_question": None}
 
 
-def _turn_start(payload: Mapping[str, object]) -> dict[str, object] | None:
-    """Only the turn's first model call starts it; each later one comes under the same event."""
+def _model_call(payload: Mapping[str, object]) -> dict[str, object] | None:
     count = payload.get("invocationNum")
-    return {} if type(count) is int and count == 0 else None
+    if type(count) is not int or count < 0:
+        return None
+    return {"later": count > 0}
 
 
 def _turn_end(payload: Mapping[str, object]) -> dict[str, object] | None:
@@ -72,7 +73,7 @@ def _tool_call(payload: Mapping[str, object]) -> dict[str, object]:
 
 _READERS: Mapping[str, Callable[[Mapping[str, object]], dict[str, object] | None]] = {
     "SessionStart": lambda _payload: {},
-    "PreInvocation": _turn_start,
+    "PreInvocation": _model_call,
     "PreToolUse": _tool_call,
     "Stop": _turn_end,
 }
@@ -142,7 +143,12 @@ HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
             "SessionStart": EventLicence(means_nothing=True),
-            "PreInvocation": EventLicence(turn=TurnEdge.STARTS),
+            # Only a turn's first model call starts it.
+            "PreInvocation": EventLicence(
+                turn=TurnEdge.STARTS,
+                within_turn=lambda fields: fields.get("later") is True,
+                forgets_asks=True,
+            ),
             # It comes for calls that ask nothing too, so it is never an ask by itself: the title
             # says when one waits, and the card says whether it is this one.
             "PreToolUse": EventLicence(

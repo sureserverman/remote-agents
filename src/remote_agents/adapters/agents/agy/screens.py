@@ -74,6 +74,8 @@ AGY_COMPOSER = ComposerScreen(
         r"^ {2,3}↑/↓ (?:Scroll|Navigate(?! · enter Select · tab))[^\n]*(?:\n[^\n]*){0,3}\Z",
         r"^ {2,3}←/→ switch view[^\n]*(?:\n[^\n]*){0,3}\Z",
         r"^Keyboard: [^\n]*(?:\n[^\n]*){0,3}\Z",
+        # The command card after `Tab`, while the owner types what to do next into it (1.6.4).
+        r"^  enter Submit *(?:\n[^\n]*){0,3}\Z",
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
     # On the mark's own row, over the end of a draft the pane has no room for.

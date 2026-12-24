@@ -7,13 +7,14 @@ import os
 import stat
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
-from remote_agents.ports.ask_notes import AskNote
+from remote_agents.ports.ask_notes import MAXIMUM_COMMAND_CHARACTERS, AskNote
 
 _SESSION = "f4020001-e712-4832-9fc8-dd28d38d5b8a"
 _NOTE = AskNote(datetime(2026, 12, 24, 1, 2, 3, 456, tzinfo=UTC), "$ echo “ü”", "shell")
@@ -183,14 +184,69 @@ def test_a_long_session_keeps_its_last_calls_alone(tmp_path: Path) -> None:
 
 def test_the_longest_calls_are_all_read_back(tmp_path: Path) -> None:
     notes = FileAskNotes(tmp_path)
-    widest = AskNote(_NOTE.at, "\U0001f600" * 240, "a" * 64, aside=True)
+    widest = AskNote(
+        _NOTE.at,
+        "\U0001f600" * 240,
+        "a" * 64,
+        aside=True,
+        command="\U0001f600" * MAXIMUM_COMMAND_CHARACTERS,
+    )
     for _ in range(33):
         notes.keep(_SESSION, widest)
 
     assert notes.latest(_SESSION) == (widest,) * 32
 
 
-def test_a_hook_that_cannot_have_the_lock_adds_its_call(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("command", ["x" * (MAXIMUM_COMMAND_CHARACTERS + 1), " \n", 7, ["ls"]])
+def test_a_command_is_read_back_whole_or_the_call_is_not(tmp_path: Path, command: object) -> None:
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, replace(_NOTE, command=command))
+    assert notes.latest(_SESSION) == ()
+
+    notes.keep(_SESSION, replace(_NOTE, command="a  b\n\tc \ud800"))
+    assert [note.command for note in notes.latest(_SESSION)] == ["a  b\n\tc \ud800"]
+
+
+def test_a_note_of_an_older_hook_has_no_command(tmp_path: Path) -> None:
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, _NOTE)
+    file = tmp_path / "ask-notes" / _SESSION
+    file.write_text(file.read_text().replace(', "command": null', ""))
+    assert "command" not in file.read_text()
+    assert notes.latest(_SESSION) == (_NOTE,)
+
+
+def test_only_the_conversations_own_calls_are_forgotten(tmp_path: Path) -> None:
+    notes = FileAskNotes(tmp_path)
+    notes.forget_own(_SESSION)
+    aside = replace(_NOTE, aside=True)
+    for note in (_NOTE, aside, _NOTE):
+        notes.keep(_SESSION, note)
+    notes.forget_own(_SESSION)
+    assert notes.latest(_SESSION) == (aside,)
+    notes.keep(_SESSION, _NOTE)
+    assert notes.latest(_SESSION) == (aside, _NOTE)
+
+    notes.forget(_SESSION)
+    notes.keep(_SESSION, _NOTE)
+    notes.forget_own(_SESSION)
+    assert list((tmp_path / "ask-notes").iterdir()) == []
+
+
+def test_a_hook_that_cannot_have_the_lock_forgets_every_call(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("remote_agents.adapters.agents.ask_notes._LOCK_SECONDS", 0.02)
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, replace(_NOTE, aside=True))
+    held = os.open(tmp_path / "ask-notes", os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        notes.forget_own(_SESSION)
+    finally:
+        os.close(held)
+    assert notes.latest(_SESSION) == ()
+
+
+def test_a_hook_that_cannot_have_the_lock_adds_adds_its_call(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("remote_agents.adapters.agents.ask_notes._LOCK_SECONDS", 0.02)
     notes = FileAskNotes(tmp_path)
     notes.keep(_SESSION, _NOTE)

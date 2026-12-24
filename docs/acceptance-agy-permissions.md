@@ -184,3 +184,17 @@ The command card is told from every other screen by its question and its numbere
 the bottom of the pane, since an answer can quote one. The command wraps at a word. It
 can be answered only while `Run this command?` and options 1 and 4 are all on the pane; a longer card
 is for the owner's own hands.
+
+The wrapped rows cannot be joined back into the command, so the bot shows the command that
+`PreToolUse` told, and only while the card's rows are that very command. A row that ends well before
+the pane's edge is a line break of the command's own (`adapters/agents/agy/ask_answer.py`).
+
+Measured for that on 1.6.4 at 80 columns, 2026-12-24 (`command_card_wrapped_80_styled.txt`):
+
+- Rows are filled to column 74, the first behind an indent of three.
+- A word wider than a row is broken inside. The word after it starts a new row, though it would fit.
+- A longer command was cut in its sixth row and ended in `...`, with no other sign: 450 of its 570
+  characters were there. Whether rows or characters decide is not known.
+- `Tab` turns answer 1 into `Yes, and tell Antigravity CLI what to do next` with a line to type on,
+  and the row of keys into `enter Submit` (`command_card_amend_80_styled.txt`). A digit would then be
+  typed. `Escape` there ended the turn, and the command did not run.

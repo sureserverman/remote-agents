@@ -391,6 +391,16 @@ class EventLicence:
     the session's last calls (`ports/ask_notes`), for the title watch to use when the agent's own
     screen shows that the ask is about them (`HookLicence.ask_card`)."""
 
+    forgets_asks: bool = False
+    """Whether the conversation asks its model anew, so that every call it made before is over.
+
+    Antigravity's `PreInvocation`, each of them. What is noted of the conversation's own calls is
+    then of one step, and a card is held against no older one."""
+
+    within_turn: Callable[[Mapping[str, object]], bool] | None = None
+    """Whether an event with a `turn` edge comes inside a turn that runs, and so marks no edge; None
+    when each one does. Antigravity's `PreInvocation` comes before every model call of a turn."""
+
     discriminating_fields: tuple[str, ...] = ()
     """Where the event's `reason` comes from, read as a plain token."""
 

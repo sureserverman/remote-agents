@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+#: The longest command a note keeps whole. More than an answer can show (`ASK_TEXT_LIMIT`), so that
+#: one too long to be answered is still told from one that was never noted.
+MAXIMUM_COMMAND_CHARACTERS = 2000
+#: The calls kept of a session. With that many, an earlier one may be gone.
+CALLS_KEPT = 32
+
 
 @dataclass(frozen=True, slots=True)
 class AskNote:
@@ -26,6 +32,10 @@ class AskNote:
     """Whether another than the session's own conversation made the call: a subagent, or an agent
     that the session runs as a command. Either goes on while the conversation itself waits."""
 
+    command: str | None = None
+    """The command it runs, exactly as the agent gave it, for the owner to allow. None for any other
+    call, and for one longer than `MAXIMUM_COMMAND_CHARACTERS`: never a part of it."""
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class AskCard:
@@ -42,7 +52,7 @@ class AskCard:
 
 
 class AskNotes(Protocol):
-    """The last calls of each session, 32 of them; never raises."""
+    """The last calls of each session, `CALLS_KEPT` of them; never raises."""
 
     def keep(self, session_id: str, note: AskNote) -> None: ...
 
@@ -51,6 +61,10 @@ class AskNotes(Protocol):
         ...
 
     def forget(self, session_id: str) -> None: ...
+
+    def forget_own(self, session_id: str) -> None:
+        """Forget all but the calls made `aside`."""
+        ...
 
     def sweep(self, kept: Collection[str]) -> None:
         """Forget every session's but these, and what a killed hook left half written."""

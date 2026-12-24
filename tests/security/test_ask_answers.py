@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ from claude_ask import BASH, ClaudePane, ended, run_hook, until
 from codex_ask import ASK, AskingDaemon, asking, codex_answers
 from interrupt_pane import FIXTURES, InterruptPane
 
+from remote_agents.adapters.agents.agy.ask_answer import AgyAskAnswers
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
 from remote_agents.adapters.agents.cursor.ask_answer import GrokAskAnswers
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
@@ -21,6 +24,7 @@ from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.domain.models import SessionId, SessionState
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.ask_notes import AskNote
 
 SESSION = SessionId.new()
 
@@ -101,6 +105,34 @@ async def test_grok_gets_one_key_for_one_press_on_the_card_that_was_shown(tmp_pa
     assert await rule.answer(session, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
     assert await rule.answer(session, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
     assert pane.keys == ["3"]
+
+
+async def test_antigravity_gets_one_key_for_one_press_on_the_card_that_was_shown(tmp_path) -> None:
+    def screen(name: str) -> str:
+        return (FIXTURES / "panes" / "agy" / f"{name}.txt").read_text()
+
+    copy = "cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . && "
+    card, first = screen("command_card_styled"), copy + "echo finished-with-the-copy"
+    pane = InterruptPane(tmp_path, "agy", card, screen("command_card_declined"))
+    session, notes = pane.session_id, FileAskNotes(tmp_path)
+    notes.keep(str(session), AskNote(datetime(2026, 12, 24, tzinfo=UTC), None, None, command=first))
+
+    rule = ask_rule(AgyAskAnswers(notes, pane.terminal, gone_within=0.4))
+    old = (await rule.read(session)).pending
+    second = first.replace("finished", "started")
+    pane.before = card.replace("\x1b[37mfinished", "\x1b[37mstarted")
+    # Not known yet: nothing may be sent, and nothing is shown.
+    assert await rule.answer(session, old, PermissionAnswer.ONCE) is AskOutcome.UNREACHABLE
+    notes.keep(
+        str(session), AskNote(datetime(2026, 12, 25, tzinfo=UTC), None, None, command=second)
+    )
+    assert await rule.answer(session, old, PermissionAnswer.ONCE) is AskOutcome.GONE
+    new = (await rule.read(session)).pending
+    assert new.resources == (second,) and pane.keys == []
+
+    assert await rule.answer(session, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
+    assert await rule.answer(session, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
+    assert pane.keys == ["4"]
 
 
 async def _another_user(phone, token) -> None:

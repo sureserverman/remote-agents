@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from unicodedata import east_asian_width
 
 from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS
@@ -23,6 +24,10 @@ from remote_agents.ports.ask_notes import AskCard
 _ESCAPE = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]")
 _BOLD = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[(?:\d+;)*1(?:;\d+)*m")
 _RULE = re.compile(r"─{8,}")
+_OVER = "Requesting permission for:"
+#: The card wraps a command six columns before the pane's edge (1.6.4 at 80 columns: 74 were
+#: filled, and 75 were not), and nothing but that width tells a wrapped row from a line of its own.
+MARGIN = 8
 #: The keys of each kind, on one of the two rows above the pane's last. A list has other ones.
 _KEYS = {
     "  ↑/↓ Navigate · tab Amend": ("Command",),
@@ -37,18 +42,71 @@ _NEEDS = re.compile(r"\S.* needs approval for \S")
 _COUNTS = re.compile(r"(?:\s+\+\d+)?(?:\s+-\d+)?$")
 
 
-def card_on(screen: str) -> AskCard | None:
-    """The question that waits on this styled capture, or None when none is drawn."""
-    styled = screen.splitlines()
-    rows = [_ESCAPE.sub("", row).rstrip() for row in styled]
+@dataclass(frozen=True, slots=True)
+class CommandCard:
+    """The card that asks to run a command, all of it on the pane."""
+
+    said: tuple[str, ...]
+    """The rows of the command, wrapped at `width`, the first behind the card's own indent."""
+    answers: tuple[str, ...]
+    """The rows between its question and its keys."""
+    width: int
+    mark: str
+
+
+def plain_rows(screen: str) -> list[str]:
+    """The rows of a styled capture without escapes and padding, down to the last that is drawn."""
+    rows = [_ESCAPE.sub("", row).rstrip() for row in screen.splitlines()]
     while rows and not rows[-1]:
         rows.pop()
+    return rows
+
+
+def card_on(screen: str) -> AskCard | None:
+    """The question that waits on this styled capture, or None when none is drawn."""
+    rows = plain_rows(screen)
     for keys, headers in _KEYS.items():
         if any(_is_keys(row, keys) for row in rows[-3:-1]):
-            bold = [_BOLD.match(row) is not None for row in styled]
-            return _at_the_bottom(rows, bold, headers)
+            return _at_the_bottom(rows, _bold(screen), headers)
     blocks = [match[1].rstrip() for row in rows if (match := _BLOCK.fullmatch(row))]
     return _subagents(blocks) if blocks else None
+
+
+def _keys_of_a_command(rows: Sequence[str]) -> int | None:
+    (keys,) = (keys for keys, kind in _KEYS.items() if kind == ("Command",))
+    at = [index for index in range(len(rows))[-3:-1] if _is_keys(rows[index], keys)]
+    return at[-1] if at else None
+
+
+def still_asks(screen: str) -> bool:
+    """Whether a command card is drawn, however little of it: its keys, or its own row over the
+    command, under which the keys are others while the owner types into the card."""
+    rows, bold = plain_rows(screen), _bold(screen)
+    return _keys_of_a_command(rows) is not None or any(
+        row == _OVER and bold[index] for index, row in enumerate(rows)
+    )
+
+
+def command_card(screen: str) -> CommandCard | None:
+    """The whole card that waits on this styled capture for a command, or None."""
+    rows, bold = plain_rows(screen), _bold(screen)
+    keys = _keys_of_a_command(rows)
+    headers = [
+        index
+        for index, row in enumerate(rows[:-1])
+        if row == "Command" and bold[index] and _RULE.fullmatch(rows[index + 1])
+    ]
+    found = _said(rows, bold, headers[-1]) if headers else None
+    if keys is None or found is None:
+        return None
+    asks, ends = found
+    said = tuple(rows[asks + 1 : ends])
+    width = len(rows[headers[-1] + 1])
+    return CommandCard(said, tuple(rows[ends + 1 : keys]), width, _mark("Command", *said))
+
+
+def _bold(screen: str) -> list[bool]:
+    return [_BOLD.match(row) is not None for row in screen.splitlines()]
 
 
 def _is_keys(row: str, keys: str) -> bool:
@@ -74,7 +132,7 @@ def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> 
             path = _line(_COUNTS.sub("", under[0]))
             # The card cuts a path at the pane's width, often before the file's name, and says
             # nothing of it. tmux drops a space at the end of a row, and a wide sign may not fit.
-            whole = _cells(under[0]) < width - 1
+            whole = cells(under[0]) < width - 1
             return AskCard(_mark(rows[at], path), lambda words: whole and _is_path(path, words))
         first = _until(under, _FIRST_CHOICE)
         if first and _NUMBERED.match(first[0]):
@@ -87,14 +145,23 @@ def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> 
     return AskCard(_mark("?", *(re.sub(r"^> ", "  ", row) for row in left)), lambda _words: False)
 
 
-def _command(rows: list[str], bold: list[bool], at: int) -> AskCard | None:
+def _said(rows: list[str], bold: list[bool], at: int) -> tuple[int, int] | None:
+    """The two rows of a command card that the command stands between."""
+
     def own(row: str) -> list[int]:
         return [index for index in range(at, len(rows)) if bold[index] and rows[index] == row]
 
-    asks, ends = own("Requesting permission for:"), own("Run this command?")
+    asks, ends = own(_OVER), own("Run this command?")
     if not asks or not ends or asks[-1] > ends[-1]:
         return None
-    said, width = rows[asks[-1] + 1 : ends[-1]], len(rows[at + 1])
+    return asks[-1], ends[-1]
+
+
+def _command(rows: list[str], bold: list[bool], at: int) -> AskCard | None:
+    found = _said(rows, bold, at)
+    if found is None:
+        return None
+    said, width = rows[found[0] + 1 : found[1]], len(rows[at + 1])
     return AskCard(_mark("Command", *said), lambda words: _is_command(said, words, width))
 
 
@@ -139,7 +206,7 @@ def _wrapped(said: Sequence[str], words: str, width: int, *, cut: bool | None = 
         if at and at < len(words):
             if words[at] == " ":
                 at += 1
-            elif _cells(_word_at(words, at)) <= width:
+            elif cells(_word_at(words, at)) <= width - MARGIN:
                 return False
         if cut and len(words) - at <= len(row):
             # A note is cut because there was more, so the card has more as well.
@@ -161,7 +228,7 @@ def _word_at(words: str, at: int) -> str:
     return words[words.rfind(" ", 0, at) + 1 : None if end < 0 else end]
 
 
-def _cells(text: str) -> int:
+def cells(text: str) -> int:
     return sum(2 if east_asian_width(character) in "WF" else 1 for character in text)
 
 

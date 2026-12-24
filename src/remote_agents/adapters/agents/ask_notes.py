@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from remote_agents.ports.agent_activity import bounded_detail_line
-from remote_agents.ports.ask_notes import AskNote
+from remote_agents.ports.ask_notes import CALLS_KEPT, MAXIMUM_COMMAND_CHARACTERS, AskNote
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
 
@@ -30,11 +30,12 @@ NOTES_DIRECTORY = "ask-notes"
 _PENDING = ".pending-"
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _ADD = os.O_WRONLY | os.O_APPEND | os.O_CREAT | _READ
-#: The calls kept of a session, one to a line. No line of ours is longer than `_LINE_BYTES`.
-_KEPT_LINES = 32
-_LINE_BYTES = 4096
-_MAXIMUM_BYTES = 2 * _KEPT_LINES * _LINE_BYTES
-_LOCK_SECONDS = 0.5
+#: One call to a line. No line of ours is longer than `_LINE_BYTES`.
+#: A character takes twelve bytes at most, as two escapes.
+_LINE_BYTES = 12 * (MAXIMUM_COMMAND_CHARACTERS + 512)
+_MAXIMUM_BYTES = 2 * CALLS_KEPT * _LINE_BYTES
+#: Held for milliseconds, and well under the time a hook has. A busy machine needed more than 0.5.
+_LOCK_SECONDS = 3.0
 #: No hook is still writing a note this old.
 _ABANDONED_SECONDS = 3600
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -53,6 +54,7 @@ class FileAskNotes:
             "detail": note.detail,
             "ask": note.ask,
             "aside": note.aside,
+            "command": note.command,
         }
         line = json.dumps(document).encode("ascii") + b"\n"
         try:
@@ -60,7 +62,8 @@ class FileAskNotes:
                 return
             with self._alone() as alone:
                 if alone:
-                    self._replace(name, line)
+                    kept = self._content(name).splitlines()[1 - CALLS_KEPT :]
+                    self._replace(name, [*kept, line])
                 else:
                     self._append(name, line)
         except (OSError, ValueError):
@@ -86,12 +89,11 @@ class FileAskNotes:
         finally:
             os.close(folder)
 
-    def _replace(self, name: str, line: bytes) -> None:
-        kept = self._content(name).splitlines()[1 - _KEPT_LINES :]
+    def _replace(self, name: str, lines: list[bytes]) -> None:
         descriptor, pending = tempfile.mkstemp(dir=self._directory, prefix=_PENDING)
         try:
             with os.fdopen(descriptor, "wb") as handle:
-                handle.write(b"\n".join([*kept, line]))
+                handle.write(b"\n".join(lines))
             # Over a link of that name, this replaces the link and not what it points at.
             os.replace(pending, self._directory / name)
         except OSError:
@@ -109,7 +111,7 @@ class FileAskNotes:
         name = safe_session_id(session_id)
         if name is None or not self._is_real_directory():
             return ()
-        lines = self._content(name).splitlines()[-_KEPT_LINES:]
+        lines = self._content(name).splitlines()[-CALLS_KEPT:]
         return tuple(note for note in map(_note, lines) if note is not None)
 
     def _content(self, name: str) -> bytes:
@@ -133,6 +135,24 @@ class FileAskNotes:
         name = safe_session_id(session_id)
         if name is not None and self._is_real_directory():
             _unlink(self._directory / name)
+
+    def forget_own(self, session_id: str) -> None:
+        name = safe_session_id(session_id)
+        if name is None or not self._is_real_directory():
+            return
+        try:
+            with self._alone() as alone:
+                lines = self._content(name).splitlines()
+                notes = [(line, note) for line in lines if (note := _note(line)) is not None]
+                aside = [line for line, note in notes if note.aside]
+                if alone and aside:
+                    self._replace(name, [*aside, b""])
+                else:
+                    # Without the lock too: words that are missing are left out, and old ones are
+                    # taken for a call that is made now.
+                    _unlink(self._directory / name)
+        except OSError:
+            return
 
     def sweep(self, kept: Collection[str]) -> None:
         if not self._is_real_directory():
@@ -166,7 +186,7 @@ def _note(content: bytes) -> AskNote | None:
     try:
         document = json.loads(content)
         at = datetime.fromisoformat(document["at"])
-        detail, ask = document["detail"], document["ask"]
+        detail, ask, command = document["detail"], document["ask"], document.get("command")
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
     # Held to the bounds it was written under, since anything of this user can write here.
@@ -174,4 +194,13 @@ def _note(content: bytes) -> AskNote | None:
         return None
     if ask is not None and not (isinstance(ask, str) and _TOKEN.fullmatch(ask)):
         return None
-    return AskNote(at, detail, ask, aside=document.get("aside") is not False)
+    if command is not None and whole_command(command) is None:
+        return None
+    return AskNote(at, detail, ask, document.get("aside") is not False, command)
+
+
+def whole_command(value: object) -> str | None:
+    """A command as a note keeps it: all of it, or nothing."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value if len(value) <= MAXIMUM_COMMAND_CHARACTERS else None

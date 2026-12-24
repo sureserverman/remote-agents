@@ -945,13 +945,17 @@ before you press again.
 
 The "needs your input" notice shows the whole request, with **Allow** and **Deny**. Allow is for
 this one time; only the session's page has **Always allow**, and only for OpenCode. Claude, Codex,
-OpenCode and Grok have it. Pi asks for no permission (DEC-193). What it needs:
+OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). What it needs:
 
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
   shows the same question; whichever comes first wins. It waits for a day at most, and only for the
   newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
 - **Grok:** its hooks, and a card that is whole on the screen.
+- **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read is
+  the one its hook noted, and the card must show that very command. Antigravity cuts a long command
+  on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a card
+  on which you pressed `Tab` to add your own words.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
@@ -973,9 +977,9 @@ and takes its place:
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
   see in another order, such as right-to-left letters. There are no buttons.
 
-A file edit in Codex or Grok, a Codex request for network access or wider permissions, any Grok
-card that is not for a command, a question with choices, a plan, and anything asked by a helper
-agent that Claude started have no buttons either, and the notice does not say why. For a file edit
+A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
+any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
+agent that Claude or Antigravity started have no buttons either, and the notice does not say why. For a file edit
 in OpenCode the notice names the file and not the change, because that is all the request says:
 open the session if you want to see it first. A button on an older notice answers nothing once
 another request has taken its place. Grok does not name its requests, so there is one exception: if

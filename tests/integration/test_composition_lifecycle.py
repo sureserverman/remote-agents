@@ -207,6 +207,79 @@ def test_the_composed_service_tells_a_question_with_its_words(tmp_path, monkeypa
     assert (told.detail, told.ask) == (command, "shell")
 
 
+def test_the_composed_service_answers_a_card_for_the_call_its_hook_noted(
+    tmp_path, monkeypatch
+) -> None:
+    """The hook's own writer and the service's own reader, over one folder: only tmux is ours."""
+    import io
+    import json
+
+    from interrupt_pane import InterruptPane
+
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_control import PermissionAnswer
+    from remote_agents.ports.ask_answer import AskDelivery
+    from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    tests = Path(__file__).parents[1]
+    panes = tests / "fixtures/panes/agy"
+    pane = InterruptPane(
+        tmp_path,
+        "agy",
+        (panes / "command_card_styled.txt").read_text("utf-8"),
+        (panes / "command_card_declined.txt").read_text("utf-8"),
+    )
+    command = (
+        "cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . "
+        "&& echo finished-with-the-copy"
+    )
+    payload = json.loads(
+        (tests / "provider_contract/fixtures/agy/pre_tool_command.json").read_text("utf-8")
+    )
+    payload["toolCall"]["args"]["CommandLine"] = command
+    spool_agent_event(
+        io.BytesIO(json.dumps(payload).encode()),
+        activity_directory=paths.activity_directory,
+        licence=lambda: hook_licence("agy"),
+        hook_name="agy",
+        environment={SESSION_ID_VARIABLE: str(pane.session_id)},
+    )
+
+    async def pressed(agent):
+        ask = await agent.pending_permission(pane.session_id)
+        said = await agent.answer_permission(
+            pane.session_id, ask.request_id, PermissionAnswer.REJECT, expected=ask
+        )
+        return ask.resources, said
+
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+        agent = composition.backend.sessions._asking._asks[ProfileId("agy")]
+        monkeypatch.setattr(agent.pane._gateway, "_runner", pane)
+        assert asyncio.run(pressed(agent)) == ((command,), AskDelivery.TAKEN)
+    finally:
+        connection.close()
+    assert pane.keys == ["4"]
+
+
 def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(
     tmp_path, monkeypatch
 ) -> None:
