@@ -97,6 +97,13 @@ def end_of_command(screen: str) -> tuple[str, ...]:
     return tuple(rows[asks[-1] + 1 if asks and asks[-1] < ends[-1] else 0 : ends[-1]])
 
 
+def rows_of_answers(screen: str) -> tuple[str, ...]:
+    """The rows between a command card's question and its keys, or those of them on the pane."""
+    rows, bold = plain_rows(screen), _bold(screen)
+    ends = [i for i, row in enumerate(rows) if bold[i] and row == "Run this command?"]
+    return tuple(rows[ends[-1] + 1 if ends else 0 : _keys_of_a_command(rows)])
+
+
 def command_card(screen: str) -> CommandCard | None:
     """The whole card that waits on this styled capture for a command, or None."""
     rows, bold = plain_rows(screen), _bold(screen)

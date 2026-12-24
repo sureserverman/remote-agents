@@ -178,6 +178,8 @@ HOOK_LICENCE = HookLicence(
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
     noted_aside=_by_another,
+    # A cancelled turn and a refused card tell no end, and `/clear` may come next.
+    keeps_its_terminal=True,
     # Never an ask: the hook tells of calls, and the title watch of those that wait.
     reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
 )

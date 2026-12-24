@@ -38,6 +38,10 @@ class AskNote:
     """The command it runs, exactly as the agent gave it, for the owner to allow. None for any other
     call, and for one longer than `MAXIMUM_COMMAND_CHARACTERS`: never a part of it."""
 
+    letters: int | None = None
+    """How many letters of a longer command its card is sure to show, to tell that card from a
+    shorter one. None too when a control character in it could draw over them."""
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class AskCard:

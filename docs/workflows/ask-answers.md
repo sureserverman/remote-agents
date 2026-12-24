@@ -46,7 +46,7 @@ required before these become canonical.
     command twice in one step, on a card that cuts the command, or for a command that itself holds a
     tab or another sign that a screen does not show as it is. Nor are there after 32 calls in
     one step, or 128 of helper agents and other `agy`s in one turn: older ones are not kept. The notice
-    then says "Cannot be shown whole here", unless a call of a helper agent or of another conversation is what makes it uncertain. This
+    then says "Cannot be shown whole here", unless a call of a helper agent or of another `agy` is what makes it uncertain. This
     rests on the hook having noted the call: if it could not, and another noted call wraps to the same
     rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
@@ -94,7 +94,8 @@ required before these become canonical.
   - A press never answers a request other than the one shown above it. One exception is known: Grok
     names no ask, so if a card was answered in the pane and the very same command is asked again, the
     old button answers the new card until its report is read, about half a minute, or longer while Telegram is slow.
-  - A pane made too small to show Antigravity's whole card keeps the request. A press then sends nothing
+  - A pane made too small to show Antigravity's whole card keeps the request, unless what is left of the
+    card quotes another command. A press then sends nothing
     and says that the question stays in its pane; the buttons work again once the card fits.
   - A press from another person, another chat or another message reaches no agent.
   - A session that has closed is not started again by a press.

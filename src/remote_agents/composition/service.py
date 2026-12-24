@@ -2157,7 +2157,6 @@ def compose_service(
                 ask_notes.latest,
                 terminal.styled_screen,
                 ask_notes.sweep,
-                terminal.settle_turn,
             ),
         ),
         paths.activity_directory,

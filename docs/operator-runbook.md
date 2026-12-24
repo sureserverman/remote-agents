@@ -1416,6 +1416,7 @@ this. The terminal never does.
   **The stale marker (BL-138).** A turn's marker names the conversation that started the turn.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
+  Antigravity's new conversation is marked at its first message.
 - **What is skipped, and why.** Each skip is listed in the notice:
   - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok),
     or its program was not found when the service started.

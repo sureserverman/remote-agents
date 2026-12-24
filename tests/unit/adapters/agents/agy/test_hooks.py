@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -93,9 +94,9 @@ class Host:
         self.clock = START
         self.title, self.pane = CLEAR, pane("busy")
         self.running = [SESSION]
-        self.on_capture = self.on_settle = lambda: None
-        self.settled: list[object] = []
+        self.on_capture = lambda: None
         self.spooled = b""
+        self.terminal = 1
         self.hook(*notes_before)
 
         class Store:
@@ -113,16 +114,12 @@ class Host:
                 raise self.pane
             return self.pane
 
-        async def settle(session: object) -> None:
-            self.settled.append(session)
-            self.on_settle()
-
         notes = FileAskNotes(self.spool)
         self._watcher = CodexApprovalWatcher(
             Store(),
             title,
             watched_profiles=profiles_watched_by_title(),
-            noted=NotedAsks(ask_cards(), notes.latest, capture, notes.sweep, settle),
+            noted=NotedAsks(ask_cards(), notes.latest, capture, notes.sweep),
             now=self._tick,
         )
 
@@ -147,6 +144,7 @@ class Host:
                 hook_name="agy",
                 environment={SESSION_ID_VARIABLE: SESSION},
                 now=self._tick,
+                terminal=lambda: self.terminal,
             )
             assert answer == 0
         # The records too, before the drain takes them away.
@@ -155,6 +153,14 @@ class Host:
 
     def hook(self, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
         return self.raw(*(json.dumps(payload).encode() for payload in payloads))
+
+    def nested(self, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
+        """From an `agy` that a command of the session runs: in a terminal session of its own."""
+        self.terminal = 2
+        try:
+            return self.hook(*payloads)
+        finally:
+            self.terminal = 1
 
     def look(self, title: str | None = None, screen: str | Exception | None = None):
         self.title = self.title if title is None else title
@@ -305,20 +311,33 @@ _IDS = ("conversationId", "rootConversationId")
 _WHOLE = hook_licence("agy").longest_payload
 
 
-def test_what_no_payload_tells_from_a_nested_agent_is_a_known_limit(host: Host) -> None:
-    """A key ended the first turn, and nothing told it (`turn_markers`). A new conversation then
-    looks like another `agy` that the turn runs: the first one stays recorded, so that one never
-    can replace it, until the service ends the mark: at an Interrupt, a message sent or a stop."""
+def test_the_next_conversation_takes_the_session_and_a_nested_agent_does_not(host: Host) -> None:
+    """A key ended the first turn, and nothing told it. No payload tells what `/clear` opened from
+    another `agy` that the turn runs; the terminal session their hooks run in does."""
     first = saved("pre_invocation")
-    other = saved("pre_invocation", **dict.fromkeys(_IDS, "another-conversation"))
+    other = dict.fromkeys(_IDS, "another-conversation")
     host.hook(first)
 
-    host.hook(other)
-    assert host.conversation == first["conversationId"]
+    host.nested(first | other, saved("stop_finished") | other)
+    assert host.conversation == first["conversationId"] and host.turn_since is not None
 
-    FileTurnMarkers(host.spool).end(SESSION)
-    host.hook(other)
+    host.hook(first | other)
     assert host.conversation == "another-conversation"
+    host.hook(saved("stop_finished") | {name: first[name] for name in _IDS})
+    assert host.turn_since is not None, "a late end of the one before"
+    host.hook(saved("stop_finished") | other)
+    assert host.turn_since is None
+
+
+def test_the_hook_command_tells_its_own_terminal_session(tmp_path: Path) -> None:
+    spool_agent_event(
+        io.BytesIO(json.dumps(saved("pre_invocation")).encode()),
+        activity_directory=tmp_path,
+        licence=lambda: hook_licence("agy"),
+        environment={SESSION_ID_VARIABLE: SESSION},
+    )
+    said = (tmp_path / "turns" / SESSION).read_text()
+    assert said == f"{saved('pre_invocation')['conversationId']}\n{os.getsid(0)}"
 
 
 def test_another_agent_that_outlives_the_turn_is_recorded_until_the_next(host: Host) -> None:
@@ -327,7 +346,7 @@ def test_another_agent_that_outlives_the_turn_is_recorded_until_the_next(host: H
     other = dict.fromkeys(_IDS, "another-conversation")
     host.hook(main, saved("stop_background", **{name: main[name] for name in _IDS}))
 
-    host.hook(main | other, saved("stop_finished") | other)
+    host.nested(main | other, saved("stop_finished") | other)
     assert host.conversation == "another-conversation"
 
     host.hook(main)
@@ -766,14 +785,12 @@ def test_one_file_edited_twice_in_one_step_is_told_once(host: Host) -> None:
     assert host.look() == ()
 
 
-def test_beside_a_mark_of_another_conversation_a_question_drawn_alike_is_told_once(
-    host: Host,
-) -> None:
-    """A stated limit: a key ended the turn, `/clear` came, and every call counts as another's."""
-    host.hook(saved("pre_invocation"))
-    for expected in (1, 0):
+def test_each_question_of_the_next_conversation_is_told_though_drawn_alike(host: Host) -> None:
+    """A key ended the turn before it, and no hook told that."""
+    host.hook(saved("pre_invocation"), saved("pre_invocation") | _ANOTHER_AGY)
+    for _ in range(2):
         host.hook(an_edit("hello.txt") | _ANOTHER_AGY)
-        assert len(host.look(WAITING, pane("edit_card_50"))) == expected
+        assert len(host.look(WAITING, pane("edit_card_50"))) == 1
 
 
 def test_a_call_with_no_words_still_tells_that_the_last_question_was_answered(host: Host) -> None:
@@ -1030,27 +1047,3 @@ def test_the_watcher_keeps_no_word_of_the_pane_or_the_note(host: Host) -> None:
 )
 def test_only_antigravitys_own_title_waits(host: Host, title: str, waits: bool) -> None:
     assert bool(host.look(title, drawn("command_card"))) is waits
-
-
-def test_a_question_that_went_is_looked_at_once_for_the_end_of_its_turn(tmp_path) -> None:
-    """A No in the pane ends the turn, and no hook tells of it."""
-    host = Host(tmp_path)
-    assert not host.look(CLEAR) and host.settled == [], "nothing had waited"
-    assert host.look(WAITING, drawn("command_card")) and host.settled == []
-    host.look(CLEAR, pane("command_card_declined"))
-    host.look(CLEAR)
-    assert host.settled == [SESSION]
-
-
-def test_a_look_that_fails_or_hangs_stops_no_other(tmp_path, monkeypatch) -> None:
-    host = Host(tmp_path)
-    host._watcher._title_timeout = 0.05
-
-    def fail() -> None:
-        raise RuntimeError("no pane")
-
-    host.on_settle = fail
-    for _ in range(2):
-        assert host.look(WAITING, drawn("command_card"))
-        assert host.look(CLEAR) == ()
-    assert host.settled == [SESSION, SESSION]

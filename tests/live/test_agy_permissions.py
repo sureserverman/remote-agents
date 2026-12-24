@@ -1,6 +1,6 @@
 """Opt-in: the real Antigravity does what its launch choice and the bot's answer say.
 
-Three sessions and five short turns of the owner's quota (`agy_terminal`). Each command writes an
+Four sessions and seven short turns of the owner's quota (`agy_terminal`). Each command writes an
 empty file in the throwaway folder, so what ran is read off the folder and not off the screen.
 """
 
@@ -55,13 +55,27 @@ async def _asked(drill: Drill, session_id: SessionId, command: str) -> PendingPe
     raise AssertionError(await drill.gateway.capture(session_id))
 
 
+async def _made(drill: Drill, session_id: SessionId, name: str) -> None:
+    """The command ran, and nobody was asked."""
+    for _ in range(300):
+        if (drill.project / name).exists():
+            return
+        assert (await _rule(drill).read(session_id)).pending is None
+        await asyncio.sleep(0.2)
+    raise AssertionError(await drill.gateway.capture(session_id))
+
+
 @pytest.mark.parametrize("choice", [PermissionPreset.ASK, PermissionPreset.FULL_ACCESS])
 async def test_each_choice_starts_as_it_says(tmp_path: Path, choice: PermissionPreset) -> None:
     async with agy_drill(tmp_path) as drill:
         drill.report()
         if choice is PermissionPreset.ASK:
             # This computer's own settings ask too, so against those the choice would show nothing.
+            # Looser ones are given the same way, so they are first seen to hold.
             drill.settings = LOOSE
+            loose = await drill.open()
+            await _run(drill, loose, "cp /dev/null loose.txt")
+            await _made(drill, loose, "loose.txt")
         session_id = await drill.open(choice)
         assert await drill.terminal.screen_context(session_id) is not None
         made = drill.project / "made.txt"
@@ -74,12 +88,7 @@ async def test_each_choice_starts_as_it_says(tmp_path: Path, choice: PermissionP
             await _asked(drill, session_id, command)
             assert not made.exists()
             return
-        for _ in range(300):
-            if made.exists():
-                break
-            assert (await _rule(drill).read(session_id)).pending is None
-            await asyncio.sleep(0.2)
-        assert made.exists()
+        await _made(drill, session_id, made.name)
 
 
 async def test_a_real_card_is_denied_then_allowed(tmp_path: Path) -> None:
@@ -112,4 +121,22 @@ async def test_a_real_card_is_denied_then_allowed(tmp_path: Path) -> None:
         await _run(drill, session_id, allowed)
         again = await _asked(drill, session_id, allowed)
         assert again != ask
+
+        # No in the pane and `/clear`: no hook tells that the turn ended. The new conversation asks
+        # for the very same command, and only its own Allow answers it.
+        await drill.gateway.send_keys(session_id, ("4",))
+        await drill.screen(session_id, lambda _: True)
+        await drill.type(session_id, "/clear")
+        await asyncio.sleep(1)
+        await drill.screen(session_id, lambda _: True)
+        assert FileTurnMarkers(drill.spool).started_at(str(session_id)) is not None
+        await drill.type(session_id, f"Run this shell command once and nothing else: {allowed}")
+        for _ in range(300):
+            if (read := (await rule.read(session_id)).pending) not in (None, again):
+                break
+            await asyncio.sleep(0.2)
+        assert read is not None and read != again and shown_whole(read) == allowed
+        assert await rule.answer(session_id, again, PermissionAnswer.ONCE) is AskOutcome.GONE
+        said = await rule.answer(session_id, read, PermissionAnswer.ONCE)
+        assert said is AskOutcome.ANSWERED
     assert (GLOBAL_HOOKS.read_bytes() if GLOBAL_HOOKS.exists() else None) == before

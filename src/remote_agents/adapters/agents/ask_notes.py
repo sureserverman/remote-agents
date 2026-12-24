@@ -20,6 +20,7 @@ from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from unicodedata import category, normalize
 
 from remote_agents.ports.agent_activity import bounded_detail_line
 from remote_agents.ports.ask_notes import (
@@ -60,6 +61,7 @@ class FileAskNotes:
             "ask": note.ask,
             "aside": note.aside,
             "command": note.command,
+            "letters": note.letters,
         }
         line = json.dumps(document).encode("ascii") + b"\n"
         try:
@@ -202,6 +204,7 @@ def _note(content: bytes) -> AskNote | None:
         document = json.loads(content)
         at = datetime.fromisoformat(document["at"])
         detail, ask, command = document["detail"], document["ask"], document.get("command")
+        letters = document.get("letters")
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
     # Held to the bounds it was written under, since anything of this user can write here.
@@ -211,7 +214,9 @@ def _note(content: bytes) -> AskNote | None:
         return None
     if command is not None and whole_command(command) is None:
         return None
-    return AskNote(at, detail, ask, document.get("aside") is not False, command)
+    if letters is not None and (command is not None or type(letters) is not int or letters < 0):
+        return None
+    return AskNote(at, detail, ask, document.get("aside") is not False, command, letters)
 
 
 def whole_command(value: object) -> str | None:
@@ -219,3 +224,21 @@ def whole_command(value: object) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value if len(value) <= MAXIMUM_COMMAND_CHARACTERS else None
+
+
+def letters_of_longer(value: object) -> int | None:
+    """What `AskNote.letters` says of a command that is too long for `whole_command`."""
+    if not isinstance(value, str) or len(value) <= MAXIMUM_COMMAND_CHARACTERS:
+        return None
+    if any(category(sign) == "Cc" and sign not in "\n\t" for sign in value):
+        return None
+    return len(sure_letters(value))
+
+
+def sure_letters(text: str) -> str:
+    """What is left of a text without its spaces, its accents and all that may not be drawn."""
+    return "".join(
+        sign
+        for sign in normalize("NFKD", text)
+        if sign.isprintable() and not sign.isspace() and category(sign) not in ("Mn", "Me")
+    )

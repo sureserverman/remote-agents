@@ -134,7 +134,6 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     # Without these an Antigravity ask is told with no words and a second one in a row is lost.
     noted = composition.approval_watcher._noted
     assert set(noted.cards) == {"agy"}
-    assert noted.settle == composition.terminal.settle_turn
     note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
     FileAskNotes(paths.activity_directory).keep("a-session", note)
     assert noted.notes("a-session") == (note,)

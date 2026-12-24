@@ -107,6 +107,14 @@ class Drill:
         await self.screen(session_id, lambda _: True)
         return session_id
 
+    async def type(self, session_id: SessionId, words: str) -> None:
+        """What the owner types into the pane, past the service, which so learns nothing of it."""
+        for letter in words:
+            key = {" ": "Space"}.get(letter, letter)
+            await self.gateway.send_keys(session_id, (key,))
+        await asyncio.sleep(0.5)
+        await self.gateway.send_keys(session_id, ("Enter",))
+
     async def history(self) -> list[ResolvedConversation]:
         assert self._agy.sessions is not None
         listed = self._agy.sessions({PROJECT: self.project}, None)

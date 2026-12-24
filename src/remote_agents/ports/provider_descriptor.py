@@ -580,6 +580,11 @@ class HookLicence:
     """A predicate naming a noted call that the session's own conversation did not make
     (`AskNote.aside`), given the agent whose turn runs; None when every call is its own."""
 
+    keeps_its_terminal: bool = False
+    """Whether every conversation of the agent on a pane runs its hooks in the terminal session of
+    that agent, and an agent that one of its commands starts has another. Then a new conversation is
+    told from a nested agent though nothing told that the turn before it ended."""
+
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
 

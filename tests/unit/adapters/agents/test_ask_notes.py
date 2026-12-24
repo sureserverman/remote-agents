@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.ask_notes import FileAskNotes
+from remote_agents.adapters.agents.ask_notes import FileAskNotes, letters_of_longer
 from remote_agents.ports.ask_notes import (
     ASIDE_CALLS_KEPT,
     CALLS_KEPT,
@@ -221,12 +221,33 @@ def test_a_command_is_read_back_whole_or_the_call_is_not(tmp_path: Path, command
     assert [note.command for note in notes.latest(_SESSION)] == ["a  b\n\tc \ud800"]
 
 
+def test_of_a_longer_command_only_its_letters_are_counted(tmp_path: Path) -> None:
+    longest = "x" * MAXIMUM_COMMAND_CHARACTERS
+    assert letters_of_longer(longest) is None, "that one is kept whole"
+    assert letters_of_longer(longest + "\x1b[2K") is None, "its end may draw over its start"
+    assert letters_of_longer([longest, "x"]) is None
+    assert letters_of_longer(longest + " \n\t\u200b\u0301é") == MAXIMUM_COMMAND_CHARACTERS + 1
+
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, replace(_NOTE, letters=0))
+    assert notes.latest(_SESSION) == (replace(_NOTE, letters=0),)
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"letters": -1}, {"letters": True}, {"letters": "7"}, {"letters": 7, "command": "ls"}]
+)
+def test_a_count_that_no_hook_wrote_is_not_read(tmp_path: Path, wrong: dict[str, object]) -> None:
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, replace(_NOTE, **wrong))
+    assert notes.latest(_SESSION) == ()
+
+
 def test_a_note_of_an_older_hook_has_no_command(tmp_path: Path) -> None:
     notes = FileAskNotes(tmp_path)
     notes.keep(_SESSION, _NOTE)
     file = tmp_path / "ask-notes" / _SESSION
-    file.write_text(file.read_text().replace(', "command": null', ""))
-    assert "command" not in file.read_text()
+    file.write_text(file.read_text().replace(', "command": null, "letters": null', ""))
+    assert "command" not in file.read_text() and "letters" not in file.read_text()
     assert notes.latest(_SESSION) == (_NOTE,)
 
 

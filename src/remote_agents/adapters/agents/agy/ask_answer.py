@@ -14,7 +14,7 @@ the card was drawn, and the card says whether it asks for that one:
   still rests on the hook having noted the call that asks. If that one is missing, another call that
   wraps to the same rows would be shown for it.
 - **The digit is the one beside the answer**, and only beside `Yes, run command` and `No, cancel`.
-  The two between them are lasting rules, and one of those is written into the owner's settings.
+  The others are lasting rules, and half of those are written into the owner's settings.
 - **The key goes onto the card the owner was shown**: read again under the key lock (DEC-177).
 
 Only a command card is answered. A file's card cuts its path, and shows no more of a change than
@@ -23,8 +23,7 @@ call's own note. Two calls of one step that run the very same words cannot be to
 are left to the pane. A command card that is left to it is still told as one that waits
 (`_unshown`), so the owner reads where to answer it and an older request is seen to be over.
 
-A refusal ends the turn, and no hook tells of that. So the turn's mark is taken away here, or the
-next conversation of this session (`/clear`) would count as another's and get no buttons.
+A refusal ends the turn, and no hook tells of that, so the turn's mark is taken away here.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from hashlib import sha256
-from unicodedata import category, normalize
+from unicodedata import category
 
 from remote_agents.adapters.agents.agy.ask_card import (
     MARGIN,
@@ -44,9 +43,11 @@ from remote_agents.adapters.agents.agy.ask_card import (
     command_card,
     end_of_command,
     plain_rows,
+    rows_of_answers,
     still_asks,
 )
 from remote_agents.adapters.agents.agy.screens import MARKED_BOX
+from remote_agents.adapters.agents.ask_notes import sure_letters
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable
@@ -61,6 +62,7 @@ _ANSWER = re.compile(r"[> ] (?P<digit>\d)\. (?P<words>.*)")
 _YES = "Yes, run command"
 _NO = "No, cancel"
 _LASTING = "Yes, and always allow "
+_LASTING_NO = "No, and always deny "
 _WORDS = {PermissionAnswer.ONCE: _YES, PermissionAnswer.REJECT: _NO}
 
 
@@ -103,8 +105,9 @@ def runs(card: CommandCard, command: str) -> bool:
 
 
 def digits(answers: Sequence[str]) -> dict[str, str] | None:
-    """The digit beside each of the two answers, or None unless the card offers exactly those, first
-    and last, and its lasting ones between them: another set of answers is another question."""
+    """The digit beside each of the two answers, or None unless the card offers exactly those, each
+    before its own lasting ones: another set of answers is another question. The lasting refusals
+    are there only once a command like it was refused (seen 2026-12-24, agy 1.6.4)."""
     rows = list(answers)
     while rows and not rows[-1]:
         rows.pop()
@@ -115,13 +118,16 @@ def digits(answers: Sequence[str]) -> dict[str, str] | None:
             if answer["digit"] != str(len(found) + 1):
                 return None
             found.append(answer["words"])
-        elif not found or not found[-1].startswith(_LASTING):
+        elif not found or not found[-1].startswith((_LASTING, _LASTING_NO)):
             return None  # only a lasting answer goes on, with words of the command
-    if len(found) < 2 or found[0] != _YES or found[-1] != _NO:
+    if _NO not in found or found[0] != _YES:
         return None
-    if not all(words.startswith(_LASTING) for words in found[1:-1]):
+    no = found.index(_NO)
+    if not all(words.startswith(_LASTING) for words in found[1:no]):
         return None
-    return {_YES: "1", _NO: str(len(found))}
+    if not all(words.startswith(_LASTING_NO) for words in found[no + 1 :]):
+        return None
+    return {_YES: "1", _NO: str(no + 1)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,14 +196,19 @@ class AgyAskAnswers:
         """A command card whose top is off the pane. Where its end is that of one call, it is that
         call's request without its words: a pane made smaller shows the same one."""
         notes = self.notes.latest(str(session_id))
-        end = _letters("".join(end_of_command(screen)))
+        end = sure_letters("".join(end_of_command(screen)))
         ends = [
             note
             for note in notes
             if not note.aside
-            and (_too_long(note) or _letters(note.command or "").endswith(end) and note.command)
+            and (
+                _too_long(note)
+                or note.command
+                and sure_letters(note.command).endswith(end)
+                and _quoted(screen, note.command)
+            )
         ]
-        if not end or len(ends) != 1 or _too_long(ends[0]):
+        if len(ends) != 1 or _too_long(ends[0]):
             return _unshown(session_id, mark)
         return replace(_shown(session_id, ends[0]), resources=())
 
@@ -216,8 +227,10 @@ class AgyAskAnswers:
         (asks,) = fitting
         if len(own) >= CALLS_KEPT or any(_may_be(card, note) for note in own if note is not asks):
             return _unshown(session_id, card.mark)
-        # The same command too: after `/clear` it may be the new conversation's own request.
-        if len(aside) >= ASIDE_CALLS_KEPT or any(_may_be(card, note) for note in aside):
+        # The very same command of a helper is what the owner reads and allows, whoever asks.
+        if len(aside) >= ASIDE_CALLS_KEPT or any(
+            _may_be(card, note) for note in aside if note.command != asks.command
+        ):
             raise AskUnreadable("the card may be about another agent's call")
         return _shown(session_id, asks)
 
@@ -239,28 +252,35 @@ def _may_be(card: CommandCard, note: AskNote) -> bool:
     """Whether this call could be drawn as the card is. One that is not drawn as it is written, or
     that the card cuts, is held against it by the letters alone that are sure to be drawn."""
     if note.command is None:
-        return _too_long(note)
+        return _too_long(note) and (
+            note.letters is None  # it can draw over them, or its note is of an older hook
+            or len(sure_letters("".join(card.said))) >= note.letters
+            or any(row.endswith(_CUT) for row in card.said)
+        )
     if any(category(sign) == "Cc" and sign not in "\n\t" for sign in note.command):
         return True  # it can move the cursor, and draw over what is there
     if runs(card, note.command):
         return True
-    said = _letters(note.command)
-    if not _drawn_as_written(note.command) and said == _letters("".join(card.said)):
+    said = sure_letters(note.command)
+    if not _drawn_as_written(note.command) and said == sure_letters("".join(card.said)):
         return True
     return any(
-        said.startswith(_letters("".join(card.said[: row + 1]).removesuffix(_CUT)))
+        said.startswith(sure_letters("".join(card.said[: row + 1]).removesuffix(_CUT)))
         for row, text in enumerate(card.said)
         if text.endswith(_CUT)
     )
 
 
-def _letters(text: str) -> str:
-    """What is left of a text without its spaces, its accents and all that may not be drawn."""
-    return "".join(
-        sign
-        for sign in normalize("NFKD", text)
-        if sign.isprintable() and not sign.isspace() and category(sign) not in ("Mn", "Me")
-    )
+def _quoted(screen: str, command: str) -> bool:
+    """Whether what the card's last lasting answer quotes can be of this command: how it begins, as
+    much as is on the pane. True too when none of that is."""
+    said, persists, _ = sure_letters("".join(rows_of_answers(screen))).rpartition("'(Persist")
+    if not persists:
+        return True
+    _, opens, quoted = said.rpartition("with'")
+    if not opens:
+        quoted = said.removeprefix("'")
+    return quoted.removesuffix(_CUT) in sure_letters(command)
 
 
 def _box(screen: str) -> bool:

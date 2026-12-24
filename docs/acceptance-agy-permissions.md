@@ -98,6 +98,18 @@ Run this command?
 
 At 50 columns the options wrap to the left edge and the footer is cut.
 
+**After a refusal it can offer two more** (1.6.4, 2026-12-24, `command_card_refused_before_80_styled.txt`).
+`No, cancel` keeps its place, and these follow it:
+
+```
+  5. No, and always deny for commands that start with 'cp' in this conversation
+  6. No, and always deny for commands that start with 'cp' (Persist to settings.json)
+```
+
+They were there after a `cp` was refused in the pane and the conversation that `/clear` opened asked for
+one. They were not there for the `cp` that followed a refused one in the same conversation. What decides
+it is not known, so either card is read.
+
 **The whole command is not always on it.** It wraps at the pane's width with no mark, so the
 wrapped lines cannot be joined back with certainty. A long one is worse: options 2 and 3 repeat its
 first 50 characters or so, line breaks included. A command of 139 characters in 42 lines left

@@ -67,25 +67,30 @@ came after any of seven cancels:
 alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly above the box
 (`docs/acceptance-agy-screens.md` § Interrupt).
 
-**What follows from that.** The service goes on taking the cancelled turn for a running one, and its
-conversation for the session's own, until you press Interrupt, send a message from the bot or the
-terminal, or stop the session. A question that is refused is the exception: the service looks at the
-pane after a **Deny** from the bot, and once it sees that a question went from the pane, some seconds
-after your own No. It then ends the turn itself. `/clear` within those seconds is too early. No payload tells a new conversation (`/clear`, `/resume`) begun before
-that from another `agy` that the turn itself started. So the session goes on naming the first one, also
-after later turns.
+**What follows from that.** The service goes on taking the cancelled turn for a running one until the
+session's next turn, or until you press Interrupt, send a message from the bot or the terminal, or stop
+the session. After a **Deny** from the bot the service looks at the pane and ends the turn itself.
+
+**A new conversation takes the session over at its first message**, whether or not the turn before it was
+told as ended. No payload tells it from another `agy` that the turn started, but the process does
+(measured 2026-12-24, agy 1.6.4, `--no-server`):
+
+| Whose hook | Terminal session (`getsid`) of the hook |
+|---|---|
+| The session's first conversation | the `agy` in the pane |
+| The one after a No in the pane and `/clear` | the same |
+| An `agy` that a command of the turn ran | its own, that of the shell Antigravity gives a command |
+
+So the turn's mark holds that number beside the conversation, and only a turn that starts in the same
+one replaces another conversation's.
 
 **Another `agy` run by the session** has the session's variable too. Its end is told as the session's.
-While a turn of the session runs, its conversation is not recorded. One that runs on after the turn
-ended is recorded in the session's place, and a turn of the session that ends while it runs leaves the
-session marked as running. The next turn that starts after it ended puts both right. If it was killed it
-tells no end, and both last until you do one of the three things above.
-
-**While the wrong conversation counts as the session's own**, by either of these ways, whose call is
-whose is wrong too. The second of two questions drawn alike may not be told, and a standing question
-that matches no call is told again when the other `agy` makes one. A command card of the conversation
-that counts as another has no buttons in the bot, also when it asks for the same command as an older
-call or is drawn like one.
+While a turn of the session runs, its conversation is not recorded. One that starts after the turn ended
+is recorded in the session's place, and a turn of the session that ends while it runs leaves the session
+marked as running. The next turn that starts after it ended puts both right. If it was killed it tells no
+end, and both last until you do one of the three things above. Meanwhile whose call is whose is wrong
+too: the second of two questions drawn alike may not be told, a standing question that matches no call is
+told again when the other `agy` makes one, and a command card of the session has no buttons in the bot.
 
 **Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
 the first card. No other came while either card stood. The service keeps the last 32 calls, so each

@@ -141,6 +141,7 @@ def spool_agent_event(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     markers: TurnMarkers | None = None,
     reply: Callable[[str], object] | None = None,
+    terminal: Callable[[], int] = lambda: os.getsid(0),
 ) -> int:
     """Record one hook event privately, and always report success to the agent.
 
@@ -323,7 +324,11 @@ def spool_agent_event(
         within = entry is not None and entry.within_turn is not None and entry.within_turn(fields)
         edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
-            turns.start(session_id, owner=owner if isinstance(owner, str) else None)
+            starter = owner if isinstance(owner, str) else None
+            if found.keeps_its_terminal:
+                turns.start(session_id, owner=starter, terminal=terminal())
+            else:
+                turns.start(session_id, owner=starter)
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
@@ -471,15 +476,20 @@ def _note_ask(
 ) -> None:
     """Keep this call among the session's last, with no words when it has none to use: that it was
     made tells that the question before it was answered."""
-    from remote_agents.adapters.agents.ask_notes import FileAskNotes, whole_command
+    from remote_agents.adapters.agents.ask_notes import (
+        FileAskNotes,
+        letters_of_longer,
+        whole_command,
+    )
     from remote_agents.ports.ask_notes import AskNote
 
     notes = FileAskNotes(activity_directory)
     detail = _detail(document, entry)
     ask = _first(document, entry.ask_fields, _plain_token)
     said = document.get("tool_input") if entry.detail_from_tool_input else None
-    command = whole_command(said.get(_ASK_COMMAND_FIELD)) if isinstance(said, Mapping) else None
-    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command))
+    told = said.get(_ASK_COMMAND_FIELD) if isinstance(said, Mapping) else None
+    command, letters = whole_command(told), letters_of_longer(told)
+    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command, letters))
 
 
 def _first_end_of_parent_turn(
