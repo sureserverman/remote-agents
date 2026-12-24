@@ -63,9 +63,12 @@ is not: it says what those sections say.
   1,001 characters were folded and 1,000 were not.
 - **A draft the pane has no room for shows its end**, under `↑ 2 more lines` on the row of the mark:
   1,000 characters at 80x24 (`draft_scrolled_80.txt`), 800 at 39x24 (`draft_scrolled_39.txt`).
-- Its rows break as the Bubbles text area breaks them, three columns before the pane's edge: 14 texts
-  at 39 and 80 columns (`tests/fixtures/agy_draft_rows.json`). An emoji joined of two comes back from
-  tmux without its joiner.
+- **`Ctrl+Home` shows its start**, over `↓ 2 more lines`, and `Ctrl+End` puts the same screen back
+  (`tests/fixtures/agy_draft_views.json`). Both change nothing on an empty box, the trust question
+  or the open command list. Words typed before the paste are seen only there: they can fit in the
+  first row and move no other. `Ctrl+End` and `Enter` sent as one submit the whole draft: 980
+  characters at 80x24 through `send_prompt`, 2026-12-24.
+- tmux gives an emoji back without its joiner, and `1️⃣` without its variation mark.
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says
   `activated bash mode · esc to cancel` (`shell_mode.txt`).
 - `Ctrl+U` deletes one row of a draft. `Escape` and `Ctrl+C` leave a draft as it is.

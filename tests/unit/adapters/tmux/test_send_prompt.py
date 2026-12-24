@@ -16,6 +16,7 @@ The two rules that carry the safety, each with its own cases:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -910,3 +911,60 @@ def test_a_transcript_still_for_less_than_the_window_is_not_over() -> None:
 
     assert second.reason is PromptReason.BUSY
     assert markers.ended == []
+
+
+# --- a draft that shows only its end ---------------------------------------------------------
+
+_VIEWS = json.loads((_PANES.parent / "agy_draft_views.json").read_text(encoding="utf-8"))["drafts"]
+
+
+def _agy_pane(name: str, *after_paste: str) -> tuple[PromptPane, str]:
+    """A pane that shows the named views in turn once the text is pasted."""
+    view = _VIEWS[name]
+    shown = ["\n".join(view[look]) if look in view else look for look in after_paste]
+    return PromptPane([_screen("agy", "idle"), *shown], profile="agy"), view["text"]
+
+
+def _keys(pane: PromptPane) -> list[tuple[str, ...]]:
+    return [call[call.index("-t") + 2 :] for call in pane.calls if "send-keys" in call]
+
+
+@pytest.mark.parametrize("name", ["words80", "words39", "french39", "clap47"])
+def test_the_start_of_a_long_draft_is_looked_at_before_enter(name: str) -> None:
+    pane, text = _agy_pane(name, "end", "start", _screen("agy", "idle"))
+
+    assert _send(pane, text).outcome is PromptOutcome.SENT
+
+    assert _keys(pane) == [("C-Home",), ("C-End", "Enter")]
+
+
+def test_a_start_that_is_drawn_late_is_waited_for() -> None:
+    pane, text = _agy_pane("words80", "end", "end", "start", _screen("agy", "idle"))
+
+    assert _send(pane, text).outcome is PromptOutcome.SENT
+    assert _keys(pane) == [("C-Home",), ("C-End", "Enter")]
+
+
+@pytest.mark.parametrize("name", ["words80t", "prose39t", "list39t"])
+def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: str) -> None:
+    pane, text = _agy_pane(name, "end", "start")
+
+    delivery = _send(pane, text)
+
+    assert delivery.outcome is PromptOutcome.UNCONFIRMED
+    assert delivery.reason is PromptReason.DRAFT_NOT_SEEN
+    assert _keys(pane) == [("C-Home",)]
+
+
+@pytest.mark.parametrize(
+    ("then", "reason"),
+    [("end", PromptReason.DRAFT_NOT_SEEN), (_screen("agy", "dialog_trust"), PromptReason.DIALOG)],
+    ids=["the start never shown", "a question came up"],
+)
+def test_a_start_that_was_not_seen_is_not_submitted(then: str, reason: PromptReason) -> None:
+    pane, text = _agy_pane("words80", "end", then)
+
+    delivery = _send(pane, text)
+
+    assert (delivery.outcome, delivery.reason) == (PromptOutcome.UNCONFIRMED, reason)
+    assert _keys(pane) == [("C-Home",)]

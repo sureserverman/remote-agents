@@ -531,58 +531,48 @@ def _letters(text: str) -> str:
     """The text as a pane and a message are compared.
 
     All whitespace removed, not collapsed: a long token (a URL, a path) wraps in the pane with no
-    space at the break, and a collapsed comparison would never match it. The marks that take no
-    column go too: a pane shows an emoji joined of two without its joiner.
+    space at the break, and a collapsed comparison would never match it. The marks that only join
+    or style the sign before them go too: tmux gives an emoji back without them.
     """
     return "".join(
-        char for char in text if not char.isspace() and unicodedata.category(char) != "Cf"
+        char
+        for char in text
+        if not char.isspace()
+        and unicodedata.category(char) != "Cf"
+        and not "\N{VARIATION SELECTOR-1}" <= char <= "\N{VARIATION SELECTOR-16}"
     )
 
 
 def _ends_under_a_scroll_bar(screen: str, declared: ComposerScreen, draft: str, text: str) -> bool:
     """Whether the composer has scrolled and what it shows is the end of the pasted text.
 
-    The start is out of sight, as it is behind a folded paste's placeholder; what vouches for it
-    is the same: the text was pasted whole onto a composer just seen empty."""
-    if declared.scrolled is None or not draft or not _scrolls(screen, declared):
+    The start is out of sight. `starts_with_the_text` looks at it where the agent declares how
+    (`draft_start`). Elsewhere what vouches for it is what does behind a folded paste's
+    placeholder: the text was pasted whole onto a composer just seen empty."""
+    if declared.scrolled is None or not draft:
         return False
-    if declared.scrolled_margin is None:
-        return _letters(text).endswith(_letters(draft))
-    marks = (re.search(declared.scrolled, row) for row in _draft_rows(screen, declared) or [])
-    above = next(int(mark["above"]) for mark in marks if mark)
-    width = max(map(_columns, screen.splitlines())) - declared.scrolled_margin
-    # A space may stand behind the text (`space_closes_file_list`), and can need a row of its own.
-    return any(
-        _letters("".join(_text_area_rows(pasted, width)[above:])) == _letters(draft)
-        for pasted in (text, text + " ")
-    )
+    return _scrolls(screen, declared) and _letters(text).endswith(_letters(draft))
 
 
-def _text_area_rows(text: str, width: int) -> list[str]:
-    """The rows a Bubbles text area breaks `text` into.
+def shows_only_the_end(capture: str, descriptor: ProviderDescriptor) -> bool:
+    """Whether a draft's start is out of sight and the agent declares how to look at it."""
+    declared = descriptor.composer
+    if declared is None or declared.draft_start is None:
+        return False
+    return _scrolls(_screen(capture, declared), declared)
 
-    Checked against Antigravity's own at two widths (`tests/fixtures/agy_draft_rows.json`). A word
-    goes to the next row with the space after it, and one wider than a row is cut.
-    """
-    rows: list[str] = []
-    for line in text.split("\n"):
-        row = word = ""
-        for char in line:
-            word += char
-            if char == " ":
-                if _columns(row + word) > width:
-                    rows.append(row)
-                    row = ""
-                row, word = row + word, ""
-            elif _columns(word) + _columns(char) > width:
-                if row:
-                    rows.append(row)
-                row, word = word, ""
-        if _columns(row + word) >= width:
-            rows.append(row)
-            row = ""
-        rows.append(row + word)
-    return rows
+
+def starts_with_the_text(capture: str, descriptor: ProviderDescriptor, text: str) -> bool:
+    """Whether the composer shows the start of a longer draft, and it is the start of `text`."""
+    declared = descriptor.composer
+    if declared is None or declared.draft_start is None:
+        return False
+    if classify(capture, descriptor) is not PaneState.COMPOSING:
+        return False
+    *drawn, last = _draft_rows(_screen(capture, declared), declared) or [""]
+    start = _letters("".join(re.sub(declared.draft_line, "", row) for row in drawn))
+    more = re.fullmatch(declared.draft_start.more, last.rstrip()) is not None
+    return more and bool(start) and _letters(text).startswith(start)
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:

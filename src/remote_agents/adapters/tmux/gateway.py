@@ -115,6 +115,20 @@ class KeysInterrupted(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class StartLook:
+    """A look at the start of a draft that shows only its end, before `Enter` is pressed.
+
+    `needed` is asked of the capture `Enter` was allowed on. `to_start` is pressed if so, and
+    `Enter` follows, with `to_end` before it, only on a capture that `seen` accepts.
+    """
+
+    needed: Callable[[str], bool]
+    seen: Callable[[str], bool]
+    to_start: str
+    to_end: str
+
+
+@dataclass(frozen=True, slots=True)
 class PromptSteps:
     """What one relayed delivery did, capture by capture, for the caller to judge.
 
@@ -673,12 +687,14 @@ class TmuxGateway:
         may_enter: Callable[[str], bool],
         settle: float,
         submitted: Callable[[str], bool] | None = None,
+        start: StartLook | None = None,
     ) -> PromptSteps:
         """Paste `text` into one managed pane and press `Enter`, each only if the caller agrees.
 
         Read the title and capture, then paste only if `may_paste` accepts the two; capture again,
         then one `Enter` only if `may_enter` accepts that; capture once more, and up to twice
-        again while `submitted` does not accept the capture. All of it under the
+        again while `submitted` does not accept the capture. A `start` puts one more look before
+        the `Enter`, for a draft that shows only its end. All of it under the
         session's key lock, so no other sender's keys land between the check and the keystroke
         (BL-056). The text reaches tmux on `load-buffer`'s stdin, into a buffer named for the
         session, and is pasted bracketed with its line feeds kept (`-p -r`) and the buffer deleted
@@ -729,7 +745,22 @@ class TmuxGateway:
                         break
                 else:
                     return PromptSteps(before, True, after_paste, title=title)
-                await self._runner.run(*self._base_argv(), "send-keys", "-t", target, "Enter")
+                keys = ["Enter"]
+                if start is not None and start.needed(after_paste):
+                    await self._runner.run(
+                        *self._base_argv(), "send-keys", "-t", target, start.to_start
+                    )
+                    for _look in range(3):
+                        await asyncio.sleep(settle)
+                        after_paste = await self._runner.run(
+                            *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
+                        )
+                        if start.seen(after_paste):
+                            break
+                    else:
+                        return PromptSteps(before, True, after_paste, title=title)
+                    keys = [start.to_end, "Enter"]
+                await self._runner.run(*self._base_argv(), "send-keys", "-t", target, *keys)
                 # Read up to three times, never pressing again: OpenCode 2.6.4 keeps a session's
                 # first message in its box for about 0.7 s after Enter (measured 2026-12-20,
                 # `opencode/composed_submitting.txt`), past one settle.

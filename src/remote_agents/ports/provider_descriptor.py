@@ -168,6 +168,18 @@ class ExitTasks:
 
 
 @dataclass(frozen=True, slots=True)
+class DraftStart:
+    """The keys, by tmux's names, that move a draft's view to its start and back to its end.
+
+    They must do nothing on a dialog that opened meanwhile. `more` matches the row the agent draws
+    under a start whose end is out of sight."""
+
+    to_start: str
+    to_end: str
+    more: str
+
+
+@dataclass(frozen=True, slots=True)
 class ComposerScreen:
     """How one agent draws its composer, busy state and dialogs, so a capture can be classified.
 
@@ -227,11 +239,10 @@ class ComposerScreen:
     for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
     the draft's end, and that much is checked against the pasted text. None when the agent draws
     no bar: a draft that shows only its end is then refused."""
-    scrolled_margin: int | None = None
-    """How many columns of the pane a draft's rows leave free, for an agent that breaks them as the
-    Bubbles text area does. `scrolled` then has a group `above`, the number of rows out of sight,
-    and what is drawn has to begin where the pasted text's own rows do: words the owner typed just
-    before the paste move every break after them. None where the breaks are not known."""
+    draft_start: DraftStart | None = None
+    """How the start of a scrolled draft is brought into view, for an agent where that is measured.
+    It is then looked at before `Enter`: words the owner typed just before the paste stand there,
+    and the end says nothing of them. None accepts the draft by its end alone."""
     side_panel: str | None = None
     """A pattern matching one row of a panel the agent draws down the left of its screen, from
     the row's start up to the `│` that closes it. The panel is cut off before anything above is
