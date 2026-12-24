@@ -45,7 +45,8 @@ Log in first: start `pi` in a terminal and type `/login`. What Pi lacks here is 
 
 Measured on Antigravity CLI 1.6.3 and 1.6.4 with the owner's own login: [its screens and
 keys](acceptance-agy-screens.md), [its hooks](acceptance-agy-hooks.md), [its files and its usage
-command](acceptance-agy-files.md), [its permissions](acceptance-agy-permissions.md). Its activity comes
+command](acceptance-agy-files.md), [its permissions](acceptance-agy-permissions.md), [its Remote
+Control](acceptance-agy-remote-control.md). Its activity comes
 from one entry in `~/.gemini/config/hooks.json`: `remote-agents install-agent-hooks --provider agy` writes
 it, and the same command with `--remove` takes it out. Log in first: start `agy` in a terminal. No screen
 that says a usage limit was reached has been seen (BL-188). What Antigravity lacks here is in [the
