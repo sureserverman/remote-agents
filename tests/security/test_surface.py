@@ -48,12 +48,59 @@ def test_current_repository_exposes_only_the_approved_remote_surface() -> None:
     assert scan(Path(__file__).parents[2]) == ()
 
 
-def test_no_permission_bypass_literal_is_allowed_even_in_the_profiles_module(tmp_path):
-    """The one carve-out for a Full access launch flag left with the flag (v0.70.0).
+_REVIEWED = """_PERMISSION_ARGUMENTS: Mapping[str, object] = MappingProxyType(
+    {
+        "agy": MappingProxyType(
+            {
+                PermissionPreset.FULL_ACCESS: ("--dangerously-skip-permissions",),
+            }
+        ),
+    }
+)
+"""
+_FLAG = '"--dangerously-skip-permissions"'
 
-    No preset is a launch argument any more, so `domain/profiles.py` is scanned like
-    everything else.
-    """
+
+@pytest.mark.parametrize(
+    ("where", "changed"),
+    (
+        ("src/remote_agents/remote.py", _REVIEWED),
+        ("src/remote_agents/other/domain/profiles.py", _REVIEWED),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace("FULL_ACCESS", "ASK")),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace('"agy"', '"claude"')),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace("_PERMISSION", "_OTHER")),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace(",),", ', "--more"),')),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED + f"MORE = ({_FLAG},)\n"),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED.replace(",),", ",),  # " + _FLAG)),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED + _REVIEWED),
+        ("src/remote_agents/domain/profiles.py", _REVIEWED + "FLAG = '--yolo'\n"),
+    ),
+    ids=(
+        "another file",
+        "a file of that name",
+        "another choice",
+        "another agent",
+        "another table",
+        "one more argument",
+        "a second place",
+        "a comment beside it",
+        "a second table",
+        "another flag",
+    ),
+)
+def test_the_one_reviewed_flag_is_allowed_on_its_row_alone(tmp_path, where, changed) -> None:
+    reviewed = tmp_path / "good" / "src/remote_agents/domain/profiles.py"
+    path = tmp_path / "bad" / where
+    for file, content in ((reviewed, _REVIEWED), (path, changed)):
+        file.parent.mkdir(parents=True)
+        file.write_text(content, encoding="utf-8")
+
+    assert scan(tmp_path / "good") == ()
+    assert any("prohibited remote surface" in one.reason for one in scan(tmp_path / "bad"))
+
+
+def test_no_other_permission_bypass_literal_is_allowed_in_the_profiles_module(tmp_path):
+    """Codex's left with the flag (v0.70.0): it is told its preset after the launch."""
     path = tmp_path / "src/remote_agents/domain/profiles.py"
     path.parent.mkdir(parents=True)
     path.write_text('FLAGS = {"codex": ("--dangerously-bypass-approvals-and-sandbox",)}\n')

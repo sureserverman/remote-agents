@@ -43,7 +43,7 @@ def scan(root: Path) -> tuple[Finding, ...]:
     findings: list[Finding] = []
     for path in _scanned_files(root):
         source = path.read_text(encoding="utf-8")
-        findings.extend(_text_findings(path, source))
+        findings.extend(_text_findings(path, _less_the_reviewed_flag(root, path, source)))
         if path.suffix == ".py":
             findings.extend(_ast_findings(path, source))
     return tuple(findings)
@@ -59,6 +59,46 @@ def _scanned_files(root: Path) -> tuple[Path, ...]:
                 if path.is_file() and path.suffix in SCANNED_SUFFIXES
             )
     return tuple(sorted(paths))
+
+
+def _less_the_reviewed_flag(root: Path, path: Path, source: str) -> str:
+    """The one flag of this list that the owner chose to offer: Antigravity's Full access, on its
+    own row of the table that every launch argument comes from. Only that string is masked, so the
+    same words anywhere else, on that very line too, are still found."""
+    if path != root / "src/remote_agents/domain/profiles.py":
+        return source
+    tables = [
+        node.value
+        for node in ast.parse(source).body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "_PERMISSION_ARGUMENTS"
+    ]
+    row = _only(tables, lambda _: True)
+    for key in ('"agy"', "PermissionPreset.FULL_ACCESS"):
+        wanted = ast.dump(ast.parse(key, mode="eval").body)
+        if isinstance(row, ast.Call) and len(row.args) == 1:
+            (row,) = row.args  # `MappingProxyType({...})`
+        if not isinstance(row, ast.Dict):
+            return source
+        pairs = list(zip(row.keys, row.values, strict=True))
+        found = _only(pairs, lambda pair: pair[0] is not None and ast.dump(pair[0]) == wanted)
+        row = None if found is None else found[1]
+    expected = ast.parse('("--dangerously-skip-permissions",)', mode="eval").body
+    if row is None or ast.dump(row) != ast.dump(expected):
+        return source
+    flag = row.elts[0]
+    lines = source.splitlines(keepends=True)
+    line = lines[flag.lineno - 1].encode("utf-8")  # columns are counted in bytes
+    blank = b" " * (flag.end_col_offset - flag.col_offset)
+    kept = line[: flag.col_offset] + blank + line[flag.end_col_offset :]
+    lines[flag.lineno - 1] = kept.decode("utf-8")
+    return "".join(lines)
+
+
+def _only(values, wanted):
+    found = [value for value in values if wanted(value)]
+    return found[0] if len(found) == 1 else None
 
 
 def _text_findings(path: Path, source: str) -> list[Finding]:
