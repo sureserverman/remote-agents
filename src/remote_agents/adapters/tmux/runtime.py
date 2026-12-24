@@ -17,6 +17,7 @@ from pathlib import Path
 
 from remote_agents.adapters.tmux.codec import attach_command
 from remote_agents.adapters.tmux.composer import (
+    DraftReader,
     PaneState,
     classify,
     composer_draft,
@@ -478,7 +479,7 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Persist a resolved intent, launch it, then require observed pane liveness.
 
-        `permissions` adds the argument the agent's vertical declares for it (`LaunchPermissions`),
+        `permissions` adds the arguments the agent's vertical declares for it (`LaunchPermissions`),
         and nothing for an agent that is told after launch.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
@@ -544,7 +545,7 @@ class TmuxTerminal:
     def _permitted(
         self, profile: LaunchProfile, profile_id: ProfileId, permissions: PermissionPreset | None
     ) -> LaunchProfile:
-        """`profile` with the argument its agent takes for `permissions`, or as it is."""
+        """`profile` with the arguments its agent takes for `permissions`, or as it is."""
         declared = self._launch_permissions.get(profile_id)
         arguments = () if declared is None else declared.arguments(permissions)
         return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
@@ -1421,10 +1422,12 @@ class TmuxTerminal:
         key would delete each get nothing.
 
         It is over when the marker has gone (the agent's hook ended it) or moved (it took its
-        next queued message; a nested agent's own submit in these seconds would look the same),
-        or when the agent's cut-off line is newly drawn, or the prompt stands in the box again
-        (Claude, before its first output). Claude fires no hook for it, so its marker is ended
-        here, once the screen has stayed ended. A screen not shown over keeps it, with a new
+        next queued message; a nested agent's own submit in these seconds would look the same).
+        For an agent whose hook says nothing of a key, a marker gone means that the turn had
+        finished by itself, and one that moved means nothing: only its line on the screen counts.
+        It is over too when the agent's cut-off line is newly drawn, or the prompt stands in the
+        box again (Claude, before its first output). Claude fires no hook for it, so its marker is
+        ended here, once the screen has stayed ended. A screen not shown over keeps it, with a new
         start: a message queued in Claude starts at once under the same marker.
 
         A key that ended a wait of the agent's own (`InterruptKey.waits`) is not watched: the
@@ -1485,9 +1488,15 @@ class TmuxTerminal:
         try:
             while asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.1)
-                if self._turn_started(session_id) != started:
+                marked = self._turn_started(session_id)
+                if marked != started and interrupt.hook_tells:
                     return InterruptOutcome.INTERRUPTED
                 count, over, back = await look()
+                if marked is None:
+                    finished = count <= drawn
+                    return (
+                        InterruptOutcome.ALREADY_DONE if finished else InterruptOutcome.INTERRUPTED
+                    )
                 # Or one already there, when an older one scrolled off as this one was drawn.
                 if count > drawn or (count and over) or (back and back == returned):
                     break
@@ -1502,7 +1511,18 @@ class TmuxTerminal:
         except RuntimeError:
             over, back = False, ""
         # Asked after the look: a hook that wrote or ended the marker meanwhile has the last word.
-        if self._turn_markers is not None and self._turn_started(session_id) == started:
+        # One that says nothing of a key may have started the next turn, not drawn yet, or be an
+        # agent the ended turn ran: the screen is given as long again to tell.
+        marked = self._turn_started(session_id)
+        if marked not in (None, started) and over and not interrupt.hook_tells:
+            await asyncio.sleep(self._waits.cut_off_settle)
+            try:
+                _count_now, over, _back = await look()
+            except RuntimeError:
+                over = False
+            if over and self._turn_markers is not None:
+                self._turn_markers.end(str(session_id))
+        elif self._turn_markers is not None and marked == started:
             if over or (back and back == returned):
                 self._turn_markers.end(str(session_id))
             else:
@@ -1763,6 +1783,28 @@ class TmuxTerminal:
             return False
         return refused is None
 
+    async def settle_turn(self, session_id: SessionId) -> None:
+        """`AskPane.settle_turn`: looked at once the screen has had time to settle."""
+        started = self._turn_started(session_id)
+        if self._turn_markers is None or started is None:
+            return
+        await asyncio.sleep(self._waits.cut_off_settle)
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except (RuntimeError, TerminalTargetMissing):
+            return
+        over = turn_ended(capture, descriptor, title) and not dialog_on_screen(capture, descriptor)
+        # A message sent meanwhile has begun a turn of its own, and marked it anew.
+        if over and self._turn_started(session_id) == started:
+            self._turn_markers.end(str(session_id))
+
     async def pane_idle(self, session_id: SessionId) -> bool:
         """Whether one managed pane shows its agent's empty composer, with no turn running and
         no dialog up -- the screen the rollover launches and stops against (DEC-115).
@@ -1855,7 +1897,9 @@ class TmuxTerminal:
         refusal = pre_paste_refusal(text, None if descriptor is None else descriptor.composer)
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
-        assert descriptor is not None
+        assert descriptor is not None and descriptor.composer is not None
+        names_a_file_last = text.split()[-1].startswith("@")
+        closing = " " if descriptor.composer.space_closes_file_list and names_a_file_last else ""
         judged: list[PaneState] = []
 
         def may_paste(capture: str, title: str) -> bool:
@@ -1865,11 +1909,12 @@ class TmuxTerminal:
         try:
             steps = await self._gateway.deliver_prompt(
                 session_id,
-                text,
+                text + closing,
                 may_paste=may_paste,
                 may_enter=lambda capture: enter_refusal(capture, descriptor, text) is None,
                 settle=self._waits.prompt_settle,
                 submitted=lambda capture: composer_draft(capture, descriptor) == "",
+                then=DraftReader(descriptor, text).next,
             )
         except TerminalTargetMissing:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)
@@ -1896,8 +1941,9 @@ class TmuxTerminal:
                 PromptOutcome.REFUSED, prompt_refusal(state, steps.before, descriptor)
             )
         if not steps.entered:
+            # None where the last capture alone is no reason: the whole draft was not the text.
             reason = enter_refusal(steps.after_paste or "", descriptor, text)
-            return PromptDelivery(PromptOutcome.UNCONFIRMED, reason)
+            return PromptDelivery(PromptOutcome.UNCONFIRMED, reason or PromptReason.DRAFT_NOT_SEEN)
         if composer_draft(steps.after_enter or "", descriptor) == "":
             return PromptDelivery(PromptOutcome.SENT)
         return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.SUBMIT_NOT_SEEN)
@@ -2045,6 +2091,10 @@ class TmuxTerminal:
     async def capture(self, session_id: SessionId) -> str:
         """Return one managed pane's output for the presentation boundary to sanitize."""
         return await self._gateway.capture_output(session_id)
+
+    async def styled_screen(self, session_id: SessionId) -> str:
+        """One managed pane's screen with its attributes, for a reader that never shows it."""
+        return await self._gateway.capture(session_id, styled=True)
 
     async def pane_title(self, session_id: SessionId) -> str:
         """Return tmux metadata for one managed pane, never its captured output."""

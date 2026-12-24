@@ -21,13 +21,14 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
     profiles = closed_profiles()
 
     assert tuple(str(profile.profile_id) for profile in profiles) == AGENT_IDS
-    assert AGENT_IDS == ("claude", "codex", "opencode", "cursor-agent", "pi")
+    assert AGENT_IDS == ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")
     assert {profile.launch_argv for profile in profiles} == {
         ("claude",),
         ("codex",),
         ("opencode",),
         ("cursor-agent",),
         ("pi",),
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
     }
     assert {str(profile.profile_id): profile.graceful_keys for profile in profiles} == {
         "claude": ("/exit", "Enter"),
@@ -35,6 +36,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "opencode": ("C-c",),
         "cursor-agent": ("C-d", "C-d"),
         "pi": ("C-c", "C-d"),
+        "agy": ("C-d", "C-d"),
     }
     # The second curated argv, and which agents have one at all. `None` is the assertion
     # that earns its place: a variant invented for an agent whose remote control nobody
@@ -45,6 +47,7 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "opencode": None,
         "cursor-agent": None,
         "pi": None,
+        "agy": None,
     }
 
 
@@ -113,6 +116,7 @@ def test_a_remote_control_launch_substitutes_only_the_generated_managed_name() -
         ("cursor-agent", ()),
         ("opencode", ()),
         ("pi", ()),
+        ("agy", ()),
     ),
 )
 def test_no_dialog_wording_is_a_readiness_blocker(
@@ -264,7 +268,7 @@ def test_a_claude_launch_carries_the_remote_control_flag_only_when_it_is_asked_f
     assert plain.argv == ("/tools/claude",)
 
 
-@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi"))
+@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi", "agy"))
 def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
     profile_id: str,
 ) -> None:
@@ -287,7 +291,7 @@ def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
         remote_control=True,
     )
 
-    assert asked.argv == (f"/tools/{profile_id}",)
+    assert asked.argv == (f"/tools/{profile_id}", *definition.launch_argv[1:])
     assert definition.remote_control_argv is None
 
 
@@ -301,6 +305,11 @@ def _captures() -> dict[str, str]:
     return captures
 
 
+_ANTIGRAVITY_ASKS = frozenset(
+    {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt"}
+    | {f"panes/agy/dialog_trust_{width}.txt" for width in (50, 39, 24)}
+)
+
 #: Each declared dialog's current measured capture. Named rather than inferred from file names,
 #: because two captures named for an agent are not its current dialog: `trust_dialogs/
 #: claude.txt` is a claude 2.1.266 pane that raised no dialog, and `panes/codex/
@@ -312,6 +321,15 @@ CURRENT_DIALOG_CAPTURES = {
     "pi": frozenset(
         {"trust_dialogs/pi.txt", "panes/pi/dialog_trust.txt", "panes/pi/dialog_trust_50.txt"}
     ),
+    "agy": _ANTIGRAVITY_ASKS,
+}
+
+
+#: Antigravity opens its trust question with claude's pre-trust line, `Accessing workspace:`, which
+#: alone makes a claude pane read as awaiting trust. A pane is read with its own agent's profile, so
+#: no Antigravity pane meets it, and an answer's key needs the whole declared dialog.
+PRE_TRUST_LINE_OF_ANOTHER = {
+    "claude": _ANTIGRAVITY_ASKS,
 }
 
 
@@ -475,16 +493,23 @@ def test_no_declared_dialog_is_recognised_on_a_capture_of_another_screen(
 ) -> None:
     """Over every committed capture, a profile is awaiting trust only on its own dialog.
 
-    Claude's pre-trust line is swept too: it is a lone-phrase blocker, and it appears only on
-    claude's dialog capture.
+    Claude's pre-trust line is swept too: it is a lone-phrase blocker, and Antigravity draws the
+    same line. There claude's declared dialog itself must not be recognised.
     """
     from remote_agents.adapters.agents.registry import profile_trust_dialogs
+    from remote_agents.adapters.tmux.trust import TrustState, classify_trust_capture
 
     terminal = _production_terminal(monkeypatch, tmp_path)
     stray = {}
-    for profile_id in profile_trust_dialogs():
+    for profile_id, dialog in profile_trust_dialogs().items():
         allowed = CURRENT_DIALOG_CAPTURES.get(profile_id, frozenset())
+        shared = PRE_TRUST_LINE_OF_ANOTHER.get(profile_id, frozenset())
         for relative, text in _captures().items():
-            if _awaiting(terminal, profile_id, text) and relative not in allowed:
+            if relative in shared:
+                assert _awaiting(terminal, profile_id, text), f"{relative} no longer needs its row"
+                awaiting = classify_trust_capture(text, dialog) is TrustState.AWAITING
+            else:
+                awaiting = _awaiting(terminal, profile_id, text)
+            if awaiting and relative not in allowed:
                 stray.setdefault(profile_id, []).append(relative)
     assert not stray, f"profiles read as awaiting trust on screens that are not theirs: {stray}"

@@ -1,0 +1,24 @@
+
+[37m○[39m [37mThought for 2.2s[39m [37m(Request targets a specific file operation and string ge...)[39m
+[33m●[39m [1m[33mRan[0m [37m(cp /dev/null made.txt && echo a b c d e f g h i...)[39m [37m(ctrl+o to expand)[39m
+
+[1m[33mCommand[0m
+[90m────────────────────────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m
+[37m   cp /dev/null made.txt && echo a b c d e f g h i j k l m n o p q r s t u[39m
+[37mv w x y z a b c d e f g h i j k l m n o p q r s t u v w x y z[39m
+[37m01234567890123456789012345678901234567890123456789012345678901234567890123[39m
+[37m45678901234567890123456789[39m
+[37ma b c d e f g h i j k l m n o p q r s t u v w x y z[39m
+
+[1mRun this command?[0m
+[94m> 1. Yes, run command[39m
+  2. Yes, and always allow in this conversation for commands that start with
+'cp'
+  3. Yes, and always allow for commands that start with 'cp' (Persist to
+settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mtab[0m[90m Amend · [1m[94mctrl+g[0m[90m edit/expand command[39m
+[90mesc to cancel[39m                                               [2mGemini Helium · high

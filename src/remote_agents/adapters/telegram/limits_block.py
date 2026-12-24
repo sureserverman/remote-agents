@@ -111,10 +111,12 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     mark_w = max([0, *(len(mark) for mark in marks.values())])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent(shown[index])) for index in live)])
+    label_w = max([2, *(len(summary_label(rows[index], shown[index])) for index in live)])
     longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        label=label_w + 1,
         reset=1 + len(_RESET_GLYPH) + reset_w if reset_w else 0,
         width=WIDTH,
     )
@@ -125,7 +127,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
         name = name.ljust(name_w) + "  "
         window = shown.get(index)
         if window is None:
-            lines.append(_cut(name + (row.absence or ""), WIDTH).rstrip())
+            lines.append(_cut(name + row.absence_beside_name, WIDTH).rstrip())
             continue
         label = summary_label(row, window)
         if row.stale_for is not None:
@@ -134,7 +136,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
             continue
         line = name
         if show_label:
-            line += label.ljust(2) + " "
+            line += label.ljust(label_w) + " "
         line += f"{percent_gauge(window.percent, _CELLS)} {_percent(window).rjust(pct_w)}"
         left, mark = resets[index], marks[index]
         if show_reset and (left or mark):

@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -22,10 +22,12 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
+    ask_cards,
     hooks_missing,
     opencode_server_containment,
     profile_limit_screens,
@@ -77,7 +79,7 @@ from remote_agents.adapters.workflow.destinations import (
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
-from remote_agents.application.activity import CodexApprovalWatcher, drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
@@ -1513,6 +1515,7 @@ def _hold_paused_turns(
     activities: Sequence[AgentActivity],
     now: float | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    waiting: Collection[str] = frozenset(),
 ) -> list[AgentActivity]:
     """Hold back each paused "finished", and release it once its session has stayed quiet.
 
@@ -1521,6 +1524,10 @@ def _hold_paused_turns(
     when the session does anything else -- any later activity, or a turn its hook marked after
     the pause -- and released as an ordinary `COMPLETED` after `_PAUSED_QUIET_SECONDS` of
     neither. Returns this pass's other activities, in order, with any released ones after them.
+
+    A session in `waiting` is not quiet: a subagent's question outlives the main turn, and a
+    "finished" said beside it would retire the owner's line about it. The two minutes start again
+    when it is answered.
 
     **A released one is stamped with its release.** The feed lists rows in the order they were
     stored and ages each by its stamp, so one stored two minutes late under its pause's stamp
@@ -1541,6 +1548,8 @@ def _hold_paused_turns(
         started = markers.started_at(session_id) if markers is not None else None
         if started is not None and started > paused.observed_at:
             del held[session_id]
+        elif session_id in waiting:
+            held[session_id] = (paused, moment)
         elif moment - since >= _PAUSED_QUIET_SECONDS:
             del held[session_id]
             passing.append(replace(paused, paused=False, observed_at=clock()))
@@ -1598,11 +1607,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
-    try:
-        activities = _hold_paused_turns(composition, activities)
-    except Exception:
-        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
-        activities = [replace(activity, paused=False) for activity in activities]
+    asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
             reported_needs_answer_session_ids = tuple(
@@ -1616,9 +1621,18 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             composition.approval_watcher.mark_needs_answer_reported(
                 reported_needs_answer_session_ids
             )
-            activities.extend(await composition.approval_watcher.poll())
+            asks = await composition.approval_watcher.poll()
         except Exception:
-            _LOG.exception("the Codex approval watch failed")
+            _LOG.exception("the approval watch failed")
+    try:
+        waiting = (
+            () if composition.approval_watcher is None else composition.approval_watcher.waiting()
+        )
+        activities = _hold_paused_turns(composition, activities, waiting=waiting)
+    except Exception:
+        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
+        activities = [replace(activity, paused=False) for activity in activities]
+    activities.extend(asks)
     if composition.limit_evidence is not None:
         try:
             await composition.limit_evidence()
@@ -1980,6 +1994,7 @@ def compose_service(
         cursor_home=paths.home,
         opencode_home=paths.home,
         pi_home=paths.home,
+        agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
     # `compose_backend` so every later reader in this process gets this pair, not its own.
@@ -2038,6 +2053,7 @@ def compose_service(
     # The markers the agents' hooks write into the spool (BL-108, DEC-104): the relay's sweep
     # ends those of sessions that are gone, and the service's fast check reads which to re-check.
     turn_markers = FileTurnMarkers(paths.activity_directory)
+    ask_notes = FileAskNotes(paths.activity_directory)
     relay = PromptRelay(
         terminal,
         SQLiteQueuedPromptStore(ui_connection),
@@ -2132,7 +2148,16 @@ def compose_service(
         ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(
-            store, terminal.pane_title, watched_profiles=profiles_watched_by_title(descriptors)
+            store,
+            terminal.pane_title,
+            watched_profiles=profiles_watched_by_title(descriptors),
+            # And those whose hook notes the calls it may ask about, read off the pane as well.
+            noted=NotedAsks(
+                ask_cards(descriptors),
+                ask_notes.latest,
+                terminal.styled_screen,
+                ask_notes.sweep,
+            ),
         ),
         paths.activity_directory,
         SQLiteActivityStore(connection),

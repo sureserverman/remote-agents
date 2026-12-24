@@ -78,14 +78,14 @@ def test_grok_events_mean_what_was_measured() -> None:
     assert GROK.starts_turn_marker
 
 
-def test_only_codex_draws_an_approval_title() -> None:
+def test_codex_and_antigravity_draw_an_approval_title() -> None:
     drawn = {
         str(descriptor.profile_id)
         for descriptor in provider_descriptors()
         if descriptor.action_required_title is not None
     }
 
-    assert drawn == {"codex"}
+    assert drawn == {"codex", "agy"}
     pattern = next(
         d.action_required_title for d in provider_descriptors() if str(d.profile_id) == "codex"
     )

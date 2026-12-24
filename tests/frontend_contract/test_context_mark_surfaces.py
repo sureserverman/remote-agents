@@ -19,6 +19,7 @@ from opencode_models import FLASH, PRO, model_list, opencode_database, service_r
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.agy.context import divider_context
 from remote_agents.adapters.agents.cursor.grok_context import header_context
 from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.context import footer_context
@@ -175,6 +176,14 @@ def _grok_reading(figures: str, minutes: int = 0) -> AgentUsage:
     return AgentUsage(context=replace(context, seen_at=seen), observed_at=seen)
 
 
+def _antigravity_reading(percent: int, minutes: int = 0) -> AgentUsage:
+    """What an Antigravity session answers when its box had this mark so many minutes ago."""
+    context = divider_context(f"{'─' * 50}\n>\n{'─' * 38} ctx {percent}% ──\n? for shortcuts\n")
+    assert context is not None
+    seen = datetime.now(UTC) - timedelta(minutes=minutes)
+    return AgentUsage(context=replace(context, seen_at=seen), observed_at=seen)
+
+
 @pytest.mark.parametrize("profile", [str(p.profile_id) for p in closed_profiles()])
 async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
     tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
@@ -190,13 +199,17 @@ async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
         context = footer_context(f"{'─' * 50}\n\n{'─' * 50}\n~/project\n83.0%/1.0M (auto)\n")
         assert context is not None
         reading = AgentUsage(context=context)
+    if profile == "agy":
+        reading = _antigravity_reading(83)
     record = _record(profile=profile)
 
     row = (await _tui(record, reading, {profile: 80})).splitlines()[0]
     bot = await _telegram(record, reading, {profile: 80})
 
     assert row == f"███████░ 83% {MARK}"
-    assert "███████░ 83% · 830k / 1.0M" in bot
+    # Antigravity states its share and no count, so none is shown.
+    assert "███████░ 83%" in bot
+    assert ("830k / 1.0M" in bot) is (profile != "agy")
     assert bot.count(MARK) == 2
 
 
@@ -224,6 +237,14 @@ async def test_a_reading_off_the_screen_is_named_and_aged_on_the_detail(
 
     line = "█░░░░░░░ 7% · 17.0k / 256k · read from the screen 4m ago"
     assert shown.count(line) == 1, (surface, shown)
+
+
+@pytest.mark.parametrize("surface,render", SURFACES)
+async def test_a_share_with_no_count_is_drawn_alone(surface: str, render) -> None:
+    shown = await render(_record(profile="agy"), _antigravity_reading(5, 4), {})
+
+    assert shown.count("█░░░░░░░ 5% · read from the screen 4m ago") == 1, (surface, shown)
+    assert "None" not in shown and " / " not in shown, (surface, shown)
 
 
 @pytest.mark.parametrize("surface,render", SURFACES)

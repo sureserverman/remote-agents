@@ -9,7 +9,14 @@ from remote_agents.application.ask_text import whole_request
 
 @pytest.mark.parametrize(
     "text",
-    ("cp a b", "line one\nline two", "echo '\u00e9\u00df \u65e5\u672c \u0416'", "touch \U0001f600"),
+    (
+        "cp a b",
+        "line one\nline two",
+        "a \\\n b\\ c",
+        "a  \n b",
+        "echo '\u00e9\u00df \u65e5\u672c \u0416'",
+        "touch \U0001f600",
+    ),
 )
 def test_text_that_is_seen_as_it_is_can_be_approved(text) -> None:
     assert whole_request((text,), 100) == text
@@ -22,6 +29,8 @@ def test_text_that_is_seen_as_it_is_can_be_approved(text) -> None:
         "mv \u0627 \u0628",
         "rm x\u3164",
         "rm x\u2800y",
+        "rm x\U0001d159y",
+        "rm x\U00013441y",
         "rm x\ufe0f",
         "rm x\u115f",
         "rm x\u202ey",
@@ -29,6 +38,10 @@ def test_text_that_is_seen_as_it_is_can_be_approved(text) -> None:
         "rm x\u00a0y",
         "rm\tx",
         "a\x1b[2Jb",
+        # `rm` is a command of its own here, and a word of `echo` without the space.
+        "echo \\ \nrm -r x",
+        "echo \\  \n\nrm -r x",
+        "echo \\ ",
     ),
     ids=ascii,
 )

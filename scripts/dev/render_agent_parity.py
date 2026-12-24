@@ -161,12 +161,12 @@ ROWS = (
     Row("The program in its pane is verified before keys", ("program",), _has("program")),
 )
 
-_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi")
+_ALL = ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")
 #: The agents with permission modes.
-_MODES = ("claude", "codex", "opencode", "cursor-agent")
+_MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 #: The agents whose command has only ever named one program.
-_ONE_PROGRAM = ("claude", "codex", "opencode", "pi")
-
+_ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
+#: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Checked before a restart resumes it that its conversation still exists", _ONE_PROGRAM): (
@@ -183,11 +183,16 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-176",
         "OpenCode has no rule that lets something review a request for you.",
     ),
+    ('The "Approve for me" choice', ("agy",)): (
+        "DEC-191",
+        "It needs Antigravity's own sandbox, which this computer refuses. Antigravity then asks "
+        "instead, and does not say so.",
+    ),
     ('An "edits without asking" choice', _MODES): (
         "BL-177",
         "It would be a fifth choice, and the database holds four.",
     ),
-    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent")): (
+    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent", "agy")): (
         "BL-174",
         "Not built yet. Claude and Grok change theirs with a key that steps through the modes, so "
         "the mode has to be read first.",
@@ -251,6 +256,27 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Reach it from its maker's own app", ("pi",)): (
         "DEC-193",
         "Pi has no such app.",
+    ),
+    ("A usage limit is read off its screen", ("agy",)): (
+        "BL-188",
+        "Antigravity's words at a limit have not been seen yet.",
+    ),
+    ("Roll a plan over to a fresh session", ("agy",)): (
+        "BL-186",
+        "staged-planning cannot write a handoff under Antigravity yet.",
+    ),
+    ("Roll over with a note", ("agy",)): (
+        "BL-186",
+        "Antigravity has not been measured writing a note, or going on from one.",
+    ),
+    ("Reach it from its maker's own app", ("agy",)): (
+        "BL-187",
+        "Antigravity has one. The switch for it is planned next.",
+    ),
+    ("A new version's screens are checked", ("agy",)): (
+        "DEC-196",
+        "The check runs in an empty home, and there Antigravity stops at terms that only you can "
+        "accept.",
     ),
 }
 

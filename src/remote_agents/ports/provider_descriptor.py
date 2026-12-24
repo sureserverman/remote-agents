@@ -43,6 +43,7 @@ from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
+from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
@@ -72,9 +73,9 @@ class TrustDialog:
     its own agent draws, cross-checked in `tests/provider_contract` against every other agent's
     real capture rather than against its siblings' declarations.
 
-    Short strings, deliberately. A pane capture wraps at the pane's width, so a long sentence
-    can be split across two rows at a width nobody measured — and an identifier that wraps is
-    an identifier that vanishes exactly when the dialog is on screen.
+    Short strings, deliberately. An agent breaks a long row at the pane's width. The classifier
+    puts a phrase broken at a word on one row again, but not one broken inside a word or by the
+    border of a box.
     """
 
     question: str
@@ -109,8 +110,9 @@ class TrustDialog:
     five answers and `Trust` is in every one, so only the whole row tells them apart. Such a
     dialog is answered by its `answer_keys`, and no mark is moved: its rows are not adjacent."""
     last_row: str | None = None
-    """A pattern the whole last row drawn has to match, for an agent that asks before it draws
-    anything else. A conversation that shows the dialog has the agent's own box under it."""
+    """A pattern the end of the screen has to match, from the start of a row, for an agent that
+    asks before it draws anything else. A conversation or a card that shows the dialog has the
+    agent's own rows under it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +166,22 @@ class ExitTasks:
 
     dialog: str
     keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DraftPaging:
+    """How a draft taller than its box is read row by row, for an agent where that is measured.
+
+    `to_start`, `to_end` and `down` are keys by tmux's names: the draft's first and last row, and
+    one row down. The view moves only as far as the cursor needs, and none of the keys may choose
+    anything on a dialog that opened meanwhile. `below` matches the row the agent draws under a view
+    with more to come, without its indent; its group `rows` is how many. The composer's `scrolled`
+    has the same group, for the rows above."""
+
+    to_start: str
+    to_end: str
+    down: str
+    below: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +244,10 @@ class ComposerScreen:
     for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
     the draft's end, and that much is checked against the pasted text. None when the agent draws
     no bar: a draft that shows only its end is then refused."""
+    draft_paging: DraftPaging | None = None
+    """How the whole of a scrolled draft is read before `Enter`. Words the owner typed just before
+    the paste are out of sight, and the end says nothing of them. None accepts the draft by its end
+    alone."""
     side_panel: str | None = None
     """A pattern matching one row of a panel the agent draws down the left of its screen, from
     the row's start up to the `│` that closes it. The panel is cut off before anything above is
@@ -249,6 +271,10 @@ class ComposerScreen:
     """A pasted `/` command, bare or with arguments, opens no menu and `Enter` runs exactly it
     (Pi). It is submitted only where `menu_absent` matches, which such an agent has to declare:
     a menu that is there after all counts as one that disagrees. `command_menu` is not read."""
+    space_closes_file_list: bool = False
+    """An `@name` at the end of a draft opens a list whose first file `Enter` writes into the draft,
+    sending nothing, and a space after the name closes it (Antigravity). The relay types that
+    space."""
     busy_outside_a_turn: bool = False
     """The screen also reads busy, or shows a dialog, over work that ends in no "finished" event: a
     shell command of the owner's, a compaction (Pi). A message is then queued only while a turn is
@@ -330,8 +356,8 @@ class EventLicence:
     no provider's event names: `kind` for an event that always means one thing, `kinds_by_reason`
     for one whose meaning turns on its `reason`, `turn` for one that starts or ends the session's
     turn marker. The hook writes the meaning into the record as a neutral token and the drain
-    reads only that token. An event with none of the three, and not declared `means_nothing`, is
-    a licence that forgot to say -- `tests/provider_contract` refuses it.
+    reads only that token. An event with none of the three, and declared neither `notes_ask` nor
+    `means_nothing`, is a licence that forgot to say -- `tests/provider_contract` refuses it.
 
     Each tuple below is a group of payload fields read in order, the first one present winning,
     and every name in it is a field a measurement licensed (DEC-013, DEC-037). An empty tuple is
@@ -357,6 +383,23 @@ class EventLicence:
     means_nothing: bool = False
     """The declared answer "this installed event means nothing", which no event declares today.
     Kept so a licence can say it rather than leave the meaning out."""
+
+    notes_ask: bool = False
+    """Whether the event is a tool call the agent *may* ask about, which this event cannot tell.
+
+    Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept among
+    the session's last calls (`ports/ask_notes`), for the title watch to use when the agent's own
+    screen shows that the ask is about them (`HookLicence.ask_card`)."""
+
+    forgets_asks: bool = False
+    """Whether the conversation asks its model anew, so that every call it made before is over.
+
+    Antigravity's `PreInvocation`, each of them. What is noted of the conversation's own calls is
+    then of one step, and a card is held against no older one."""
+
+    within_turn: Callable[[Mapping[str, object]], bool] | None = None
+    """Whether an event with a `turn` edge comes inside a turn that runs, and so marks no edge; None
+    when each one does. Antigravity's `PreInvocation` comes before every model call of a turn."""
 
     discriminating_fields: tuple[str, ...] = ()
     """Where the event's `reason` comes from, read as a plain token."""
@@ -438,8 +481,8 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks an older build's hook can miss (`ActivitySource.HYBRID`, Codex's,
-    DEC-063)."""
+    title watch for asks its hook can miss or cannot tell (`ActivitySource.HYBRID`: an older
+    Codex, DEC-063, and Antigravity)."""
 
     reports: frozenset[ActivityKind]
     """The activity kinds this hook reports without inference.
@@ -482,6 +525,12 @@ class HookLicence:
     """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
     alone."""
 
+    in_standard_names: Callable[[Mapping[str, object]], Mapping[str, object]] | None = None
+    """The payload under the names the spool reads (`hook_event_name`, `session_id`, `reason`), or
+    None for a provider that writes them itself. Everything after it, the predicates here included,
+    sees only what this returns, so a field left out of it can be kept nowhere. Antigravity's.
+    """
+
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
     None for none. Such a payload starts, ends and records nothing: it is dropped before the
@@ -507,14 +556,34 @@ class HookLicence:
     do nothing, and so does an event without a usable id, which could not be counted once.
     """
 
+    longest_payload: int = 0
+    """How long a payload is still read whole, for a provider that puts the owner's message in every
+    event and names after it how a turn ended (Antigravity's). 0 for the bound all others share."""
+
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
     """How to read a payload past the bound from its prefix, or None to record nothing for one.
 
     Given the top-level fields `_MARKER_FIELDS` and `prefix_fields` name, as far as the cut
     allows, it returns the document this licence judges, in the standard names, or None.
-    Grok's alone: its answer comes before `hook_event_name` and `session_id`, and its own
-    `hookEventName`, `sessionId`, `promptId` and `reason` come before the answer.
+    With `in_standard_names`, it returns the provider's own names instead, and those are put into
+    the standard ones next (Antigravity's). Grok's gives the standard ones itself: its answer comes
+    before `hook_event_name` and `session_id`, and its own `hookEventName`, `sessionId`, `promptId`
+    and `reason` come before the answer.
     """
+
+    ask_card: Callable[[str], AskCard | None] | None = None
+    """The question on the agent's screen, read off a styled capture, for the title watch to hold
+    the noted call against; None for a provider whose events note none (`EventLicence.notes_ask`).
+    A turn that ends with nothing running forgets its note."""
+
+    noted_aside: Callable[[Mapping[str, object], str | None], bool] | None = None
+    """A predicate naming a noted call that the session's own conversation did not make
+    (`AskNote.aside`), given the agent whose turn runs; None when every call is its own."""
+
+    keeps_its_terminal: bool = False
+    """Whether every conversation of the agent on a pane runs its hooks in the terminal session of
+    that agent, and an agent that one of its commands starts has another. Then a new conversation is
+    told from a nested agent though nothing told that the turn before it ended."""
 
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
@@ -889,10 +958,11 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hook missed some approvals, so
-    the title watcher infers the ask from this title; a hook's own report outranks it. Matched
-    from the start of the title. Terminal metadata, not an upstream contract: a later release
-    that drops it yields no inferred activity (BL-131)."""
+    Antigravity's is the only sign of its asks: its hook tells of calls, not of questions.
+    Codex's is a second one (BL-034, DEC-063): before codex-cli 0.154 its hook missed some
+    approvals, so the title watcher infers the ask from this title; a hook's own report outranks
+    it. Matched from the start of the title. Terminal metadata, not an upstream contract: a later
+    release that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
     """How to start the agent with no login so a new version's screens can be checked, or None

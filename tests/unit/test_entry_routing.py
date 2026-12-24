@@ -314,7 +314,7 @@ def test_the_fold_key_runs_this_interpreter_rather_than_a_name_on_path() -> None
 
     command = tui._panes_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "panes")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "panes")
 
 
 def test_an_unknown_console_action_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,7 +334,7 @@ def test_the_projects_key_runs_this_interpreter_rather_than_a_name_on_path() -> 
 
     command = tui._projects_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "projects")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "projects")
 
 
 def test_the_composition_gives_the_console_one_command_per_pane() -> None:
@@ -353,7 +353,7 @@ def test_the_composition_gives_the_console_one_command_per_pane() -> None:
     assert set(commands) == set(ConsolePaneSlot)
     for slot, command in commands.items():
         assert command[0] == sys.executable
-        assert command[1:] == ("-m", "remote_agents", "pane", slot.name.lower())
+        assert command[1:] == ("-I", "-m", "remote_agents", "pane", slot.name.lower())
 
 
 # --- every command shipped text sends the owner to exists --------------------------------
@@ -474,7 +474,7 @@ def test_the_close_command_runs_this_interpreter_rather_than_a_name_on_path() ->
 
     command = tui._close_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "close")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "close")
 
 
 async def test_the_console_close_launcher_detaches_the_child_from_this_process_group(
@@ -508,7 +508,7 @@ async def test_the_console_close_launcher_detaches_the_child_from_this_process_g
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _record)
     await tui._launch_console_close()
 
-    assert seen["argv"] == (sys.executable, "-m", "remote_agents", "console", "close")
+    assert seen["argv"] == (sys.executable, "-I", "-m", "remote_agents", "console", "close")
     assert seen["start_new_session"] is True, (
         "the closer would be killed with the pane that started it"
     )

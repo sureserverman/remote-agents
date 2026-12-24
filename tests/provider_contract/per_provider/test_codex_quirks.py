@@ -13,7 +13,6 @@ measurement showed are dangerous, so a case fails if the parser widens.
 from __future__ import annotations
 
 import json
-import tempfile
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -276,13 +275,12 @@ class _ScriptedRunner:
         return self._result
 
 
-def _settings_home(fixture_name: str) -> Path:
+def _settings_home(home: Path, fixture_name: str) -> Path:
     """Lay the recorded settings file out the way `CODEX_HOME` actually holds it.
 
     Copied into a temporary home rather than read in place, because the reader's contract is
     the *path* `<CODEX_HOME>/app-server-daemon/settings.json` as much as the content.
     """
-    home = Path(tempfile.mkdtemp())
     daemon_directory = home / "app-server-daemon"
     daemon_directory.mkdir(parents=True)
     (daemon_directory / "settings.json").write_text(
@@ -292,7 +290,7 @@ def _settings_home(fixture_name: str) -> Path:
     return home
 
 
-async def test_the_recorded_settings_file_reads_as_active() -> None:
+async def test_the_recorded_settings_file_reads_as_active(tmp_path: Path) -> None:
     """The contract this reading now rests on: Codex's own daemon settings file.
 
     It rested on a `remoteControl/status/read` RPC until 2026-09-03, with fixtures whose
@@ -320,7 +318,7 @@ async def test_the_recorded_settings_file_reads_as_active() -> None:
     )
     assert isinstance(wired, CodexRemoteControl), "the registry wires codex's own adapter"
 
-    home = _settings_home("settings-enabled.json")
+    home = _settings_home(tmp_path, "settings-enabled.json")
     assert await CodexHomeSettings(home=home).remote_control_preference() is True
 
     status = await CodexRemoteControl(
@@ -330,14 +328,14 @@ async def test_the_recorded_settings_file_reads_as_active() -> None:
     assert status.state is RemoteControlState.ACTIVE
 
 
-async def test_the_recorded_settings_file_reads_as_inactive() -> None:
+async def test_the_recorded_settings_file_reads_as_inactive(tmp_path: Path) -> None:
     from remote_agents.adapters.agents.codex.remote_control import (
         CodexHomeSettings,
         CodexRemoteControl,
     )
     from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 
-    home = _settings_home("settings-disabled.json")
+    home = _settings_home(tmp_path, "settings-disabled.json")
     status = await CodexRemoteControl(
         runner=_ScriptedRunner(_running_probe()), settings=CodexHomeSettings(home=home)
     ).status()

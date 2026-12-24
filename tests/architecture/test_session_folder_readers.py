@@ -109,6 +109,16 @@ _TABLE: dict[Site, tuple[Kind, str]] = {
         "self._project_paths.get(project_id)",
     ): (Kind.PROJECT, "which project a resume list is for; worktree folders are added after"),
     Site(
+        "adapters/agents/agy/conversations.py",
+        "AgyConversationCatalogue._projects_for",
+        "self._project_paths.get(project_id)",
+    ): (Kind.PROJECT, "which project a resume list is for; worktree folders are added after"),
+    Site(
+        "adapters/agents/agy/conversations.py",
+        "AgyConversationCatalogue._projects_for",
+        "self._project_paths.items()",
+    ): (Kind.PROJECT, "which project a resume list is for; worktree folders are added after"),
+    Site(
         "adapters/agents/pi/sessions.py",
         "PiSessionCatalogue._projects_for",
         "self._project_paths.get(project_id)",

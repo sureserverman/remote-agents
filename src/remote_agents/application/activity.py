@@ -45,6 +45,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -59,6 +60,7 @@ from remote_agents.ports.agent_activity import (
     AgentActivity,
     bounded_detail_line,
 )
+from remote_agents.ports.ask_notes import AskCard, AskNote
 from remote_agents.ports.session_identity import safe_session_id
 from remote_agents.ports.session_store import SessionStore
 
@@ -396,8 +398,26 @@ def observe_codex_action_required(
     )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class NotedAsks:
+    """What turns a waiting title into the ask it is about, for an agent whose hook notes calls."""
+
+    cards: Mapping[str, Callable[[str], AskCard | None]]
+    """Each such profile, and the question it reads off a screen."""
+
+    notes: Callable[[str], tuple[AskNote, ...]]
+    """The calls of a session noted last, oldest first."""
+
+    screen: Callable[[SessionId], Awaitable[str]]
+    """The pane, styled: an agent's own rows are told from its command's by how they are drawn."""
+
+    sweep: Callable[[Collection[str]], None]
+    """Forget the notes of every session but these (`AskNotes.sweep`)."""
+
+
 class CodexApprovalWatcher:
-    """Watch Codex panes for an approval its own hook may not report (builds before 0.154).
+    """Watch the titles of the agents whose hook cannot say that they wait: Antigravity, and Codex
+    before 0.154, whose own hook may miss an approval.
 
     Application-layer under DEC-001: the terminal is reached through a callable the caller
     supplies, so nothing here knows what tmux is, and the driver adapter never reaches a pane.
@@ -408,9 +428,22 @@ class CodexApprovalWatcher:
     kind -- it told the owner nothing they could act on, and it was the only thing here that
     ever touched pane content. The second is the whole of DEC-063 and is unchanged.
 
-    So this now reads titles and nothing else, for `ActivitySource.HYBRID` sessions and nothing
-    else. It holds one boolean per session -- whether the anchored marker was present last pass --
-    and never a title, a capture, a command, a prompt, a path or a provider identifier.
+    So of Codex this reads titles and nothing else. It holds one
+    boolean per session -- whether the anchored marker was present last pass -- and never a title,
+    a capture, a command, a prompt, a path or a provider identifier.
+
+    **Antigravity's sessions are read further, while their title says they wait** (`noted`). Its
+    hook notes every tool call and cannot say which one is asked about, so the vertical reads the
+    question off the screen once per pass, and says whether it is about the noted call. If it is,
+    the note's words are the agent's own and the question is told with them. If not, it is told
+    hedged and without words, as above. Each question is told once, and the next one is told though
+    the title never went: it is drawn differently, or its call was noted after the last was told.
+    Missed, when the title was not seen clear between the two, is a second question on a screen no
+    question can be read off; and one drawn like the first that matches no note, when its call was
+    noted before the first was told (two calls of one step) or counts as another's. So is the second
+    of two calls of one step with the same words. A question of which the pane shows only a part is
+    told once more when the pane's width changes. Of the screen a digest that names the question is
+    kept, and of the look its time (DEC-194).
     """
 
     def __init__(
@@ -419,10 +452,17 @@ class CodexApprovalWatcher:
         title: Callable[[SessionId], Awaitable[str]],
         *,
         watched_profiles: Mapping[str, Pattern[str]],
+        noted: NotedAsks | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._store = store
         self._title = title
+        self._noted = noted
+        #: The question each session was last told of, until its title is seen clear: its card's
+        #: mark, or None when none could be read off the screen, and since when it was known.
+        self._told: dict[str, tuple[str | None, datetime]] = {}
+        #: The sessions this service told of any question, so that a later one is known as another.
+        self._asked: set[str] = set()
         # The `HYBRID` profiles and the approval title each declares, from each vertical through
         # composition: this module names no provider and spells no title (BL-050, BL-131).
         # Required, because an empty default would watch nothing and fail silent on exactly the
@@ -440,6 +480,12 @@ class CodexApprovalWatcher:
     def mark_needs_answer_reported(self, session_ids: Collection[str]) -> None:
         """Let this pass prefer a same-pass provider permission over the title edge."""
         self._reported_needs_answer_session_ids = frozenset(session_ids)
+
+    def waiting(self) -> frozenset[str]:
+        """The sessions whose question still stood at the last look, or could not be looked at."""
+        return frozenset({key for key, value in self._action_required.items() if value}).union(
+            self._told
+        )
 
     async def poll(self) -> tuple[AgentActivity, ...]:
         """Take one look at every running session whose provider can escalate past its hook."""
@@ -459,6 +505,11 @@ class CodexApprovalWatcher:
             key: value for key, value in self._action_required.items() if key in live
         }
         self._title_observed.intersection_update(live)
+        self._told = {key: value for key, value in self._told.items() if key in live}
+        self._asked.intersection_update(live)
+        if self._noted is not None:
+            # What an agent was about to run is nobody's business once its session is over.
+            await asyncio.to_thread(self._noted.sweep, live)
 
         activities = []
         for record in watched:
@@ -479,7 +530,7 @@ class CodexApprovalWatcher:
                 # notice can duplicate the old prompt, but silently missing the new one would
                 # strand the owner with no actionable alert.
                 self._action_required[key] = False
-                _LOG.warning("could not read a Codex pane title while watching activity")
+                _LOG.warning("could not read a pane title while watching activity")
                 continue
             had_successful_title = key in self._title_observed
             action_required, activity = observe_codex_action_required(
@@ -491,6 +542,15 @@ class CodexApprovalWatcher:
             )
             self._action_required[key] = action_required
             self._title_observed.add(key)
+            card_on = None if self._noted is None else self._noted.cards.get(str(record.profile_id))
+            if card_on is not None:
+                if not action_required:
+                    self._told.pop(key, None)
+                    continue
+                ask = await self._card_ask(record.session_id, card_on)
+                if ask is not None:
+                    activities.append(ask)
+                continue
             # A provider-reported permission in the same pass is stronger evidence of the same
             # wait.  Remember the marker but do not make the owner hear it twice; a clear title
             # re-arms the next native prompt.
@@ -501,3 +561,70 @@ class CodexApprovalWatcher:
             ):
                 activities.append(activity)
         return tuple(activities)
+
+    async def _card_ask(
+        self, session_id: SessionId, card_on: Callable[[str], AskCard | None]
+    ) -> AgentActivity | None:
+        """The question on a waiting session's screen, or None when this service told it before.
+
+        One that already stands at the first look is told too. It may have come since the session
+        began, or while no service ran; and one told before a restart changes nothing for the
+        owner, whose message already has the same words (`notification_policy.unheard`).
+        """
+        assert self._noted is not None
+        key = str(session_id)
+        told = self._told.get(key)
+        looked = self._now()
+        # The screen before the note: a card's own note is on disk before the card is drawn.
+        try:
+            screen = await asyncio.wait_for(
+                self._noted.screen(session_id), timeout=self._title_timeout
+            )
+            card = card_on(screen)
+        except Exception:
+            _LOG.warning("could not read a waiting pane while watching activity")
+            card = None
+        if card is None:
+            if told is not None:
+                return None
+            # Nobody could look, or nothing known is drawn. The title is all there is to tell.
+            self._told[key] = (None, looked)
+            return self._ask(key, None)
+        notes: tuple[AskNote, ...] = ()
+        try:
+            notes = await asyncio.to_thread(self._noted.notes, key)
+        except Exception:
+            _LOG.warning("could not read the noted tool calls while watching activity")
+        about = [note for note in notes if note.detail is not None and card.shows(note.detail)]
+        shown = max(about, key=lambda note: note.at, default=None)
+        if told is not None:
+            mark, since = told
+            # A card drawn alike is another question when it is about a call noted since. One that
+            # matches no note is too, when the conversation itself has made a call since: it makes
+            # none while its card stands. Another's call says nothing of that.
+            if shown is not None:
+                again = shown.at > since
+            else:
+                again = card.holds_up and any(
+                    since < note.at <= looked for note in notes if not note.aside
+                )
+            if mark in (None, card.mark) and not again:
+                self._told[key] = (card.mark, since)
+                return None
+        self._told[key] = (card.mark, looked if shown is None else max(looked, shown.at))
+        return self._ask(key, shown)
+
+    def _ask(self, key: str, note: AskNote | None) -> AgentActivity:
+        anew = key in self._asked
+        self._asked.add(key)
+        return AgentActivity(
+            session_id=key,
+            kind=ActivityKind.NEEDS_ANSWER,
+            detail=None if note is None else note.detail,
+            observed_at=self._now(),
+            confidence=(
+                ActivityConfidence.INFERRED if note is None else ActivityConfidence.REPORTED
+            ),
+            ask=None if note is None else note.ask,
+            asked_anew=anew,
+        )

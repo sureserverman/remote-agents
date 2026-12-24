@@ -773,8 +773,8 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     COMPOSER_HOLDS_TEXT: (
         "The stop was not sent: the agent's input holds text or is in shell mode.",
-        "The exit keys end in Enter, which would have submitted that text as a message -- or, in "
-        "shell mode, run the line as a command -- instead of stopping the agent. Nothing was "
+        "With text there the exit keys can submit it as a message -- or, in shell mode, run it as "
+        "a command -- or do nothing, instead of stopping the agent. Nothing was "
         "typed and the session is still running. Clear the input or leave shell mode in the "
         "session, then stop it again, or force stop it.",
     ),
@@ -794,9 +794,9 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     AGENT_ASKING: (
         "The stop was not sent: the agent is asking a question, or a menu is open.",
-        "A dialog or the Remote Control menu is open in the session, and the exit keys end in "
-        "Enter, which would have chosen for you — an approval dialog opens on its yes option, "
-        "and the menu's Enter keeps the agent running. Nothing was typed and the session is "
+        "A dialog or the Remote Control menu is open in the session, and the exit keys "
+        "could have chosen for you — an approval dialog opens on its yes option, and the menu "
+        "keeps the agent running. Nothing was typed and the session is "
         "still running. Answer the dialog or close the menu (Esc) in the session, then stop "
         "again, or force stop it.",
     ),
@@ -809,7 +809,7 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     TURN_RUNNING: (
         "The stop was not sent: the agent's screen could not be read.",
-        "Grok Build's exit keys go only onto a screen this host recognises, and this one is not. "
+        "This agent's exit keys go only onto a screen this host recognises, and this one is not. "
         "Nothing was typed and the session is still running. Look at the session, then stop it "
         "again, or force stop it.",
     ),

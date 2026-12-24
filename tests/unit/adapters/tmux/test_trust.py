@@ -1,3 +1,5 @@
+import textwrap
+
 import pytest
 from trust_captures import capture
 
@@ -376,3 +378,29 @@ def test_one_row_carrying_both_answers_plans_nothing() -> None:
 
     assert plan_trust_keys(side_by_side, _dialog("codex"), accept=True) is None
     assert plan_trust_keys(side_by_side, _dialog("codex"), accept=False) is None
+
+
+@pytest.mark.parametrize("width", [80, 40, 32])
+@pytest.mark.parametrize("profile", ["claude", "codex"])
+def test_a_question_broken_at_a_word_by_a_narrow_pane_is_still_asked(profile, width) -> None:
+    """Drawn anew at the width, as an agent does. The console's pane is 39 on a terminal of 66."""
+    screen = _REAL_PROMPT if profile == "claude" else capture("codex")
+    rows = [
+        broken
+        for row in screen.splitlines()
+        for broken in textwrap.wrap(row, width, subsequent_indent=" ", drop_whitespace=True) or [""]
+    ]
+    narrow = "\n".join(rows)
+    dialog = _dialog(profile)
+    phrases = (dialog.question, dialog.affirmative, dialog.negative)
+    assert width != 32 or any(phrase not in narrow for phrase in phrases)
+
+    assert classify_trust_capture(narrow, dialog) is TrustState.AWAITING
+    for accept in (True, False):
+        wide = plan_trust_keys(screen, dialog, accept=accept)
+        assert wide is not None and plan_trust_keys(narrow, dialog, accept=accept) == wide
+
+
+def test_words_on_two_sides_of_a_blank_row_are_not_the_question() -> None:
+    apart = _REAL_PROMPT.replace("Quick safety check", "Quick safety\n\n check")
+    assert classify_trust_capture(apart, _dialog("claude")) is TrustState.UNKNOWN

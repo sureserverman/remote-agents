@@ -45,6 +45,8 @@ _MEASURED: dict[str, frozenset[str]] = {
     # Pi's own list of bindings names none, and none of `F1` to `F12` changed its screen
     # (docs/acceptance-pi-screens.md, 0.85.1, 2026-12-23).
     "pi": frozenset(),
+    # Its own `?` page and `keybindings.json` (docs/acceptance-agy-screens.md, 1.6.4, 2026-12-23).
+    "agy": frozenset({"F2", "F4", "F5", "F6", "F7"}),
 }
 
 

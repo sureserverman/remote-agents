@@ -9,6 +9,7 @@ from pathlib import Path
 from remote_agents.application.backend import Backend
 from remote_agents.application.console import RecoveryReport
 from remote_agents.application.profiles import ProfileAvailability
+from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import SessionId, SessionRecord
 from remote_agents.ports.console import RemoteControlMark, StatusBarPalette
 from remote_agents.ports.state_events import StateEvents
@@ -46,6 +47,7 @@ class TuiContext:
     attach_argv: Callable[[str], tuple[str, ...]]
     #: Each curated profile's display name, folded from the providers' own descriptors by the
     #: composition root, as the bot is handed its own: this surface imports no provider.
+    #: Where an agent is chosen, `offered_as` draws it: rows say the command's own word instead.
     names: Mapping[str, str] = field(default_factory=dict)
     # `capture_redactions` is not a capability but a parameter of one: it tunes
     # `backend.capture`, can only remove text from what is rendered, and is inert when
@@ -155,8 +157,9 @@ class TuiContext:
     ) = None
     # Resizes this process's own tmux pane to a height, in rows. Wired under console hosting
     # only, bound to `$TMUX_PANE`; the limits pane asks for exactly the rows it draws, and the
-    # rows come from the feed below it (the console facelift's cell budget).
-    console_fit_pane: Callable[[int], Awaitable[None]] | None = None
+    # rows come from the feed below it (the console facelift's cell budget). Answers the most rows
+    # the pane can have, or `None` where that is not known.
+    console_fit_pane: Callable[[int], Awaitable[int | None]] | None = None
     console_recovery: RecoveryReport | None = None
     # Where this surface remembers the one thing it remembers -- which order the projects
     # pane opens in. A *path*, wired by the composition root (DEC-046), rather than a
@@ -212,3 +215,7 @@ class TuiContext:
         validation this class used to do, so the check is not lost by moving.
         """
         return self.backend.max_label_length
+
+    def offered_as(self, profile_id: str) -> str:
+        """What a list to choose an agent from calls it: its name, in this surface's lower case."""
+        return self.names.get(profile_id, launch_token(profile_id)).lower()

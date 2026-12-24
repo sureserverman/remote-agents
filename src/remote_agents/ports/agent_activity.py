@@ -245,8 +245,9 @@ class ActivitySource(Enum):
 
     This is deliberately provider capability rather than installer state. A hook-exclusive
     source has a stable, already-qualified hook path and is watched no other way. A hybrid
-    source is Codex alone: it reports through hooks *and* carries a native approval escalation
-    that bypasses them, which the pane-title edge infers (DEC-063).
+    source reports through hooks *and* asks where they do not say so, which the pane-title edge
+    infers: Codex, whose native approval escalation bypassed them (DEC-063), and Antigravity, whose
+    hook tells of each tool call and never whether it is asked about.
 
     `UNOBSERVED` replaced `QUIET_ONLY` on 2026-08-30, when the pane-digest watch was retired
     with the `quiet` kind. The old member described profiles this service watched by hashing
@@ -317,6 +318,9 @@ class AgentActivity:
     one recorded before the window was kept, or one nothing could classify -- so a reader never
     has to tell "not a limit stop" from "a stop with nothing known" by this field alone.
     """
+    asked_anew: bool = False
+    """A `NEEDS_ANSWER` known to be another question than the one told before it, by a watch that
+    tells each once (DEC-194). Not stored: after a restart nobody knows it any more."""
     paused: bool = False
     """A `COMPLETED` whose turn only paused for the agent's own background work (DEC-129).
 

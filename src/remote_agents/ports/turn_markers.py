@@ -16,9 +16,12 @@ from typing import Protocol
 class TurnMarkers(Protocol):
     """Start, end and read the per-session "a turn started" marker; never raises."""
 
-    def start(self, session_id: str, owner: str | None = None) -> None:
+    def start(
+        self, session_id: str, owner: str | None = None, *, terminal: int | None = None
+    ) -> None:
         """Mark a turn started now by agent `owner` -- refreshing the time of a marker already
-        there, whose owner, if it has one, stays."""
+        there, whose owner, if it has one, stays. One that was started in the same `terminal`
+        session, by its number, gives way: that is the next conversation of the same agent."""
         ...
 
     def end(self, session_id: str) -> None:

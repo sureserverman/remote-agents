@@ -50,6 +50,7 @@ _ANSWER = re.compile(r"(?:(?P<digit>\d) | {2})\([●○]\) (?P<words>.*)")
 _YES = "Yes, proceed"
 _NO = "No, reject (type to add feedback)"
 _WORDS = {PermissionAnswer.ONCE: _YES, PermissionAnswer.REJECT: _NO}
+_FILE = re.compile(r"›  Allow Edit to .+\?")
 #: The rows a command's card may end with besides those two. Neither is ever chosen.
 _LASTING = ("Always allow: ", "Never allow: ", "Yes, and don't ask again for")
 _SCOPE = re.compile(
@@ -99,6 +100,19 @@ def command_card(screen: str) -> Card | None:
     if digits is None or not command.strip() or {_SPACE, _ODD, "\x1b"} & set(command):
         return None
     return Card(command, digits)
+
+
+def _asks_for_a_file(screen: str) -> bool:
+    """Whether the card that holds the keys is a file edit's, which no answer from here is for. It
+    has Grok's own title and no command under it, which a command's always has."""
+    found = _CARD.search(_drawn(screen))
+    rows = [] if found is None else [line[3:].strip() for line in found["card"].splitlines()]
+    rows = [row for row in rows if row]
+    return (
+        bool(rows)
+        and _FILE.fullmatch(rows[0]) is not None
+        and not any(row.startswith(("│", "┆")) for row in rows)
+    )
 
 
 def _ended(row: str) -> str:
@@ -185,7 +199,7 @@ class GrokAskAnswers:
         card = command_card(screen)
         if card is not None:
             return _shown(session_id, card, report[1])
-        if _box(screen):
+        if _box(screen) or _asks_for_a_file(screen):
             return None
         raise AskUnreadable("no whole command card, and no input box")
 

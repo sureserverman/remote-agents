@@ -33,6 +33,7 @@ from remote_agents.domain.trust import TrustState
 from remote_agents.ports.provider_descriptor import TrustDialog
 
 PI_PANES = Path(__file__).parents[1] / "fixtures" / "panes" / "pi"
+AGY_PANES = PI_PANES.with_name("agy")
 
 #: The recorded captures, by the profile they were taken from. Real panes, 120x40, each agent
 #: launched into a directory it had never been asked about (Task 1.1). Read through
@@ -52,7 +53,7 @@ def test_the_captures_this_contract_reads_are_the_ones_that_were_measured() -> N
     Named first because every assertion below is vacuous without it: `glob` returning nothing
     makes each cross-check a loop over zero captures, which passes.
     """
-    assert set(_CAPTURES) >= {"codex", "cursor-agent", "opencode", "claude", "pi"}, sorted(
+    assert set(_CAPTURES) >= {"codex", "cursor-agent", "opencode", "claude", "pi", "agy"}, sorted(
         _CAPTURES
     )
     # codex 0.153.4-0.155.1 asked cursor-agent's question word for word; 0.158.0 asks its own
@@ -169,6 +170,78 @@ def test_a_conversation_that_shows_pi_s_whole_question_is_not_asking() -> None:
     assert classify_trust_capture(shown, _pi()) is TrustState.UNKNOWN
 
 
+def _agy() -> TrustDialog:
+    dialog = _dialogs()["agy"]
+    assert isinstance(dialog, TrustDialog)
+    return dialog
+
+
+#: At 39 columns the question is on two rows, and at 24 its first answer is as well.
+AGY_ASKS = [
+    _CAPTURES["agy"],
+    *(
+        (AGY_PANES / f"dialog_trust_{width}.txt").read_text(encoding="utf-8")
+        for width in (50, 39, 24)
+    ),
+]
+
+
+@pytest.mark.parametrize("screen", AGY_ASKS, ids=["100", "50", "39", "24"])
+def test_antigravity_s_question_is_answered_from_the_row_its_mark_is_on(screen: str) -> None:
+    assert classify_trust_capture(screen, _agy()) is TrustState.AWAITING
+    assert plan_trust_keys(screen, _agy()) == ("Enter",)
+    assert plan_trust_keys(screen, _agy(), accept=False) == ("Down", "Enter")
+
+    moved = screen.replace("> Yes,", "  Yes,").replace("  No, exit", "> No, exit")
+    assert moved.count(">") == 1 and moved != screen
+    assert plan_trust_keys(moved, _agy()) == ("Up", "Enter")
+    assert plan_trust_keys(moved, _agy(), accept=False) == ("Enter",)
+
+
+def test_a_screen_that_shows_antigravity_s_question_in_words_is_not_asking() -> None:
+    """In the transcript every row is indented."""
+    asked = "\n".join(f"  {row}" for row in _CAPTURES["agy"].rstrip().splitlines()[:-1])
+    for under in ("idle_after_turn", "draft", "busy", "menu_arguments"):
+        shown = (AGY_PANES / f"{under}.txt").read_text(encoding="utf-8")
+        screen = f"{asked}\n{shown[shown.index('─' * 100) :]}"
+        assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN, under
+        assert plan_trust_keys(screen, _agy(), accept=False) is None
+
+
+@pytest.mark.parametrize("asked", AGY_ASKS, ids=["100", "50", "39", "24"])
+@pytest.mark.parametrize(
+    "under",
+    ["command_card", "command_card_50", "edit_card_50", "question_card", "dialog_diff"]
+    + ["idle", "draft", "busy", "subagent_card", "shell_mode"],
+)
+def test_antigravity_s_question_with_anything_under_it_is_not_asking(
+    asked: str, under: str
+) -> None:
+    """The further lines of a command start at the left edge, so a card can hold the question as it
+    is drawn, and `Enter` there runs the command."""
+    shown = (AGY_PANES / f"{under}.txt").read_text(encoding="utf-8")
+    rows = shown.splitlines()
+    # From the box or a card's first answer down; a page has neither, and stands whole.
+    marked = [at for at, row in enumerate(rows) if row.startswith(("─" * 40, "> "))]
+    screen = "\n".join([asked.rstrip(), *rows[marked[-1] if marked else 0 :]])
+    assert classify_trust_capture(asked, _agy()) is TrustState.AWAITING
+    assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN
+    for accept in (True, False):
+        assert plan_trust_keys(screen, _agy(), accept=accept) is None
+
+
+@pytest.mark.parametrize("asked", AGY_ASKS, ids=["100", "50", "39", "24"])
+def test_antigravity_s_question_without_its_answers_takes_no_key(asked: str) -> None:
+    """As a pane too short for it draws it: the top stays."""
+    rows = asked.rstrip().splitlines()
+    first_answer = next(at for at, row in enumerate(rows) if row.startswith("> "))
+    for shown in range(1, first_answer + 2):
+        screen = "\n".join(rows[:shown])
+        assert classify_trust_capture(screen, _agy()) is TrustState.UNKNOWN
+        for accept in (True, False):
+            assert plan_trust_keys(screen, _agy(), accept=accept) is None
+
+
 def test_no_two_providers_identify_themselves_by_the_same_string() -> None:
     declared = [(profile, dialog.identifies_by) for profile, dialog in _dialogs().items() if dialog]
     identifiers = [identifier for _, identifier in declared]
@@ -196,7 +269,7 @@ def test_each_identifier_appears_in_its_own_capture_and_in_no_others(profile: st
             f"capture, so {other}'s row arithmetic would be applied to {profile}'s screen"
         )
     own = _dialogs().get(profile)
-    if own is not None and profile in {"codex", "cursor-agent", "pi"}:
+    if own is not None and profile in {"codex", "cursor-agent", "pi", "agy"}:
         assert own.identifies_by in capture, (
             f"{profile} declares {own.identifies_by!r}, which is not in the capture that was "
             "measured from it — the dialog would never be recognised at all"

@@ -1,0 +1,40 @@
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someonexx@example.com (Antigravity Starter Quota
+  Gemini Helium (High)
+  /tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+> /config
+  ⎿  Exited /config command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are
+     now required, so some requests may fail. Run
+     /logout to sign in again.
+
+> /model
+  ⎿  Exited /model command
+
+> /agents
+  ⎿  Exited /agents command
+
+> /tasks
+  ⎿  Exited /tasks command
+
+──────────────────────────────────────────────────
+>
+──────────────────────────────────────── ctx 0% ──
+   CLI    Other   (tab to cycle)
+
+  Conversations
+  Type to search conversations...
+> An earlier conversatio     4 steps         Jun 7
+  An earlier conversatio     4 steps         Jun 7
+  An earlier conversati    100 steps         Jun 7
+  An earlier conversati    131 steps         Jun 7
+
+Keyboard: enter Select  f2 Rename  f4 Delete
+  tab Switch Tab  esc Go back / Clear search
+
+                              Gemini Helium · high

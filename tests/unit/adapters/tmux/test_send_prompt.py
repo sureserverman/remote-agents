@@ -16,6 +16,7 @@ The two rules that carry the safety, each with its own cases:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -151,6 +152,29 @@ def test_an_idle_pane_gets_the_text_through_a_buffer_then_one_enter() -> None:
     assert load[-3:] == ("-b", buffer, "-")
     assert {"-d", "-p", "-r"} <= set(paste) and buffer in paste
     assert pane.keys == ["Enter"], "exactly one key, and it is Enter"
+
+
+@pytest.mark.parametrize(
+    ("profile", "text", "typed"),
+    [
+        ("agy", "look at @he", "look at @he "),
+        ("agy", "see @a.py\nand @b.py", "see @a.py\nand @b.py "),
+        ("agy", "/btw look at @he", "/btw look at @he "),
+        ("agy", "@he is a file", "@he is a file"),
+        ("agy", "mail me@example.org", "mail me@example.org"),
+        ("agy", "/model", "/model"),
+        ("claude", "look at @he", "look at @he"),
+    ],
+)
+def test_a_file_named_last_is_closed_with_a_space_where_its_list_takes_enter(
+    profile: str, text: str, typed: str
+) -> None:
+    """Antigravity opens a list on it, and `Enter` picks a file and sends nothing."""
+    pane = PromptPane([_screen(profile, "idle")], profile=profile)
+
+    _send(pane, text)
+
+    assert pane.stdin == [typed]
 
 
 def test_a_one_program_pane_is_typed_into_with_no_lookup() -> None:
@@ -887,3 +911,219 @@ def test_a_transcript_still_for_less_than_the_window_is_not_over() -> None:
 
     assert second.reason is PromptReason.BUSY
     assert markers.ended == []
+
+
+# --- a draft that shows only its end ---------------------------------------------------------
+
+_LONG = json.loads((_PANES.parent / "agy_draft_views.json").read_text(encoding="utf-8"))["drafts"]
+_ALONE = [name for name, draft in _LONG.items() if not draft["typed"]]
+
+
+class LongDraftPane(PromptPane):
+    """An Antigravity whose box holds `rows` once pasted into, and moves as the real one's does."""
+
+    def __init__(self, rows: list[str], size: int, *, shows: dict[int, str] | None = None) -> None:
+        super().__init__([_screen("agy", "idle")], profile="agy")
+        self._rows, self._size = rows, size
+        self._cursor, self._top = len(rows) - 1, len(rows) - size
+        self._shows = shows or {}
+        self._held = False
+        self.keys_pressed: list[str] = []
+
+    async def run(self, *argv: str) -> str:
+        if "paste-buffer" in argv:
+            self._held = True
+        if "send-keys" in argv:
+            for key in argv[argv.index("-t") + 2 :]:
+                self._press(key)
+        answer = await super().run(*argv)
+        if "capture-pane" not in argv or not self._held:
+            return answer
+        if len(self.keys_pressed) in self._shows:
+            return self._shows[len(self.keys_pressed)]
+        rule = "─" * 80
+        return "\n".join([rule, *self.view(), f"{rule[10:]} ctx 0% ──", " " * 60 + "Gemini"])
+
+    def _press(self, key: str) -> None:
+        self.keys_pressed.append(key)
+        last = len(self._rows) - 1
+        self._cursor = {"C-Home": 0, "C-End": last, "Down": min(self._cursor + 1, last)}.get(
+            key, self._cursor
+        )
+        self._top = min(max(self._top, self._cursor - self._size + 1), self._cursor)
+        self._held = self._held and key != "Enter"
+
+    def view(self) -> list[str]:
+        below = len(self._rows) - self._top - self._size
+        return [
+            *([f"> ↑ {self._top} more line{'s' * (self._top > 1)}"] if self._top else []),
+            *self._rows[self._top : self._top + self._size],
+            *([f"  ↓ {below} more line{'s' * (below > 1)}"] if below > 0 else []),
+        ]
+
+
+@pytest.mark.parametrize("name", _LONG)
+def test_the_pane_of_these_tests_moves_as_antigravity_s_does(name: str) -> None:
+    draft = _LONG[name]
+    pane, size = LongDraftPane(draft["rows"], draft["size"]), draft["size"]
+    for look, measured in enumerate(draft["views"]):
+        for key in (
+            [[], ["C-Home"], ["Down"] * (2 * size - 1)][look] if look < 3 else (["Down"] * size)
+        ):
+            pane._press(key)
+        assert pane.view() == measured, look
+
+
+@pytest.mark.parametrize("name", _ALONE)
+def test_a_draft_taller_than_its_box_is_read_whole_before_enter(name: str) -> None:
+    draft = _LONG[name]
+    pane = LongDraftPane(draft["rows"], draft["size"])
+
+    assert _send(pane, draft["text"]).outcome is PromptOutcome.SENT
+
+    assert pane.keys_pressed[0] == "C-Home"
+    assert pane.keys_pressed[-2:] == ["C-End", "Enter"]
+    assert set(pane.keys_pressed[1:-2]) <= {"Down"}
+
+
+@pytest.mark.parametrize("name", _ALONE)
+def test_a_word_typed_at_the_cursor_between_two_looks_is_seen_by_a_later_one(name: str) -> None:
+    """The row has room for it, so no count changes. Only what follows the last look goes unseen."""
+
+    class Typing(LongDraftPane):
+        looks, typed_after = 0, 0
+
+        def view(self) -> list[str]:
+            drawn = super().view()
+            self.looks += 1
+            if self.looks == self.typed_after:
+                self._rows = [*self._rows]
+                self._rows[self._cursor] += " no"
+            return drawn
+
+    draft = _LONG[name]
+    alone = Typing(draft["rows"], draft["size"])
+    assert _send(alone, draft["text"]).outcome is PromptOutcome.SENT
+
+    for look in range(1, alone.looks):
+        pane = Typing(draft["rows"], draft["size"])
+        pane.typed_after = look
+        assert _send(pane, draft["text"]).outcome is PromptOutcome.UNCONFIRMED, look
+        assert "Enter" not in pane.keys_pressed, look
+
+
+@pytest.mark.parametrize("name", _ALONE)
+def test_a_page_nobody_asked_for_means_that_someone_moved_the_cursor(name: str) -> None:
+    """Seen once, and back in its place at the next look. A late draw shows the page before."""
+
+    class Moved(LongDraftPane):
+        looks, moved_at = 0, 0
+
+        def view(self) -> list[str]:
+            self.looks += 1
+            if self.looks != self.moved_at:
+                return super().view()
+            here, self._top = self._top, 1 if self._top != 1 else 2
+            drawn, self._top = super().view(), here
+            return drawn
+
+    draft = _LONG[name]
+    alone = Moved(draft["rows"], draft["size"])
+    assert _send(alone, draft["text"]).outcome is PromptOutcome.SENT
+
+    for look in range(2, alone.looks + 1):
+        pane = Moved(draft["rows"], draft["size"])
+        pane.moved_at = look
+        assert _send(pane, draft["text"]).outcome is PromptOutcome.UNCONFIRMED, look
+        assert "Enter" not in pane.keys_pressed, look
+
+
+@pytest.mark.parametrize("name", [name for name in _LONG if name not in _ALONE])
+def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: str) -> None:
+    """Few words, the message's own sentence once more, or all of it: wherever they stand."""
+    draft = _LONG[name]
+    pane = LongDraftPane(draft["rows"], draft["size"])
+
+    delivery = _send(pane, draft["text"])
+
+    assert delivery.outcome is PromptOutcome.UNCONFIRMED
+    assert delivery.reason is PromptReason.DRAFT_NOT_SEEN
+    assert "Enter" not in pane.keys_pressed
+    assert pane.keys_pressed[-1] == "C-End", "the owner types on where they were"
+
+
+@pytest.mark.parametrize("name", _ALONE)
+def test_one_other_row_anywhere_in_a_long_draft_is_noticed(name: str) -> None:
+    draft = _LONG[name]
+    for at in range(len(draft["rows"])):
+        rows = [*draft["rows"][:at], "  no, wait", *draft["rows"][at:]]
+        pane = LongDraftPane(rows, draft["size"])
+        assert _send(pane, draft["text"]).outcome is PromptOutcome.UNCONFIRMED, at
+        assert "Enter" not in pane.keys_pressed, at
+
+
+@pytest.mark.parametrize(
+    ("then", "reason"),
+    [("dialog_trust", PromptReason.DIALOG), ("idle", PromptReason.DRAFT_NOT_SEEN)],
+)
+@pytest.mark.parametrize("pressed", [1, 12, 23])
+def test_a_screen_that_changes_during_the_look_gets_no_enter(
+    then: str, reason: PromptReason, pressed: int
+) -> None:
+    draft = _LONG["prose_39x24"]
+    pane = LongDraftPane(draft["rows"], draft["size"], shows={pressed: _screen("agy", then)})
+
+    delivery = _send(pane, draft["text"])
+
+    assert (delivery.outcome, delivery.reason) == (PromptOutcome.UNCONFIRMED, reason)
+    assert "Enter" not in pane.keys_pressed
+
+
+@pytest.mark.parametrize("late", [1, 2, 3])
+def test_a_view_that_is_drawn_late_is_waited_for(late: int) -> None:
+    class Late(LongDraftPane):
+        waiting, drawn = 0, None
+
+        def view(self) -> list[str]:
+            fresh = super().view()
+            if self.drawn is not None and fresh != self.drawn and self.waiting < late:
+                self.waiting += 1
+                return self.drawn
+            self.drawn, self.waiting = fresh, 0
+            return fresh
+
+    draft = _LONG["prose_39x24"]
+    pane = Late(draft["rows"], draft["size"])
+
+    delivery = _send(pane, draft["text"])
+
+    assert (delivery.outcome is PromptOutcome.SENT) is (late < 3)
+    assert ("Enter" in pane.keys_pressed) is (late < 3)
+
+
+def test_a_first_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message() -> None:
+    """Nothing is out of sight here, so Ctrl+Home changes nothing."""
+    rows = ["> ↑ 3 more lines", "  the rest of it"]
+    pane = LongDraftPane(rows, size=2)
+
+    assert _send(pane, "↑ 3 more lines\nthe rest of it").outcome is PromptOutcome.SENT
+    assert pane.keys_pressed == ["C-Home", "C-End", "Enter"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 6])
+@pytest.mark.parametrize("mark", ["↑ 3 more lines", "↓ 3 more lines"])
+def test_a_last_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message(
+    mark: str, size: int
+) -> None:
+    lines = [f"line {number}" for number in range(12)] + [mark]
+    rows = ["> line 0", *(f"  {line}" for line in lines[1:])]
+    pane = LongDraftPane(rows, size)
+
+    assert _send(pane, "\n".join(lines)).outcome is PromptOutcome.SENT
+
+
+def test_a_first_line_like_the_mark_is_read_in_a_message_taller_than_its_box_too() -> None:
+    lines = ["↑ 3 more lines", *(f"line {number}" for number in range(12))]
+    pane = LongDraftPane([f"> {lines[0]}", *(f"  {line}" for line in lines[1:])], size=6)
+
+    assert _send(pane, "\n".join(lines)).outcome is PromptOutcome.SENT

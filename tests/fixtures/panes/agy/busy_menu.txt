@@ -1,0 +1,40 @@
+  ninety-nine
+  one hundred
+  one hundred one
+  one hundred two
+  one hundred three
+  one hundred four
+  one hundred five
+  one hundred six
+  one hundred seven
+  one hundred eight
+  one hundred nine
+  one hundred ten
+  one hundred eleven
+  one hundred twelve
+  one hundred thirteen
+  one hundred fourteen
+  one hundred fifteen
+  one hundred sixteen
+  one hundred seventeen
+  one hundred eighteen
+  one hundred nineteen
+  one hundred twenty
+  one hundred twenty-one
+  one hundred twenty-two
+  one hundred t
+⣟ Generating...
+└ Tip: You can switch conversations with /resume.
+▸ a draft while busy (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /
+────────────────────────────────────────────────────────────────────────────────────────── ctx 5% ──
+> /add-dir                                 Add a directory to the workspace
+  /agents                                  Inspect subagents and list custom agents
+  /artifact                                View and review artifacts
+  /btw                                     Ask a side question without interrupting the current task
+  /changelog                               Show release notes and changes
+   ↓ 138 more
+
+  ↑/↓ Navigate · enter Select · tab Complete
+  Press up to edit queued messages                                              Gemini Helium · high

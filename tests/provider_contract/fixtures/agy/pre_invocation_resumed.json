@@ -1,0 +1,15 @@
+{
+  "artifactDirectoryPath": "/home/owner/.gemini/antigravity-cli/brain/00000004-0000-4000-8000-000000000004",
+  "conversationId": "00000004-0000-4000-8000-000000000004",
+  "cwd": "/home/owner/project",
+  "hookEventName": "PreInvocation",
+  "initialNumSteps": 5,
+  "invocationNum": 0,
+  "lastUserInput": "Reply with the single word again",
+  "modelName": "gemini-helium-high",
+  "rootConversationId": "00000004-0000-4000-8000-000000000004",
+  "transcriptPath": "/home/owner/.gemini/antigravity-cli/brain/00000004-0000-4000-8000-000000000004/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/owner/project"
+  ]
+}

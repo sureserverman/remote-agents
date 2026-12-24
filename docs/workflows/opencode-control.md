@@ -400,7 +400,9 @@ failure alert remains unclaimed.
   own account; one press from `usage-api` sets it, and the next press sets `off`.
 - **Steps:**
   1. While the switch is `off`, the service makes no account request; the OpenCode row still
-     appears reading `OpenCode limits: off in Settings` beside other providers' rows. Session
+     appears reading `OpenCode limits: off in Settings` beside other providers' rows, or `off in
+     Settings` beside its name in a one-line summary. Where `config.toml` cannot be read, the row
+     reads `unreadable` and no request is made either. Session
      context is a separate local read, whatever the switch says: the newest counted assistant
      token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
      that row's model's window from the running shared service's `GET /api/model`. Each process

@@ -1,0 +1,310 @@
+{
+ "_provenance": "Antigravity CLI 1.6.3, 2026-12-23: each text pasted into the empty box of a pane w columns wide and 100 rows tall, never submitted; `rows` are the box's rows as tmux drew them.",
+ "drafts": {
+  "prose39": {
+   "w": 39,
+   "text": "The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. ",
+   "rows": [
+    "> The quick brown fox, which is",
+    "  well-known, jumps over the lazy",
+    "  dog's re-entrant back; see",
+    "  /usr/share/doc/some-package/README.m",
+    "  d and",
+    "  https://example.org/a/very/long/addr",
+    "  ess?with=query&and=more for",
+    "  details. The quick brown fox, which",
+    "  is well-known, jumps over the lazy",
+    "  dog's re-entrant back; see",
+    "  /usr/share/doc/some-package/README.m",
+    "  d and",
+    "  https://example.org/a/very/long/addr",
+    "  ess?with=query&and=more for",
+    "  details. The quick brown fox, which",
+    "  is well-known, jumps over the lazy",
+    "  dog's re-entrant back; see",
+    "  /usr/share/doc/some-package/README.m",
+    "  d and",
+    "  https://example.org/a/very/long/addr",
+    "  ess?with=query&and=more for",
+    "  details. The quick brown fox, which",
+    "  is well-known, jumps over the lazy",
+    "  dog's re-entrant back; see",
+    "  /usr/share/doc/some-package/README.m",
+    "  d and",
+    "  https://example.org/a/very/long/addr",
+    "  ess?with=query&and=more for",
+    "  details."
+   ]
+  },
+  "wide39": {
+   "w": 39,
+   "text": "漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く",
+   "rows": [
+    "> 漢字かな混じり文を書く漢字かな混じり",
+    "  文を書く漢字かな混じり文を書く漢字か",
+    "  な混じり文を書く漢字かな混じり文を書",
+    "  く漢字かな混じり文を書く漢字かな混じ",
+    "  り文を書く漢字かな混じり文を書く漢字",
+    "  かな混じり文を書く漢字かな混じり文を",
+    "  書く漢字かな混じり文を書く漢字かな混",
+    "  じり文を書く漢字かな混じり文を書く漢",
+    "  字かな混じり文を書く漢字かな混じり文",
+    "  を書く漢字かな混じり文を書く漢字かな",
+    "  混じり文を書く漢字かな混じり文を書く",
+    "  漢字かな混じり文を書く漢字かな混じり",
+    "  文を書く漢字かな混じり文を書く漢字か",
+    "  な混じり文を書く漢字かな混じり文を書",
+    "  く漢字かな混じり文を書く漢字かな混じ",
+    "  り文を書く"
+   ]
+  },
+  "mixed39": {
+   "w": 39,
+   "text": "wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 jo",
+   "rows": [
+    "> wide 漢字 and é and 👩💻 joined",
+    "  👍🏽   wide 漢字 and é and 👩💻",
+    "  joined 👍🏽   wide 漢字 and é and",
+    "  👩💻 joined 👍🏽   wide 漢字 and é",
+    "  and 👩💻 joined 👍🏽   wide 漢字 and",
+    "  é and 👩💻 joined 👍🏽   wide 漢字",
+    "  and é and 👩💻 joined 👍🏽   wide",
+    "  漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined",
+    "  👍🏽   wide 漢字 and é and 👩💻",
+    "  joined 👍🏽   wide 漢字 and é and",
+    "  👩💻 joined 👍🏽   wide 漢字 and é",
+    "  and 👩💻 joined 👍🏽   wide 漢字 and",
+    "  é and 👩💻 joined 👍🏽   wide 漢字",
+    "  and é and 👩💻 joined 👍🏽   wide",
+    "  漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined",
+    "  👍🏽   wide 漢字 and é and 👩💻",
+    "  joined 👍🏽   wide 漢字 and é and",
+    "  👩💻 joined 👍🏽   wide 漢字 and é",
+    "  and 👩💻 joined 👍🏽   wide 漢字 and",
+    "  é and 👩💻 jo"
+   ]
+  },
+  "long39": {
+   "w": 39,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "rows": [
+    "> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxx",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyy"
+   ]
+  },
+  "spaces39": {
+   "w": 39,
+   "text": "a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b  ",
+   "rows": [
+    "> a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b   c    d",
+    "  a  b   c    d     a  b"
+   ]
+  },
+  "lines39": {
+   "w": 39,
+   "text": "first line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere\nfirst line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere\nfirst line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere",
+   "rows": [
+    "> first line of words that is long",
+    "  enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-tha",
+    "  t-wraps-somewhere",
+    "  first line of words that is long",
+    "  enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-tha",
+    "  t-wraps-somewhere",
+    "  first line of words that is long",
+    "  enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-tha",
+    "  t-wraps-somewhere"
+   ]
+  },
+  "exact39": {
+   "w": 39,
+   "text": "abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+   "rows": [
+    "> abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi"
+   ]
+  },
+  "prose80": {
+   "w": 80,
+   "text": "The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. The quick brown fox, which is well-known, jumps over the lazy dog's re-entrant back; see /usr/share/doc/some-package/README.md and https://example.org/a/very/long/address?with=query&and=more for details. ",
+   "rows": [
+    "> The quick brown fox, which is well-known, jumps over the lazy dog's",
+    "  re-entrant back; see /usr/share/doc/some-package/README.md and",
+    "  https://example.org/a/very/long/address?with=query&and=more for details. The",
+    "  quick brown fox, which is well-known, jumps over the lazy dog's re-entrant",
+    "  back; see /usr/share/doc/some-package/README.md and",
+    "  https://example.org/a/very/long/address?with=query&and=more for details. The",
+    "  quick brown fox, which is well-known, jumps over the lazy dog's re-entrant",
+    "  back; see /usr/share/doc/some-package/README.md and",
+    "  https://example.org/a/very/long/address?with=query&and=more for details. The",
+    "  quick brown fox, which is well-known, jumps over the lazy dog's re-entrant",
+    "  back; see /usr/share/doc/some-package/README.md and",
+    "  https://example.org/a/very/long/address?with=query&and=more for details."
+   ]
+  },
+  "wide80": {
+   "w": 80,
+   "text": "漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く",
+   "rows": [
+    "> 漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混",
+    "  じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書",
+    "  く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな",
+    "  混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を",
+    "  書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字か",
+    "  な混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文",
+    "  を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字かな混じり文を書く漢字",
+    "  かな混じり文を書く"
+   ]
+  },
+  "mixed80": {
+   "w": 80,
+   "text": "wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 joined 👍🏽 wide 漢字 and é and 👩‍💻 jo",
+   "rows": [
+    "> wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 joined 👍🏽   wide 漢字 and é and 👩💻 joined 👍🏽",
+    "  wide 漢字 and é and 👩💻 jo"
+   ]
+  },
+  "long80": {
+   "w": 80,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "rows": [
+    "> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "  yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+   ]
+  },
+  "spaces80": {
+   "w": 80,
+   "text": "a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b  ",
+   "rows": [
+    "> a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b",
+    "    c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c",
+    "    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d",
+    "     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a",
+    "   b   c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b",
+    "  c    d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c",
+    "  d     a  b   c    d     a  b   c    d     a  b   c    d     a  b   c    d",
+    "   a  b   c    d     a  b   c    d     a  b   c    d     a  b"
+   ]
+  },
+  "lines80": {
+   "w": 80,
+   "text": "first line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere\nfirst line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere\nfirst line of words that is long enough to wrap once or so\n\n  indented\nlast-one-with-many-hyphens-in-it-that-wraps-somewhere",
+   "rows": [
+    "> first line of words that is long enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-that-wraps-somewhere",
+    "  first line of words that is long enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-that-wraps-somewhere",
+    "  first line of words that is long enough to wrap once or so",
+    "",
+    "    indented",
+    "  last-one-with-many-hyphens-in-it-that-wraps-somewhere"
+   ]
+  },
+  "exact80": {
+   "w": 80,
+   "text": "abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+   "rows": [
+    "> abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi",
+    "  abcdefghi abcdefghi abcdefghi abcdefghi"
+   ]
+  },
+  "keys39": {
+   "w": 39,
+   "text": "1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third 1️⃣ first 2️⃣ second 🧑🏽‍💻 third",
+   "rows": [
+    "> 1⃣ first 2⃣ second 🧑🏽💻   third 1⃣",
+    "  first 2⃣ second 🧑🏽💻   third 1⃣ first",
+    "  2⃣ second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third 1⃣ first 2⃣",
+    "  second 🧑🏽💻   third"
+   ]
+  }
+ }
+}

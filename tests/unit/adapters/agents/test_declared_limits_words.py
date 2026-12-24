@@ -54,11 +54,21 @@ _V0842 = {
         "cycle": ("off", "usage-api", "ollama-cloud"),
         "config": ("opencode_limits_source", "off"),
     },
+    # Added in 0.95.0 with the agent.
+    "agy": {
+        "title": "Antigravity limits",
+        "labels": {
+            "off": "off",
+            "usage-command": "on (reads `agy usage`, which calls Google with your login)",
+        },
+        "cycle": ("off", "usage-command"),
+        "config": ("agy_limits_source", "off"),
+    },
 }
 
 #: The values a `[limits]` switch uses for "read an account and call out" -- the config's
 #: closed sets document them so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
-_OUTBOUND = frozenset({"usage-api", "ollama-cloud"})
+_OUTBOUND = frozenset({"usage-api", "ollama-cloud", "usage-command"})
 
 
 def _declared() -> dict[str, object]:
@@ -67,7 +77,7 @@ def _declared() -> dict[str, object]:
     return {str(d.profile_id): d.limits_source for d in provider_descriptors()}
 
 
-def test_the_switches_declared_are_the_three_v0842_had() -> None:
+def test_the_switches_declared_are_the_three_v0842_had_and_antigravitys() -> None:
     declared = {profile for profile, spec in _declared().items() if spec is not None}
     assert declared == set(_V0842)
 
@@ -91,6 +101,8 @@ def test_each_declared_config_key_and_default_is_the_config_s() -> None:
     assert declared["claude"].default == config.DEFAULT_CLAUDE_LIMITS_SOURCE
     assert declared["cursor-agent"].default == config.DEFAULT_CURSOR_LIMITS_SOURCE
     assert declared["opencode"].default == config.DEFAULT_OPENCODE_LIMITS_SOURCE
+    assert declared["agy"].default == config.DEFAULT_AGY_LIMITS_SOURCE
+    assert set(declared["agy"].cycle) == set(config.AGY_LIMITS_SOURCES)
     assert set(declared["claude"].cycle) == set(config.CLAUDE_LIMITS_SOURCES)
     assert set(declared["cursor-agent"].cycle) == set(config.CURSOR_LIMITS_SOURCES)
     assert set(declared["opencode"].cycle) == set(config.OPENCODE_LIMITS_SOURCES)

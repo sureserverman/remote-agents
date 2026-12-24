@@ -1,7 +1,7 @@
 # Answering a permission ask
 
 Contracts for what happens when an agent asks for permission and the owner is not at its pane.
-Claude, Codex, OpenCode and Grok have it. Pi asks for no permission (DEC-193). Human review is still
+Claude, Codex, OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Human review is still
 required before these become canonical.
 
 ## WF-ASK-001 — Answer from the bot
@@ -10,8 +10,8 @@ required before these become canonical.
   same answers, and `Always allow` for OpenCode only.
 - **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
   it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
-  says so; one that cannot be read adds nothing to the notice. Claude and Grok need their hooks. Codex
-  needs a session on its daemon.
+  says so; one that cannot be read adds nothing to the notice. Claude, Grok and Antigravity need their
+  hooks. Codex needs a session on its daemon.
 - **Steps:**
   1. The agent asks. Its pane shows its own question meanwhile.
   2. The notice shows the action and the whole request, then the two buttons. An OpenCode request for a
@@ -19,7 +19,7 @@ required before these become canonical.
   3. A press is checked: the owner, this chat, this message, this ask, and not used before.
   4. The request is read again and compared with the one that was shown. Any difference sends nothing.
   5. The answer goes the agent's own way: Claude's waiting hook prints it, Codex's daemon and
-     OpenCode's server are told, and Grok's card gets the number beside the answer.
+     OpenCode's server are told, and Grok's or Antigravity's card gets the number beside the answer.
   6. The notice says what came of it, and the buttons go. They stay if the agent could not be reached.
      If another question is reported before the answer is through, its notice replaces this one and says
      nothing of this answer.
@@ -27,13 +27,34 @@ required before these become canonical.
   sent or that the answer is not confirmed.
 - **Side effects:** One row that says this ask was answered, with no words of the request. While Claude
   waits, its request is in a file only the owner can read; it is emptied or removed
-  afterwards. The report of the ask waits in another until the service reads it, about half a minute
+  afterwards. Antigravity's hook keeps the commands of the current step in such a file
+  until the next step or the end of the turn; after a turn that was stopped, until the next one or the
+  end of the session. The commands of a helper agent, or of another `agy` that the session runs, stay
+  there until a turn ends with nothing left running, or the session ends. The report of the ask waits in another until the service reads it, about half a minute
   while it runs.
 - **Invariants:**
   - Allow is for this one time. No notice grants anything lasting.
-  - What cannot be shown whole, or not in its own order, is not answered here.
+  - What cannot be shown whole, or not in its own order, is not answered here. Nor is a command with a
+    space between a backslash and the end of a line: it is not seen, and it makes the next line a
+    command of its own.
   - One press answers one ask, once, on whichever surface came first. Nothing is sent a second time.
-  - No text is typed and `Enter` is not pressed. Only Grok gets a key, and only onto that very card.
+  - No text is typed and `Enter` is not pressed. Only Grok and Antigravity get a key, and only onto
+    that very card.
+  - Antigravity's card wraps a command without a mark. The request shown is the command its hook
+    noted, only when it is the only command noted, and only while every row of the card is that
+    command. So there are no buttons with a second command in the same step, or once a helper agent
+    or another `agy` ran a command, whatever it was, until a turn ends by itself with nothing left
+    running, or the session ends. A turn that is refused or interrupted does not count, and after a
+    helper Antigravity can say that something still runs when nothing does, so it can last for
+    several turns. Nor are there while another `agy` that began between two turns holds the session.
+    If that one was killed, answer in the pane; then send a message from the bot, or press Interrupt
+    while a turn runs: the buttons come back after the next turn that ends by itself. Nor are there
+    without a note, on a card that cuts the command, for a command that itself holds a tab or
+    another sign that a screen does not show as it is, or after 32 calls in one step or 128 of the
+    others: older ones are not kept. The notice then says "Cannot be shown whole here". If a helper
+    agent or another `agy` runs a command while a card with buttons waits, the request stays, and a
+    press sends nothing. This rests on the hook having noted the call that asks: if it could not,
+    and the one command noted wraps to the same rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
 - **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a
@@ -79,6 +100,12 @@ required before these become canonical.
   - A press never answers a request other than the one shown above it. One exception is known: Grok
     names no ask, so if a card was answered in the pane and the very same command is asked again, the
     old button answers the new card until its report is read, about half a minute, or longer while Telegram is slow.
+  - One message can be untrue: if the session runs one `agy` after another in the background, a press
+    may say that the request is no longer waiting while its card still stands. Nothing is sent. Answer
+    in the pane.
+  - A pane made too small to show Antigravity's whole card keeps the request, unless what is left of the
+    card is the end of another command or quotes one. A press then sends nothing
+    and says that the question stays in its pane; the buttons work again once the card fits.
   - A press from another person, another chat or another message reaches no agent.
   - A session that has closed is not started again by a press.
 - **See also:** DEC-011, DEC-122, DEC-192.

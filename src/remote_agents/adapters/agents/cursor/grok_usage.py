@@ -38,21 +38,24 @@ remembered for the next read when it lands. The lift pass reads every provider i
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
-import signal
-import subprocess
-import threading
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.executables import resolve_profile_executable
+from remote_agents.adapters.agents.usage_command import (
+    MAX_OUTPUT_BYTES,
+    AskedAside,
+    Runner,
+    plain_environment,
+    run_bounded,
+)
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote
-from remote_agents.ports.agent_usage_support import _instant, _loads, _moment, _window
+from remote_agents.ports.agent_usage_support import _instant, _loads, _window
 
 #: The alias the profile launches (`domain.profiles`), which the switch points at Grok.
 _ALIAS = "cursor-agent"
@@ -68,21 +71,10 @@ _SIGNED_OUT = b"Not signed in"
 _VERSION_SECONDS = 2.0
 _USAGE_SECONDS = 15.0
 
-#: How long a caller waits for a run in flight: inside the lift pass's 8 s read bound with room
-#: for the Cursor API read before it.
-_WAIT_SECONDS = 4.5
-
-#: The answer is a few hundred bytes. A larger output is not that answer.
-_MAX_OUTPUT_BYTES = 64 * 1024
-
-_MEMO_SECONDS = 60.0
-
 _STAMP = "Grok usage"
 
 #: Grok's period names and the window label this project renders. Only the measured one.
 _PERIODS = {"monthly": "month"}
-
-Runner = Callable[[tuple[str, ...], float, dict[str, str]], tuple[int, bytes, bytes]]
 
 
 def _locate(home: Path) -> str | None:
@@ -90,32 +82,6 @@ def _locate(home: Path) -> str | None:
     once so `--version` and `usage` run the same file."""
     found = resolve_profile_executable(_ALIAS, home)
     return os.path.realpath(found) if found is not None else None
-
-
-def _run(argv: tuple[str, ...], timeout: float, env: dict[str, str]) -> tuple[int, bytes, bytes]:
-    """Run one command with exactly `env`, from `/`, stdin closed, output bounded.
-
-    In a session of its own, so an overrun kills the whole group: `subprocess.run` kills only
-    the child, and a helper it started that still holds the pipes would keep the read open.
-    """
-    with subprocess.Popen(  # noqa: S603 -- a fixed argv on the resolved alias
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd="/",
-        env=env,
-        start_new_session=True,
-    ) as process:
-        try:
-            out, err = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(OSError):
-                os.killpg(process.pid, signal.SIGKILL)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.communicate(timeout=1.0)
-            raise
-    return process.returncode, out[: _MAX_OUTPUT_BYTES + 1], err[: _MAX_OUTPUT_BYTES + 1]
 
 
 class _Fault(Exception):
@@ -141,50 +107,21 @@ class GrokUsageReader:
     ) -> None:
         self._home = home if home is not None else Path.home()
         self._locate = locate if locate is not None else partial(_locate, self._home)
-        self._run = run if run is not None else _run
+        self._run = run if run is not None else run_bounded
         self._now = now
-        self._remembered: tuple[datetime, AgentLimits | None] | None = None
-        #: The one run in flight, if any. Held only to read and swap state, never across a run.
-        self._running: threading.Thread | None = None
-        self._lock = threading.Lock()
-
-    def limits(self) -> AgentLimits | None:
-        with self._lock:
-            # Read under the lock, so an answer that landed meanwhile is never "from the future".
-            asked_at = _moment(self._now)
-            if self._remembered is not None:
-                remembered_at, answer = self._remembered
-                if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=_MEMO_SECONDS):
-                    return answer
-            if self._running is None:
-                self._running = threading.Thread(
-                    target=self._refresh, args=(asked_at,), name="grok-usage", daemon=True
-                )
-                self._running.start()
-            running = self._running
-        running.join(_WAIT_SECONDS)
-        with self._lock:
-            if not running.is_alive() and self._remembered is not None:
-                return self._remembered[1]
-        return AgentLimits(
-            self.limits_profile, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP
+        self._asked: AskedAside[AgentLimits | None] = AskedAside(
+            self._ask, name="grok-usage", now=now
         )
 
-    def _refresh(self, asked_at: datetime) -> None:
-        answered = False
-        answer: AgentLimits | None = None
-        try:
-            answer = self._ask(asked_at)
-            answered = True
-        finally:
-            with self._lock:
-                if answered:
-                    # Stamped when it landed, so a slow run is served for the whole memo.
-                    self._remembered = (_moment(self._now), answer)
-                self._running = None
+    def limits(self) -> AgentLimits | None:
+        # Not answered yet is no failure.
+        late = AgentLimits(
+            self.limits_profile, absence=LimitsAbsence.NO_READING, stale_source=_STAMP
+        )
+        return self._asked.answer(late=late)
 
     def _ask(self, asked_at: datetime) -> AgentLimits | None:
-        env = {"HOME": str(self._home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        env = plain_environment(self._home)
         try:
             program = self._locate()
             if program is None or not self._is_grok(program, env):
@@ -216,8 +153,8 @@ class GrokUsageReader:
         except Exception:  # noqa: BLE001 -- a timeout, a vanished file: unreadable
             raise _Fault from None
         if code != 0:
-            raise _Fault(sign_in=_SIGNED_OUT in err[:_MAX_OUTPUT_BYTES])
-        if len(out) > _MAX_OUTPUT_BYTES:
+            raise _Fault(sign_in=_SIGNED_OUT in err[:MAX_OUTPUT_BYTES])
+        if len(out) > MAX_OUTPUT_BYTES:
             raise _Fault
         return out
 

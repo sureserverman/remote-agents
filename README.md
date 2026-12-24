@@ -59,10 +59,11 @@ remote-agents install-agent-hooks --provider claude
 
 Nothing else on the host is waiting on you for this. Codex's limits are asked of `codex
 app-server` and fall back to its own rollout files, so no hook of ours stands behind them.
-OpenCode's account limits and Cursor's are both read only once you switch them on in Settings;
+OpenCode's account limits, Cursor's and Antigravity's are read only once you switch them on in Settings;
 OpenCode's declared shape has no authorized measured sample yet, so its own account
 currently reads *withheld, see Settings*. `remote-agents doctor` reports which state this host is
-in on its `claude_limits`, `opencode_plugin` and `opencode_limits_source` lines, without moving
+in on its `claude_limits`, `opencode_plugin`, `opencode_limits_source` and
+`agy_limits_source` lines, without moving
 `healthy`.
 
 To pass the script an option you need bash's `-s --`. A piped `bash --no-onboard` is bash's own
@@ -80,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.94.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.95.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -134,9 +135,14 @@ re-registers the daemon and **restarts the running service** — and proves it, 
 (`systemctl --user restart remote-agents.service`, or `launchctl kickstart -k …` on macOS), and
 exits non-zero; there is no restart to remember by hand. A service that was stopped is started,
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
-explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest.
+explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest. Before you go back below
+0.95.0, do what the [runbook](docs/operator-runbook.md) says under "Rolling back below 0.95.0": the
+older release refuses a config file that names Antigravity's switch, and does not know the new hooks.
 
-**Re-run the OpenCode plugin installer after upgrading**: `remote-agents install-agent-hooks
+**Upgrading to 0.95.0 or later, run the `install-agent-hooks` line of every agent you use again**;
+the [runbook](docs/operator-runbook.md) says why.
+
+**Re-run the OpenCode plugin installer after every upgrade**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
 The plugin is generated when the installer runs, so a new release otherwise leaves the old one
 in place and `doctor` says `OpenCode plugin out of date`. Until then new OpenCode 2 sessions send
@@ -295,9 +301,10 @@ press cannot be repeated into a second launch.
 A session's detail also reports what its agent has spent: the context window it is currently
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
-counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
-files the provider itself writes, Grok's and Pi's context excepted (below) — nothing is asked of the agent,
-and nothing leaves the host.
+counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. The context is read from the
+working files the provider itself writes, except that of Grok, Pi and Antigravity (below): nothing is asked of the
+agent, and nothing leaves the host. The limits can need a question: Codex's own server is asked, and each switch in
+Settings says what it asks and with which login.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
@@ -308,7 +315,9 @@ not list shows the count alone, and a window a project's own `opencode.json` ove
 seen; Grok writes neither down, so a running session's figures are read off the header it draws,
 one look at its pane per read. The detail then says `read from the screen` and how long ago: a
 screen with no header, such as a plan card, leaves the last reading standing until the session
-starts a new conversation. Pi's are read the same way, off the last row it draws.
+starts a new conversation. Pi's are read the same way, off the last row it draws, and Antigravity's
+off the `ctx` mark under its input box. Sessions started here turn that mark on for themselves; your
+own Antigravity settings are not touched.
 A rate-limit window belongs to the whole agent rather than to any session, so it is rendered
 once per agent and never under a session, where the same figure read as that session's spend:
 a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard between the
@@ -316,9 +325,10 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Grok and OpenCode. Pi publishes no limits, so it has no row. Until their switches are on, Grok's and OpenCode's rows name the
-switch: *Grok limits: off in Settings*, *OpenCode limits: off in Settings* (a one-line summary cuts the
-end). With OpenCode's switch
+Codex, Grok, OpenCode and Antigravity. Pi publishes no limits, so it has no row. Until their switches are
+on, the rows of Grok, OpenCode and Antigravity name the switch: *Grok limits: off in Settings*, or just
+*off in Settings* beside the agent's name in a one-line summary. Antigravity's asks its own command, `agy usage --json`, which uses your own login
+and the network. With OpenCode's switch
 on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session
@@ -337,10 +347,12 @@ of its own with the same words at its end. A five-hour window has no pace, and n
 stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
 stale: that row's bars dim and lose their countdown. Where the dashboard's limits region has too
-few rows for the layout its width selects, it shows one line per agent instead. The border says
+few rows for the layout its width selects, it shows one line per agent instead, and so does the
+console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.
 
-**Enter opens a row.** It shows the week's figures beside an even spend, how old the reading is
+**Enter opens a row.** It shows the week's figures beside an even spend, in a small window also every
+window and when it resets, how old the reading is
 and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
 expiry. Closed, banked resets are one line per agent: `codex · 3 banked resets · next expires
 in 21d · 1 unusable`.
@@ -353,7 +365,8 @@ fails marks every agent *unreadable* instead of removing the block.
 
 A reporting agent with no figure keeps its row and says which silence it is rather than
 leaving a blank: *no reading yet* (it does publish limits and none was found — including a
-Claude cache older than its freshness bound) or *unreadable* (the read itself failed). Those
+Claude cache older than its freshness bound, and an agent still answering) or *unreadable* (the read
+itself failed, or `config.toml` cannot be read, so nobody knows whether its switch is on). Those
 two are worth telling apart: the first may resolve on the agent's next turn, the second wants
 a person. The pane shows a single sentence before its first read, and on a host that wired no
 limits reader at all. Claude's
@@ -392,18 +405,18 @@ The bot runs no shell command.
 
 **Allow and Deny on a "needs your input" notice.** When an agent asks for permission, the notice
 shows the whole request and two buttons. Allow is for this one time. Claude is answered through its
-own hook, Codex through its daemon, OpenCode through its server, and Grok by the number beside the
-answer on its card. An answer goes only to the request you were shown, only while it still waits,
+own hook, Codex through its daemon, OpenCode through its server, and Grok and Antigravity by the
+number beside the answer on the card. An answer goes only to the request you were shown, only while it still waits,
 and only once; the notice then says what came of it, also when you answered in the pane. If the agent
 asks something else at that moment, the notice is about the new question instead. Grok has one
 exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
-open the session and answer it there. The same goes for a file edit in Codex or Grok, a question with
-choices, a plan, and what a helper agent of Claude's asks. For a file edit in OpenCode the notice
+open the session and answer it there. The same goes for a file edit in Codex, Grok or Antigravity, a
+question with choices, a plan, and what a helper agent of Claude's or Antigravity's asks. For a file edit in OpenCode the notice
 names the file and not the change. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode, Grok and Pi today. Type the message when it asks,
+the project can read — Claude, Codex, OpenCode, Grok, Pi and Antigravity. Type the message when it asks,
 and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
 in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
 the message waits, one per session with a newer one replacing it, and is typed in after that
@@ -414,20 +427,20 @@ means the text went in and was not seen to be submitted, so it may still be sitt
 it is never retried. A Cancel that lands while a waiting message is already being typed cannot
 stop it, and the bot says so. A message is never typed into
 a dialog, and `Enter` is never pressed on one. A message starting with `!` is refused, because
-Claude, Codex and Pi would run it as a shell command. A `/` command is sent only where the project
-can tell what `Enter` would run. In Claude, Codex and Grok the menu has to offer exactly that
+Claude, Codex, Pi and Antigravity would run it as a shell command. A `/` command is sent only where the project
+can tell what `Enter` would run. In Claude, Codex, Grok and Antigravity the menu has to offer exactly that
 command, or arguments after the command have to have closed it. Pi opens no menu for a pasted
 command, so there none may be drawn. OpenCode gets no `/` command. For Codex the arguments
 start on the command's own line, because Codex would run a bare first line and drop the rest. One
 that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
 the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy
-send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode, Grok
-and Pi each have one once their hooks are installed.
+send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode, Grok,
+Pi and Antigravity each have one once their hooks are installed.
 
 **Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
 screen in the bot and in the console, above the stops, while a turn is known to be running. It acts
-on that turn only: if another has started since, it refuses. Claude and Pi are sent `Esc` and Grok
-`Ctrl+C`, once; Codex and OpenCode are asked through their own servers. When it cannot be sent, or
+on that turn only: if another has started since, it refuses. Claude, Pi and Antigravity are sent `Esc` and
+Grok `Ctrl+C`, once; Codex and OpenCode are asked through their own servers. When it cannot be sent, or
 the agent does not confirm it, the answer says which. The cases are in the
 [operator runbook](docs/operator-runbook.md#interrupting-a-turn).
 
@@ -467,7 +480,7 @@ finished, it hit a usage limit, one reply hit its output length limit, or it is 
 answer. Those are the kinds a provider can report about a session. The service's own messages —
 a scheduled run, a failed rollover, a provider resetting its limits early — are separate, and the
 operator runbook's *What each notification means* lists them. `claude`, `codex`, `opencode`,
-`cursor-agent` and `pi` each report for themselves. Grok, which `cursor-agent` runs, reports two of
+`cursor-agent`, `pi` and `agy` each report for themselves. Grok, which `cursor-agent` runs, reports two of
 the four through its hooks: it has finished, and (since 0.91.0) it is waiting for an answer to a
 permission prompt. It also reports a cancelled turn. OpenCode joined
 on 2026-09-06 through a generated plugin rather than a hook command. OpenCode 1 reports two of
@@ -503,7 +516,8 @@ command for `claude`, so accepting it installs this hook along with the status l
 hook fires in every Claude session on the host — it starts a short-lived Python process each time —
 but it writes nothing and exits 0 unless the environment carries the session identifier this
 service injects into the panes it launches. Descendants of a managed pane inherit that identifier,
-so a `claude` started from inside one is the exception and spools under its parent's session.
+so a `claude` or an `agy` started from inside one is the exception and spools under its parent's
+session.
 Codex can additionally install its own `Stop`, `PermissionRequest` and `UserPromptSubmit` hooks
 with `remote-agents install-agent-hooks --provider codex`. For Claude and Codex, `UserPromptSubmit`
 leaves a per-session marker, a turn started, that the same agent's `Stop` removes (DEC-104). The prompt
@@ -564,6 +578,20 @@ conversation the session is in. It never sends your prompt. Every Pi on this com
 it reports only for the sessions started here. Without it Pi still starts and takes messages; its
 row reads *activity not reported*, and there is no Interrupt and no queued message.
 Run the install again after each `remote-agents` upgrade: `doctor` says when it is out of date.
+Antigravity reads its hooks from one file, `~/.gemini/config/hooks.json`. Ours is one named entry in
+it, `remote-agents`:
+
+```bash
+remote-agents install-agent-hooks --provider agy            # install, or bring up to date
+remote-agents install-agent-hooks --provider agy --remove   # take it out
+```
+
+It reports a finished turn, without its last words, and one that an error ended. Antigravity sends
+nothing for a cancelled turn; that is read off its screen when you press Interrupt here. The hook
+notes the command, path or question of a tool call, so that the notice of a waiting question can say
+what is asked. It never sends your prompt, and it never answers a tool call. Without it a session
+still starts and takes messages; its row reads *activity not reported*, and there is no Interrupt, no
+queued message and no Allow or Deny.
 
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a
@@ -663,9 +691,10 @@ an agent displayed in it at the time would go with it.
 **F11 is unbound on purpose.** It is the full-screen toggle in almost every emulator, and a
 binding of ours would be a key you lose without being able to tell which side took it.
 
-**An agent's own F2.** F2 opens Settings in the left pane. OpenCode and Grok Build bind F2
-themselves. With either focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
-OpenCode that cycles the model.
+**An agent's own F2.** F2 opens Settings in the left pane. OpenCode, Grok Build and Antigravity bind F2
+themselves. With one of them focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
+OpenCode that cycles the model. Antigravity also binds F4, F6 and F7, which the console keeps, and F5,
+which reaches it and starts its voice dictation.
 
 **F3 or prefix then lowercase h** hides Sessions, Limits and Feed together. Press either
 shortcut again to restore them.
@@ -697,7 +726,7 @@ which both begin by choosing a project. The sessions and feed panes offer neithe
 | F2 | Open Settings in the left pane. |
 | F3 | Hide or show the three right panes. |
 | F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. In the other session lists, here and on the bot, such a session reads *waiting for input*. A list follows an answer within about a minute, the bot’s open Sessions page within seconds; the bot’s project page and an open detail when you open them again. |
-| F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent. Use it to check an external change before the next automatic update. |
+| F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent; Antigravity gets the key itself, and starts its voice dictation. Use it to check an external change before the next automatic update. |
 | F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. It acts on one press; the result names the source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
 | F7 | Open Add Project. |
 | F8 | Gracefully stop the displayed session. With Projects displayed, select a visible Sessions row first. |
@@ -965,12 +994,12 @@ terminal. Codex starts with **Approve for me**; the others start with **Agent's 
 configuration**, which launches them as before. Saving a choice affects future managed sessions of
 that agent, including scheduled starts; existing sessions keep their recorded launch preset.
 
-| Choice | Codex | Claude and Grok | OpenCode |
-| --- | --- | --- | --- |
-| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` | Not offered: nothing in OpenCode reviews a request for you |
-| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` | Asks before edits, commands, web access, MCP tools and anything outside the project |
-| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` | Allows everything, including what your own rules or the plan agent deny |
-| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings | No rules are added |
+| Choice | Codex | Claude and Grok | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- |
+| Approve for me | Workspace write with automatic approval review | `--permission-mode auto` | Not offered: nothing in OpenCode reviews a request for you | Not offered: it needs a sandbox, and without one Antigravity asks and does not say so |
+| Ask me | Workspace write with approval requests reviewed by you | `--permission-mode default` | Asks before edits, commands, web access, MCP tools and anything outside the project | Its own ask mode, for this session only |
+| Full access | No sandbox or approval prompts; choose this option explicitly | `--permission-mode bypassPermissions` | Allows everything, including what your own rules or the plan agent deny | `--dangerously-skip-permissions` |
+| Agent's own configuration | No mode is sent; Codex uses its own configuration | No argument; the agent uses its own settings | No rules are added | No argument; Antigravity uses its own settings |
 
 OpenCode keeps **Ask me** and **Full access** on the conversation, and they replace your own rules
 there. **Ask me** asks about an action you denied, so your answer can allow it; **Full access**
@@ -1045,7 +1074,8 @@ note, starts a fresh session of the same agent in the same folder, types it the 
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-Claude, Codex, OpenCode and Grok each need a compatible staged-planning writer; Pi has none yet (BL-183). Cross-project destinations require a
+Claude, Codex, OpenCode and Grok each need a compatible staged-planning writer; Pi (BL-183) and
+Antigravity (BL-186) have none yet. Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
 `cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll
@@ -1185,7 +1215,7 @@ already exists.
 
 ## Curated profiles and recovery
 
-This host enables only five fixed interactive profiles. Their installed versions are
+This host enables only six fixed interactive profiles. Their installed versions are
 operator-managed and reported for diagnosis, not used as a launch gate. Check the current
 machine's non-secret profile record with:
 
@@ -1199,6 +1229,10 @@ state. A missing executable is `BLOCKED`; one blocked profile does not affect th
 
 **Pi needs your own login first.** Start `pi` in a terminal, type `/login` and choose a provider. Until
 then a Pi session opens on its prompt box and answers a message with *No API key found*.
+
+**Antigravity needs your own login first.** Start `agy` in a terminal, sign in and accept its terms.
+Until then a session stops on those pages, which only you can answer. Sessions started here run apart
+from Antigravity's shared server (`--no-server`), and turn on its context mark for themselves alone.
 
 The full doctor command reads only the private credential-file boundary, not its values. It
 reports the core registry, SQLite store, fixed tmux command, active user service, Telegram

@@ -1,0 +1,24 @@
+     (High)".
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────── ctx 0% ──
+└ Models & Quota
+
+  Account: someonexx@example.com
+
+GEMINI MODELS
+  Models within this group: Gemini Helium, Gemini Hydrogen
+
+  Weekly Limit Remaining
+    [██████████████████████████████░░░░░░░░░░░░░░░░░░░░] 60.31%
+    Refreshes in 6d 22h 33m
+
+PLAN  Antigravity Starter Quota
+  Google AI Plus users receive the minimum base limits on Antigravity. You can
+  upgrade to Google AI Pro or above to receive higher rate limits.
+  Upgrade your plan:
+  (1–11 of 17 lines)
+
+  ↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close
+                                                            Gemini Helium · high

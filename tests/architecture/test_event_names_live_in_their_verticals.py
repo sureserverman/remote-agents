@@ -176,7 +176,7 @@ def test_the_rule_sees_a_name_put_back_into_the_drain() -> None:
 def test_the_verticals_are_the_only_exempt_packages() -> None:
     names = {package.name for package in _vertical_packages()}
 
-    assert names == {"claude", "codex", "cursor", "opencode", "pi"}
+    assert names == {"agy", "claude", "codex", "cursor", "opencode", "pi"}
     assert any(path.name == "activity_spool.py" for path in _shared_files())
 
 

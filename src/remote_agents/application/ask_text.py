@@ -8,6 +8,7 @@ rule lives in one place and a surface cannot quietly restate it.
 
 from __future__ import annotations
 
+import re
 from unicodedata import bidirectional
 
 from remote_agents.ports.agent_control import PermissionAnswer
@@ -35,10 +36,15 @@ _UNSEEN = frozenset(
         (0x3164, 0x3164),
         (0xFE00, 0xFE0F),
         (0xFFA0, 0xFFA0),
+        (0x13441, 0x13442),
+        (0x16FE4, 0x16FE4),
+        (0x1D159, 0x1D159),
         (0xE0100, 0xE01EF),
     )
     for code in range(first, last + 1)
 )
+#: A shell joins two lines at a backslash, and not when a space follows it. Both are drawn alike.
+_UNSEEN_SPACE = re.compile(r"\\ +$", re.MULTILINE)
 #: Letters written right to left. A screen draws a run of them, and the spaces and signs between,
 #: in the other order: `cp <a> <b>` then reads `cp <b> <a>`.
 _RIGHT_TO_LEFT = frozenset({"R", "AL", "AN"})
@@ -55,15 +61,18 @@ def whole_request(texts: tuple[str, ...], limit: int) -> str | None:
 
     Newlines are allowed and everything else must be seen, and in the order it is in: a control
     character or a blank letter is one the owner cannot see, right-to-left letters are drawn in
-    another order, and a total past `limit` is a message that cannot hold it. `None` means "offer
-    the pane instead", never "show a shortened version".
+    another order, a space between a backslash and the end of its line decides whether the next
+    line is a command of its own, and a total past `limit` is a message that cannot hold it. `None`
+    means "offer the pane instead", never "show a shortened version".
     """
     if not texts or any(not text.strip() or encodable_text(text) != text for text in texts):
         return None
     joined = "\n".join(encodable_text(text) for text in texts)
     if not joined or len(joined) > limit:
         return None
-    if any(character != "\n" and not _seen(character) for character in joined):
+    if _UNSEEN_SPACE.search(joined) or any(
+        character != "\n" and not _seen(character) for character in joined
+    ):
         return None
     return joined
 

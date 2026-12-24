@@ -200,6 +200,14 @@ def test_the_settle_each_agent_gets_is_the_one_that_was_measured_for_it() -> Non
             0.35,
         ),
         ("pi", "pi", ("pi",), ("C-c", "C-d"), None, 0.4),
+        (
+            "agy",
+            "agy",
+            ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
+            ("C-d", "C-d"),
+            None,
+            1.8,
+        ),
     ):
         definition = ProfileDefinition(
             ProfileId(profile_id), executable, argv, ("--version",), graceful, variant
@@ -216,7 +224,7 @@ def test_an_unmeasured_agent_is_absent_from_the_table_rather_than_zero_in_it() -
     """The table's stated rationale, enforced: a measured zero is not an unmeasured one."""
     from remote_agents.adapters.tmux.profiles import _TRUST_SETTLE_SECONDS
 
-    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex", "cursor-agent", "pi"}
+    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex", "cursor-agent", "pi", "agy"}
     assert "opencode" not in _TRUST_SETTLE_SECONDS
 
 

@@ -2159,26 +2159,26 @@ def test_the_summary_sheds_its_countdown_first_and_its_label_second() -> None:
     )
 
     assert (SUMMARY_LONGEST_NAME, SUMMARY_SHORTEST_NAME) == (8, 6)
-    roomy = summary_fit(longest=8, fixed=20, reset=5, width=40)
+    roomy = summary_fit(longest=8, fixed=17, label=3, reset=5, width=40)
     assert (roomy.name_width, roomy.show_reset, roomy.show_label) == (8, True, True)
-    squeezed = summary_fit(longest=8, fixed=20, reset=5, width=32)
+    squeezed = summary_fit(longest=8, fixed=17, label=3, reset=5, width=32)
     assert (squeezed.name_width, squeezed.show_reset, squeezed.show_label) == (7, True, True)
-    no_reset = summary_fit(longest=8, fixed=20, reset=5, width=29)
+    no_reset = summary_fit(longest=8, fixed=17, label=3, reset=5, width=29)
     assert (no_reset.name_width, no_reset.show_reset, no_reset.show_label) == (8, False, True)
-    no_label = summary_fit(longest=8, fixed=20, reset=5, width=25)
+    no_label = summary_fit(longest=8, fixed=17, label=3, reset=5, width=25)
     assert (no_label.name_width, no_label.show_reset, no_label.show_label) == (6, False, False)
 
 
 def test_the_summary_labels_are_held_here() -> None:
     from remote_agents.application.session_views import (
-        SUMMARY_POOLED_LABEL,
+        SUMMARY_MONTH_LABEL,
         short_label,
         stacked_label,
     )
 
     assert (short_label("week"), short_label("day"), short_label("5h")) == ("wk", "1d", "5h")
     assert (stacked_label("week"), stacked_label("day")) == ("wk", "day")
-    assert SUMMARY_POOLED_LABEL == "mo"
+    assert SUMMARY_MONTH_LABEL == "mo"
 
 
 def test_both_renderers_ask_the_one_mark_function(monkeypatch: pytest.MonkeyPatch) -> None:

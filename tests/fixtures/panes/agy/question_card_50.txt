@@ -1,0 +1,40 @@
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someonexx@example.com (Antigravity Starter Quota
+  Gemini Helium (High)
+  /tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+───────────────────────────────────────────────
+> Use your ask_question tool to ask me whether I
+  prefer tea or coffee
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are
+     now required, so some requests may fail. Run
+     /logout to sign in again.
+
+? Do you prefer tea or coffee?
+
+Question
+──────────────────────────────────────────────────
+
+Question 1/1: Do you prefer tea or coffee?
+
+> 1. Tea
+  2. Coffee
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel         ⚑ 1 needs you · alt+[ agents
+
+
+
+
+
+

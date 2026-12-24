@@ -52,7 +52,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from remote_agents.adapters.agents.cursor.grok_usage import _GROK_VERSION, _locate, _run
+from remote_agents.adapters.agents.cursor.grok_usage import _GROK_VERSION, _locate
+from remote_agents.adapters.agents.usage_command import run_bounded
 
 #: Grok's session ids as it writes them (`uuid4`, lower case). Never a title, never a flag.
 _SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -114,7 +115,7 @@ class GrokConversations:
             program = _locate(self._home)
             if program is None:
                 return None
-            code, out, _ = _run(
+            code, out, _ = run_bounded(
                 (program, "--version"),
                 _VERSION_SECONDS,
                 {"HOME": str(self._home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},

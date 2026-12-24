@@ -16,21 +16,28 @@ them on the detail since BL-131, from Claude's licence; the drain did until then
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.hook_licences import hook_licence
-from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.agents.registry import (
+    ask_cards,
+    profiles_watched_by_title,
+    provider_descriptors,
+)
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.telegram.notifications import render_activity
 from remote_agents.adapters.tui.screens.feed import feed_rows
-from remote_agents.application.activity import drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.application.notification_policy import SessionGroup, current, merged, unheard
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
@@ -129,6 +136,9 @@ _ASKS: dict[str, dict[str, object]] = {
 #: Measured to ask nothing its hook could tell of: Pi has no permission questions, and its one
 #: question, about a folder's trust, is read off the pane (docs/acceptance-pi-events.md).
 _ASKS_NOTHING = {"pi"}
+#: Its hook tells of a call and never whether it is asked about, so the ask is heard off the pane:
+#: the title, and the card that shows the noted call (docs/acceptance-agy-permissions.md).
+_ASKS_ON_THE_PANE = {"agy"}
 _AT = datetime(2026, 12, 22, tzinfo=UTC)
 
 
@@ -161,13 +171,50 @@ def test_every_agent_with_a_hook_has_its_ask_heard_on_both_surfaces(
     if descriptor.hooks in _ASKS_NOTHING:
         assert ActivityKind.NEEDS_ANSWER not in descriptor.activity.reports
         return
-    assert descriptor.hooks in _ASKS, f"no measured ask for {descriptor.profile_id}"
-
-    (ask,) = _heard(tmp_path, descriptor.hooks, _ASKS[descriptor.hooks])
+    if descriptor.hooks in _ASKS_ON_THE_PANE:
+        ask = _seen_on_its_card(tmp_path)
+        for surface in (_bot(ask), _console(ask)):
+            assert "$ cp hello.txt copy-of-hello.txt" in surface
+    else:
+        assert descriptor.hooks in _ASKS, f"no measured ask for {descriptor.profile_id}"
+        (ask,) = _heard(tmp_path, descriptor.hooks, _ASKS[descriptor.hooks])
 
     assert ask.kind is ActivityKind.NEEDS_ANSWER
     assert "Waiting for an answer" in _bot(ask)
     assert "needs answer" in _console(ask)
+
+
+def _seen_on_its_card(directory: Path) -> AgentActivity:
+    """Antigravity's saved command card, told by the watcher the service runs."""
+    tests = Path(__file__).parents[1]
+    payload = json.loads(
+        (tests / "provider_contract/fixtures/agy/pre_tool_command.json").read_text("utf-8")
+    )
+    payload["toolCall"]["args"]["CommandLine"] = (
+        "cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . && "
+        "echo finished-with-the-copy"
+    )
+    assert _heard(directory, "agy", payload) == (), "a call alone is no news"
+
+    async def running(_states: object) -> tuple[object, ...]:
+        return (SimpleNamespace(session_id=_SESSION, profile_id="agy"),)
+
+    async def title(_session: object) -> str:
+        return "⚑ 1 needs you · Antigravity CLI · atlas"
+
+    async def screen(_session: object) -> str:
+        return (tests / "fixtures/panes/agy/command_card_styled.txt").read_text("utf-8")
+
+    notes = FileAskNotes(directory)
+    watcher = CodexApprovalWatcher(
+        SimpleNamespace(list=running),
+        title,
+        watched_profiles=profiles_watched_by_title(),
+        noted=NotedAsks(ask_cards(), notes.latest, screen, notes.sweep),
+        now=lambda: _AT - timedelta(seconds=1),
+    )
+    (ask,) = asyncio.run(watcher.poll())
+    return ask
 
 
 _GROK = {"hookEventName": "x", "sessionId": "c", "session_id": "c", "promptId": "p1"}

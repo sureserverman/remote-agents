@@ -167,8 +167,8 @@ def _reads(
     return asyncio.run(run())
 
 
-def test_only_grok_and_pi_are_read_off_the_screen() -> None:
-    assert profiles_read_off_the_screen() == {"cursor-agent", "pi"}
+def test_only_grok_pi_and_antigravity_are_read_off_the_screen() -> None:
+    assert profiles_read_off_the_screen() == {"cursor-agent", "pi", "agy"}
 
 
 def test_a_running_grok_session_answers_its_context_and_when_it_was_seen() -> None:

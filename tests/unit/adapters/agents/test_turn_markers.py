@@ -176,6 +176,42 @@ def test_a_nested_agent_neither_takes_the_marker_nor_ends_it(tmp_path: Path) -> 
     assert markers.started_at("s-42") is None
 
 
+def test_the_next_conversation_of_one_terminal_session_takes_the_marker(tmp_path: Path) -> None:
+    markers = _markers(tmp_path)
+    markers.start("s-42", owner="first", terminal=41)
+    assert (_marker_bytes(tmp_path), markers.owner("s-42")) == (b"first\n41", "first")
+
+    markers.start("s-42", owner="nested", terminal=7)
+    markers.start("s-42", owner="nested")
+    markers.start("s-42", owner="no id", terminal=41)
+    assert _marker_bytes(tmp_path) == b"first\n41"
+
+    markers.start("s-42", owner="next", terminal=41)
+    assert _marker_bytes(tmp_path) == b"next\n41"
+    markers.end_if_owned_by("s-42", "first")
+    assert markers.adopt("s-42", "s-43") and markers.owner("s-43") == "next"
+    markers.end_if_owned_by("s-43", "next")
+    assert markers.sessions() == ()
+
+
+def test_a_marker_that_named_no_terminal_session_keeps_its_owner(tmp_path: Path) -> None:
+    markers = _markers(tmp_path)
+    markers.start("s-42", owner="parent")
+
+    markers.start("s-42", owner="child", terminal=41)
+
+    assert _marker_bytes(tmp_path) == b"parent"
+
+
+@pytest.mark.parametrize("said", [b"a\nb", b"a\n-1", b"a\n1\n2", b"\n41"])
+def test_a_marker_that_no_hook_wrote_has_no_owner(tmp_path: Path, said: bytes) -> None:
+    markers = _markers(tmp_path)
+    markers.start("s-42")
+    (tmp_path / "activity" / "turns" / "s-42").write_bytes(said)
+
+    assert markers.owner("s-42") is None
+
+
 def test_an_end_without_an_owner_is_the_screens_and_always_ends(tmp_path: Path) -> None:
     markers = _markers(tmp_path)
     markers.start("s-42", owner="parent")

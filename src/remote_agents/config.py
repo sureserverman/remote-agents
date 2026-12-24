@@ -105,6 +105,17 @@ reads and opt-in (DEC-061/087/110); the row shows one account at a time.
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
+AGY_LIMITS_SOURCES = ("off", "usage-command")
+"""Whether Antigravity's account limits are read at all; a closed set, never free text.
+
+`off` asks nothing. `usage-command` lets the service run Antigravity's own usage command, which
+calls Google with the owner's login: an outbound call the service otherwise never makes, and so
+opt-in (DEC-061). The command is in `adapters.agents.agy.usage`.
+"""
+
+DEFAULT_AGY_LIMITS_SOURCE = "off"
+"""Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
+
 EARLY_RESET_NOTICES = ("off", "1h", "6h")
 """Whether an early limits reset is told, and how long its message stays; a closed set.
 
@@ -212,6 +223,13 @@ class AppConfig:
     flip lands without a restart.
     """
 
+    agy_limits_source: str = DEFAULT_AGY_LIMITS_SOURCE
+    """Which of `AGY_LIMITS_SOURCES` the owner chose, or off when they chose nothing.
+
+    A permission, optional for `claude_limits_source`'s reason. Written by the Settings row on
+    either surface, and read afresh through `read_limits_choice` on every account read.
+    """
+
     early_reset_notice: str = DEFAULT_EARLY_RESET_NOTICE
     """Which of `EARLY_RESET_NOTICES` the owner chose, or an hour when they chose nothing.
 
@@ -307,6 +325,7 @@ _LIMIT_KEYS = {
     "claude_limits_source",
     "cursor_limits_source",
     "opencode_limits_source",
+    "agy_limits_source",
     "early_reset_notice",
     "resume_after_limit",
 }
@@ -340,6 +359,7 @@ _OPTIONAL_LIMIT_KEYS = frozenset(
         "claude_limits_source",
         "cursor_limits_source",
         "opencode_limits_source",
+        "agy_limits_source",
         "early_reset_notice",
         "resume_after_limit",
     }
@@ -366,7 +386,7 @@ _OPTIONAL_ROLLOVER_KEYS = frozenset({"auto_rollover", "mark_at"})
 _WRITTEN_ROLLOVER_KEYS = frozenset({"auto_rollover"})
 """The `[rollover]` keys a Settings row writes: the switch. `mark_at` is the owner's to type."""
 
-MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi"})
+MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi", "agy"})
 """The profile ids `[rollover] mark_at` may name. Spelled here because this root-layer module
 may not import the domain; pinned equal to `domain.profiles.closed_profiles()` by
 `test_mark_at_profiles_are_the_closed_profiles`."""
@@ -624,6 +644,9 @@ def load_config(path: Path) -> AppConfig:
     opencode_limits_source = _opencode_limits_source(
         limits.get("opencode_limits_source", DEFAULT_OPENCODE_LIMITS_SOURCE)
     )
+    agy_limits_source = _agy_limits_source(
+        limits.get("agy_limits_source", DEFAULT_AGY_LIMITS_SOURCE)
+    )
     early_reset_notice = _early_reset_notice(
         limits.get("early_reset_notice", DEFAULT_EARLY_RESET_NOTICE)
     )
@@ -656,6 +679,7 @@ def load_config(path: Path) -> AppConfig:
         claude_limits_source=claude_limits_source,
         cursor_limits_source=cursor_limits_source,
         opencode_limits_source=opencode_limits_source,
+        agy_limits_source=agy_limits_source,
         early_reset_notice=early_reset_notice,
         resume_after_limit=resume_after_limit,
         auto_rollover=auto_rollover,
@@ -837,6 +861,14 @@ def _cursor_limits_source(value: object) -> str:
     return value
 
 
+def _agy_limits_source(value: object) -> str:
+    """Admit one of `AGY_LIMITS_SOURCES` and nothing else, naming both on refusal."""
+    if not isinstance(value, str) or value not in AGY_LIMITS_SOURCES:
+        legal = " or ".join(f'"{source}"' for source in AGY_LIMITS_SOURCES)
+        raise ConfigError(f"limits.agy_limits_source must be {legal}")
+    return value
+
+
 def _opencode_limits_source(value: object) -> str:
     """Admit one of `OPENCODE_LIMITS_SOURCES` and nothing else, naming both on refusal."""
     if not isinstance(value, str) or value not in OPENCODE_LIMITS_SOURCES:
@@ -884,6 +916,12 @@ _LIMIT_COMMENTS: dict[str, str] = {
         "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
         "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
         "# why they are opt-in."
+    ),
+    "agy_limits_source": (
+        '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
+        '# asks nothing. "usage-command" lets the service and the console each run\n'
+        "# `agy usage`, at most once a minute, which calls Google with your login. It spends no\n"
+        "# quota. That is a call out the service otherwise never makes, which is why it is opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"
@@ -973,6 +1011,8 @@ def render_config(
         _cursor_limits_source(values["cursor_limits_source"])
     if "opencode_limits_source" in values:
         _opencode_limits_source(values["opencode_limits_source"])
+    if "agy_limits_source" in values:
+        _agy_limits_source(values["agy_limits_source"])
     if "early_reset_notice" in values:
         _early_reset_notice(values["early_reset_notice"])
     # A bool is a legal value for the flag and nothing else: `_toml_value` spells one as
@@ -1034,6 +1074,19 @@ def _table_header(table: str) -> re.Pattern[str]:
 _LIMITS_HEADER = _table_header("limits")
 _ANY_HEADER = re.compile(r"^\s*\[")
 _LINE_END = re.compile(r"\r?\n$")
+
+
+def require_readable(path: Path) -> None:
+    """Refuse a file that is there and cannot be read, or is not TOML.
+
+    For a caller that shows a choice: the readers below then answer their default, and "off" on a
+    screen would state what nobody read. A file that is not there states its defaults."""
+    try:
+        tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
 def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:
@@ -1289,6 +1342,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rendered = _toml_value(_cursor_limits_source(value))
     elif key == "opencode_limits_source":
         rendered = _toml_value(_opencode_limits_source(value))
+    elif key == "agy_limits_source":
+        rendered = _toml_value(_agy_limits_source(value))
     elif key == "early_reset_notice":
         rendered = _toml_value(_early_reset_notice(value))
     elif key == "resume_after_limit":

@@ -1457,8 +1457,9 @@ class SessionService:
                 # one holds work, so the press is refused rather than escalated: ending it
                 # takes the confirmed force stop, like any other running session.
                 raise StopNotPermittedError(
-                    "this session is no longer waiting on the folder-trust question; it has "
-                    "been answered already, so nothing here will end it without confirming"
+                    "the folder-trust question cannot be read on this session's screen: it has "
+                    "been answered already, or its pane is too small to show it. Nothing here "
+                    "will end the session without confirming"
                 )
             # **After the terminal, not before it -- which is `graceful_stop`'s placement and
             # not `force_stop`'s, and the difference is whether the call can fail without

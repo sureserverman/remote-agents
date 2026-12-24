@@ -28,10 +28,12 @@ figures and glyphs, never by a shared sentence.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import unescape
 from pathlib import Path
 
@@ -40,6 +42,8 @@ from backends import SessionUseCaseDouble, backend_for, declared_limits
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.agy.limits_source import AgyLimitsSource
+from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeAccountLimitsReader,
@@ -67,7 +71,7 @@ from remote_agents.ports.agent_usage import (
     UsageWindow,
 )
 
-PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent", "opencode"))
+PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent", "opencode", "agy"))
 
 #: What each surface calls a provider's window kind. The label is a surface's word, so the
 #: contract accepts either spelling and asks only that the window's line is named.
@@ -188,6 +192,19 @@ def _cursor_paced() -> tuple[LimitRow, ...]:
     )
 
 
+def _antigravity(*, on: bool, signed_in: bool = True) -> tuple[LimitRow, ...]:
+    """Antigravity's row as its own reader answers it, among the others' readings."""
+    usage = Path(__file__).parents[1] / "provider_contract" / "fixtures" / "agy" / "usage.json"
+    document = json.loads(usage.read_text())
+    (bucket,) = document["command"]["data"]["groups"][0]["buckets"]
+    bucket["reset_time"] = _in(timedelta(days=3, hours=4)).isoformat()
+    said = (0, json.dumps(document).encode(), b"") if signed_in else (1, b"Please sign in", b"")
+    reader = AgyUsageReader(locate=lambda: "/agy", run=lambda *_: said)
+    source = AgyLimitsSource(lambda: "usage-command" if on else "off", reader)
+    codex = AgentLimits(ProfileId("codex"), (UsageWindow("week", 20.0, _in(timedelta(days=1))),))
+    return limit_rows((codex, source.limits()), PROFILES, switches=SWITCHES)
+
+
 def _absences() -> tuple[LimitRow, ...]:
     """Every silence a row can have, and one provider that has no row at all."""
     return limit_rows(
@@ -302,7 +319,7 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
 
 
 #: Each provider's declared limits switch, as `Backend.limits_sources` carries it.
-SWITCHES = declared_limits(claude=object(), cursor_agent=object(), opencode=object())
+SWITCHES = declared_limits(claude=object(), cursor_agent=object(), opencode=object(), agy=object())
 
 
 def _switched_off() -> tuple[LimitRow, ...]:
@@ -310,9 +327,9 @@ def _switched_off() -> tuple[LimitRow, ...]:
     return limit_rows(
         tuple(
             AgentLimits(ProfileId(name), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF)
-            for name in ("cursor-agent", "opencode")
+            for name in ("cursor-agent", "opencode", "agy")
         ),
-        (ProfileId("cursor-agent"), ProfileId("opencode")),
+        (ProfileId("cursor-agent"), ProfileId("opencode"), ProfileId("agy")),
         switches=SWITCHES,
     )
 
@@ -576,6 +593,9 @@ SCENARIOS = {
     "opencode stale": _opencode_stale,
     "opencode off beside other": _opencode_off_beside_unknown,
     "switched off": _switched_off,
+    "antigravity": partial(_antigravity, on=True),
+    "antigravity off": partial(_antigravity, on=False),
+    "antigravity signed out": partial(_antigravity, on=True, signed_in=False),
     "opencode withheld": _opencode_withheld,
     "opencode through ollama, legacy": _opencode_through_ollama_legacy,
     "opencode through ollama, monthly": _opencode_through_ollama_monthly,
@@ -743,7 +763,7 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
     for row, line in zip(rows, lines, strict=True):
         shown = summary_window(row)
         if shown is None:
-            assert row.absence is not None and row.absence[:5] in line, line
+            assert row.absence_beside_name and row.absence_beside_name[:5] in line, line
             continue
         assert re.search(_figure(shown), line), (row.profile, line)
         others = [w for w in row.windows if w is not shown and w.percent != shown.percent]
@@ -820,7 +840,8 @@ def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
     profile: ProfileId,
 ) -> None:
     """Every state, every layout, both surfaces, with the names the providers declare (red if
-    either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that."""
+    either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that.
+    Only the two one-line forms cut a name longer than their column, with `…`."""
     names = profile_names()
     name = names[str(profile)].lower()
     for reading in _every_state(profile):
@@ -832,7 +853,10 @@ def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
             "bot, summary": _plain(limits_block(rows)),
         }
         for surface, text in drawn.items():
-            assert name in text, (surface, text)
+            cut = re.search(r"^\W*(\w{6,})…", text, re.MULTILINE)
+            cut = cut if surface in ("terminal, compact", "bot, summary") else None
+            shown = name in text or (cut is not None and name.startswith(cut.group(1)))
+            assert shown, (surface, text)
             assert "cursor-agent" not in text, (surface, text)
 
 
@@ -864,16 +888,17 @@ def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path
         assert "sign in to opencode" not in drawn
 
 
-@pytest.mark.parametrize("surface", ("telegram", "tui"))
-def test_a_row_a_switch_could_fill_names_that_switch_even_where_it_is_cut(surface: str) -> None:
-    """The one-line summaries cut a long phrase, so the switch's title comes first."""
-    lines = _summary_lines(_switched_off() + _opencode_withheld(), surface)
-
-    for line, title in zip(
-        lines, ("Grok limits", "OpenCode limits", "OpenCode limits"), strict=True
-    ):
-        assert title in line, line
-        assert "unqualified" not in line
+def test_a_one_line_row_whose_switch_would_fill_it_says_so_beside_the_agent_s_name() -> None:
+    """At 80 columns with a scroll bar the console's line has 25 cells (red if the switch's title
+    comes first: the cut then takes the one word that says it is off)."""
+    off, withheld = _switched_off(), _opencode_withheld()
+    for rows, said in ((off, "off in Settings"), (withheld, "withheld, see")):
+        console = [line.content.plain for line in limit_rows_lines(rows, 25, compact=True)]
+        bot = _plain(limits_block(rows)).splitlines()[1:]
+        for lines in (console, bot):
+            assert len(lines) == len(rows)
+            for row, line in zip(rows, lines, strict=True):
+                assert said in line and line[:4] == row.shown[:4].ljust(4), line
 
 
 def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -> None:

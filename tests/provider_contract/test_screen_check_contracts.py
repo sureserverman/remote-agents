@@ -96,6 +96,8 @@ def test_the_declared_checks_are_the_measured_agents() -> None:
     assert declared["codex"].shell_mode and declared["claude"].shell_mode
     for profile in ("opencode", "cursor-agent", "pi"):
         assert not declared[profile].shell_mode, profile
+    # A new home stops at terms that only the owner can accept, so it needs a login.
+    assert declared["agy"] is None
 
 
 @pytest.mark.parametrize("profile", ["codex", "claude"])

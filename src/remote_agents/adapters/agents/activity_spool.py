@@ -62,7 +62,7 @@ from remote_agents.ports.turn_markers import TurnMarkers
 if TYPE_CHECKING:
     # Annotations only: at run time it would load the descriptor port and the domain models
     # on the "not mine" path, which every turn of every session on the machine takes.
-    from remote_agents.ports.provider_descriptor import HookLicence
+    from remote_agents.ports.provider_descriptor import EventLicence, HookLicence
 
 MAXIMUM_PAYLOAD_BYTES = 32_768
 
@@ -141,6 +141,7 @@ def spool_agent_event(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     markers: TurnMarkers | None = None,
     reply: Callable[[str], object] | None = None,
+    terminal: Callable[[], int] = lambda: os.getsid(0),
 ) -> int:
     """Record one hook event privately, and always report success to the agent.
 
@@ -192,6 +193,13 @@ def spool_agent_event(
         # looked up before either. Accepted cost: a vertical that fails to load no longer ends
         # the marker its turn started; the screen read ends it, as DEC-104 allows.
         found = licence()
+        if document is None and found is not None and found.longest_payload > len(raw):
+            raw += payload.read(found.longest_payload + 1 - len(raw))
+            if len(raw) <= found.longest_payload:
+                document = _document(raw, found.longest_payload)
+                if document is None:
+                    return 0
+                fields = document
         if document is None and found is not None and found.oversized is not None:
             # A provider whose long answer comes before the standard names (Grok's does) says
             # how to read its own event from the prefix; its result is the whole document the
@@ -201,6 +209,8 @@ def spool_agent_event(
             )
             if recovered is not None:
                 document = fields = recovered
+        if document is not None and found is not None and found.in_standard_names is not None:
+            document = fields = found.in_standard_names(document)
         event = fields.get("hook_event_name")
         from remote_agents.ports.provider_descriptor import HookIdentity
 
@@ -311,9 +321,14 @@ def spool_agent_event(
         from remote_agents.ports.provider_descriptor import TurnEdge
 
         entry = found.events.get(event) if found is not None and isinstance(event, str) else None
-        edge = None if entry is None else entry.turn
+        within = entry is not None and entry.within_turn is not None and entry.within_turn(fields)
+        edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
-            turns.start(session_id, owner=owner if isinstance(owner, str) else None)
+            starter = owner if isinstance(owner, str) else None
+            if found.keeps_its_terminal:
+                turns.start(session_id, owner=starter, terminal=terminal())
+            else:
+                turns.start(session_id, owner=starter)
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
@@ -334,6 +349,14 @@ def spool_agent_event(
                         conversations.record(session_id, agent)
             except Exception:
                 pass
+        if entry is not None and entry.forgets_asks:
+            # Another agent's model call says nothing of what this conversation asked.
+            another = found is not None and found.noted_aside
+            if not another or not another(fields, turns.owner(session_id)):
+                from remote_agents.adapters.agents.ask_notes import FileAskNotes
+
+                FileAskNotes(activity_directory).forget_own(session_id)
+        if edge is TurnEdge.STARTS or within:
             return 0
         # Ending a marker that was never started is a no-op. Guarded on its own, so a marker
         # that cannot be removed never costs the "finished" record.
@@ -385,6 +408,19 @@ def spool_agent_event(
                 pass
         if document is None:
             return 0
+        if edge is TurnEdge.ENDS and found is not None and found.ask_card is not None:
+            # A turn paused for work of its own can still ask about the call that was noted.
+            # Nor does another agent's end, inside a turn that goes on, take its calls away.
+            idle = found.paused is None or not found.paused(document)
+            if idle and turns.started_at(session_id) is None:
+                from remote_agents.adapters.agents.ask_notes import FileAskNotes
+
+                FileAskNotes(activity_directory).forget(session_id)
+        if entry is not None and entry.notes_ask:
+            aside = found is not None and found.noted_aside is not None
+            aside = aside and found.noted_aside(document, turns.owner(session_id))
+            _note_ask(activity_directory, session_id, document, entry, now(), aside=aside)
+            return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
@@ -429,6 +465,28 @@ def spool_agent_event(
     return 0
 
 
+def _note_ask(
+    activity_directory: Path,
+    session_id: str,
+    document: Mapping[str, object],
+    entry: EventLicence,
+    moment: datetime,
+    *,
+    aside: bool,
+) -> None:
+    """Keep this call among the session's last, with no words when it has none to use: that it was
+    made tells that the question before it was answered."""
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes, whole_command
+    from remote_agents.ports.ask_notes import AskNote
+
+    notes = FileAskNotes(activity_directory)
+    detail = _detail(document, entry)
+    ask = _first(document, entry.ask_fields, _plain_token)
+    said = document.get("tool_input") if entry.detail_from_tool_input else None
+    command = whole_command(said.get(_ASK_COMMAND_FIELD)) if isinstance(said, Mapping) else None
+    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command))
+
+
 def _first_end_of_parent_turn(
     activity_directory: Path, session_id: str, agent: object, turn: object
 ) -> bool:
@@ -461,9 +519,9 @@ def _payload_document(payload: IO[bytes]) -> dict | None:
     return _document(payload.read(MAXIMUM_PAYLOAD_BYTES + 1))
 
 
-def _document(raw: bytes) -> dict | None:
+def _document(raw: bytes, bound: int = MAXIMUM_PAYLOAD_BYTES) -> dict | None:
     """A bounded read as a JSON object, or None -- also when it filled the bound."""
-    if not raw or len(raw) > MAXIMUM_PAYLOAD_BYTES:
+    if not raw or len(raw) > bound:
         return None
     try:
         document = json.loads(raw)
@@ -561,11 +619,7 @@ def _observed(
         return None
     if licence.admits is not None and not licence.admits(document):
         return None
-    detail = (
-        _ask_detail(document)
-        if fields.detail_from_tool_input
-        else _first(document, fields.detail_fields, bounded_detail_line)
-    )
+    detail = _detail(document, fields)
     lead = None if reason is None else fields.detail_lead_by_reason.get(reason)
     if lead is not None:
         detail = lead if detail is None else (bounded_detail_line(f"{lead}: {detail}") or lead)
@@ -579,6 +633,12 @@ def _observed(
         ask=_first(document, fields.ask_fields, _plain_token),
         paused=licence.paused is not None and licence.paused(document),
     )
+
+
+def _detail(document: Mapping[str, object], fields: EventLicence) -> str | None:
+    if fields.detail_from_tool_input:
+        return _ask_detail(document)
+    return _first(document, fields.detail_fields, bounded_detail_line)
 
 
 #: What a `PermissionRequest`'s nested `tool_input` may contribute as DETAIL (DEC-098).

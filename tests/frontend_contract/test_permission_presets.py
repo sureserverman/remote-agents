@@ -10,6 +10,7 @@ from fake_telegram import FakeChat
 from textual.widgets import OptionList
 from tui_feedback import announcements
 
+from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -320,7 +321,7 @@ async def test_failed_save_is_visible_on_both_surfaces(settings):
         assert any("fixture write refused" in item for item in announcements(app))
 
 
-async def test_optional_picker_cancel_preserves_no_override(settings):
+async def test_optional_picker_cancel_starts_the_default_that_the_list_shows(settings):
     bot_sessions = Sessions()
     bot, chat = bot_for(settings, bot_sessions), FakeChat()
     await bot.launch_command(chat.message_update("/launch"), None)
@@ -329,7 +330,8 @@ async def test_optional_picker_cancel_preserves_no_override(settings):
     await press(bot, chat, CODEX_ROW)
     await press(bot, chat, "Cancel")
     await press(bot, chat, "Codex")
-    assert bot_sessions.commands[0].permissions is None
+    default = await settings.read(ProfileId("codex"))
+    assert bot_sessions.commands[0].permissions is default
     sessions = Sessions()
     app = app_for(settings, sessions)
     async with app.run_test() as pilot:
@@ -339,7 +341,7 @@ async def test_optional_picker_cancel_preserves_no_override(settings):
         await select(app, pilot, "permissions:codex")
         await pilot.press("escape")
         await select(app, pilot, "codex")
-        assert sessions.commands[0].permissions is None
+        assert sessions.commands[0].permissions is default
 
 
 async def test_session_inspection_names_the_snapshot_instead_of_the_new_default(settings):
@@ -582,11 +584,69 @@ async def test_both_surfaces_draw_each_agent_with_its_own_default_and_what_it_la
         assert "approve_for_me" not in {row.id for row in rows}
 
 
+async def test_both_surfaces_draw_for_antigravity_what_its_descriptor_declares(tmp_path):
+    """At the launch and in Settings. The choice it lacks is named and never drawn."""
+    from tui_feedback import status
+
+    (agy,) = [one for one in provider_descriptors() if str(one.profile_id) == "agy"]
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    settings = PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles={agy.profile_id: agy.permission_presets},
+        names={agy.profile_id: agy.name},
+        launch_only={agy.profile_id},
+    )
+    offered = {"Ask me", "Full access", "Agent's own configuration"}
+    row, lacks = "Antigravity launch permissions", "Antigravity has no Approve for me."
+    known = {choice.label for choice in PERMISSION_CHOICES}
+    profiles = (ProfileAvailability("agy", True),)
+
+    def drawn(message):
+        items = [item for line in message.reply_markup.inline_keyboard for item in line]
+        return {unmarked(unpadded(i.text)).removesuffix(" ✓").strip() for i in items} & known
+
+    for steps in (("/settings", PERMISSION_TITLE), ("/launch", "fixture", "New session")):
+        bot, chat = (
+            build_private_bot(
+                7,
+                11,
+                backend=backend(settings, Sessions()),
+                profiles=profiles,
+                names={"agy": "Antigravity"},
+            ),
+            FakeChat(),
+        )
+        opened = bot.settings_command if steps[0] == "/settings" else bot.launch_command
+        await opened(chat.message_update(steps[0]), None)
+        for step in (*steps[1:], row):
+            await press(bot, chat, step)
+        assert drawn(chat.content_messages[-1]) == offered
+        assert lacks in unescape(chat.content_messages[-1].text)
+
+    app = app_for(settings)
+    app = RemoteAgentsTui(replace(app._services, profiles=profiles))
+    async with app.run_test() as pilot:
+        for start, key in (("settings", "settings:agy-permissions"), ("launch", "permissions:agy")):
+            if start == "settings":
+                await app.show_settings()
+            else:
+                app.selection = LaunchSelection(project=PROJECT)
+                await app.push_screen(ProfilesScreen())
+            await pilot.pause()
+            await select(app, pilot, key)
+            rows = {row.id for row in app.screen.query_one("#choices", OptionList).options}
+            assert rows & set(PermissionPreset) == set(agy.permission_presets)
+            assert lacks in status(app)
+            await pilot.press("escape")
+
+
 @pytest.mark.parametrize("picked", list(AGENTS), ids=str)
 @pytest.mark.parametrize("started", list(AGENTS), ids=str)
 async def test_a_choice_for_one_agent_never_reaches_another(every, picked, started):
     """A `Full access` picked for one agent must not start a different one without questions."""
-    expected = PermissionPreset.FULL_ACCESS if picked == started else None
+    default = await every.read(started)
+    expected = PermissionPreset.FULL_ACCESS if picked == started else default
     row = f"{AGENTS[picked]} launch permissions"
 
     sessions = Sessions()
@@ -608,6 +668,30 @@ async def test_a_choice_for_one_agent_never_reaches_another(every, picked, start
         await select(app, pilot, "full_access")
         await select(app, pilot, str(started))
         assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
+
+
+@pytest.mark.parametrize("agent", list(AGENTS), ids=str)
+async def test_a_list_starts_what_it_says_though_the_default_changed_since(every, agent):
+    """The other surface's Settings, or a message drawn days ago."""
+    said = await every.read(agent)
+    row = f"{AGENTS[agent]} launch permissions"
+    other = next(preset for preset in every.profiles[agent] if preset is not said)
+
+    sessions = Sessions()
+    bot, chat = _every_bot(every, sessions), FakeChat()
+    await bot.launch_command(chat.message_update("/launch"), None)
+    for label in ("fixture", "New session"):
+        await press(bot, chat, label)
+    assert row in _bot_rows(chat.content_messages[-1], ": ")
+    app = _every_app(every, sessions)
+    async with app.run_test() as pilot:
+        app.selection = LaunchSelection(project=PROJECT)
+        await app.push_screen(ProfilesScreen())
+        await pilot.pause()
+        await every.set(agent, other)
+        await press(bot, chat, AGENTS[agent])
+        await select(app, pilot, str(agent))
+    assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(agent, said)] * 2
 
 
 async def test_a_second_pick_keeps_the_first(every):

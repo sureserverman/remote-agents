@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+⚠ Warning
+  ⎿  "Gemini 3.8 Flash (High)" is no longer available. Using "Gemini Helium (High)".
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /model
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+> /model          Set a model, or run a single prompt on another model
+  /example-skill  A skill of the owner, with a description that is too long to be drawn whole. xx...
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                   Gemini Helium · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

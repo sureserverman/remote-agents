@@ -192,7 +192,15 @@ def test_every_curated_agent_declares_an_interrupt_one_way() -> None:
     for descriptor in provider_descriptors():
         controlled = descriptor.runtime is not None and descriptor.runtime.control is not None
         assert not (controlled and descriptor.turn_interrupt is not None), descriptor.profile_id
-    assert set(INTERRUPTIBLE) == {"claude", "codex", "cursor-agent", "opencode", "pi", STRANGER}
+    assert set(INTERRUPTIBLE) == {
+        "claude",
+        "codex",
+        "cursor-agent",
+        "opencode",
+        "pi",
+        "agy",
+        STRANGER,
+    }
 
 
 @pytest.mark.parametrize("agent", INTERRUPTIBLE)

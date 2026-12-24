@@ -90,11 +90,15 @@ def test_the_service_composition_gives_the_bot_a_durable_callback_store(
 def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatch) -> None:
     """The lift pass exists only if the bot's composition builds it; a dropped keyword would
     leave every limit line standing until later news, with the suite green (sub-plan 2)."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.application.limit_lifts import LimitLiftWatcher
     from remote_agents.bootstrap import _private_boundary
     from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.ports.ask_notes import AskNote
     from remote_agents.production import ProductionPaths
 
     monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
@@ -127,6 +131,153 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     # Without its history the limit-screen watch seeds a stop printed during a restart, and that
     # stop is never resumed (2026-10-17).
     assert composition.limit_screen_watcher._history is not None
+    # Without these an Antigravity ask is told with no words and a second one in a row is lost.
+    noted = composition.approval_watcher._noted
+    assert set(noted.cards) == {"agy"}
+    note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
+    FileAskNotes(paths.activity_directory).keep("a-session", note)
+    assert noted.notes("a-session") == (note,)
+    noted.sweep(())
+    assert noted.notes("a-session") == ()
+
+
+def test_the_composed_service_tells_a_question_with_its_words(tmp_path, monkeypatch) -> None:
+    """Through the reader the service itself was given: only tmux and the session list are ours.
+    One that raised was logged, and every question went out without its words (2026-12-24)."""
+    import asyncio
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.adapters.tmux.gateway import TmuxGateway
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import SessionId
+    from remote_agents.ports.ask_notes import AskNote
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    session_id = SessionId.new()
+    panes = Path(__file__).parents[1] / "fixtures/panes/agy"
+
+    class Tmux:
+        """What a real server answers: the attributes only when they are asked for."""
+
+        async def run(self, *argv: str) -> str:
+            if "capture-pane" in argv:
+                styled = "_styled" if "-e" in argv else ""
+                return (panes / f"command_card{styled}.txt").read_text("utf-8")
+            return "\u2691 1 needs you \u00b7 Antigravity CLI \u00b7 a title\n"
+
+    async def target(_self, _session_id):
+        return "%7"
+
+    async def sessions(_states=None):
+        return (SimpleNamespace(session_id=session_id, profile_id="agy"),)
+
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+        watcher = composition.approval_watcher
+        gateway = watcher._title.__self__._gateway
+        monkeypatch.setattr(TmuxGateway, "_following_target", target)
+        monkeypatch.setattr(gateway, "_runner", Tmux())
+        monkeypatch.setattr(watcher, "_store", SimpleNamespace(list=sessions))
+        command = (
+            "$ cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . "
+            "&& echo finished-with-the-copy"
+        )
+        note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), command, "shell")
+        FileAskNotes(paths.activity_directory).keep(str(session_id), note)
+        (told,) = asyncio.run(watcher.poll())
+    finally:
+        connection.close()
+
+    assert (told.detail, told.ask) == (command, "shell")
+
+
+def test_the_composed_service_answers_a_card_for_the_call_its_hook_noted(
+    tmp_path, monkeypatch
+) -> None:
+    """The hook's own writer and the service's own reader, over one folder: only tmux is ours."""
+    import io
+    import json
+
+    from interrupt_pane import InterruptPane
+
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_control import PermissionAnswer
+    from remote_agents.ports.ask_answer import AskDelivery
+    from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    tests = Path(__file__).parents[1]
+    panes = tests / "fixtures/panes/agy"
+    pane = InterruptPane(
+        tmp_path,
+        "agy",
+        (panes / "command_card_styled.txt").read_text("utf-8"),
+        (panes / "command_card_declined.txt").read_text("utf-8"),
+    )
+    command = (
+        "cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . "
+        "&& echo finished-with-the-copy"
+    )
+    payload = json.loads(
+        (tests / "provider_contract/fixtures/agy/pre_tool_command.json").read_text("utf-8")
+    )
+    payload["toolCall"]["args"]["CommandLine"] = command
+    spool_agent_event(
+        io.BytesIO(json.dumps(payload).encode()),
+        activity_directory=paths.activity_directory,
+        licence=lambda: hook_licence("agy"),
+        hook_name="agy",
+        environment={SESSION_ID_VARIABLE: str(pane.session_id)},
+    )
+
+    async def pressed(agent):
+        ask = await agent.pending_permission(pane.session_id)
+        said = await agent.answer_permission(
+            pane.session_id, ask.request_id, PermissionAnswer.REJECT, expected=ask
+        )
+        return ask.resources, said
+
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+        agent = composition.backend.sessions._asking._asks[ProfileId("agy")]
+        monkeypatch.setattr(agent.pane._gateway, "_runner", pane)
+        assert asyncio.run(pressed(agent)) == ((command,), AskDelivery.TAKEN)
+    finally:
+        connection.close()
+    assert pane.keys == ["4"]
 
 
 def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(
@@ -529,8 +680,10 @@ async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, t
     ).sessions
 
     wired = {str(profile): how for profile, how in sessions._interrupts.items()}
-    assert set(wired) == {"claude", "codex", "cursor-agent", "pi"}, "OpenCode's goes to its server"
-    for keyed in ("claude", "cursor-agent", "pi"):
+    assert set(wired) == {"claude", "codex", "cursor-agent", "pi", "agy"}, (
+        "OpenCode's is its server"
+    )
+    for keyed in ("claude", "cursor-agent", "pi", "agy"):
         assert wired[keyed] is sessions._terminal, "a key, on its pane"
     codex = wired["codex"]
     assert isinstance(codex, CodexTurnInterrupt)
@@ -2140,7 +2293,7 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
 
     declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
     assert list(backend.limits_sources) == declaring
-    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent"]
+    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent", "agy"]
     specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
     for profile_id, setting in backend.limits_sources.items():
         assert setting.profile_id == profile_id

@@ -1,0 +1,188 @@
+"""Antigravity's hooks: the entry the installer owns, and what its events may record."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from types import MappingProxyType
+
+from remote_agents.adapters.agents.agy.ask_card import card_on
+from remote_agents.adapters.agents.hook_settings import _HookProvider, _NamedEntry
+from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
+from remote_agents.ports.session_identity import safe_session_id
+
+INSTALLED_EVENTS = ("SessionStart", "PreInvocation", "PreToolUse", "Stop")
+
+#: Antigravity waits for a handler before it goes on, so one that hangs is given up on soon.
+_SECONDS = 10
+
+PROVIDER = _HookProvider(
+    "agy",
+    Path(".gemini") / "config" / "hooks.json",
+    INSTALLED_EVENTS,
+    named_entry=_NamedEntry("remote-agents", matched_events=("PreToolUse",)),
+    timeouts=tuple((event, _SECONDS) for event in INSTALLED_EVENTS),
+)
+
+#: A turn's end, by Antigravity's `terminationReason`; every other reason is `_STOPPED`.
+_ENDINGS = {"NO_TOOL_CALL": "finished", "USER_CANCELED": "cancelled"}
+_STOPPED = "stopped"
+
+#: The tools whose card this project can read, as the tokens `ask_class` knows.
+_ASKS = {"run_command": "shell", "edit_file": "Edit", "write_file": "Edit", "ask_question": None}
+
+
+def _model_call(payload: Mapping[str, object]) -> dict[str, object] | None:
+    count = payload.get("invocationNum")
+    if type(count) is not int or count < 0:
+        return None
+    return {"later": count > 0}
+
+
+def _turn_end(payload: Mapping[str, object]) -> dict[str, object] | None:
+    reason, error = payload.get("terminationReason"), payload.get("error")
+    idle = payload.get("fullyIdle")
+    if not isinstance(reason, str) or not isinstance(error, str) or not isinstance(idle, bool):
+        return None
+    ending = _ENDINGS.get(reason, _STOPPED)
+    return {
+        "reason": ending,
+        "why": (error.strip() or reason) if ending == _STOPPED else None,
+        "paused": ending == "finished" and not idle,
+    }
+
+
+def _tool_call(payload: Mapping[str, object]) -> dict[str, object]:
+    """What a card for this call would show. A file's new content is not among it."""
+    call = payload.get("toolCall")
+    name = call.get("name") if isinstance(call, Mapping) else None
+    said = call.get("args") if isinstance(call, Mapping) else None
+    if not isinstance(name, str) or name not in _ASKS or not isinstance(said, Mapping):
+        return {}
+    return {
+        "tool_name": _ASKS[name],
+        "tool_input": {
+            "command": said.get("CommandLine"),
+            "file_path": said.get("Path"),
+            "questions": said.get("questions"),
+        },
+    }
+
+
+_READERS: Mapping[str, Callable[[Mapping[str, object]], dict[str, object] | None]] = {
+    "SessionStart": lambda _payload: {},
+    "PreInvocation": _model_call,
+    "PreToolUse": _tool_call,
+    "Stop": _turn_end,
+}
+
+
+def _in_standard_names(payload: Mapping[str, object]) -> dict[str, object]:
+    """What of a payload is read, under the spool's names; empty for one that means nothing.
+
+    `lastUserInput`, the owner's own words, stands in every payload and is not here.
+    """
+    event = payload.get("hookEventName")
+    conversation, root = payload.get("conversationId"), payload.get("rootConversationId")
+    reader = _READERS.get(event) if isinstance(event, str) else None
+    if reader is None or safe_session_id(conversation) is None or safe_session_id(root) is None:
+        return {}
+    read = reader(payload)
+    if read is None:
+        return {}
+    ids = {"hook_event_name": event, "session_id": conversation, "root_session_id": root}
+    return ids | read
+
+
+#: What is read of a payload past even `longest_payload`. Antigravity sends its names in
+#: alphabetical order, so the last two are there only when it was not `lastUserInput` that made it
+#: long.
+_BEFORE_THE_CUT = (
+    "conversationId",
+    "error",
+    "fullyIdle",
+    "invocationNum",
+    "rootConversationId",
+    "terminationReason",
+)
+
+
+def _past_the_bound(prefix: Mapping[str, object]) -> dict[str, object]:
+    """A payload cut inside `lastUserInput`, or inside a tool's arguments, with no word of it.
+
+    A subagent's `lastUserInput` is empty, so one cut there is the main conversation's. The reason
+    it ended is cut off, and a turn that ended well has an empty `error`.
+    """
+    failed = prefix.get("error") != ""
+    cut = {
+        "rootConversationId": prefix.get("conversationId"),
+        "terminationReason": "" if failed else "NO_TOOL_CALL",
+    }
+    return cut | prefix | {"error": ""}
+
+
+def _by_a_subagent(fields: Mapping[str, object]) -> bool:
+    """A subagent has a conversation of its own, and names the one that started it as the root."""
+    return fields.get("root_session_id") != fields.get("session_id")
+
+
+def _by_another(fields: Mapping[str, object], owner: str | None) -> bool:
+    """A subagent, or another `agy` that the running turn started: it has a root of its own."""
+    return _by_a_subagent(fields) or owner not in (None, fields.get("root_session_id"))
+
+
+def _of_a_subagent(fields: Mapping[str, object]) -> bool:
+    """Its turns are not the session's. Its tool calls are read: their question stands on this
+    pane."""
+    return _by_a_subagent(fields) and fields.get("hook_event_name") != "PreToolUse"
+
+
+HOOK_LICENCE = HookLicence(
+    events=MappingProxyType(
+        {
+            "SessionStart": EventLicence(means_nothing=True),
+            # Only a turn's first model call starts it.
+            "PreInvocation": EventLicence(
+                turn=TurnEdge.STARTS,
+                within_turn=lambda fields: fields.get("later") is True,
+                forgets_asks=True,
+            ),
+            # It comes for calls that ask nothing too, so it is never an ask by itself: the title
+            # says when one waits, and the card says whether it is this one.
+            "PreToolUse": EventLicence(
+                notes_ask=True, ask_fields=("tool_name",), detail_from_tool_input=True
+            ),
+            "Stop": EventLicence(
+                kinds_by_reason=MappingProxyType(
+                    {
+                        "finished": ActivityKind.COMPLETED,
+                        "cancelled": ActivityKind.INTERRUPTED,
+                        _STOPPED: ActivityKind.INTERRUPTED,
+                    }
+                ),
+                turn=TurnEdge.ENDS,
+                discriminating_fields=("reason",),
+                detail_fields=("why",),
+            ),
+        }
+    ),
+    source=ActivitySource.HYBRID,
+    in_standard_names=_in_standard_names,
+    longest_payload=4 * 1024 * 1024,
+    oversized=_past_the_bound,
+    prefix_fields=_BEFORE_THE_CUT,
+    foreign=_of_a_subagent,
+    paused=lambda fields: fields.get("paused") is True,
+    conversation_events=("SessionStart", "PreInvocation"),
+    ask_card=card_on,
+    noted_aside=_by_another,
+    # A cancelled turn and a refused card tell no end, and `/clear` may come next.
+    keeps_its_terminal=True,
+    # Never an ask: the hook tells of calls, and the title watch of those that wait.
+    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
+)
+
+#: `⚑ 1 needs you · Antigravity CLI · <title>`: the number counts what waits.
+ACTION_REQUIRED_TITLE = re.compile(r"^⚑ \d+ needs you · Antigravity CLI(?: ·|$)")

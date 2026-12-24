@@ -1,0 +1,40 @@
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someonexx@example.com (Antigravity Starter Quota
+  Gemini Helium (High)
+  /tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+───────────────────────────────────────────────
+> Use your file tool to create the file made2.txt
+  holding the word two
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are
+     now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Edited 1 file (made2.txt) (ctrl+o to expand)
+
+───────────────────────────────────────────────
+> Use your file tool to edit hello.txt so that it
+  says thanks instead of goodbye
+
+● Explored 1 file (hello.txt)
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+──────────────────────────────────────────────────
+
+/tmp/a-throwaway-folder/of-one-drill/for-agy/x/pro
+  1  -  goodbye
+  1  +  thanks
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel         ⚑ 1 needs you · alt+[ agents

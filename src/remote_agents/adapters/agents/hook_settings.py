@@ -91,6 +91,18 @@ class _OwnedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class _NamedEntry:
+    """The fourth settings shape: one top-level entry of our own name, among the owner's.
+
+    `named_hook_entry` writes and reads it. Each event lists its handlers directly, and those of
+    `matched_events` inside a group with a matcher.
+    """
+
+    key: str
+    matched_events: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class _HookProvider:
     name: str
     configuration_relative_path: Path
@@ -114,6 +126,9 @@ class _HookProvider:
 
     owned_file: _OwnedFile | None = None
     """The one-file shape, or `None` for a provider with a settings file."""
+
+    named_entry: _NamedEntry | None = None
+    """The named-entry shape, or `None` for a provider whose file has a `hooks` key."""
 
     root_variable: str | None = None
     """An environment override for the first `root_parts` components of the settings path."""
@@ -216,12 +231,21 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
     )
 
 
+def _not_json(word: str) -> object:
+    """Python reads `NaN` and `Infinity`; JSON has neither, and nor do the agents."""
+    raise ValueError(f"{word} is not JSON")
+
+
 def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None) -> dict[str, Any]:
     try:
-        document = json.loads(content)
+        document = json.loads(content, parse_constant=_not_json)
     except ValueError as error:
         raise HookInstallError(
             f"{path} is not valid JSON ({error}); it has been left untouched"
+        ) from error
+    except RecursionError as error:
+        raise HookInstallError(
+            f"{path} is nested too deep to read; it has been left untouched"
         ) from error
     if not isinstance(document, dict):
         raise HookInstallError(f"{path} does not hold a JSON object; it has been left untouched")
@@ -230,7 +254,7 @@ def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None)
     return document
 
 
-def read_hook_document(path: Path, provider: _HookProvider) -> dict[str, Any]:
+def read_hook_document(path: Path, provider: _HookProvider | None) -> dict[str, Any]:
     """What a settings file says, for a report that will not write it back.
 
     `_read_settings` also refuses a layout it could not reproduce, which says nothing about
@@ -278,8 +302,11 @@ def _detected_style(path: Path, document: dict[str, Any], content: bytes) -> _Se
     that is nearly right would reformat the operator's file on the way past.
     """
     for style in _candidate_styles():
-        if style.render(document) == content:
-            return style
+        # Half a surrogate pair has no UTF-8, so a file holding one was written with escapes. One
+        # nested deeper than it can be written back is refused below, like any other layout.
+        with suppress(UnicodeEncodeError, RecursionError):
+            if style.render(document) == content:
+                return style
     raise HookInstallError(
         f"the formatting of {path} cannot be reproduced exactly, so removing these hooks "
         "later would rewrite the rest of the file; it has been left untouched"
@@ -401,6 +428,12 @@ def _write_atomically(
 # hook echoing a reminder about it, a grep for it in an auditing script -- is somebody else's
 # hook, and removing it would be exactly the unrecoverable deletion this module refuses to
 # risk elsewhere. Matching parsed words means "mentions" and "runs" stop being the same thing.
+#
+# The interpreter runs isolated (`-I`), for the reason `supervisor_id_command` gives: an agent runs
+# its hooks in the project folder or beside its hook file, and with plain `-m` a `logging.py` there
+# would be loaded in place of Python's own, and could print a decision to the agent. A release
+# before 0.95.0 wrote the command without it, and that command is still ours to replace or remove.
+ISOLATED = "-I"
 _COMMAND_TAIL = ("-m", "remote_agents", "agent-event")
 _ACTIVITY_DIRECTORY_OPTION = "--activity-dir"
 _PROVIDER_OPTION = "--provider"
@@ -577,9 +610,9 @@ def _mentions_our_subcommand(group: Any, provider: _HookProvider) -> bool:
         # The parsed words, exactly as `_runs_our_command` reads them -- so a command that
         # merely *mentions* the subcommand in an echo or a grep is no more a near-miss here
         # than it is one there.
-        if tuple(words[1 : 1 + len(_COMMAND_TAIL)]) != _COMMAND_TAIL:
+        tail = _words_after(words, _COMMAND_TAIL)
+        if tail is None:
             continue
-        tail = words[1 + len(_COMMAND_TAIL) :]
         prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
         if tail[: len(prefix)] == prefix:
             return True
@@ -630,6 +663,14 @@ def _is_our_group(group: Any, provider: _HookProvider) -> bool:
     )
 
 
+def _words_after(words: list[str], tail: tuple[str, ...]) -> list[str] | None:
+    """What follows the interpreter and our subcommand, or None for any other command."""
+    rest = words[1:]
+    if rest[:1] == [ISOLATED]:
+        rest = rest[1:]
+    return rest[len(tail) :] if tuple(rest[: len(tail)]) == tail else None
+
+
 def _runs_our_command(command: str, provider: _HookProvider) -> bool:
     """Decide whether this command line is one this installer could have written.
 
@@ -644,9 +685,9 @@ def _runs_our_command(command: str, provider: _HookProvider) -> bool:
     except ValueError:
         # Unbalanced quoting. Not something this installer wrote, so not ours to touch.
         return False
-    if tuple(words[1 : 1 + len(_COMMAND_TAIL)]) != _COMMAND_TAIL:
+    rest = _words_after(words, _COMMAND_TAIL)
+    if rest is None:
         return False
-    rest = words[1 + len(_COMMAND_TAIL) :]
     prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
     if rest[: len(prefix)] != prefix:
         return False
@@ -680,7 +721,7 @@ def _status_line_argv(interpreter: Path, previous: str | None) -> list[str]:
     file -- and becomes one word, whatever quoting it carries; `shlex.split` gives it back
     exactly, which `_unwrapped_status_line` relies on and a test proves rather than assumes.
     """
-    argv = [str(interpreter), *_STATUS_LINE_TAIL]
+    argv = [str(interpreter), ISOLATED, *_STATUS_LINE_TAIL]
     if previous is not None:
         argv += [_THEN_OPTION, previous]
     return argv
@@ -751,9 +792,9 @@ def _is_command_status_line(value: Any) -> bool:
 
 
 def _status_line_words(command: str) -> list[str] | None:
-    """The parsed words of a command running our statusline subcommand, or `None`.
+    """The words after our statusline subcommand, of a command that runs it, or `None`.
 
-    `None` for a command that does not parse and for one whose second to fourth words are not
+    `None` for a command that does not parse and for one whose words after the interpreter are not
     our tail -- so a command that merely *mentions* the subcommand in a string is no more ours
     here than it is in `_runs_our_command`.
     """
@@ -761,9 +802,7 @@ def _status_line_words(command: str) -> list[str] | None:
         words = shlex.split(command)
     except ValueError:
         return None
-    if tuple(words[1 : 1 + len(_STATUS_LINE_TAIL)]) != _STATUS_LINE_TAIL:
-        return None
-    return words
+    return _words_after(words, _STATUS_LINE_TAIL)
 
 
 def _unwrapped_status_line(command: str) -> tuple[bool, str | None]:
@@ -775,10 +814,9 @@ def _unwrapped_status_line(command: str) -> tuple[bool, str | None]:
     two `--then`s, a hand-edit, a wrapper around our wrapper -- answers `(False, None)`: it is
     somebody else's to keep, and `_foreign_status_line_note` says so.
     """
-    words = _status_line_words(command)
-    if words is None:
+    rest = _status_line_words(command)
+    if rest is None:
         return False, None
-    rest = words[1 + len(_STATUS_LINE_TAIL) :]
     if not rest:
         return True, None
     if len(rest) == 2 and rest[0] == _THEN_OPTION:
@@ -1354,7 +1392,7 @@ def read_settings_document(path: Path) -> dict[str, Any]:
         return {}
     try:
         document = json.loads(content)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return {}
     return document if isinstance(document, dict) else {}
 

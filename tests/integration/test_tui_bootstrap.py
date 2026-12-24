@@ -372,6 +372,7 @@ def test_the_local_context_carries_every_agents_own_name(
             "opencode": "OpenCode",
             "cursor-agent": "Grok",
             "pi": "Pi",
+            "agy": "Antigravity",
         }
     finally:
         connection.close()

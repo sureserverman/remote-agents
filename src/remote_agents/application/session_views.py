@@ -1179,8 +1179,8 @@ _SHORT_LABELS = {"week": "wk", "day": "1d"}
 #: The console's stacked lines shorten `week` alone; they have room for `day`.
 _STACKED_LABELS = {"week": "wk"}
 
-#: A pooled row's summary label: Cursor's `mo`nth.
-SUMMARY_POOLED_LABEL = "mo"
+#: A month's summary label, pooled as Cursor's or plain as Grok's.
+SUMMARY_MONTH_LABEL = "mo"
 
 
 def short_label(kind: str) -> str:
@@ -1194,8 +1194,9 @@ def stacked_label(kind: str) -> str:
 
 
 def summary_label(row: LimitRow, window: LimitWindow) -> str:
-    """The label a one-line summary puts before its bar: `mo` for a pooled row, else short."""
-    return SUMMARY_POOLED_LABEL if is_pooled(row) else short_label(window.label)
+    """The label a one-line summary puts before its bar: `mo` for a month, else short."""
+    month = is_pooled(row) or window.label in ("month", "monthly")
+    return SUMMARY_MONTH_LABEL if month else short_label(window.label)
 
 
 def summary_mark(row: LimitRow, shown: LimitWindow) -> str | None:
@@ -1225,13 +1226,16 @@ class SummaryFit:
     show_label: bool
 
 
-def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryFit:
+def summary_fit(*, longest: int, fixed: int, label: int, reset: int, width: int) -> SummaryFit:
     """The shed order both one-line summaries keep, for every line at once.
 
-    `fixed` is a line's cells besides the name and the countdown, its label included;
+    `fixed` is a line's cells besides the name, the label and the countdown; `label` is the
+    widest window label's cells and its gap;
     `reset` is the countdown column's cells, 0 when no line has one. The name is squeezed
-    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label.
+    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label; and a line
+    still too wide takes the rest from the name.
     """
+    fixed += label
     name_width = min(SUMMARY_LONGEST_NAME, longest)
     show_reset = reset > 0
     if name_width + fixed + reset > width:
@@ -1239,7 +1243,10 @@ def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryF
     if name_width + fixed + reset > width:
         show_reset = False
         name_width = max(SUMMARY_SHORTEST_NAME, min(SUMMARY_LONGEST_NAME, width - fixed, longest))
-    return SummaryFit(name_width, show_reset, name_width + fixed <= width)
+    show_label = name_width + fixed <= width
+    if not show_label:  # the last cell comes from the name, never from the figure or its mark
+        name_width = max(1, min(name_width, width - fixed + label))
+    return SummaryFit(name_width, show_reset, show_label)
 
 
 def countdown(row: LimitRow, window: LimitWindow) -> str | None:
@@ -1340,6 +1347,13 @@ class LimitRow:
         `cursor-agent` runs Grok.
         """
         return self.name or self.profile
+
+    @property
+    def absence_beside_name(self) -> str:
+        """`absence` for a one-line summary, which cuts the end: without the switch's title, whose
+        agent the line already names, so that "off" is not what is cut."""
+        said = self.absence or ""
+        return said.removeprefix(f"{self.switch.title}: ") if self.switch else said
 
 
 @dataclass(frozen=True, slots=True)
@@ -1508,7 +1522,7 @@ def _switch(entry: AgentLimits | None, setting: LimitsSourceSetting | None) -> S
 def _absence_phrase(entry: AgentLimits | None, name: str, switch: SwitchView | None = None) -> str:
     """Why a row has no windows, in the words that say what would change it.
 
-    A switch's title comes first, because the one-line summaries cut the end of the phrase.
+    A one-line summary leaves the switch's title out (`LimitRow.absence_beside_name`).
     """
     if entry is None or entry.absence is None:
         return NO_READING
@@ -1768,6 +1782,7 @@ def context_gauge(context: ContextWindow) -> str:
     """
     fraction = context.used_fraction
     if fraction is None:
+        assert context.used_tokens is not None, "a reading with no share has a count"
         return _tokens(context.used_tokens)
     # Rounded up (in `_cells`), so any use at all shows one cell: a session that has taken a
     # turn is not in the same state as one that has not, and a bar that reads empty for both
@@ -1799,13 +1814,16 @@ def _context_phrase(context: ContextWindow) -> str:
     third of a narrow terminal wide, and the detail is where a reader goes to check.
 
     Gauge first, then `used / limit`: the bar is what a reader takes in, the counts are what
-    they check it against, and the order follows the reading.
+    they check it against, and the order follows the reading. An agent that states its share alone
+    has the bar alone.
     """
+    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
+    if context.used_tokens is None:
+        return f"{context_gauge(context)}{seen}"
     used = _tokens(context.used_tokens)
     if context.limit_tokens is None or context.used_fraction is None:
         return used
     declared = " declared" if context.limit_declared else ""
-    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
     return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}{seen}"
 
 

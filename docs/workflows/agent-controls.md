@@ -12,13 +12,13 @@ still required before these become canonical.
   them: `launch_permissions`, `server_permissions` or `thread_permissions`.
 - **Steps:**
   1. Settings draws one row per agent with its default. A choice the agent has no equivalent for is
-     not drawn, and the row names it (OpenCode has no "Approve for me"). An agent with no permission
+     not drawn, and the row names it (OpenCode and Antigravity have no "Approve for me"). An agent with no permission
      modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
      with the access Pi gives.
   2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
-     agent only. No pick means the default.
+     agent only. No pick means the default that the list shows, also when it was changed since.
   3. The choice is saved with the session before anything starts.
-  4. It reaches the agent its own way. Claude and Grok get one launch argument. OpenCode's session
+  4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set
      on its daemon once the session is known.
 - **Postconditions:** The session's detail names the choice it was started with. The default is as it
@@ -36,7 +36,8 @@ still required before these become canonical.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stages 1 and 4),
   by the tests of both surfaces and the records it cites:
   `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on branch `pi-agent`, by
-  the tests of both surfaces.
+  the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`, by the same tests and
+  `tests/integration/test_launch_permission_arguments.py`.
 
 ## WF-CTRL-002 — Interrupt a running turn
 
@@ -49,15 +50,17 @@ still required before these become canonical.
 - **Steps:**
   1. The button is bound to the turn it was drawn for.
   2. A press reads the turn again. Another turn, or none, is refused.
-  3. One key (`Esc` for Claude and Pi, `Ctrl+C` for Grok) or one request (Codex, OpenCode) is sent.
-  4. Claude, Grok and Pi are watched until the screen or the hook shows that the turn ended. Codex's daemon
+  3. One key (`Esc` for Claude, Pi and Antigravity, `Ctrl+C` for Grok) or one request (Codex, OpenCode) is sent.
+  4. Claude, Grok, Pi and Antigravity are watched until the screen or the hook shows that the turn
+     ended. Antigravity's hook says nothing of a cancelled turn, so its screen alone shows it. Codex's daemon
      and OpenCode's server answer for themselves. The answer says what happened.
 - **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
   sent, or that it was sent and not confirmed.
 - **Side effects:** Claude starts a message queued in it at once. Claude interrupted before its first
   output puts your message back in its input. OpenCode ends the turn of the session's own conversation:
   a subagent it started may work on (BL-179). A permission question that Codex or OpenCode was waiting
-  on ends with the turn. Messages waiting in Pi go back into its box, unsent. A press while Pi waits
+  on ends with the turn. Messages waiting in Pi or Antigravity go back into the box, unsent. A command
+  that Antigravity runs in the background goes on. A press while Pi waits
   to try the model again, or shortens the conversation by itself, ends that wait; a message
   the owner had typed into Pi behind it is then sent.
 - **Invariants:**
@@ -65,8 +68,8 @@ still required before these become canonical.
   - A press whose turn's start time has changed since the button was drawn is refused. A message queued
     in Claude that starts under the same time cannot be told apart.
   - No key is sent to a pane whose program is not verified, onto a question or the Remote Control
-    menu, or over a draft the key would delete. A `/` menu open in Pi counts as such
-    a menu. One open in Claude is not looked for: the key is expected to go to it, and the press is
+    menu, or over a draft the key would delete. A `/` menu open in Pi, and a list of
+    commands or files or shell mode in Antigravity, count as such a menu. One open in Claude is not looked for: the key is expected to go to it, and the press is
     then answered "not confirmed".
   - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so. A press
     that ended a wait of Pi's own is answered "not confirmed".
@@ -74,13 +77,15 @@ still required before these become canonical.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 2):
   `docs/acceptance-2026-12-21-claude-interrupt.md`, `docs/acceptance-2026-12-21-grok-interrupt.md` and
   `docs/acceptance-2026-12-21-codex-interrupt.md`, and the tests of both surfaces. Pi: 2026-12-23 on
-  branch `pi-agent`, `docs/acceptance-pi-screens.md` § Interrupt.
+  branch `pi-agent`, `docs/acceptance-pi-screens.md` § Interrupt. Antigravity: 2026-12-24 on branch
+  `agy-agent`, `docs/acceptance-agy-screens.md` § Interrupt.
 
 ## WF-CTRL-003 — Send a `/` command
 
 - **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
 - **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
-  command menu that can be read (Claude, Codex, Grok), or that a pasted command opens none (Pi).
+  command menu that can be read (Claude, Codex, Grok, Antigravity), or that a pasted command opens
+  none (Pi).
   OpenCode declares neither and refuses before anything is typed.
 - **Steps:**
   1. The text is pasted into the agent's input, whole.
@@ -100,4 +105,5 @@ still required before these become canonical.
 - **See also:** DEC-099, DEC-103, DEC-176.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
   private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
-  `pi-agent`, on the real Pi 0.85.1 with a stand-in model.
+  `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
+  `agy-agent`, `docs/acceptance-agy-screens.md` § Command menu, and by the relay tests.

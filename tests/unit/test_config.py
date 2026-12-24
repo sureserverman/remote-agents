@@ -1193,6 +1193,59 @@ def test_write_limits_key_flips_opencode_limits_source_and_refuses_other_values(
     assert _read_opencode_source(path) == "off"
 
 
+def test_agy_limits_source_is_off_until_it_is_chosen(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.agy.limits_source import USAGE_COMMAND
+    from remote_agents.config import (
+        AGY_LIMITS_SOURCES,
+        DEFAULT_AGY_LIMITS_SOURCE,
+        describe_schema_drift,
+    )
+
+    path = write_config(tmp_path, example(tmp_path))
+    assert load_config(path).agy_limits_source == DEFAULT_AGY_LIMITS_SOURCE == "off"
+    assert describe_schema_drift(path)["missing"] == []
+    assert AGY_LIMITS_SOURCES == ("off", USAGE_COMMAND)
+
+
+@pytest.mark.parametrize("value", ["off", "usage-command"])
+def test_agy_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
+    path = write_config(tmp_path, example(tmp_path) + f'agy_limits_source = "{value}"\n')
+    assert load_config(path).agy_limits_source == value
+
+
+@pytest.mark.parametrize("value", ['"on"', '"usage-api"', '"agy"', '""', "1", "true"])
+def test_agy_limits_source_refuses_anything_else_by_name(tmp_path: Path, value: str) -> None:
+    path = write_config(tmp_path, example(tmp_path) + f"agy_limits_source = {value}\n")
+    with pytest.raises(ConfigError, match="limits.agy_limits_source") as refusal:
+        load_config(path)
+    assert '"off"' in str(refusal.value) and '"usage-command"' in str(refusal.value)
+
+
+def test_agy_limits_source_is_rendered_and_written_by_the_one_writer(tmp_path: Path) -> None:
+    from remote_agents.config import DEFAULT_LIMITS, render_config, write_limits_key
+
+    paths = {
+        "dev_root": tmp_path,
+        "registry_path": tmp_path / "registry.yaml",
+        "database_path": tmp_path / "sessions.sqlite3",
+    }
+    assert "agy_limits_source =" not in render_config(**paths), "absent is off"
+    chosen = {**DEFAULT_LIMITS, "agy_limits_source": "usage-command"}
+    path = write_config(tmp_path, render_config(**paths, limits=chosen))
+    assert load_config(path).agy_limits_source == "usage-command"
+    with pytest.raises(ConfigError, match="limits.agy_limits_source"):
+        render_config(**paths, limits={**DEFAULT_LIMITS, "agy_limits_source": "on"})
+
+    before = path.read_text(encoding="utf-8")
+    write_limits_key(path, "agy_limits_source", "off")
+    after = path.read_text(encoding="utf-8")
+    assert load_config(path).agy_limits_source == "off"
+    assert everything_but(after, "agy_limits_source") == everything_but(before, "agy_limits_source")
+    with pytest.raises(ConfigError, match="limits.agy_limits_source"):
+        write_limits_key(path, "agy_limits_source", "on")
+    assert path.read_text(encoding="utf-8") == after
+
+
 def test_the_selector_literal_for_opencode_limits_source_is_in_the_closed_set() -> None:
     from remote_agents.adapters.agents.opencode.usage import USAGE_API
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES

@@ -1,0 +1,40 @@
+  ⎿  Exited /config command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+> /config
+  ⎿  Exited /config command
+
+────────────────────────────────────────────────────────────
+> Run this exact shell command and nothing else: cp hello.txt copy-of-hello.txt && ls -la
+  --time-style=long-iso . && echo finished-with-the-copy
+
+● Ran (cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . &&...) (ctrl+o to expand)
+
+  Command exited with code 0.
+
+    total 24
+    drwx------  3 user user 4096 2026-12-23 20:39 .
+    drwx------ 10 user user 4096 2026-12-23 20:39 ..
+    drwxr-xr-x  2 user user 4096 2026-12-23 20:33 .agents
+    -rw-r--r--  1 user user    6 2026-12-23 20:39 copy-full.txt
+    -rw-r--r--  1 user user    6 2026-12-23 20:39 copy-of-hello.txt
+    -rw-r--r--  1 user user    6 2026-12-23 20:39 hello.txt
+    finished-with-the-copy
+
+────────────────────────────────────────────────────────────
+> Run one shell command that uses a cat heredoc to write the numbers one to forty, one number per
+  line, into lines.txt
+
+● Ran (cat << 'EOF' > lines.txt 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15...) failed (ctrl+o to expand)
+
+Command
+  ⎿  User declined the tool call
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 5% ──
+? for shortcuts                                                                 Gemini Helium · high

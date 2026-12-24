@@ -41,7 +41,7 @@ import ast
 import pathlib
 
 _SOURCE = pathlib.Path(__file__).resolve().parents[2] / "src" / "remote_agents"
-_VERTICALS = ("claude", "codex", "opencode", "cursor", "pi")
+_VERTICALS = ("claude", "codex", "opencode", "cursor", "pi", "agy")
 
 #: Module, assigned name: the one place a list of provider names is the point. `HOOK_PROVIDERS`
 #: is the `--provider` choices, spelled in `agent_event.py` so the hook stays importable without
@@ -124,8 +124,10 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
     """Every comparison with, or collection of, provider names outside the verticals."""
 
     def named(node: ast.AST) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names:
-            return node.value
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # `--provider=agy` names it too.
+            said = node.value.rpartition("=")[2]
+            return said if said in names else None
         call = isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         if call and node.func.id == "ProfileId" and len(node.args) == 1:
             return named(node.args[0])
@@ -173,9 +175,9 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
             if isinstance(node, ast.Compare):
                 operands = [node.left, *node.comparators]
                 hits = [hit for hit in map(named, operands) if hit]
-                hits += [hit for operand in node.comparators for hit in collected(operand)]
+                hits += [hit for operand in operands for hit in collected(operand)]
                 # Reported as the comparison; the collection itself is not a second finding.
-                allowed |= {id(operand) for operand in node.comparators}
+                allowed |= {id(operand) for operand in operands}
                 if hits:
                     offenders.append(f"{relative}:{node.lineno}: compares {hits}")
             elif isinstance(node, ast.MatchValue) and named(node.value):
@@ -192,7 +194,7 @@ def test_no_shared_module_compares_or_lists_provider_names() -> None:
 def test_the_names_cover_every_hook_name_and_profile_id() -> None:
     """Grok's hook is `grok` and its profile `cursor-agent`; both spellings are names."""
     names = _provider_names()
-    assert {"claude", "codex", "opencode", "grok", "cursor-agent", "pi"} <= names
+    assert {"claude", "codex", "opencode", "grok", "cursor-agent", "pi", "agy"} <= names
 
 
 def test_the_allowed_tuple_is_still_there_to_allow() -> None:
@@ -237,7 +239,9 @@ def test_the_shapes_a_review_found_unseen_are_reported(tmp_path: pathlib.Path) -
         '    c = record.profile_id != ProfileId("claude")\n'
         "    match p:\n"
         '        case "opencode":\n'
-        "            pass\n",
+        "            pass\n"
+        '    d = "--provider=agy" in p\n'
+        '    e = ("--provider", "agy") in p\n',
         encoding="utf-8",
     )
 
@@ -247,6 +251,8 @@ def test_the_shapes_a_review_found_unseen_are_reported(tmp_path: pathlib.Path) -
         "application/shapes.py:2: compares ['claude', 'codex']",
         "application/shapes.py:3: compares ['codex']",
         "application/shapes.py:4: compares ['claude']",
+        "application/shapes.py:8: compares ['agy']",
+        "application/shapes.py:9: compares ['agy']",
         "application/shapes.py:6: matches ['opencode']",
     ]
 

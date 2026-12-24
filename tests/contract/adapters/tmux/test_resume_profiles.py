@@ -15,6 +15,18 @@ from remote_agents.domain.profiles import closed_profiles
         ("codex", ("resume", "source-123")),
         ("opencode", ("--session", "source-123")),
         ("pi", ("--session", "source-123")),
+        # The launch's own arguments too: without them a resumed session has no context mark, and
+        # could run its turns on Antigravity's shared server (DEC-126).
+        (
+            "agy",
+            (
+                "--no-server",
+                "--settings",
+                '{"usageIndicators":["context"]}',
+                "--conversation",
+                "source-123",
+            ),
+        ),
     ),
 )
 def test_resume_profile_uses_only_closed_provider_argv(profile_id, expected) -> None:

@@ -1851,6 +1851,7 @@ async def test_native_destination_adoption_waits_for_trust_and_preserves_saved_p
                 print(f"BL-144 rollouts kept at {kept}")
                 print("BL-144 applier steps:", *applier_tries, sep="\n  ")
             retire_codex_home(codex_home)
+        shutil.rmtree(tmux_directory, ignore_errors=True)
 
 
 @dataclass(frozen=True, slots=True)

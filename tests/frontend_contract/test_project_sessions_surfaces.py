@@ -64,6 +64,7 @@ SHOWN = {
     "cursor-agent": "grok",
     "opencode": "opencode",
     "pi": "pi",
+    "agy": "agy",
 }
 PROFILES = tuple(SHOWN)
 
@@ -152,7 +153,7 @@ def _backend(
     presets = PermissionSettings(
         _AskMe(),
         profiles=choosers,
-        names={ProfileId(name): shown.capitalize() for name, shown in SHOWN.items()},
+        names={ProfileId(name): shown for name, shown in profile_names().items()},
     )
     return replace(backend, permission_presets=presets)
 
@@ -214,6 +215,7 @@ async def _tui(backend: Backend) -> Drawn:
             backend=backend,
             profiles=AVAILABLE,
             attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+            names=profile_names(),
         )
     )
     async with app.run_test(size=(160, 60)) as pilot:
@@ -285,6 +287,7 @@ async def test_the_same_rows_in_the_same_order_to_the_last_one(surface: str, dra
         ("session", "3", "grok"),
         ("session", "4", "opencode"),
         ("session", "5", "pi"),
+        ("session", "6", "agy"),
         (NEW_SESSION,),
         *(("history", SHOWN[name], ages[hours], said) for name, hours, said in HISTORY),
     ), surface
@@ -302,9 +305,11 @@ async def test_new_session_offers_the_same_agents_and_the_same_rows_beside_them(
         "codex",
         "grok",
         "pi",
+        "antigravity",
         "claude launch permissions ask me",
         "codex launch permissions ask me",
         "grok launch permissions ask me",
+        "antigravity launch permissions ask me",
         "schedule",
     ), surface
 

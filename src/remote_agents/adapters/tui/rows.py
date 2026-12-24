@@ -813,8 +813,11 @@ def _banked_lines(rows: Sequence[LimitRow], width: int, expanded: str | None) ->
     return lines
 
 
-def _opened(row: LimitRow, width: int) -> list[_Segments]:
+def _opened(row: LimitRow, width: int, *, windows: bool = False) -> list[_Segments]:
     """The opened row (R12): the facts the resting pane no longer says, wrapped to the pane.
+
+    `windows` adds every window with its reset, for the one-line layout: it shows one window, and
+    a narrow pane has no cells for the countdown.
 
     Every line wraps at a space under a hanging indent: ten cells for a fact, and the kind's
     own column for a banked reset. Labels are muted; pace words and `unusable now` keep their
@@ -825,7 +828,14 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
     def fact(label: str, *segments: tuple[str, str | None]) -> None:
         lines.append(([(f"  {label:<6}  ", MUTED), *segments], _FACT_INDENT))
 
+    def ends(window: LimitWindow) -> str:
+        left = _reset(row, window) if windows else ""
+        return f" · resets in {left}" if left else ""
+
     paced = pace_cell(row)
+    for window in row.windows if windows else ():
+        if window is not paced:
+            fact(_window_label(window), (f"{_percent_text(window)} used{ends(window)}", None))
     if paced is not None:
         pooled = is_pooled(row)
         span = "month" if pooled else paced.label
@@ -839,6 +849,7 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
             _window_label(paced) if pooled else paced.label,
             (f"{paced.percent}% used · {paced.expected_percent}% of the {span} gone · ", None),
             (words, pace_style(delta)),
+            (ends(paced), None),
         )
     if row.switch is not None:
         fact("switch", (f"{row.switch.title}, in Settings, can be:", None))
@@ -1057,8 +1068,11 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
             ]
             left = _reset(row, window) if (not pooled or index == len(labels) - 1) else ""
             if left:  # a pooled row's one reset ends its last pool line
-                pad = "  " if _width(line) + 4 + len(left) <= width else " "
-                line.append((f"{pad}↻ {left}", MUTED))
+                room = width - _width(line) - len(left)
+                gap = next((gap for gap in ("  ↻ ", " ↻ ") if len(gap) <= room), " ")
+                line.append((gap + left, MUTED))
+                if room < 1:  # beside a scroll bar at 80 columns: the indent gives a cell
+                    line[0] = (line[0][0][1:], MUTED)
             sheet.extend([line])
         if expanded == row.profile:
             sheet.extend(_opened(row, width), row.profile)
@@ -1090,10 +1104,12 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
+    label_w = max([2, *(len(summary_label(row, shown[row.profile])) for row in live)])
     longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + 3 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        label=label_w + 1,
         reset=1 + reset_w if reset_w else 0,
         width=width,
     )
@@ -1102,7 +1118,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
         name = row.shown if len(row.shown) <= name_w else row.shown[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
         if not row.windows:
-            sheet.add(_cut([(name + (row.absence or ""), MUTED)], width), row)
+            sheet.add(_cut([(name + row.absence_beside_name, MUTED)], width), row)
         else:
             window = shown[row.profile]
             label = summary_label(row, window)
@@ -1112,7 +1128,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
             else:
                 line: _Segments = [(name, None)]
                 if show_label:
-                    line.append((label.ljust(2) + " ", MUTED))
+                    line.append((label.ljust(label_w) + " ", MUTED))
                 line += [
                     *_window_gauge(row, window, _GAUGE_WIDTH),
                     (" " + _percent_text(window).rjust(pct_w), None),
@@ -1125,7 +1141,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
                     line.append((" " + mark[0], mark[1]))
                 sheet.add(line, row)
         if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
+            sheet.extend(_opened(row, width, windows=True), row.profile)
     return sheet
 
 

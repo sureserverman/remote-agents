@@ -46,7 +46,7 @@ from remote_agents.adapters.telegram.presenters import MAX_TELEGRAM_TEXT_UNITS, 
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.adapters.telegram.sessions import SessionScreens
 from remote_agents.adapters.telegram.stops import StopController
-from remote_agents.application.errors import SessionNotFoundError
+from remote_agents.application.errors import SessionNotFoundError, StopNotPermittedError
 from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_TITLE
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -2049,6 +2049,39 @@ async def test_a_stale_trust_press_says_so_instead_of_going_silent() -> None:
     assert "Nothing was sent to it" in reply["text"]
 
 
+@pytest.mark.parametrize("trusting", [True, False])
+async def test_an_answer_the_pane_did_not_take_is_not_said_to_be_given(trusting: bool) -> None:
+    """A pane too small to show the question reads as one that is not asking (Antigravity keeps the
+    top of it and cuts the answers off), so the words name that as well."""
+
+    class _Unreadable(_TrustLauncher):
+        async def answer_trust(self, command):
+            return TrustAnswer(pressed=False, observed=TrustState.UNKNOWN)
+
+        async def decline_trust(self, command):
+            raise StopNotPermittedError("the question cannot be read")
+
+    untrusted = replace(_a_running_session(SessionState.UNTRUSTED), profile_id=ProfileId("agy"))
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            catalogue=(CatalogProject("a" * 24, "Demo", "tests", "Registered"),),
+            sessions=_Unreadable(untrusted),
+        ),
+        trust_dialogs=profile_trust_dialogs(),
+    )
+    action = "session.trust" if trusting else "session.decline"
+    session = str(untrusted.session_id)
+    token = boundary.callbacks.create(action, session, 7, 11, 1, mutation=True)
+
+    answer = boundary.sessions._trust_reply if trusting else boundary.sessions._decline_reply
+    reply = await answer(session, token, 1)
+
+    assert reply["text"].startswith("Nothing was "), reply["text"]
+    assert "already" in reply["text"] and "too small to show it" in reply["text"]
+
+
 @pytest.mark.asyncio
 async def test_a_session_the_lifecycle_has_not_caught_up_with_waits_for_it() -> None:
     """The accepted cost of the gate, pinned so it is a decision rather than a surprise.
@@ -3047,7 +3080,7 @@ async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> N
     boundary.cancel_pending_redraw()
 
 
-async def _four_agents_at_their_widest() -> tuple[AgentLimits, ...]:
+async def _five_agents_at_their_widest() -> tuple[AgentLimits, ...]:
     soon = datetime.now(UTC) + timedelta(hours=23, minutes=30)
     return (
         AgentLimits(
@@ -3073,15 +3106,18 @@ async def _four_agents_at_their_widest() -> tuple[AgentLimits, ...]:
             stale_source="Cursor API",
         ),
         AgentLimits(ProfileId("opencode"), (UsageWindow("week", 100.0, soon),)),
+        AgentLimits(
+            ProfileId("agy"), (UsageWindow("week", 100.0, soon),), stale_source="agy usage"
+        ),
     )
 
 
 async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> None:
-    """A page of eight two-line rows over four agents at their widest is a third of the budget."""
+    """A page of eight two-line rows over five agents at their widest is a third of the budget."""
     boundary = _limits_block_boundary(
         *_many_sessions(8),
         claude=_FakeClaudeDefault(RemoteControlDefault.ON),
-        limits=_four_agents_at_their_widest,
+        limits=_five_agents_at_their_widest,
         host=FakeHostRemoteControl(HostConnection.CONNECTED),
     )
     chat = FakeChat()
@@ -3090,7 +3126,7 @@ async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> Non
 
     text = chat.content_messages[0].text
     # One `<code>` line per agent: the block no longer carries a source line or pace words.
-    assert text.count("↻ 23h ■</code>") == 4 and "<code>via " not in text, text
+    assert text.count("↻ 23h ■</code>") == 5 and "<code>via " not in text, text
     units = len(text.encode("utf-16-le")) // 2
     assert units < MAX_TELEGRAM_TEXT_UNITS // 2, units
 

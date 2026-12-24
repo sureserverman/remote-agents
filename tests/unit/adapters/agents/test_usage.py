@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.agy.limits_source import AgyLimitsSource
+from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.usage import _ACCOUNT_ROLLOUT_DAYS, CodexUsageReader
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
@@ -1155,10 +1157,47 @@ async def test_account_limits_awaits_async_readers_and_threads_sync_ones_in_comp
 
     assert [str(entry.profile_id) for entry in entries] == ["codex", "opencode", "cursor-agent"]
     assert entries[0].windows == (UsageWindow("week", 61.0),)
-    assert log == ["async:codex", "sync:opencode", "async:cursor-agent"]
+    assert sorted(log) == ["async:codex", "async:cursor-agent", "sync:opencode"]
     assert second.answered_on is not None
     assert second.answered_on != threading.current_thread().name, (
         "a sync reader sweeps the disk; it must be threaded, not run on the event loop"
+    )
+
+
+async def test_account_limits_asks_every_reader_at_once() -> None:
+    """Red if asked in turn: several that ask a program or a server would then outlast the 8 s
+    the lift pass gives the whole read, and it would lose the reading that holds a stop."""
+    everyone = threading.Barrier(3, timeout=5)
+
+    class _Waits(_SyncLimitsReader):
+        def limits(self) -> AgentLimits:
+            everyone.wait()
+            return super().limits()
+
+    readers = tuple(_Waits(AgentLimits(ProfileId("opencode"))) for _ in range(3))
+    entries = await ProfileUsageReaders(readers).account_limits()
+
+    assert [entry.absence for entry in entries] == [None, None, None]
+
+
+async def test_antigravity_s_failure_changes_no_other_row() -> None:
+    codex = AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),))
+    grok = AgentLimits(ProfileId("cursor-agent"), (UsageWindow("month", 5.0),))
+
+    def fails(*_: object) -> tuple[int, bytes, bytes]:
+        raise OSError("no such program")
+
+    reader = AgyUsageReader(locate=lambda: "/agy", run=fails)
+    last = _AsyncLimitsReader(grok)
+    last.limits_profile = ProfileId("cursor-agent")
+    entries = await ProfileUsageReaders(
+        (_AsyncLimitsReader(codex), AgyLimitsSource(lambda: "usage-command", reader), last)
+    ).account_limits()
+
+    assert entries[0] == codex and entries[2] == grok
+    assert (entries[1].profile_id, entries[1].absence) == (
+        ProfileId("agy"),
+        LimitsAbsence.UNREADABLE,
     )
 
 
