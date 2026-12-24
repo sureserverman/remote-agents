@@ -15,8 +15,6 @@ from remote_agents.adapters.tmux.composer import (
     composer_draft,
     enter_refusal,
     in_shell_mode,
-    shows_only_the_end,
-    starts_with_the_text,
 )
 from remote_agents.ports.prompt_rules import pre_paste_refusal
 from remote_agents.ports.terminal import PromptReason
@@ -114,16 +112,13 @@ def test_a_draft_taller_than_its_box_is_submitted_by_the_end_it_shows(name: str,
     assert enter_refusal(unmarked, AGY, words(size)) is PromptReason.DRAFT_NOT_SEEN
 
 
-def measured(name: str) -> dict[str, dict]:
-    return json.loads((PANES.parents[1] / name).read_text(encoding="utf-8"))["drafts"]
-
-
-DRAFTS, VIEWS = measured("agy_draft_rows.json"), measured("agy_draft_views.json")
-SCROLLED = [name for name, view in VIEWS.items() if "end" in view]
+DRAFTS = json.loads((PANES.parents[1] / "agy_draft_rows.json").read_text(encoding="utf-8"))[
+    "drafts"
+]
 
 
 @pytest.mark.parametrize("name", DRAFTS)
-def test_a_draft_is_known_wherever_its_box_is_cut(name: str) -> None:
+def test_a_draft_is_known_whole_and_by_its_end(name: str) -> None:
     text, rows, width = (DRAFTS[name][key] for key in ("text", "rows", "w"))
     rule = "─" * width
     under = [f"{rule[10:]} ctx 0% ──", " " * 20 + "Gemini"]
@@ -132,41 +127,6 @@ def test_a_draft_is_known_wherever_its_box_is_cut(name: str) -> None:
         if "".join(rows[cut:]).strip():
             end = "\n".join([rule, f"> ↑ {cut} more lines", *rows[cut:], *under])
             assert enter_refusal(end, AGY, text) is None, cut
-            assert shows_only_the_end(end, AGY), cut
-        start = "\n".join([rule, *rows[:cut], f"  ↓ {len(rows) - cut} more lines", *under])
-        assert starts_with_the_text(start, AGY, text), cut
-
-
-@pytest.mark.parametrize("name", SCROLLED)
-def test_words_typed_in_front_of_a_message_are_seen_at_its_start(name: str) -> None:
-    """The end is the message's either way; only the start tells."""
-    view = VIEWS[name]
-    end, start = "\n".join(view["end"]), "\n".join(view["start"])
-    assert enter_refusal(end, AGY, view["text"]) is None
-    assert shows_only_the_end(end, AGY) and not shows_only_the_end(start, AGY)
-    assert starts_with_the_text(start, AGY, view["text"]) is (not view["typed"])
-    assert starts_with_the_text(start, AGY, view["typed"] + view["text"])
-    assert not starts_with_the_text(end, AGY, view["text"])
-
-
-def test_a_first_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message() -> None:
-    """Nothing is out of sight here: after Ctrl+Home the box still shows the whole of it."""
-    text = "↑ 3 more lines\nthe rest of it"
-    whole = f"{RULE}\n> ↑ 3 more lines\n  the rest of it\n{CONTEXT}\n{LAST}"
-    assert enter_refusal(whole, AGY, text) is None
-    assert starts_with_the_text(whole, AGY, text)
-    assert not starts_with_the_text(whole, AGY, "the rest of it")
-
-
-def test_signs_tmux_draws_without_their_marks_are_the_same_text() -> None:
-    view = VIEWS["keys39"]
-    assert enter_refusal("\n".join(view["whole"]), AGY, view["text"]) is None
-
-
-@pytest.mark.parametrize("name", ["dialog_trust", "draft", "draft_folded", "idle_after_turn"])
-def test_a_screen_with_no_cut_draft_shows_no_start(name: str) -> None:
-    assert not starts_with_the_text(screen(name), AGY, words(1000))
-    assert not shows_only_the_end(screen(name), AGY)
 
 
 def test_a_message_goes_to_the_main_agent_while_a_subagent_s_question_waits() -> None:

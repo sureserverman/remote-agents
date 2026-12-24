@@ -7,7 +7,7 @@ Measured on 1.6.3 at 100 and 50 columns, and a few screens narrower or shorter
 
 from __future__ import annotations
 
-from remote_agents.ports.provider_descriptor import ComposerScreen, DraftStart, TrustDialog
+from remote_agents.ports.provider_descriptor import ComposerScreen, DraftPaging, TrustDialog
 
 #: Asked before anything else is drawn, in a folder Antigravity does not know. Its rows start at the
 #: left edge; an answer that shows them is indented, so the line break is a part of the mark.
@@ -55,8 +55,8 @@ AGY_COMPOSER = ComposerScreen(
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
     # On the mark's own row, over the end of a draft the pane has no room for.
-    scrolled=r"^ ↑ \d+ more lines?$",
-    draft_start=DraftStart("C-Home", "C-End", more=r"↓ (?P<below>\d+) more lines?", margin=3),
+    scrolled=r"^ ↑ (?P<rows>\d+) more lines?$",
+    draft_paging=DraftPaging("C-Home", "C-End", "Down", below=r"↓ (?P<rows>\d+) more lines?"),
     command_menu=rf"^{_LOWER}\n> (?P<first>/\S+)",
     space_closes_file_list=True,
     # A row of the list starts at most three columns in, and the model's name on the last row far

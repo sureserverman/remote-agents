@@ -17,6 +17,7 @@ from pathlib import Path
 
 from remote_agents.adapters.tmux.codec import attach_command
 from remote_agents.adapters.tmux.composer import (
+    DraftReader,
     PaneState,
     classify,
     composer_draft,
@@ -30,9 +31,7 @@ from remote_agents.adapters.tmux.composer import (
     prompt_refusal,
     shell_line_refusal,
     shows,
-    shows_only_the_end,
     stale_shell_line,
-    starts_with_the_text,
     transcript_above_box,
     turn_ended,
 )
@@ -40,7 +39,6 @@ from remote_agents.adapters.tmux.composer import unstyled as _plain
 from remote_agents.adapters.tmux.gateway import (
     KeysInterrupted,
     PromptPartway,
-    StartLook,
     TmuxGateway,
     TmuxRunner,
 )
@@ -117,19 +115,6 @@ _LOG = logging.getLogger(__name__)
 #: Kills everything before the cursor, which sits at the end of a line just pasted. Not `C-c`: on
 #: an empty composer that starts quitting the agent.
 _CLEAR_DRAFT_KEYS = ("C-u",)
-
-
-def _start_look(descriptor: ProviderDescriptor, text: str) -> StartLook | None:
-    """How a relay looks at the start of `text` once pasted, where the agent declares its keys."""
-    declared = None if descriptor.composer is None else descriptor.composer.draft_start
-    if declared is None:
-        return None
-    return StartLook(
-        needed=lambda capture: shows_only_the_end(capture, descriptor),
-        seen=lambda capture: starts_with_the_text(capture, descriptor, text),
-        to_start=declared.to_start,
-        to_end=declared.to_end,
-    )
 
 
 def _holds_only_this_line(capture: str, descriptor: ProviderDescriptor, line: str) -> bool:
@@ -1888,7 +1873,7 @@ class TmuxTerminal:
                 may_enter=lambda capture: enter_refusal(capture, descriptor, text) is None,
                 settle=self._waits.prompt_settle,
                 submitted=lambda capture: composer_draft(capture, descriptor) == "",
-                start=_start_look(descriptor, text),
+                then=DraftReader(descriptor, text).next,
             )
         except TerminalTargetMissing:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NOT_RUNNING)
@@ -1915,7 +1900,7 @@ class TmuxTerminal:
                 PromptOutcome.REFUSED, prompt_refusal(state, steps.before, descriptor)
             )
         if not steps.entered:
-            # None where only the draft's end was ever drawn, so its start was not seen.
+            # None where the last capture alone is no reason: the whole draft was not the text.
             reason = enter_refusal(steps.after_paste or "", descriptor, text)
             return PromptDelivery(PromptOutcome.UNCONFIRMED, reason or PromptReason.DRAFT_NOT_SEEN)
         if composer_draft(steps.after_enter or "", descriptor) == "":

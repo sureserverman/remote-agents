@@ -13,7 +13,7 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from remote_agents.adapters.tmux.trust import classify_trust_capture
 from remote_agents.domain.trust import TrustState
@@ -546,56 +546,108 @@ def _letters(text: str) -> str:
 def _ends_under_a_scroll_bar(screen: str, declared: ComposerScreen, draft: str, text: str) -> bool:
     """Whether the composer has scrolled and what it shows is the end of the pasted text.
 
-    The start is out of sight. `starts_with_the_text` looks at it where the agent declares how
-    (`draft_start`). Elsewhere what vouches for it is what does behind a folded paste's
+    The start is out of sight. `DraftReader` reads it where the agent declares how
+    (`draft_paging`). Elsewhere what vouches for it is what does behind a folded paste's
     placeholder: the text was pasted whole onto a composer just seen empty."""
     if declared.scrolled is None or not draft:
         return False
     return _scrolls(screen, declared) and _letters(text).endswith(_letters(draft))
 
 
-def shows_only_the_end(capture: str, descriptor: ProviderDescriptor) -> bool:
-    """Whether a draft's start is out of sight and the agent declares how to look at it."""
-    declared = descriptor.composer
-    if declared is None or declared.draft_start is None:
-        return False
-    return _scrolls(_screen(capture, declared), declared)
+class _View(NamedTuple):
+    """The rows of a draft that are drawn, and how many are out of sight on either side."""
+
+    above: int
+    rows: list[str]
+    below: int
 
 
-def starts_with_the_text(capture: str, descriptor: ProviderDescriptor, text: str) -> bool:
-    """Whether the composer shows the start of a longer draft, and it is the start of `text`."""
+def _view(capture: str, descriptor: ProviderDescriptor) -> _View | None:
     declared = descriptor.composer
-    if declared is None or declared.draft_start is None:
-        return False
+    if declared is None or declared.draft_paging is None or declared.scrolled is None:
+        return None
     if classify(capture, descriptor) is not PaneState.COMPOSING:
-        return False
-    screen = _screen(capture, declared)
-    rows = [re.sub(declared.draft_line, "", row) for row in _draft_rows(screen, declared) or [""]]
-    if _letters("".join(rows)) == _letters(text):
-        return True  # nothing is out of sight: a row of the text reads like the bar
-    *drawn, last = rows
-    more = re.fullmatch(declared.draft_start.more, last.strip())
-    start = _letters("".join(drawn))
-    if more is None or not start or not _letters(text).startswith(start):
-        return False
-    # The same text may stand twice, and both ends then read as they should. It is at least a view
-    # longer, so a count that is a row or two off still tells.
-    width = max(map(_columns, screen.splitlines())) - declared.draft_start.margin
-    return len(drawn) + int(more["below"]) <= _rows_of(text, width) + len(drawn) // 2
+        return None
+    rows = [row.rstrip() for row in _draft_rows(_screen(capture, declared), declared) or [""]]
+    first = re.search(declared.scrolled, rows[0])
+    last = re.fullmatch(declared.draft_paging.below, rows[-1].strip())
+    return _View(
+        int(first["rows"]) if first else 0,
+        rows[1 if first else 0 : -1 if last else None],
+        int(last["rows"]) if last else 0,
+    )
 
 
-def _rows_of(text: str, width: int) -> int:
-    """About how many rows of `width` columns `text` takes, broken at its words."""
-    rows = 0
-    for line in text.split("\n"):
-        rows, used = rows + 1, 0
-        for word in re.findall(r"\S*\s|\S+", line):
-            size = _columns(word)
-            if used and used + size > width:
-                rows, used = rows + 1, 0
-            if size:
-                rows, used = rows + (used + size - 1) // width, (used + size - 1) % width + 1
-    return rows
+class NextKeys(NamedTuple):
+    """What to press now, and whether to look at the pane again after it."""
+
+    keys: tuple[str, ...]
+    look: bool = False
+
+
+class DraftReader:
+    """Reads the whole of a pasted draft before `Enter`, view by view where its box is too small.
+
+    Asked with each capture in turn, the first one that `enter_refusal` accepted. It reads every row
+    once, by the counts the pane draws of those out of sight, and gives `Enter` only when together
+    they are `text`. Words typed meanwhile change a row or a count.
+    """
+
+    _LOOKS = 3
+    """How often one view is waited for: it can be drawn a frame late."""
+
+    def __init__(self, descriptor: ProviderDescriptor, text: str) -> None:
+        self._descriptor = descriptor
+        self._text = _letters(text)
+        self._rows: dict[int, str] = {}
+        self._total = 0
+        self._wanted: int | None = None
+        self._cursor = 0
+        self._looks = 0
+
+    def next(self, capture: str) -> NextKeys:
+        paging = self._descriptor.composer and self._descriptor.composer.draft_paging
+        view = _view(capture, self._descriptor)
+        if not paging or (self._wanted is None and (view is None or not view.above)):
+            return NextKeys(("Enter",))
+        stop, enter = NextKeys((paging.to_end,)), NextKeys((paging.to_end, "Enter"))
+        if view is None:
+            return stop
+        if self._wanted is None:
+            self._total = view.above + len(view.rows)
+            self._keep(view)
+            self._wanted = 0
+            return NextKeys((paging.to_start,), look=True)
+        self._looks += 1
+        if view.above != self._wanted:
+            if self._looks < self._LOOKS:
+                return NextKeys((), look=True)
+            # Nothing moved because nothing is out of sight: a row of the text reads like the mark.
+            whole = _drawn_rows(capture, self._descriptor)
+            return enter if self._wanted == 0 and _letters(whole) == self._text else stop
+        if view.above + len(view.rows) + view.below != self._total:
+            return stop
+        self._keep(view)
+        self._looks = 0
+        unread = next((row for row in range(self._total) if row not in self._rows), None)
+        if unread is None:
+            read = _letters("".join(self._rows[row] for row in range(self._total)))
+            return enter if read == self._text else stop
+        # The view follows the cursor, which stands on the first row or on the last one drawn.
+        bottom = unread + len(view.rows) - 1
+        down, self._cursor, self._wanted = bottom - self._cursor, bottom, unread
+        return NextKeys((paging.down,) * down, look=True)
+
+    def _keep(self, view: _View) -> None:
+        self._rows.update(enumerate(view.rows, view.above))
+
+
+def _drawn_rows(capture: str, descriptor: ProviderDescriptor) -> str:
+    """Every row of the composer as it is drawn, any mark of rows out of sight with them."""
+    declared = descriptor.composer
+    if declared is None:
+        return ""
+    return "\n".join(_draft_rows(_screen(capture, declared), declared) or [])
 
 
 def enter_refusal(capture: str, descriptor: ProviderDescriptor, text: str) -> PromptReason | None:

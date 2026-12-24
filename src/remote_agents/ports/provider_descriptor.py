@@ -168,17 +168,19 @@ class ExitTasks:
 
 
 @dataclass(frozen=True, slots=True)
-class DraftStart:
-    """The keys, by tmux's names, that move a draft's view to its start and back to its end.
+class DraftPaging:
+    """How a draft taller than its box is read row by row, for an agent where that is measured.
 
-    They must do nothing on a dialog that opened meanwhile. `more` matches the row the agent draws
-    under a start whose end is out of sight, without its indent, and its group `below` is the number
-    of rows that are. `margin` is how many columns of the pane the draft's rows leave free."""
+    `to_start`, `to_end` and `down` are keys by tmux's names: the draft's first and last row, and
+    one row down. The view moves only as far as the cursor needs, and none of the keys may choose
+    anything on a dialog that opened meanwhile. `below` matches the row the agent draws under a view
+    with more to come, without its indent; its group `rows` is how many. The composer's `scrolled`
+    has the same group, for the rows above."""
 
     to_start: str
     to_end: str
-    more: str
-    margin: int
+    down: str
+    below: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,10 +243,10 @@ class ComposerScreen:
     for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
     the draft's end, and that much is checked against the pasted text. None when the agent draws
     no bar: a draft that shows only its end is then refused."""
-    draft_start: DraftStart | None = None
-    """How the start of a scrolled draft is brought into view, for an agent where that is measured.
-    It is then looked at before `Enter`: words the owner typed just before the paste stand there,
-    and the end says nothing of them. None accepts the draft by its end alone."""
+    draft_paging: DraftPaging | None = None
+    """How the whole of a scrolled draft is read before `Enter`. Words the owner typed just before
+    the paste are out of sight, and the end says nothing of them. None accepts the draft by its end
+    alone."""
     side_panel: str | None = None
     """A pattern matching one row of a panel the agent draws down the left of its screen, from
     the row's start up to the `│` that closes it. The panel is cut off before anything above is

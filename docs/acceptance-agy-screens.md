@@ -63,12 +63,14 @@ is not: it says what those sections say.
   1,001 characters were folded and 1,000 were not.
 - **A draft the pane has no room for shows its end**, under `↑ 2 more lines` on the row of the mark:
   1,000 characters at 80x24 (`draft_scrolled_80.txt`), 800 at 39x24 (`draft_scrolled_39.txt`).
-- **`Ctrl+Home` shows its start**, over `↓ 2 more lines`, and `Ctrl+End` puts the same screen back
-  (`tests/fixtures/agy_draft_views.json`). Both change nothing on an empty box, the trust question
-  or the open command list. Words typed before the paste are seen only there: they can fit in the
-  first row and move no other. The same text typed before it is seen only in the number:
-  `↓ 33 more lines`, where the text alone has 11. `Ctrl+End` and `Enter` sent as one submit the whole draft: 980
-  characters at 80x24 through `send_prompt`, 2026-12-24.
+- **All of it can be read**: `Ctrl+Home` shows its start over `↓ 19 more lines`, `Down` moves the view
+  once the cursor leaves it, with a mark on either side, and `Ctrl+End` puts the first screen back.
+  The numbers fit together, and the views are the draft row by row
+  (`tests/fixtures/agy_draft_views.json`). Words typed before the paste may be seen nowhere else.
+- `Ctrl+Home` and `Ctrl+End` change nothing on an empty box, the trust question or the open command
+  list. `Ctrl+End` and `Enter` sent as one submit the whole draft (through `send_prompt`,
+  2026-12-24).
+- At 80x8 the upper rule is out of the pane with a long draft, and the box is not known.
 - tmux gives an emoji back without its joiner, and `1️⃣` without its variation mark.
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says
   `activated bash mode · esc to cancel` (`shell_mode.txt`).
