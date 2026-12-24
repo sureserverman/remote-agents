@@ -12,13 +12,13 @@ still required before these become canonical.
   them: `launch_permissions`, `server_permissions` or `thread_permissions`.
 - **Steps:**
   1. Settings draws one row per agent with its default. A choice the agent has no equivalent for is
-     not drawn, and the row names it (OpenCode has no "Approve for me"). An agent with no permission
+     not drawn, and the row names it (OpenCode and Antigravity have no "Approve for me"). An agent with no permission
      modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
      with the access Pi gives.
   2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
      agent only. No pick means the default.
   3. The choice is saved with the session before anything starts.
-  4. It reaches the agent its own way. Claude and Grok get one launch argument. OpenCode's session
+  4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set
      on its daemon once the session is known.
 - **Postconditions:** The session's detail names the choice it was started with. The default is as it
@@ -36,7 +36,8 @@ still required before these become canonical.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stages 1 and 4),
   by the tests of both surfaces and the records it cites:
   `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on branch `pi-agent`, by
-  the tests of both surfaces.
+  the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`, by the same tests and
+  `tests/integration/test_launch_permission_arguments.py`.
 
 ## WF-CTRL-002 — Interrupt a running turn
 

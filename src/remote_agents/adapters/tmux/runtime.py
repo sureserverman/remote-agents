@@ -479,7 +479,7 @@ class TmuxTerminal:
     ) -> TerminalObservation:
         """Persist a resolved intent, launch it, then require observed pane liveness.
 
-        `permissions` adds the argument the agent's vertical declares for it (`LaunchPermissions`),
+        `permissions` adds the arguments the agent's vertical declares for it (`LaunchPermissions`),
         and nothing for an agent that is told after launch.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
@@ -545,7 +545,7 @@ class TmuxTerminal:
     def _permitted(
         self, profile: LaunchProfile, profile_id: ProfileId, permissions: PermissionPreset | None
     ) -> LaunchProfile:
-        """`profile` with the argument its agent takes for `permissions`, or as it is."""
+        """`profile` with the arguments its agent takes for `permissions`, or as it is."""
         declared = self._launch_permissions.get(profile_id)
         arguments = () if declared is None else declared.arguments(permissions)
         return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile

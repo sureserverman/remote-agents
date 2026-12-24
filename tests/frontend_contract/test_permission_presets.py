@@ -10,6 +10,7 @@ from fake_telegram import FakeChat
 from textual.widgets import OptionList
 from tui_feedback import announcements
 
+from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -580,6 +581,63 @@ async def test_both_surfaces_draw_each_agent_with_its_own_default_and_what_it_la
         assert "Grok has no Approve for me." in status(app)
         rows = app.screen.query_one("#choices", OptionList).options
         assert "approve_for_me" not in {row.id for row in rows}
+
+
+async def test_both_surfaces_draw_for_antigravity_what_its_descriptor_declares(tmp_path):
+    """At the launch and in Settings. The choice it lacks is named and never drawn."""
+    from tui_feedback import status
+
+    (agy,) = [one for one in provider_descriptors() if str(one.profile_id) == "agy"]
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    settings = PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles={agy.profile_id: agy.permission_presets},
+        names={agy.profile_id: agy.name},
+        launch_only={agy.profile_id},
+    )
+    offered = {"Ask me", "Full access", "Agent's own configuration"}
+    row, lacks = "Antigravity launch permissions", "Antigravity has no Approve for me."
+    known = {choice.label for choice in PERMISSION_CHOICES}
+    profiles = (ProfileAvailability("agy", True),)
+
+    def drawn(message):
+        items = [item for line in message.reply_markup.inline_keyboard for item in line]
+        return {unmarked(unpadded(i.text)).removesuffix(" ✓").strip() for i in items} & known
+
+    for steps in (("/settings", PERMISSION_TITLE), ("/launch", "fixture", "New session")):
+        bot, chat = (
+            build_private_bot(
+                7,
+                11,
+                backend=backend(settings, Sessions()),
+                profiles=profiles,
+                names={"agy": "Antigravity"},
+            ),
+            FakeChat(),
+        )
+        opened = bot.settings_command if steps[0] == "/settings" else bot.launch_command
+        await opened(chat.message_update(steps[0]), None)
+        for step in (*steps[1:], row):
+            await press(bot, chat, step)
+        assert drawn(chat.content_messages[-1]) == offered
+        assert lacks in unescape(chat.content_messages[-1].text)
+
+    app = app_for(settings)
+    app = RemoteAgentsTui(replace(app._services, profiles=profiles))
+    async with app.run_test() as pilot:
+        for start, key in (("settings", "settings:agy-permissions"), ("launch", "permissions:agy")):
+            if start == "settings":
+                await app.show_settings()
+            else:
+                app.selection = LaunchSelection(project=PROJECT)
+                await app.push_screen(ProfilesScreen())
+            await pilot.pause()
+            await select(app, pilot, key)
+            rows = {row.id for row in app.screen.query_one("#choices", OptionList).options}
+            assert rows & set(PermissionPreset) == set(agy.permission_presets)
+            assert lacks in status(app)
+            await pilot.press("escape")
 
 
 @pytest.mark.parametrize("picked", list(AGENTS), ids=str)

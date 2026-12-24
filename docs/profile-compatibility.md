@@ -153,6 +153,16 @@ whatever the agent's own settings say. The absent-key default is `provider_defau
 | `full_access` | Full access | `--permission-mode bypassPermissions` |
 | `provider_default` | Agent's own configuration | None |
 
+Antigravity is told by launch arguments too, the same on a fresh start and a resume
+([measured on 1.6.4](acceptance-agy-permissions.md)). The absent-key default is `provider_default`.
+
+| Persisted value | What the launch adds |
+| --- | --- |
+| `approve_for_me` | Not offered: its mode needs a sandbox, and where that is refused it asks and does not say so |
+| `ask` | `--settings '{"usageIndicators":["context"],"agentMode":"","toolPermission":"request-review"}'` |
+| `full_access` | `--dangerously-skip-permissions` |
+| `provider_default` | None |
+
 OpenCode is told on its server, before its pane opens, by the session's own permission rules
 ([measured on 2.6.4](acceptance-2026-12-21-opencode-permission-rules.md)). The absent-key default is
 `provider_default`. A launch whose rules cannot be read back is held, and no pane starts.

@@ -1,6 +1,7 @@
 """The preset the owner chose reaches a fake agent's own arguments, on a launch and a resume."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,17 +26,37 @@ from remote_agents.domain.conversations import (
     ResolvedConversation,
 )
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.profiles import PermissionPreset, closed_profiles
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset, closed_profiles
 
 PROJECT = ProjectId("fixture-project")
 DESCRIPTORS = provider_descriptors()
 AT_LAUNCH = [d.profile_id for d in DESCRIPTORS if d.launch_permissions is not None]
+CLAUDE, GROK, AGY = ProfileId("claude"), ProfileId("cursor-agent"), ProfileId("agy")
 MODES = {
     PermissionPreset.PROVIDER_DEFAULT: [],
     PermissionPreset.ASK: ["--permission-mode", "default"],
     PermissionPreset.APPROVE_FOR_ME: ["--permission-mode", "auto"],
     PermissionPreset.FULL_ACCESS: ["--permission-mode", "bypassPermissions"],
 }
+AGY_MODES = {
+    PermissionPreset.PROVIDER_DEFAULT: [],
+    PermissionPreset.ASK: [
+        "--settings",
+        '{"usageIndicators":["context"],"agentMode":"","toolPermission":"request-review"}',
+    ],
+    PermissionPreset.FULL_ACCESS: ["--dangerously-skip-permissions"],
+}
+#: Each agent's launch before any preset, how it names a conversation, and what a preset adds.
+SAID = {
+    CLAUDE: ([], "--resume", MODES),
+    GROK: ([], "--resume", MODES),
+    AGY: (
+        ["--no-server", "--settings", '{"usageIndicators":["context"]}'],
+        "--conversation",
+        AGY_MODES,
+    ),
+}
+CHOICES = [(agent, preset) for agent, (_, _, modes) in SAID.items() for preset in modes]
 
 
 class Rig:
@@ -115,12 +136,30 @@ def rig(tmp_path):
     value.connection.close()
 
 
-def test_the_agents_told_at_launch_are_the_two_measured() -> None:
-    assert [str(p) for p in AT_LAUNCH] == ["claude", "cursor-agent"]
+def test_the_agents_told_at_launch_are_the_measured_ones_with_the_presets_they_take() -> None:
+    told = [d for d in DESCRIPTORS if d.launch_permissions is not None]
+    declared = {d.profile_id: set(d.permission_presets) for d in told}
+    assert declared == {agent: set(modes) for agent, (_, _, modes) in SAID.items()}
 
 
-@pytest.mark.parametrize("profile_id", AT_LAUNCH, ids=str)
-@pytest.mark.parametrize("preset", list(MODES))
+def test_an_agent_that_declares_anothers_arguments_is_no_agent_here() -> None:
+    (agy,) = [d for d in DESCRIPTORS if d.profile_id == AGY]
+    borrowed = LaunchPermissions.reviewed(CLAUDE, PermissionPreset.ASK)
+    with pytest.raises(ValueError, match="another agent's"):
+        launch_permissions((replace(agy, launch_permissions=borrowed),))
+
+
+async def test_the_terminal_starts_nothing_for_a_preset_the_agent_does_not_take(rig) -> None:
+    """Below the check of the surfaces, which refuse it first."""
+    terminal = rig.service._terminal
+    said = await terminal.launch(
+        SessionId.new(), PROJECT, AGY, permissions=PermissionPreset.APPROVE_FOR_ME
+    )
+    assert not said.live and said.detail == "invalid_intent"
+    assert not rig.intents.exists() or not list(rig.intents.iterdir())
+
+
+@pytest.mark.parametrize(("profile_id", "preset"), CHOICES, ids=str)
 async def test_a_launch_and_a_resume_say_the_chosen_preset_once(rig, profile_id, preset) -> None:
     fresh = await rig.service.launch(
         LaunchCommand(PROJECT, profile_id, "launch", permissions=preset)
@@ -128,8 +167,9 @@ async def test_a_launch_and_a_resume_say_the_chosen_preset_once(rig, profile_id,
     resumed = await rig.service.resume(
         ResumeCommand(PROJECT, profile_id, _conversation(profile_id), "resume", permissions=preset)
     )
-    assert rig.argv(fresh) == ["/fixture/agent", *MODES[preset]]
-    assert rig.argv(resumed) == ["/fixture/agent", "--resume", "source-123", *MODES[preset]]
+    own, resume, modes = SAID[profile_id]
+    assert rig.argv(fresh) == ["/fixture/agent", *own, *modes[preset]]
+    assert rig.argv(resumed) == ["/fixture/agent", *own, resume, "source-123", *modes[preset]]
     assert await rig.bindings.for_session(fresh.record.session_id) == preset
     assert await rig.bindings.state(fresh.record.session_id) is None, "nothing would confirm it"
 
@@ -137,7 +177,8 @@ async def test_a_launch_and_a_resume_say_the_chosen_preset_once(rig, profile_id,
 @pytest.mark.parametrize("profile_id", AT_LAUNCH, ids=str)
 async def test_a_continuation_keeps_its_preset_when_the_default_moves(rig, profile_id) -> None:
     first = await rig.service.launch(LaunchCommand(PROJECT, profile_id, "first"))
-    assert rig.argv(first) == ["/fixture/agent"], "an unset default changes no launch"
+    own, _, modes = SAID[profile_id]
+    assert rig.argv(first) == ["/fixture/agent", *own], "an unset default changes no launch"
     await rig.settings.set(profile_id, PermissionPreset.ASK)
     asked = await rig.service.launch(LaunchCommand(PROJECT, profile_id, "asked"))
     await rig.settings.set(profile_id, PermissionPreset.FULL_ACCESS)
@@ -150,13 +191,14 @@ async def test_a_continuation_keeps_its_preset_when_the_default_moves(rig, profi
             inherit_permissions_of=asked.record.session_id,
         )
     )
-    assert rig.argv(resumed)[-1] == "default"
+    asking = modes[PermissionPreset.ASK]
+    assert rig.argv(resumed)[-len(asking) :] == asking
 
 
 async def test_each_agent_keeps_its_own_default_in_the_config_file(rig) -> None:
-    claude, grok = AT_LAUNCH
-    await rig.settings.set(claude, PermissionPreset.FULL_ACCESS)
-    assert await rig.settings.read(grok) == PermissionPreset.PROVIDER_DEFAULT
+    await rig.settings.set(CLAUDE, PermissionPreset.FULL_ACCESS)
+    for other in (GROK, AGY):
+        assert await rig.settings.read(other) == PermissionPreset.PROVIDER_DEFAULT
     assert await rig.settings.read(ProfileId("codex")) == PermissionPreset.APPROVE_FOR_ME
     assert '[permissions]\nclaude = "full_access"' in rig.config.read_text()
 
@@ -165,7 +207,17 @@ async def test_each_agent_keeps_its_own_default_in_the_config_file(rig) -> None:
 async def test_a_misspelled_default_refuses_the_launch(rig, text) -> None:
     rig.config.write_text(f"[limits]\n[permissions]\n{text}\n")
     with pytest.raises(ValueError, match="permission"):
-        await rig.service.launch(LaunchCommand(PROJECT, AT_LAUNCH[0], "bad"))
+        await rig.service.launch(LaunchCommand(PROJECT, CLAUDE, "bad"))
+    assert await rig.store.list() == ()
+
+
+async def test_a_default_the_agent_does_not_take_refuses_the_launch(rig) -> None:
+    """Typed into the file by hand: Settings neither draws nor saves it."""
+    with pytest.raises(ValueError, match="unavailable"):
+        await rig.settings.set(AGY, PermissionPreset.APPROVE_FOR_ME)
+    rig.config.write_text('[limits]\n[permissions]\nagy = "approve_for_me"\n')
+    with pytest.raises(ValueError, match="unavailable"):
+        await rig.service.launch(LaunchCommand(PROJECT, AGY, "unoffered"))
     assert await rig.store.list() == ()
 
 
@@ -179,7 +231,7 @@ async def test_a_running_session_says_it_is_told_only_at_launch(rig, profile_id)
 def test_the_preset_follows_the_remote_control_name_and_is_not_taken_for_it(rig, preset) -> None:
     """`--remote-control [name]` takes an optional word: the preset must come after that word."""
     terminal = rig.service._terminal
-    claude = AT_LAUNCH[0]
+    claude = CLAUDE
     built = terminal._profile_factories[claude](SessionId.new(), True, None)
     said = terminal._permitted(built, claude, preset).argv
     assert said == (*built.argv, *MODES[preset])

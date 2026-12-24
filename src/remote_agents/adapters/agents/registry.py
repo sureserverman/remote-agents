@@ -608,6 +608,10 @@ def launch_permissions(
 ) -> dict[ProfileId, LaunchPermissions]:
     """How each agent that takes a permission preset at launch is told it."""
     built = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built:
+        declared = descriptor.launch_permissions
+        if declared is not None and declared.profile_id != descriptor.profile_id:
+            raise ValueError(f"{descriptor.profile_id} declares another agent's launch permissions")
     return {
         descriptor.profile_id: descriptor.launch_permissions
         for descriptor in built

@@ -14,6 +14,7 @@ from remote_agents.adapters.agents.agy.screens import (
     AGY_TRUST_DIALOG,
 )
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -46,6 +47,16 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         # Told by its shape from the other agents' marks (DEC-010).
         glyph="🛸",
         name="Antigravity",
+        # "Approve for me" is not offered (the owner, 2026-12-23): its mode needs a sandbox that
+        # this computer refuses, and Antigravity then asks instead without saying so.
+        permission_presets=(
+            PermissionPreset.ASK,
+            PermissionPreset.FULL_ACCESS,
+            PermissionPreset.PROVIDER_DEFAULT,
+        ),
+        launch_permissions=LaunchPermissions.reviewed(
+            ProfileId("agy"), PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+        ),
         sessions=sessions,
         turn_interrupt=AGY_INTERRUPT,
         context_screen=divider_context,

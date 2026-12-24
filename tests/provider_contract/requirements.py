@@ -233,8 +233,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
-        "permission_presets": (UNSUPPORTED, "built in Task 4.2"),
-        "launch_permissions": (UNSUPPORTED, "built in Task 4.2"),
+        "permission_presets": (SUPPORTED, "three presets; its reviewing mode needs a sandbox"),
+        "launch_permissions": (SUPPORTED, "one `--settings` object, or one flag; 1.6.4"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
         "ask_answers": (UNSUPPORTED, "built in Task 4.3"),
         "turn_interrupt": (SUPPORTED, "one `Escape`; 1.6.3, 2026-12-23"),

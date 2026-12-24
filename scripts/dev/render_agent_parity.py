@@ -168,8 +168,6 @@ _MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
 #: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
 _AGY_NOT_YET = (
-    "Choose its permissions at launch",
-    'The "Approve for me" choice',
     "Answer its permission question from the bot",
     "See its account's limits",
     "A usage limit is read off its screen",
@@ -194,6 +192,11 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ('The "Approve for me" choice', ("opencode",)): (
         "BL-176",
         "OpenCode has no rule that lets something review a request for you.",
+    ),
+    ('The "Approve for me" choice', ("agy",)): (
+        "DEC-191",
+        "It needs Antigravity's own sandbox, which this computer refuses. Antigravity then asks "
+        "instead, and does not say so.",
     ),
     ('An "edits without asking" choice', _MODES): (
         "BL-177",

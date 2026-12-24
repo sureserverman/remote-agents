@@ -10,8 +10,8 @@ reasons are below the table.
 |---|---|---|---|---|---|---|
 | Start a session, and resume an earlier one | yes | yes | yes | yes | yes | yes |
 | Checked before a restart resumes it that its conversation still exists | **no** (DEC-127) | **no** (DEC-127) | **no** (DEC-127) | yes | **no** (DEC-127) | **no** (DEC-127) |
-| Choose its permissions at launch | yes, as a launch argument | yes, set on its daemon after launch | yes, set on its server before the pane opens | yes, as a launch argument | **no** (DEC-193) | **no** (DEC-061) |
-| The "Approve for me" choice | yes | yes | **no** (BL-176) | yes | **no** (DEC-193) | **no** (DEC-061) |
+| Choose its permissions at launch | yes, as a launch argument | yes, set on its daemon after launch | yes, set on its server before the pane opens | yes, as a launch argument | **no** (DEC-193) | yes, as a launch argument |
+| The "Approve for me" choice | yes | yes | **no** (BL-176) | yes | **no** (DEC-193) | **no** (DEC-191) |
 | An "edits without asking" choice | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) | **no** (BL-177) | **no** (DEC-193) | **no** (BL-177) |
 | Change its permission mode mid-session | **no** (BL-174) | yes, through its daemon | **no** (BL-174) | **no** (BL-174) | **no** (DEC-193) | **no** (BL-174) |
 | Set its model and effort | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) |
@@ -35,10 +35,9 @@ reasons are below the table.
 
 - **Checked before a restart resumes it that its conversation still exists** (Claude, Codex, OpenCode, Pi, Antigravity): The check exists because Grok took over the `cursor-agent` command, and an old id could belong to the program before it. No other agent's command changed hands. DEC-127.
 - **Choose its permissions at launch** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
-- **Choose its permissions at launch** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **The "Approve for me" choice** (OpenCode): OpenCode has no rule that lets something review a request for you. BL-176.
+- **The "Approve for me" choice** (Antigravity): It needs Antigravity's own sandbox, which this computer refuses. Antigravity then asks instead, and does not say so. DEC-191.
 - **The "Approve for me" choice** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
-- **The "Approve for me" choice** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **An "edits without asking" choice** (Claude, Codex, OpenCode, Grok, Antigravity): It would be a fifth choice, and the database holds four. BL-177.
 - **An "edits without asking" choice** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
 - **Change its permission mode mid-session** (Claude, OpenCode, Grok, Antigravity): Not built yet. Claude and Grok change theirs with a key that steps through the modes, so the mode has to be read first. BL-174.
