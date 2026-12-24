@@ -251,7 +251,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "thread_permissions": (UNSUPPORTED, "takes its preset at launch; no server to ask"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
-        "action_required_title": (UNSUPPORTED, "built in Task 3.2"),
+        "action_required_title": (SUPPORTED, "`⚑ 1 needs you` while a card waits; 1.6.3"),
         "screen_check": (UNSUPPORTED, "a new home stops at terms only the owner can accept"),
         "limits_source": (UNSUPPORTED, "built in Task 5.1"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),

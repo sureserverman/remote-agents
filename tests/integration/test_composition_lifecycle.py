@@ -90,11 +90,15 @@ def test_the_service_composition_gives_the_bot_a_durable_callback_store(
 def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatch) -> None:
     """The lift pass exists only if the bot's composition builds it; a dropped keyword would
     leave every limit line standing until later news, with the suite green (sub-plan 2)."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.application.limit_lifts import LimitLiftWatcher
     from remote_agents.bootstrap import _private_boundary
     from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.ports.ask_notes import AskNote
     from remote_agents.production import ProductionPaths
 
     monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
@@ -127,6 +131,12 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     # Without its history the limit-screen watch seeds a stop printed during a restart, and that
     # stop is never resumed (2026-10-17).
     assert composition.limit_screen_watcher._history is not None
+    # Without these an Antigravity ask is told with no words and a second one in a row is lost.
+    noted = composition.approval_watcher._noted
+    assert set(noted.cards) == {"agy"}
+    note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
+    FileAskNotes(paths.activity_directory).keep("a-session", note)
+    assert noted.note("a-session") == note
 
 
 def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(

@@ -18,7 +18,7 @@ reasons are below the table.
 | Send it a message | yes | yes | yes | yes | yes | yes |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes | yes |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | **no** (DEC-061) |
-| Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks |
+| Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
 | Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-193) | **no** (DEC-061) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, off its screen | **no** (DEC-061) |

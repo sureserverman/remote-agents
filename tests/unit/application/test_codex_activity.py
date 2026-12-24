@@ -52,4 +52,4 @@ def test_composition_hands_the_watcher_codex_s_declared_pattern() -> None:
     from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
     from remote_agents.adapters.agents.registry import profiles_watched_by_title
 
-    assert dict(profiles_watched_by_title()) == {"codex": ACTION_REQUIRED_TITLE}
+    assert profiles_watched_by_title()["codex"] is ACTION_REQUIRED_TITLE

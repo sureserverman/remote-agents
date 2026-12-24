@@ -62,7 +62,7 @@ from remote_agents.ports.turn_markers import TurnMarkers
 if TYPE_CHECKING:
     # Annotations only: at run time it would load the descriptor port and the domain models
     # on the "not mine" path, which every turn of every session on the machine takes.
-    from remote_agents.ports.provider_descriptor import HookLicence
+    from remote_agents.ports.provider_descriptor import EventLicence, HookLicence
 
 MAXIMUM_PAYLOAD_BYTES = 32_768
 
@@ -387,6 +387,9 @@ def spool_agent_event(
                 pass
         if document is None:
             return 0
+        if entry is not None and entry.notes_ask:
+            _note_ask(activity_directory, session_id, document, entry, now())
+            return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
@@ -429,6 +432,29 @@ def spool_agent_event(
         # disk - costs one activity record and nothing more.
         return 0
     return 0
+
+
+def _note_ask(
+    activity_directory: Path,
+    session_id: str,
+    document: Mapping[str, object],
+    entry: EventLicence,
+    moment: datetime,
+) -> None:
+    """Keep this call as the session's last, or nothing when it says nothing a surface could use.
+
+    The call before it is taken away either way: whatever is asked next is not about that one.
+    """
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
+    from remote_agents.ports.ask_notes import AskNote
+
+    notes = FileAskNotes(activity_directory)
+    detail = _detail(document, entry)
+    if detail is None:
+        notes.forget(session_id)
+        return
+    ask = _first(document, entry.ask_fields, _plain_token)
+    notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask))
 
 
 def _first_end_of_parent_turn(
@@ -563,11 +589,7 @@ def _observed(
         return None
     if licence.admits is not None and not licence.admits(document):
         return None
-    detail = (
-        _ask_detail(document)
-        if fields.detail_from_tool_input
-        else _first(document, fields.detail_fields, bounded_detail_line)
-    )
+    detail = _detail(document, fields)
     lead = None if reason is None else fields.detail_lead_by_reason.get(reason)
     if lead is not None:
         detail = lead if detail is None else (bounded_detail_line(f"{lead}: {detail}") or lead)
@@ -581,6 +603,12 @@ def _observed(
         ask=_first(document, fields.ask_fields, _plain_token),
         paused=licence.paused is not None and licence.paused(document),
     )
+
+
+def _detail(document: Mapping[str, object], fields: EventLicence) -> str | None:
+    if fields.detail_from_tool_input:
+        return _ask_detail(document)
+    return _first(document, fields.detail_fields, bounded_detail_line)
 
 
 #: What a `PermissionRequest`'s nested `tool_input` may contribute as DETAIL (DEC-098).

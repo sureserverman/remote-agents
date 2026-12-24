@@ -2,6 +2,7 @@
 
 from remote_agents.adapters.agents.registry import (
     activity_source_of,
+    ask_cards,
     profile_reported_kinds,
     profiles_watched_by_title,
     reported_kinds_of,
@@ -76,13 +77,15 @@ def test_grok_reports_a_finished_turn_a_cancelled_one_and_an_ask() -> None:
 
 
 def test_the_title_watch_is_handed_exactly_the_hybrid_profiles() -> None:
-    """What composition gives `CodexApprovalWatcher`: Codex, and no profile that reports alone.
+    """What composition gives `CodexApprovalWatcher`: Codex and Antigravity, and no profile that
+    reports alone.
 
     The watcher used to ask the port's table itself; since BL-050 it is handed this set, so a
     fold that lost Codex would silence its native approvals and one that gained a hook-exclusive
     profile would cost a tmux round trip per pass for a marker that profile never draws.
     """
-    assert set(profiles_watched_by_title()) == {"codex"}
+    assert set(profiles_watched_by_title()) == {"codex", "agy"}
+    assert set(ask_cards()) == {"agy"}, "Codex's pane is never read for an ask (DEC-063)"
 
 
 def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
@@ -109,5 +112,7 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
             {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
         ),
         "pi": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
-        "agy": frozenset({ActivityKind.COMPLETED}),
+        "agy": frozenset(
+            {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+        ),
     }

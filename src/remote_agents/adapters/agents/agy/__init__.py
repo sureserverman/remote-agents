@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
-from remote_agents.adapters.agents.agy.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.agy.screens import AGY_COMPOSER, AGY_TRUST_DIALOG
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -46,5 +46,6 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         trust_dialog=AGY_TRUST_DIALOG,
         hooks="agy",
         activity=HOOK_LICENCE,
+        action_required_title=ACTION_REQUIRED_TITLE,
         marks_unreported=True,
     )

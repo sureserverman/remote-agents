@@ -355,8 +355,8 @@ class EventLicence:
     no provider's event names: `kind` for an event that always means one thing, `kinds_by_reason`
     for one whose meaning turns on its `reason`, `turn` for one that starts or ends the session's
     turn marker. The hook writes the meaning into the record as a neutral token and the drain
-    reads only that token. An event with none of the three, and not declared `means_nothing`, is
-    a licence that forgot to say -- `tests/provider_contract` refuses it.
+    reads only that token. An event with none of the three, and declared neither `notes_ask` nor
+    `means_nothing`, is a licence that forgot to say -- `tests/provider_contract` refuses it.
 
     Each tuple below is a group of payload fields read in order, the first one present winning,
     and every name in it is a field a measurement licensed (DEC-013, DEC-037). An empty tuple is
@@ -382,6 +382,14 @@ class EventLicence:
     means_nothing: bool = False
     """The declared answer "this installed event means nothing", which no event declares today.
     Kept so a licence can say it rather than leave the meaning out."""
+
+    notes_ask: bool = False
+    """Whether the event is a tool call the agent *may* ask about, which this event cannot tell.
+
+    Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept as the
+    session's one note (`ports/ask_notes`), for the title watch to use when the agent's own screen
+    shows that the ask is about them (`HookLicence.shows_noted_ask`); an event that gives no
+    detail takes the note before it away."""
 
     discriminating_fields: tuple[str, ...] = ()
     """Where the event's `reason` comes from, read as a plain token."""
@@ -463,8 +471,8 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks an older build's hook can miss (`ActivitySource.HYBRID`, Codex's,
-    DEC-063)."""
+    title watch for asks its hook can miss or cannot tell (`ActivitySource.HYBRID`: an older
+    Codex, DEC-063, and Antigravity)."""
 
     reports: frozenset[ActivityKind]
     """The activity kinds this hook reports without inference.
@@ -543,9 +551,15 @@ class HookLicence:
 
     Given the top-level fields `_MARKER_FIELDS` and `prefix_fields` name, as far as the cut
     allows, it returns the document this licence judges, in the standard names, or None.
-    Grok's alone: its answer comes before `hook_event_name` and `session_id`, and its own
-    `hookEventName`, `sessionId`, `promptId` and `reason` come before the answer.
+    With `in_standard_names`, it returns the provider's own names instead, and those are put into
+    the standard ones next (Antigravity's). Grok's gives the standard ones itself: its answer comes
+    before `hook_event_name` and `session_id`, and its own `hookEventName`, `sessionId`, `promptId`
+    and `reason` come before the answer.
     """
+
+    shows_noted_ask: Callable[[str, str], bool] | None = None
+    """Whether the ask on the agent's screen is about a noted call, given the screen's text and the
+    note's detail; None for a provider whose events note none (`EventLicence.notes_ask`)."""
 
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
@@ -920,10 +934,11 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): before codex-cli 0.154 its hook missed some approvals, so
-    the title watcher infers the ask from this title; a hook's own report outranks it. Matched
-    from the start of the title. Terminal metadata, not an upstream contract: a later release
-    that drops it yields no inferred activity (BL-131)."""
+    Antigravity's is the only sign of its asks: its hook tells of calls, not of questions.
+    Codex's is a second one (BL-034, DEC-063): before codex-cli 0.154 its hook missed some
+    approvals, so the title watcher infers the ask from this title; a hook's own report outranks
+    it. Matched from the start of the title. Terminal metadata, not an upstream contract: a later
+    release that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
     """How to start the agent with no login so a new version's screens can be checked, or None

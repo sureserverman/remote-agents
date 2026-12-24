@@ -22,10 +22,12 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
+    ask_cards,
     hooks_missing,
     opencode_server_containment,
     profile_limit_screens,
@@ -77,7 +79,7 @@ from remote_agents.adapters.workflow.destinations import (
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
-from remote_agents.application.activity import CodexApprovalWatcher, drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
@@ -160,6 +162,7 @@ from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
+from remote_agents.ports.ask_notes import AskNotes
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -457,6 +460,7 @@ def build_restart_resume(
     notify: Callable[[tuple[ResumeReport, ...], int], Awaitable[None]] | None,
     stopping: Callable[[], bool],
     lock_path: Path | None = None,
+    ask_notes: AskNotes | None = None,
     ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
     working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
     owned_profiles: frozenset[str] = frozenset(),
@@ -546,6 +550,9 @@ def build_restart_resume(
         for session in started_marks.sessions():
             if session not in kept and session not in pending:
                 started_marks.forget(session)
+        for session in () if ask_notes is None else ask_notes.sessions():
+            if session not in kept and session not in pending:
+                ask_notes.forget(session)
 
     async def key_claimed(key: str) -> bool:
         return await store.idempotency_key_claimed(key)  # type: ignore[attr-defined]
@@ -2133,7 +2140,15 @@ def compose_service(
         ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(
-            store, terminal.pane_title, watched_profiles=profiles_watched_by_title(descriptors)
+            store,
+            terminal.pane_title,
+            watched_profiles=profiles_watched_by_title(descriptors),
+            # And those whose hook notes the calls it may ask about, read off the pane as well.
+            noted=NotedAsks(
+                ask_cards(descriptors),
+                FileAskNotes(paths.activity_directory).latest,
+                terminal.capture,
+            ),
         ),
         paths.activity_directory,
         SQLiteActivityStore(connection),
@@ -2275,6 +2290,7 @@ def compose_service(
                 turn_markers=turn_markers,
                 conversation_marks=FileConversationMarks(paths.activity_directory),
                 started_marks=FileStartedMarks(paths.activity_directory),
+                ask_notes=FileAskNotes(paths.activity_directory),
                 rollovers=SQLiteRolloverStore(connection),
                 capabilities=backend.conversations.capabilities,
                 outcomes=SQLiteInterruptedResumes(connection),

@@ -148,6 +148,7 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
             or event.kinds_by_reason
             or event.turn is not None
             or event.means_nothing
+            or event.notes_ask
         ), f"{descriptor.profile_id}'s {name!r} declares no meaning"
         assert not (event.kind is not None and event.kinds_by_reason), (
             f"{descriptor.profile_id}'s {name!r} declares a kind and a table by reason"
@@ -156,11 +157,15 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
             f"{descriptor.profile_id}'s {name!r} leads a detail for a reason that means nothing"
         )
         assert not (event.means_nothing and (event.kind or event.kinds_by_reason or event.turn))
+        assert not (event.notes_ask and (event.kind or event.kinds_by_reason or event.turn))
     # A turn that starts must be able to end, or the marker never clears (DEC-104).
     edges = {event.turn for event in licence.events.values()} - {None}
     assert edges in (set(), {TurnEdge.STARTS, TurnEdge.ENDS}), (
         f"{descriptor.profile_id} marks only {sorted(e.value for e in edges)} of a turn"
     )
+    # A note is of use only to a watcher that can hold it against the agent's screen.
+    notes = any(event.notes_ask for event in licence.events.values())
+    assert notes == (licence.shows_noted_ask is not None)
     # Every kind it can write is one it says it reports.
     written = {event.kind for event in licence.events.values()} - {None}
     for event in licence.events.values():

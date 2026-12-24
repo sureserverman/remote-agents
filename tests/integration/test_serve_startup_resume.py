@@ -17,6 +17,7 @@ import pytest
 from fake_tmux import FakeTerminal
 from owner_channels import bot_boundary, channels_over, served
 
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
     FileStartedMarks,
@@ -48,6 +49,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
+from remote_agents.ports.ask_notes import AskNote
 from remote_agents.ports.terminal import TerminalObservation
 
 _SECRETS = TelegramSecrets("token", 7, 11)
@@ -89,6 +91,7 @@ class Rig:
         self.markers = FileTurnMarkers(self.activity)
         self.marks = FileConversationMarks(self.activity)
         self.started = FileStartedMarks(self.activity)
+        self.notes = FileAskNotes(self.activity)
         self.switch = True
         self.notices: list[tuple[tuple[ResumeReport, ...], int]] = []
         self.events: list[str] = []
@@ -133,6 +136,7 @@ class Rig:
             turn_markers=self.markers,
             conversation_marks=self.marks,
             started_marks=self.started,
+            ask_notes=self.notes,
             rollovers=SQLiteRolloverStore(self.connection),
             capabilities=capabilities,
             outcomes=self.outcomes,
@@ -585,7 +589,7 @@ async def test_the_marks_of_live_sessions_that_are_not_running_are_kept(rig: Rig
     assert rig.marks.latest(str(lost.session_id)) is None
 
 
-async def test_a_started_mark_goes_when_its_session_ends_and_stays_while_it_lives(
+async def test_a_started_mark_and_a_note_go_when_their_session_ends_and_stay_while_it_lives(
     rig: Rig,
 ) -> None:
     """DEC-051's lesson: a file the hook writes has a sweep, or the directory only ever grows."""
@@ -593,12 +597,15 @@ async def test_a_started_mark_goes_when_its_session_ends_and_stays_while_it_live
     alive = await rig.running()
     rig.started.mark(str(lost.session_id))
     rig.started.mark(str(alive.session_id))
+    for session in (lost, alive):
+        rig.notes.keep(str(session.session_id), AskNote(CREATED, "$ ls", "shell"))
     rig.terminal.server_started = CREATED + timedelta(hours=1)  # the console started it
     await rig.terminal.launch(alive.session_id, PROJECT, CLAUDE)
 
     await rig.serve(rig.composition())
 
     assert rig.started.sessions() == (str(alive.session_id),)
+    assert rig.notes.sessions() == (str(alive.session_id),)
 
 
 async def test_a_notice_still_held_when_the_restart_pass_ends_is_flushed_until_it_is_sent(

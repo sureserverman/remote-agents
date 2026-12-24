@@ -983,6 +983,20 @@ def profiles_watched_by_title(
     )
 
 
+def ask_cards(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> Mapping[str, Callable[[str, str], bool]]:
+    """The curated profiles whose hook notes the calls it may ask about, each with its vertical's
+    own answer to whether the ask on its screen is about a noted one (`shows_noted_ask`)."""
+    return MappingProxyType(
+        {
+            name: licence.shows_noted_ask
+            for name, licence in _profile_licences(descriptors).items()
+            if licence.shows_noted_ask is not None
+        }
+    )
+
+
 def profile_reported_kinds(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[str, frozenset[ActivityKind]]:
