@@ -74,6 +74,8 @@ is not: it says what those sections say.
   view repeats that row. What is typed meanwhile lands at the cursor: ` no` typed after each of
   the first looks was read by a later one (700 to 1,000 characters at 39x24, nothing submitted,
   2026-12-24).
+- A page is drawn within 0.05 s of its keys, and no half-drawn one was seen: 48 readings of three
+  drafts, looked at 0.05 to 0.5 s after each key press (2026-12-24).
 - A tab is pasted as four spaces, by `prompt_text`: columns and indents are drawn as such.
 - `⚠️` counts as one cell for `agy` and is drawn two wide. A row full of them (seven `⚠️ ok` at 39
   columns) spills over to the first column, and such a message is left in the box, unconfirmed.

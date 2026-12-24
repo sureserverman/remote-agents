@@ -1012,6 +1012,32 @@ def test_a_word_typed_at_the_cursor_between_two_looks_is_seen_by_a_later_one(nam
         assert "Enter" not in pane.keys_pressed, look
 
 
+@pytest.mark.parametrize("name", _ALONE)
+def test_a_page_nobody_asked_for_means_that_someone_moved_the_cursor(name: str) -> None:
+    """Seen once, and back in its place at the next look. A late draw shows the page before."""
+
+    class Moved(LongDraftPane):
+        looks, moved_at = 0, 0
+
+        def view(self) -> list[str]:
+            self.looks += 1
+            if self.looks != self.moved_at:
+                return super().view()
+            here, self._top = self._top, 1 if self._top != 1 else 2
+            drawn, self._top = super().view(), here
+            return drawn
+
+    draft = _LONG[name]
+    alone = Moved(draft["rows"], draft["size"])
+    assert _send(alone, draft["text"]).outcome is PromptOutcome.SENT
+
+    for look in range(2, alone.looks + 1):
+        pane = Moved(draft["rows"], draft["size"])
+        pane.moved_at = look
+        assert _send(pane, draft["text"]).outcome is PromptOutcome.UNCONFIRMED, look
+        assert "Enter" not in pane.keys_pressed, look
+
+
 @pytest.mark.parametrize("name", [name for name in _LONG if name not in _ALONE])
 def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: str) -> None:
     """Few words, the message's own sentence once more, or all of it: wherever they stand."""
@@ -1092,5 +1118,12 @@ def test_a_last_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message(
     lines = [f"line {number}" for number in range(12)] + [mark]
     rows = ["> line 0", *(f"  {line}" for line in lines[1:])]
     pane = LongDraftPane(rows, size)
+
+    assert _send(pane, "\n".join(lines)).outcome is PromptOutcome.SENT
+
+
+def test_a_first_line_like_the_mark_is_read_in_a_message_taller_than_its_box_too() -> None:
+    lines = ["↑ 3 more lines", *(f"line {number}" for number in range(12))]
+    pane = LongDraftPane([f"> {lines[0]}", *(f"  {line}" for line in lines[1:])], size=6)
 
     assert _send(pane, "\n".join(lines)).outcome is PromptOutcome.SENT
