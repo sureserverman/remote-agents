@@ -20,6 +20,7 @@ from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import (
     install_agent_hooks,
+    launch_permissions,
     profile_composers,
     profile_trust_dialogs,
     provider_descriptors,
@@ -32,7 +33,7 @@ from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
 from remote_agents.composition.tui import _curated_environment
 from remote_agents.domain.conversations import ProviderConversationId, ResolvedConversation
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.profiles import closed_profiles
+from remote_agents.domain.profiles import PermissionPreset, closed_profiles
 
 AGY = ProfileId("agy")
 PROJECT = ProjectId("drill")
@@ -61,6 +62,7 @@ class Drill:
             trust_dialogs=profile_trust_dialogs(),
             composers=profile_composers(),
             turn_markers=self.markers,
+            launch_permissions=launch_permissions(),
         )
 
     def _launch(self, session_id: SessionId, *_: object):
@@ -84,10 +86,10 @@ class Drill:
         )
         assert installed.changed
 
-    async def open(self) -> SessionId:
+    async def open(self, permissions: PermissionPreset | None = None) -> SessionId:
         """A new session, its folder trusted, at its empty box."""
         session_id = SessionId.new()
-        launched = await self.terminal.launch(session_id, PROJECT, AGY)
+        launched = await self.terminal.launch(session_id, PROJECT, AGY, permissions=permissions)
         assert launched.live or launched.awaiting_trust, launched.detail
         if launched.awaiting_trust:
             assert (await self.terminal.answer_trust(session_id)).pressed
