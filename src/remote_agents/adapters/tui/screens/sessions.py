@@ -1994,10 +1994,11 @@ class SessionDetailScreen(ChoiceScreen):
         """Refresh asks the pane again, then reads the record.
 
         A folder trusted in the pane changes no record until a readiness pass sees it. Only the
-        list ran one, so this page said `untrusted` until the service's next pass.
+        list ran one, so this page said `untrusted` until the service's next pass. It is the
+        list's own read, which pairs the two; opening the page or coming back to it runs none.
         """
         try:
-            await self.services.backend.sessions.refresh_readiness()
+            await self.tui.load_sessions(panes=False)
         except Exception:
             _LOG.debug("the session's readiness could not be read again", exc_info=True)
         await self.on_reveal()

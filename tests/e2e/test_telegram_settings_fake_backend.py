@@ -425,9 +425,14 @@ class _Switch:
 
 
 def _declared_bot(
-    claude: str = "status-line", cursor: str = "off", opencode: str = "off"
+    claude: str = "status-line", cursor: str = "off", opencode: str = "off", agy: str = "off"
 ) -> tuple[PrivateBotBoundary, dict[str, _Switch], FakeClaudeDefault]:
-    switches = {"claude": _Switch(claude), "cursor": _Switch(cursor), "opencode": _Switch(opencode)}
+    switches = {
+        "claude": _Switch(claude),
+        "cursor": _Switch(cursor),
+        "opencode": _Switch(opencode),
+        "agy": _Switch(agy),
+    }
     default = FakeClaudeDefault(RemoteControlDefault.OFF)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=_NoSessions()))
     boundary.backend = replace(
@@ -436,6 +441,7 @@ def _declared_bot(
             claude=switches["claude"],
             opencode=switches["opencode"],
             cursor_agent=switches["cursor"],
+            agy=switches["agy"],
         ),
         remote_control_defaults=declared_remote_defaults(claude=default),
     )
