@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from shlex import split
@@ -35,8 +34,12 @@ from remote_agents.adapters.agents.hook_settings import (
 from remote_agents.ports.hook_review import HookState
 
 _LARGEST = 1024 * 1024
-#: What ends one command and begins the next, as `shlex` hands it over.
-_BETWEEN = frozenset(";&|()\n")
+#: A piece of a shell word: quoted, escaped or plain.
+_PIECE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()'"\\]""", re.DOTALL)
+#: A `#` opens a comment where a word could begin; inside one it is only a letter of it.
+_PARTS = re.compile(
+    rf"#[^\n]*|(?P<word>(?:{_PIECE.pattern})+)|(?P<end>[;&|()\n])|(?P<open>['\"\\])", re.DOTALL
+)
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
 _MODULE = {"-mremote_agents": ("-m", "remote_agents")}
 #: Programs whose arguments are text: our command among them is named and not run. Any other program
@@ -216,33 +219,39 @@ def _runs_ours(line: str) -> bool:
     """Whether this command line runs the spool command for Antigravity, the one agent with a named
     entry, however an owner spelled it. Quoted text, a comment, or a run for another agent does not.
     """
-    lexer = shlex.shlex(line.replace("\\\n", ""), posix=True, punctuation_chars=";&|()\n")
-    lexer.whitespace, lexer.whitespace_split = " \t\r", True
-    # Its own comments would take the end of their line with them.
-    lexer.commenters = ""
+    return any(_runs_it(words) for words in _commands_on(line) if words)
+
+
+def _commands_on(line: str) -> list[list[str]]:
+    """The commands on a shell line, each as its words. `shlex` takes a quote in a comment for one
+    that opens, and a quoted `#` for a comment."""
     commands: list[list[str]] = [[]]
-    comment = False
-    try:
-        for word in lexer:
-            ends = bool(word) and set(word) <= _BETWEEN
-            comment = (comment or word.startswith("#")) and not (ends and "\n" in word)
-            if ends:
-                commands.append([])
-            elif not comment:
-                commands[-1].append(word)
-            if comment:
-                # What stands behind the sign is no command, whatever ends it.
-                commands.append(["#"])
-    except ValueError:
-        return False
-    return any(_runs_it(words) for words in commands if words and words[0] != "#")
+    for part in _PARTS.finditer(line):
+        if part["open"]:
+            # A quote that never closes: the shell runs nothing of this command.
+            commands.pop()
+            break
+        if part["end"]:
+            commands.append([])
+        elif part["word"] and part["word"] != "\\\n":
+            commands[-1].append(_PIECE.sub(_unquoted, part["word"]))
+    return commands
+
+
+def _unquoted(piece: re.Match[str]) -> str:
+    text = piece[0]
+    if text[0] == "'":
+        return text[1:-1]
+    if text[0] == '"':
+        return re.sub(r'\\([$`"\\\n])', lambda found: found[1].strip("\n"), text[1:-1])
+    return text[1:].strip("\n") if text[0] == "\\" else text
 
 
 def _runs_it(words: list[str]) -> bool:
     while words and re.match(r"\w+=", words[0]):
         words = words[1:]
     words = [part for word in words for part in _MODULE.get(word, (word,))]
-    names = [Path(word).name for word in words]
+    names = ["" if re.match(r"\w+=", word) else Path(word).name for word in words]
     if not names or names[0] in _SAY:
         return False
     for at, name in enumerate(names):

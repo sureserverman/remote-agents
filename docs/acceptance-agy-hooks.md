@@ -91,8 +91,9 @@ both say the same (one file edited twice), are told as one when nobody looked be
 **A question the pane shows only in part**, such as a path cut at the pane's width or a command longer
 than the pane, is told without words. Each change of the pane's width under it tells it once more.
 
-**A turn that starts just as Interrupt settles** keeps its mark when its screen follows its hook within
-half a second. Later than that the session shows no Interrupt until its next turn.
+**A turn that starts just as Interrupt settles** surely keeps its mark when its screen follows its hook
+within 0.3 s, the time between the last two looks. Later than that it may lose it, and the session then
+shows no Interrupt until its next turn. How late Antigravity's own screen can be is not measured.
 
 **An ending over 4 MiB** is read only in part. Its reason stands after the owner's message and is not
 read, so a turn that ended with no error is told as finished.
