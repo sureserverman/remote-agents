@@ -14,6 +14,7 @@ from agy_terminal import LOOSE, Drill, agy_drill
 from ask_rule import ask_rule
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.application.ask_answers import AskAnswering, AskOutcome, shown_whole
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
@@ -94,6 +95,8 @@ async def test_a_real_card_is_denied_then_allowed(tmp_path: Path) -> None:
         said = await rule.answer(session_id, ask, PermissionAnswer.REJECT)
         assert said is AskOutcome.ANSWERED
         await drill.screen(session_id, lambda _: True)
+        # No hook tells that a refusal ended the turn, and `/clear` may come next.
+        assert FileTurnMarkers(drill.spool).started_at(str(session_id)) is None
 
         await _run(drill, session_id, allowed)
         ask = await _asked(drill, session_id, allowed)
@@ -105,9 +108,8 @@ async def test_a_real_card_is_denied_then_allowed(tmp_path: Path) -> None:
         made = {file.name for file in drill.project.glob("*.txt")}
         assert made == {"allowed.txt"}
 
-        sent = await drill.terminal.send_prompt(session_id, "Reply with only the word pear")
-        assert sent.outcome is PromptOutcome.SENT
-        await drill.screen(
-            session_id, lambda shown: any(row.strip() == "pear" for row in shown.splitlines())
-        )
+        # The session takes another message, and Allow was for that one time: it asks again.
+        await _run(drill, session_id, allowed)
+        again = await _asked(drill, session_id, allowed)
+        assert again != ask
     assert (GLOBAL_HOOKS.read_bytes() if GLOBAL_HOOKS.exists() else None) == before

@@ -321,7 +321,7 @@ async def test_failed_save_is_visible_on_both_surfaces(settings):
         assert any("fixture write refused" in item for item in announcements(app))
 
 
-async def test_optional_picker_cancel_preserves_no_override(settings):
+async def test_optional_picker_cancel_starts_the_default_that_the_list_shows(settings):
     bot_sessions = Sessions()
     bot, chat = bot_for(settings, bot_sessions), FakeChat()
     await bot.launch_command(chat.message_update("/launch"), None)
@@ -330,7 +330,8 @@ async def test_optional_picker_cancel_preserves_no_override(settings):
     await press(bot, chat, CODEX_ROW)
     await press(bot, chat, "Cancel")
     await press(bot, chat, "Codex")
-    assert bot_sessions.commands[0].permissions is None
+    default = await settings.read(ProfileId("codex"))
+    assert bot_sessions.commands[0].permissions is default
     sessions = Sessions()
     app = app_for(settings, sessions)
     async with app.run_test() as pilot:
@@ -340,7 +341,7 @@ async def test_optional_picker_cancel_preserves_no_override(settings):
         await select(app, pilot, "permissions:codex")
         await pilot.press("escape")
         await select(app, pilot, "codex")
-        assert sessions.commands[0].permissions is None
+        assert sessions.commands[0].permissions is default
 
 
 async def test_session_inspection_names_the_snapshot_instead_of_the_new_default(settings):
@@ -644,7 +645,8 @@ async def test_both_surfaces_draw_for_antigravity_what_its_descriptor_declares(t
 @pytest.mark.parametrize("started", list(AGENTS), ids=str)
 async def test_a_choice_for_one_agent_never_reaches_another(every, picked, started):
     """A `Full access` picked for one agent must not start a different one without questions."""
-    expected = PermissionPreset.FULL_ACCESS if picked == started else None
+    default = await every.read(started)
+    expected = PermissionPreset.FULL_ACCESS if picked == started else default
     row = f"{AGENTS[picked]} launch permissions"
 
     sessions = Sessions()
@@ -666,6 +668,30 @@ async def test_a_choice_for_one_agent_never_reaches_another(every, picked, start
         await select(app, pilot, "full_access")
         await select(app, pilot, str(started))
         assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
+
+
+@pytest.mark.parametrize("agent", list(AGENTS), ids=str)
+async def test_a_list_starts_what_it_says_though_the_default_changed_since(every, agent):
+    """The other surface's Settings, or a message drawn days ago."""
+    said = await every.read(agent)
+    row = f"{AGENTS[agent]} launch permissions"
+    other = next(preset for preset in every.profiles[agent] if preset is not said)
+
+    sessions = Sessions()
+    bot, chat = _every_bot(every, sessions), FakeChat()
+    await bot.launch_command(chat.message_update("/launch"), None)
+    for label in ("fixture", "New session"):
+        await press(bot, chat, label)
+    assert row in _bot_rows(chat.content_messages[-1], ": ")
+    app = _every_app(every, sessions)
+    async with app.run_test() as pilot:
+        app.selection = LaunchSelection(project=PROJECT)
+        await app.push_screen(ProfilesScreen())
+        await pilot.pause()
+        await every.set(agent, other)
+        await press(bot, chat, AGENTS[agent])
+        await select(app, pilot, str(agent))
+    assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(agent, said)] * 2
 
 
 async def test_a_second_pick_keeps_the_first(every):

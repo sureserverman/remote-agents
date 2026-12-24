@@ -69,7 +69,8 @@ alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly ab
 
 **What follows from that.** The service goes on taking the cancelled turn for a running one, and its
 conversation for the session's own, until you press Interrupt, send a message from the bot or the
-terminal, or stop the session. No payload tells a new conversation (`/clear`, `/resume`) begun before
+terminal, or stop the session. A **Deny** from the bot is the exception: the service looks at the pane
+after it, and ends the turn itself. No payload tells a new conversation (`/clear`, `/resume`) begun before
 that from another `agy` that the turn itself started. So the session goes on naming the first one, also
 after later turns.
 

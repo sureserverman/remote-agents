@@ -50,6 +50,9 @@ class LaunchSelection:
     profile: ProfileAvailability | None = None
     permissions: Mapping[ProfileId, PermissionPreset] = field(default_factory=dict)
     """What was picked for each agent for this launch: a pick for one never reaches another."""
+    shown_permission: PermissionPreset | None = None
+    """What the list said for `profile` when its row was pressed: that is what starts, though the
+    default was changed on the other surface since. None where the list had nothing to say."""
 
 
 @dataclass(frozen=True, slots=True)

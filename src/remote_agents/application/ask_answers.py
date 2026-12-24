@@ -53,6 +53,19 @@ def shown_whole(ask: PendingPermission) -> str | None:
     return whole_request(ask.resources, ASK_TEXT_LIMIT)
 
 
+def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None) -> bool:
+    """Whether the ask that waits is the one that was shown, no longer to be read whole: its card
+    does not fit a pane that was made smaller."""
+    return (
+        now is not None
+        and shown is not None
+        and now != shown
+        and bool(now.generation)
+        and (now.generation, now.request_id) == (shown.generation, shown.request_id)
+        and not now.resources
+    )
+
+
 class AskAnswering:
     """Reads and answers asks for the sessions whose agent declares a way to."""
 
@@ -103,7 +116,7 @@ class AskAnswering:
             if agent is None:
                 return AskOutcome.GONE
             now = await self.read(session_id)
-            if not now.readable:
+            if not now.readable or out_of_sight(now.pending, expected):
                 return AskOutcome.UNREACHABLE
             if now.pending != expected:
                 return AskOutcome.GONE

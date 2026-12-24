@@ -3097,7 +3097,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         None,
                         mode=mode,
                         permissions=(
-                            self.selection.permissions.get(ProfileId(profile.profile_id))
+                            self.selection.shown_permission
                             if self._services.backend.permission_presets is not None
                             and ProfileId(profile.profile_id)
                             in self._services.backend.permission_presets.profiles

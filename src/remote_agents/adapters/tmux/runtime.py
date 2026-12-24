@@ -1783,6 +1783,28 @@ class TmuxTerminal:
             return False
         return refused is None
 
+    async def settle_turn(self, session_id: SessionId) -> None:
+        """`AskPane.settle_turn`: looked at once the screen has had time to settle."""
+        started = self._turn_started(session_id)
+        if self._turn_markers is None or started is None:
+            return
+        await asyncio.sleep(self._waits.cut_off_settle)
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None:
+            return
+        try:
+            title = (await self._gateway.pane_title(session_id)).rstrip("\n")
+            capture = await self._gateway.capture(session_id, styled=True)
+        except (RuntimeError, TerminalTargetMissing):
+            return
+        over = turn_ended(capture, descriptor, title) and not dialog_on_screen(capture, descriptor)
+        # A message sent meanwhile has begun a turn of its own, and marked it anew.
+        if over and self._turn_started(session_id) == started:
+            self._turn_markers.end(str(session_id))
+
     async def pane_idle(self, session_id: SessionId) -> bool:
         """Whether one managed pane shows its agent's empty composer, with no turn running and
         no dialog up -- the screen the rollover launches and stops against (DEC-115).

@@ -37,6 +37,9 @@ class ClaudePane:
     async def press_when(self, *_args) -> bool:
         raise AssertionError("Claude is answered through its hook, never by a key")
 
+    async def settle_turn(self, _session_id) -> None:
+        return None
+
 
 def run_hook(activity: Path, session: object, payload: object = BASH) -> subprocess.Popen[bytes]:
     """Start the installed command on one payload and leave it waiting."""

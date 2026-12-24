@@ -83,6 +83,11 @@ class AskPane(Protocol):
         sent. Any raise means that is not known."""
         ...
 
+    async def settle_turn(self, session_id: SessionId) -> None:
+        """Take the running turn's mark away if the pane shows that it is over, for an agent whose
+        hook does not tell of a turn that an answer ended. Never raises."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class AskAnswerContext:

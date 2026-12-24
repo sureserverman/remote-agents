@@ -16,7 +16,7 @@ still required before these become canonical.
      modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
      with the access Pi gives.
   2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
-     agent only. No pick means the default.
+     agent only. No pick means the default that the list shows, also when it was changed since.
   3. The choice is saved with the session before anything starts.
   4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set

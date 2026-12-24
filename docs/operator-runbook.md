@@ -955,8 +955,9 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read is
   the one its hook noted, and the card must show that very command. Antigravity cuts a long command
   on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a card
-  on which you pressed `Tab` to add your own words, one that two different commands would draw
-  alike, or one asked while a noted command holds a tab or another sign that a screen does not show.
+  on which you pressed `Tab` to add your own words, one that two commands of the step would draw
+  alike or that asks for the same command twice in one step, or a command that holds a tab or
+  another sign that a screen does not show as it is.
   After 32 commands in one step, or 128 by helper agents in one turn, there are none either.
 - **OpenCode:** its server, as before.
 
@@ -978,7 +979,8 @@ and takes its place:
   Answer in the pane, or look there first.
 - "Cannot be shown whole here." The request is too long, or has characters you would not see or would
   see in another order, such as right-to-left letters, or a space after a backslash at the end of a
-  line. There are no buttons.
+  line. For Antigravity also: its card does not show for certain which command it is. There are no
+  buttons.
 
 A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
 any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper

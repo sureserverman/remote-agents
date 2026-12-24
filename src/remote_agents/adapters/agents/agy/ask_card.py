@@ -87,6 +87,16 @@ def still_asks(screen: str) -> bool:
     )
 
 
+def end_of_command(screen: str) -> tuple[str, ...]:
+    """The rows of a command whose card is too tall for the pane: all that are over its question."""
+    rows, bold = plain_rows(screen), _bold(screen)
+    ends = [i for i, row in enumerate(rows) if bold[i] and row == "Run this command?"]
+    asks = [i for i, row in enumerate(rows) if bold[i] and row == _OVER]
+    if not ends:
+        return ()
+    return tuple(rows[asks[-1] + 1 if asks and asks[-1] < ends[-1] else 0 : ends[-1]])
+
+
 def command_card(screen: str) -> CommandCard | None:
     """The whole card that waits on this styled capture for a command, or None."""
     rows, bold = plain_rows(screen), _bold(screen)

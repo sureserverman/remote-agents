@@ -303,6 +303,9 @@ async def test_ask_answers_contract(descriptor, tmp_path) -> None:
         async def press_when(self, *_args) -> bool:
             raise AssertionError("reading an ask pressed a key")
 
+        async def settle_turn(self, _session_id) -> None:
+            return None
+
     async def nothing(_value) -> None:
         return None
 

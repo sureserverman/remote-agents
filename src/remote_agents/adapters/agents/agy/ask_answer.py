@@ -9,18 +9,22 @@ the card was drawn, and the card says whether it asks for that one:
 - **The note is of the step that asks.** Each model call takes the conversation's calls before it
   away (`EventLicence.forgets_asks`). Which conversation is the session's own can be wrong for a
   while (`docs/acceptance-agy-hooks.md`), so another agent's calls are never shown, and count
-  against the one that is. Two different commands that both fit, one that may be drawn otherwise
-  than it is written, or more calls than are kept, leave the card to the pane: the note that fits
-  could then be of another call. It still rests on the hook having noted the call that asks. If
-  that one is missing, another call that wraps to the same rows would be shown for it.
+  against the one that is. A second call that may be drawn like this card (`_may_be`), or more calls
+  than are kept, leave the card to the pane: the note that fits could then be of another call. It
+  still rests on the hook having noted the call that asks. If that one is missing, another call that
+  wraps to the same rows would be shown for it.
 - **The digit is the one beside the answer**, and only beside `Yes, run command` and `No, cancel`.
   The two between them are lasting rules, and one of those is written into the owner's settings.
 - **The key goes onto the card the owner was shown**: read again under the key lock (DEC-177).
 
 Only a command card is answered. A file's card cuts its path, and shows no more of a change than
 fits, and a command of more than some 450 characters is cut. A card is told from a later one by its
-call's own note. Two calls of one step that run the very same words cannot be told apart, so the
-second of them is left to the pane once the first was answered from here.
+call's own note. Two calls of one step that run the very same words cannot be told apart, so both
+are left to the pane. A command card that is left to it is still told as one that waits
+(`_unshown`), so the owner reads where to answer it and an older request is seen to be over.
+
+A refusal ends the turn, and no hook tells of that. So the turn's mark is taken away here, or the
+next conversation of this session (`/clear`) would count as another's and get no buttons.
 """
 
 from __future__ import annotations
@@ -28,9 +32,9 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
-from unicodedata import category
+from unicodedata import category, normalize
 
 from remote_agents.adapters.agents.agy.ask_card import (
     MARGIN,
@@ -38,6 +42,7 @@ from remote_agents.adapters.agents.agy.ask_card import (
     card_on,
     cells,
     command_card,
+    end_of_command,
     plain_rows,
     still_asks,
 )
@@ -133,11 +138,14 @@ class AgyAskAnswers:
         screen = await self.pane.screen(session_id)
         if screen is None:
             raise AskUnreadable("the pane could not be read")
-        if command_card(screen) is not None:
-            return self._asked(session_id, screen)
+        card, question = command_card(screen), card_on(screen)
+        if card is not None:
+            return self._asked(session_id, card)
         if still_asks(screen):
-            raise AskUnreadable("a command card that is not whole")
-        if card_on(screen) is not None or _box(screen):
+            if question is None:
+                raise AskUnreadable("a command card that the owner types into")
+            return self._clipped(session_id, screen, question.mark)
+        if question is not None or _box(screen):
             return None
         raise AskUnreadable("no question, and no empty box")
 
@@ -155,14 +163,17 @@ class AgyAskAnswers:
         digit = None if offered is None else offered.get(_WORDS.get(answer, ""))
         if card is None or digit is None or request_id != expected.request_id:
             return AskDelivery.NOT_SENT
+        if not expected.resources:
+            return AskDelivery.NOT_SENT  # its command was never shown
 
         def still_asked(now: str) -> bool:
             shown = command_card(now)
+            if shown is None or digits(shown.answers) != offered:
+                return False
             try:
-                asked = self._asked(session_id, now)
+                return self._asked(session_id, shown) == expected
             except AskUnreadable:
                 return False
-            return shown is not None and digits(shown.answers) == offered and asked == expected
 
         if not await self.pane.press_when(session_id, digit, still_asked):
             return AskDelivery.NOT_SENT
@@ -170,41 +181,86 @@ class AgyAskAnswers:
             await self.sleep(0.2)
             screen = await self.pane.screen(session_id)
             if screen is not None and _gone(screen, card):
+                if answer is PermissionAnswer.REJECT:
+                    await self.pane.settle_turn(session_id)
                 return AskDelivery.TAKEN
         return AskDelivery.UNCONFIRMED
 
-    def _asked(self, session_id: SessionId, screen: str) -> PendingPermission | None:
-        """The ask on this screen as the owner reads it. None when no answer from outside is for
-        its card; `AskUnreadable` when it fits a noted call and may still be another's."""
-        card = command_card(screen)
-        if card is None or digits(card.answers) is None:
-            return None
-        if any(row.endswith(_CUT) for row in card.said):
+    def _clipped(self, session_id: SessionId, screen: str, mark: str) -> PendingPermission:
+        """A command card whose top is off the pane. Where its end is that of one call, it is that
+        call's request without its words: a pane made smaller shows the same one."""
+        notes = self.notes.latest(str(session_id))
+        end = _letters("".join(end_of_command(screen)))
+        ends = [
+            note
+            for note in notes
+            if not note.aside
+            and (_too_long(note) or _letters(note.command or "").endswith(end) and note.command)
+        ]
+        if len(ends) != 1 or _too_long(ends[0]):
+            return _unshown(session_id, mark)
+        return replace(_shown(session_id, ends[0]), resources=())
+
+    def _asked(self, session_id: SessionId, card: CommandCard) -> PendingPermission | None:
+        """This card as the owner reads it: with its command, or `_unshown` where that is not known
+        for certain. None for another question. `AskUnreadable` when only another agent's calls make
+        it uncertain: they come while the card waits, and it is still the one that was shown."""
+        if digits(card.answers) is None:
             return None
         notes = self.notes.latest(str(session_id))
-        fitting = [note for note in notes if note.command is not None and runs(card, note.command)]
-        own = [note for note in fitting if not note.aside]
-        if not own:
-            return None
-        aside = sum(note.aside for note in notes)
-        if (
-            len({note.command for note in fitting}) != 1
-            or len(notes) - aside >= CALLS_KEPT
-            or aside >= ASIDE_CALLS_KEPT
-            or not all(map(_drawn_as_written, notes))
+        own = [note for note in notes if not note.aside]
+        aside = [note for note in notes if note.aside]
+        fitting = [note for note in own if note.command is not None and runs(card, note.command)]
+        if len(fitting) != 1 or not _drawn_as_written(fitting[0].command or ""):
+            return _unshown(session_id, card.mark)
+        (asks,) = fitting
+        if len(own) >= CALLS_KEPT or any(_may_be(card, note) for note in own if note is not asks):
+            return _unshown(session_id, card.mark)
+        if len(aside) >= ASIDE_CALLS_KEPT or any(
+            _may_be(card, note) for note in aside if note.command != asks.command
         ):
-            raise AskUnreadable("the card may be about another call")
-        return _shown(session_id, own[-1])
+            raise AskUnreadable("the card may be about another agent's call")
+        return _shown(session_id, asks)
 
 
-def _drawn_as_written(note: AskNote) -> bool:
-    """Whether a card for this call shows the characters it was given. A sign that a terminal obeys,
-    drops or lays over another could make one command look like the next."""
-    if note.command is None:
-        return note.ask != "shell"  # a command too long to be kept
+def _drawn_as_written(command: str) -> bool:
+    """Whether a card shows the characters it was given. A sign that a terminal obeys, drops or lays
+    over another could make one command look like the next."""
     return all(
         sign == "\n" or (sign.isprintable() and category(sign) not in ("Mn", "Me"))
-        for sign in note.command
+        for sign in command
+    )
+
+
+def _too_long(note: AskNote) -> bool:
+    return note.command is None and note.ask == "shell"
+
+
+def _may_be(card: CommandCard, note: AskNote) -> bool:
+    """Whether this call could be drawn as the card is. One that is not drawn as it is written, or
+    that the card cuts, is held against it by the letters alone that are sure to be drawn."""
+    if note.command is None:
+        return _too_long(note)
+    if any(category(sign) == "Cc" and sign not in "\n\t" for sign in note.command):
+        return True  # it can move the cursor, and draw over what is there
+    if runs(card, note.command):
+        return True
+    said = _letters(note.command)
+    if not _drawn_as_written(note.command) and said == _letters("".join(card.said)):
+        return True
+    return any(
+        said.startswith(_letters("".join(card.said[: row + 1]).removesuffix(_CUT)))
+        for row, text in enumerate(card.said)
+        if text.endswith(_CUT)
+    )
+
+
+def _letters(text: str) -> str:
+    """What is left of a text without its spaces, its accents and all that may not be drawn."""
+    return "".join(
+        sign
+        for sign in normalize("NFKD", text)
+        if sign.isprintable() and not sign.isspace() and category(sign) not in ("Mn", "Me")
     )
 
 
@@ -229,4 +285,16 @@ def _shown(session_id: SessionId, note: AskNote) -> PendingPermission:
         resources=(command,),
         generation=generation,
         payload_digest=sha256(command.encode("utf-8", "surrogatepass")).hexdigest(),
+    )
+
+
+def _unshown(session_id: SessionId, mark: str) -> PendingPermission:
+    """A command that waits and is answered in its pane: with no words, it gets no button."""
+    generation = sha256(f"{session_id}\0{mark}".encode()).hexdigest()
+    return PendingPermission(
+        request_id=generation[:16],
+        action="Command",
+        resources=(),
+        generation=generation,
+        payload_digest=sha256(b"").hexdigest(),
     )

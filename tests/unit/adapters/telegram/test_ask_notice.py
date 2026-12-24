@@ -247,10 +247,15 @@ async def test_an_ask_only_out_of_sight_gets_its_buttons_back() -> None:
     assert chat.answers() == ["Allow", "Deny"]
 
 
-async def test_an_unreadable_moment_changes_nothing() -> None:
+@pytest.mark.parametrize(
+    "found",
+    (UNREADABLE, AskReading(replace(ASK, resources=()))),
+    ids=("unreadable", "its card out of sight"),
+)
+async def test_an_unreadable_moment_changes_nothing(found) -> None:
     chat = await _asked()
     before, edits = chat.buttons, chat.view.edits
-    await chat.look(UNREADABLE)
+    await chat.look(found)
 
     assert chat.buttons == before and chat.view.edits == edits
 

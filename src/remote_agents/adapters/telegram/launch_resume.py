@@ -55,6 +55,7 @@ from remote_agents.application.session_views import (
 )
 from remote_agents.domain.conversations import ConversationReference
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord, SessionState
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.domain.trust import answerable as trust_answerable
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
@@ -806,6 +807,16 @@ class LaunchResumeScreens(ScreenActions):
             )
         ):
             return self._message("Launch permissions are unavailable for this agent.")
+        unread: list[str] = []
+        shown: dict[str, PermissionPreset] = dict(picks)
+        for item in self.profiles if settings is not None else ():
+            agent = ProfileId(item.profile_id)
+            if item.available and agent in settings.profiles and item.profile_id not in picks:
+                try:
+                    shown[item.profile_id] = await settings.read(agent)
+                except Exception as error:
+                    # Its launch is refused with this reason; the other agents can still start.
+                    unread.append(f"{settings.title(agent)} could not be read: {error}")
         buttons = tuple(
             Button(
                 self._provider_name(profile.profile_id),
@@ -818,9 +829,10 @@ class LaunchResumeScreens(ScreenActions):
                 # session and costs a stop.
                 self._callback(
                     "launch.profile",
+                    # What this message says is what its button starts, however old it is.
                     permission_entity(
                         f"{project_id}|{profile.profile_id}",
-                        picks.get(profile.profile_id),
+                        shown.get(profile.profile_id),
                     ),
                     mutation=True,
                 ),
@@ -832,19 +844,15 @@ class LaunchResumeScreens(ScreenActions):
         if self.backend.schedules is not None:
             # Beside launching, not instead of it: the same agents, started later (DEC-114).
             schedule_row = ((Button("⏰ Schedule", self._callback("sched.agents", project_id)),),)
-        unread: list[str] = []
         permission_rows: tuple[tuple[Button, ...], ...] = ()
         for item in self.profiles if settings is not None else ():
             agent = ProfileId(item.profile_id)
             if not item.available or agent not in settings.profiles:
                 continue
-            try:
-                shown = picks.get(item.profile_id) or await settings.read(agent)
-                label = f"{settings.title(agent)}: {settings.value_label(agent, shown)}"
-            except Exception as error:
-                # Its launch is refused with this reason; the other agents can still start.
-                unread.append(f"{settings.title(agent)} could not be read: {error}")
-                label = settings.title(agent)
+            preset = shown.get(item.profile_id)
+            label = settings.title(agent)
+            if preset is not None:
+                label = f"{label}: {settings.value_label(agent, preset)}"
             permission_rows += (
                 (
                     Button(

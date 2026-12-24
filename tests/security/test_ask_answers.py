@@ -121,8 +121,8 @@ async def test_antigravity_gets_one_key_for_one_press_on_the_card_that_was_shown
     old = (await rule.read(session)).pending
     second = first.replace("finished", "started")
     pane.before = card.replace("\x1b[37mfinished", "\x1b[37mstarted")
-    # Not known yet: nothing may be sent, and nothing is shown.
-    assert (await rule.read(session)).pending is None
+    # Not known yet: nothing may be sent, and no word of it is shown.
+    assert (await rule.read(session)).pending.resources == ()
     assert await rule.answer(session, old, PermissionAnswer.ONCE) is AskOutcome.GONE
     notes.keep(
         str(session), AskNote(datetime(2026, 12, 25, tzinfo=UTC), None, None, command=second)

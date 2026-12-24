@@ -684,7 +684,12 @@ class ProfilesScreen(ChoiceScreen):
             reason = profile.blocked_reason if profile is not None else "unknown profile"
             self.announce(f"That agent cannot be launched here: {reason}", severity="warning")
             return
-        self.tui.selection = replace(self.tui.selection, profile=profile)
+        agent = ProfileId(profile.profile_id)
+        self.tui.selection = replace(
+            self.tui.selection,
+            profile=profile,
+            shown_permission=self._picked(agent) or self._permission_defaults.get(agent),
+        )
         project = self.tui.selection.project
         if project is not None and await self.services.backend.sessions.worktree_offered(
             ProjectId(project.opaque_id)

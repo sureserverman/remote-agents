@@ -15,7 +15,12 @@ from html import escape
 from typing import Protocol
 
 from remote_agents.adapters.telegram.presenters import Button, _utf16_units
-from remote_agents.application.ask_answers import AskOutcome, AskReading, shown_whole
+from remote_agents.application.ask_answers import (
+    AskOutcome,
+    AskReading,
+    out_of_sight,
+    shown_whole,
+)
 from remote_agents.application.ask_text import (
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
@@ -207,6 +212,8 @@ class AskBook:
             reading = AskReading(None, readable=False)
         if number < ask.applied:
             return  # a later look has already told
+        if out_of_sight(reading.pending, ask.pending):
+            reading = AskReading(None, readable=False)
         ask.applied, ask.over = number, False
         ask.current = reading.pending is not None and (
             not ask.answering or reading.pending == ask.pending
