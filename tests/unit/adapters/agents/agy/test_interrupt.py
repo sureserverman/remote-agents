@@ -259,6 +259,30 @@ async def test_another_agent_started_as_the_key_goes_ends_no_turn(
 
 
 @pytest.mark.parametrize("width", ["", "_50"])
+async def test_a_turn_that_starts_while_the_line_still_stands_keeps_its_mark(
+    tmp_path, width: str
+) -> None:
+    """The owner's next message: its hook ran, and the screen follows a moment later."""
+    looks = 0
+
+    def next_turn(pane: InterruptPane) -> None:
+        nonlocal looks
+        looks += bool(pane.keys)
+        if looks == 2:
+            pane.markers.start(str(pane.session_id), "the-agent")
+        if looks == 3:
+            pane.after = _screen(f"busy{width}")
+
+    after = _screen(f"idle_interrupted{width}")
+    pane = InterruptPane(tmp_path, "agy", _screen(f"busy{width}"), after, on_capture=next_turn)
+
+    assert await _press(pane) is InterruptOutcome.INTERRUPTED
+
+    assert looks == 3
+    assert pane.started is not None
+
+
+@pytest.mark.parametrize("width", ["", "_50"])
 async def test_no_key_while_a_subagent_asks_beside_a_running_turn(tmp_path, width: str) -> None:
     """Put together from two captures: what `Escape` does there was not measured."""
     asking = _screen("subagent_card")

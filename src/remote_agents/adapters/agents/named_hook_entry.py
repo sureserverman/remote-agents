@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from shlex import split
@@ -34,13 +35,11 @@ from remote_agents.adapters.agents.hook_settings import (
 from remote_agents.ports.hook_review import HookState
 
 _LARGEST = 1024 * 1024
-#: The spool command for Antigravity, the one agent with a named entry, however an owner spelled it:
-#: by the interpreter, or by the program's name. Without its `--provider` the words are somebody's
-#: text, or report for another agent.
-_OUR_COMMAND = re.compile(
-    r"(?:-m\s+remote_agents|(?:^|[\s/'\"])remote-agents['\"]?)\s+agent-event\s"
-    r"[^;&|#\n]*--provider[\s=]+['\"]?agy\b"
-)
+#: What ends one command and begins the next, as `shlex` hands it over.
+_BETWEEN = frozenset(";&|()\n")
+_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
+#: Programs whose arguments are text: our command among them is named and not run.
+_SAY = frozenset({"echo", "printf", "grep", "true", "false", ":", "test", "[", "cat", "logger"})
 
 
 def install_named_entry(path: Path, provider: _HookProvider, command: str) -> tuple[bool, str]:
@@ -136,7 +135,7 @@ def runs_nothing_of_ours(path: Path, provider: _HookProvider) -> bool:
         return True
     ours = document.get(_shape(provider).key)
     switched_off = isinstance(ours, dict) and ours.get("enabled") is False
-    if not switched_off and any(_OUR_COMMAND.search(command) for command in _commands(ours)):
+    if not switched_off and any(_runs_ours(command) for command in _commands(ours)):
         return False
     return not _runs_beside(document, _shape(provider))
 
@@ -207,8 +206,43 @@ def _runs_beside(document: Mapping[str, Any], shape: _NamedEntry) -> str:
         for name, entry in document.items()
         if name != shape.key
         and not (isinstance(entry, dict) and entry.get("enabled") is False)
-        and any(_OUR_COMMAND.search(command) for command in _commands(entry))
+        and any(_runs_ours(command) for command in _commands(entry))
     )
+
+
+def _runs_ours(line: str) -> bool:
+    """Whether this command line runs the spool command for Antigravity, the one agent with a named
+    entry, however an owner spelled it. Quoted text, a comment, or a run for another agent does not.
+    """
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    commands: list[list[str]] = [[]]
+    try:
+        for word in lexer:
+            if word and set(word) <= _BETWEEN:
+                commands.append([])
+            else:
+                commands[-1].append(word)
+    except ValueError:
+        return False
+    return any(_runs_it(words) for words in commands if words)
+
+
+def _runs_it(words: list[str]) -> bool:
+    names = [Path(word).name for word in words]
+    if names[0] in _SAY:
+        return False
+    for at, name in enumerate(names):
+        if name in _SHELLS:
+            scripts = zip(words[at + 1 :], words[at + 2 :], strict=False)
+            return any(re.fullmatch(r"-\w*c", flag) and _runs_ours(said) for flag, said in scripts)
+        by_module = words[at : at + 2] == ["-m", "remote_agents"]
+        if by_module or name == "remote-agents":
+            rest = words[at + 1 + by_module :]
+            pairs = zip(rest, rest[1:], strict=False)
+            named = "--provider=agy" in rest or ("--provider", "agy") in pairs
+            return rest[:1] == ["agent-event"] and named
+    return False
 
 
 def _commands(held: object) -> Iterator[str]:

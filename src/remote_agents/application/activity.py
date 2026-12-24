@@ -405,12 +405,14 @@ class NotedAsks:
     cards: Mapping[str, Callable[[str], AskCard | None]]
     """Each such profile, and the question it reads off a screen."""
 
-    note: Callable[[str], AskNote | None]
+    notes: Callable[[str], tuple[AskNote, ...]]
+    """The calls of a session noted last, oldest first."""
+
     screen: Callable[[SessionId], Awaitable[str]]
     """The pane, styled: an agent's own rows are told from its command's by how they are drawn."""
 
     sweep: Callable[[Collection[str]], None]
-    """Forget the note of every session but these (`AskNotes.sweep`)."""
+    """Forget the notes of every session but these (`AskNotes.sweep`)."""
 
 
 class CodexApprovalWatcher:
@@ -436,10 +438,11 @@ class CodexApprovalWatcher:
     the note's words are the agent's own and the question is told with them. If not, it is told
     hedged and without words, as above. Each question is told once, and the next one is told though
     the title never went: it is drawn differently, or its call was noted after the last was told.
-    One case is missed: two questions drawn alike that match no note, when no look came between and
-    no call of the conversation itself was noted between them either, as for two calls of one step,
-    or a subagent's. Of the screen a digest that names the question is kept, and
-    of the look its time (DEC-194).
+    Missed is a second question drawn like the first, or on a screen no question can be read off,
+    when the title was not seen clear between them and its call was noted before the first was told
+    (two calls of one step) or is a subagent's. A question of which the pane shows only a part is
+    told once more when the pane's width changes. Of the screen a digest that names the question is
+    kept, and of the look its time (DEC-194).
     """
 
     def __init__(
@@ -586,21 +589,24 @@ class CodexApprovalWatcher:
             # Nobody could look, or nothing known is drawn. The title is all there is to tell.
             self._told[key] = (None, looked)
             return self._ask(key, None)
-        note = None
+        notes: tuple[AskNote, ...] = ()
         try:
-            note = await asyncio.to_thread(self._noted.note, key)
+            notes = await asyncio.to_thread(self._noted.notes, key)
         except Exception:
-            _LOG.warning("could not read a noted tool call while watching activity")
-        shown = note if note is not None and card.shows(note.detail) else None
+            _LOG.warning("could not read the noted tool calls while watching activity")
+        about = [note for note in notes if note.detail is not None and card.shows(note.detail)]
+        shown = max(about, key=lambda note: note.at, default=None)
         if told is not None:
             mark, since = told
             # A card drawn alike is another question when it is about a call noted since. One that
             # matches no note is too, when the conversation itself has made a call since: it makes
-            # none while its card stands. A subagent's call says nothing of that.
-            of_the_card = shown is not None or (
-                note is not None and card.holds_up and not note.aside and note.at <= looked
-            )
-            again = of_the_card and note is not None and note.at > since
+            # none while its card stands. Another's call says nothing of that.
+            if shown is not None:
+                again = shown.at > since
+            else:
+                again = card.holds_up and any(
+                    since < note.at <= looked for note in notes if not note.aside
+                )
             if mark in (None, card.mark) and not again:
                 self._told[key] = (card.mark, since)
                 return None

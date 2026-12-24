@@ -387,10 +387,9 @@ class EventLicence:
     notes_ask: bool = False
     """Whether the event is a tool call the agent *may* ask about, which this event cannot tell.
 
-    Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept as the
-    session's one note (`ports/ask_notes`), for the title watch to use when the agent's own screen
-    shows that the ask is about them (`HookLicence.ask_card`); an event that gives no
-    detail takes the note before it away."""
+    Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept among
+    the session's last calls (`ports/ask_notes`), for the title watch to use when the agent's own
+    screen shows that the ask is about them (`HookLicence.ask_card`)."""
 
     discriminating_fields: tuple[str, ...] = ()
     """Where the event's `reason` comes from, read as a plain token."""
@@ -567,8 +566,9 @@ class HookLicence:
     the noted call against; None for a provider whose events note none (`EventLicence.notes_ask`).
     A turn that ends with nothing running forgets its note."""
 
-    noted_aside: Callable[[Mapping[str, object]], bool] | None = None
-    """A predicate naming a noted call that a subagent made (`AskNote.aside`), or None for none."""
+    noted_aside: Callable[[Mapping[str, object], str | None], bool] | None = None
+    """A predicate naming a noted call that the session's own conversation did not make
+    (`AskNote.aside`), given the agent whose turn runs; None when every call is its own."""
 
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""

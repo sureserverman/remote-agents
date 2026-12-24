@@ -2,8 +2,8 @@
 
 Under the turn markers' rules, for their reasons: a name is accepted only as a session id, the
 directory is opened through `open_private_directory`, a link is never followed, a FIFO never
-waited on, and nothing here raises. The hook writes it inside the agent's process, so a note
-appears whole or not at all.
+waited on, and nothing here raises. The hook writes it inside the agent's process. Two calls of one
+step are told at once by two hooks, so each adds its line in one write and reads nothing first.
 """
 
 from __future__ import annotations
@@ -26,8 +26,11 @@ from remote_agents.ports.session_identity import safe_session_id
 NOTES_DIRECTORY = "ask-notes"
 _PENDING = ".pending-"
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
-#: More than any note this writes, whose detail is one bounded line.
-_MAXIMUM_BYTES = 32_768
+_ADD = os.O_WRONLY | os.O_APPEND | os.O_CREAT | _READ
+#: A file grown past this keeps its last lines alone. Each is one bounded line's worth.
+_FULL_BYTES = 131_072
+_KEPT_LINES = 32
+_MAXIMUM_BYTES = 2 * _FULL_BYTES
 #: No hook is still writing a note this old.
 _ABANDONED_SECONDS = 3600
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -41,42 +44,60 @@ class FileAskNotes:
         name = safe_session_id(session_id)
         if name is None:
             return
-        pending: str | None = None
+        document = {
+            "at": note.at.isoformat(),
+            "detail": note.detail,
+            "ask": note.ask,
+            "aside": note.aside,
+        }
+        line = json.dumps(document).encode("ascii") + b"\n"
         try:
             if open_private_directory(self._directory) is None:
                 return
-            content = json.dumps(
-                {
-                    "at": note.at.isoformat(),
-                    "detail": note.detail,
-                    "ask": note.ask,
-                    "aside": note.aside,
-                }
-            ).encode("ascii")
-            descriptor, pending = tempfile.mkstemp(dir=self._directory, prefix=_PENDING)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(content)
-            # Over a link of that name, this replaces the link and not what it points at.
-            os.replace(pending, self._directory / name)
+            descriptor = os.open(self._directory / name, _ADD, 0o600)
+            try:
+                status = os.fstat(descriptor)
+                if stat.S_ISREG(status.st_mode):
+                    os.write(descriptor, line)
+            finally:
+                os.close(descriptor)
+            if status.st_size > _FULL_BYTES:
+                self._shorten(name)
         except (OSError, ValueError):
-            if pending is not None:
-                _unlink(Path(pending))
+            return
 
-    def latest(self, session_id: str) -> AskNote | None:
+    def _shorten(self, name: str) -> None:
+        """A line another hook adds meanwhile is lost, once in some hundred calls."""
+        kept = self._content(name).splitlines(keepends=True)[-_KEPT_LINES:]
+        descriptor, pending = tempfile.mkstemp(dir=self._directory, prefix=_PENDING)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.writelines(kept)
+            os.replace(pending, self._directory / name)
+        except OSError:
+            _unlink(Path(pending))
+
+    def latest(self, session_id: str) -> tuple[AskNote, ...]:
         name = safe_session_id(session_id)
         if name is None or not self._is_real_directory():
-            return None
+            return ()
+        lines = self._content(name).splitlines()[-_KEPT_LINES:]
+        return tuple(note for note in map(_note, lines) if note is not None)
+
+    def _content(self, name: str) -> bytes:
         try:
             descriptor = os.open(self._directory / name, _READ)
         except OSError:
-            return None
+            return b""
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                return None
+            status = os.fstat(descriptor)
+            if not stat.S_ISREG(status.st_mode):
+                return b""
             with os.fdopen(os.dup(descriptor), "rb") as handle:
-                return _note(handle.read(_MAXIMUM_BYTES + 1))
+                handle.seek(max(0, status.st_size - _MAXIMUM_BYTES))
+                return handle.read(_MAXIMUM_BYTES)
         except OSError:
-            return None
+            return b""
         finally:
             os.close(descriptor)
 
@@ -114,8 +135,6 @@ def _unlink(path: Path) -> None:
 
 
 def _note(content: bytes) -> AskNote | None:
-    if len(content) > _MAXIMUM_BYTES:
-        return None
     try:
         document = json.loads(content)
         at = datetime.fromisoformat(document["at"])
@@ -123,7 +142,7 @@ def _note(content: bytes) -> AskNote | None:
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
     # Held to the bounds it was written under, since anything of this user can write here.
-    if at.tzinfo is None or detail is None or bounded_detail_line(detail) != detail:
+    if at.tzinfo is None or (detail is not None and bounded_detail_line(detail) != detail):
         return None
     if ask is not None and not (isinstance(ask, str) and _TOKEN.fullmatch(ask)):
         return None

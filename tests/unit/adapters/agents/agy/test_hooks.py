@@ -93,6 +93,7 @@ class Host:
         self.clock = START
         self.title, self.pane = CLEAR, pane("busy")
         self.running = [SESSION]
+        self.on_capture = lambda: None
         self.spooled = b""
         self.hook(*notes_before)
 
@@ -106,6 +107,7 @@ class Host:
             return self.title
 
         async def capture(_session: object) -> str:
+            self.on_capture()
             if isinstance(self.pane, Exception):
                 raise self.pane
             return self.pane
@@ -448,26 +450,26 @@ def test_the_owners_words_and_a_files_content_are_kept_nowhere(host: Host) -> No
 def test_a_call_as_antigravity_sent_it_is_noted(host: Host, name: str, detail: str) -> None:
     host.hook(saved(name))
 
-    note = FileAskNotes(host.spool).latest(SESSION)
-    assert note is not None and note.detail.startswith(detail)
+    (note,) = FileAskNotes(host.spool).latest(SESSION)
+    assert note.detail is not None and note.detail.startswith(detail)
 
 
 def test_a_note_goes_when_the_turn_ends_and_stays_while_its_work_runs_on(host: Host) -> None:
     host.hook(COMMAND, saved("stop_background"))
-    assert FileAskNotes(host.spool).latest(SESSION) is not None
+    assert FileAskNotes(host.spool).latest(SESSION)
 
     host.hook(saved("stop_finished"))
-    assert FileAskNotes(host.spool).latest(SESSION) is None
+    assert not FileAskNotes(host.spool).latest(SESSION)
 
 
 def test_a_note_goes_when_its_session_does(host: Host) -> None:
     host.hook(COMMAND)
     host.look()
-    assert FileAskNotes(host.spool).latest(SESSION) is not None
+    assert FileAskNotes(host.spool).latest(SESSION)
 
     host.running.clear()
     host.look()
-    assert FileAskNotes(host.spool).latest(SESSION) is None
+    assert not FileAskNotes(host.spool).latest(SESSION)
 
 
 # --- When it waits --------------------------------------------------------------------------
@@ -600,14 +602,31 @@ def test_only_the_last_card_on_the_pane_is_the_one_that_waits(
     ids=["none", "no words", "no command", "a number", "no question", "no call", "long", "big"],
 )
 def test_a_card_with_no_note_is_a_guess_with_no_words(host: Host, last) -> None:
-    """A call that cannot be read takes away the note before it: that one is not the card's."""
     if last is not None:
-        host.hook(COMMAND)
         host.hook(last)
 
     (told,) = host.look(WAITING, drawn("command_card"))
 
     assert _told(told) == _GUESSED
+
+
+def test_a_call_noted_while_the_screen_is_read_makes_no_question_of_the_old_card(
+    host: Host,
+) -> None:
+    """The owner answered in that moment, and the turn went on with a call that asks nothing."""
+    host.hook(an_edit("hello.txt"))
+    assert len(host.look(WAITING, pane("edit_card_50"))) == 1
+    host.on_capture = lambda: host.hook(a_call("run_command", CommandLine="ls"))
+
+    assert host.look() == ()
+
+
+def test_a_later_call_with_no_words_does_not_hide_the_one_that_asks(host: Host) -> None:
+    host.hook(COMMAND, a_call("run_command"))
+
+    (told,) = host.look(WAITING, drawn("command_card"))
+
+    assert told.detail == f"$ {COPY}"
 
 
 def test_a_pane_that_cannot_be_read_is_a_guess(host: Host) -> None:
@@ -697,6 +716,71 @@ def test_a_call_beside_a_subagent_s_question_is_no_other_question(host: Host) ->
     host.hook(an_edit("hello.txt"))
 
     assert host.look() == ()
+
+
+_SUBAGENT = {"conversationId": "a-subagent"}
+_ANOTHER_AGY = dict.fromkeys(("conversationId", "rootConversationId"), "another-conversation")
+
+
+@pytest.mark.parametrize("other", [_SUBAGENT, _ANOTHER_AGY], ids=["a subagent", "another agy"])
+def test_another_s_calls_neither_hide_a_question_nor_ask_one(host: Host, other: dict) -> None:
+    """Either goes on beside a card. Three calls of another `agy` once rang three times."""
+    host.hook(saved("pre_invocation"))
+    for _ in range(2):
+        host.hook(an_edit("hello.txt"), a_call("run_command", CommandLine="ls") | other)
+        assert len(host.look(WAITING, pane("edit_card_50"))) == 1
+        for command in ("ls", "ls 2", "ls 3"):
+            host.hook(a_call("run_command", CommandLine=command) | other)
+            assert host.look() == ()
+
+
+def test_another_agy_that_ends_takes_no_note_away(host: Host) -> None:
+    host.hook(saved("pre_invocation"), COMMAND, saved("stop_finished") | _ANOTHER_AGY)
+
+    (told,) = host.look(WAITING, drawn("command_card"))
+
+    assert told.detail == f"$ {COPY}"
+
+
+def test_both_questions_of_one_step_are_told_with_their_words(host: Host) -> None:
+    """Both calls are noted before the first card is drawn (measured 2026-12-24)."""
+    host.hook(COMMAND, an_edit("hello.txt"))
+
+    (first,) = host.look(WAITING, drawn("command_card"))
+    (second,) = host.look(WAITING, pane("edit_card"))
+
+    assert (first.detail, second.detail) == (f"$ {COPY}", f"{_FOLDER}/hello.txt")
+
+
+def test_a_call_with_no_words_still_tells_that_the_last_question_was_answered(host: Host) -> None:
+    for call in (an_edit("hello.txt"), a_call("a_tool_of_another_kind")):
+        host.hook(call)
+        assert len(host.look(WAITING, pane("edit_card_50"))) == 1
+
+
+def test_a_question_is_read_though_its_row_of_keys_is_cut(host: Host) -> None:
+    """A pane of 39 columns, put together from the one of 50."""
+    keys = "  ↑/↓ Navigate · enter Select · esc Skip"
+    assert keys in pane("question_card_50")
+    asked = "Do you prefer tea or coffee?"
+    for words in (asked, "Hot or cold?"):
+        host.hook(a_call("ask_question", questions=[{"question": words}]))
+        screen = pane("question_card_50").replace(keys, keys[:39]).replace(asked, words)
+        (told,) = host.look(WAITING, screen)
+        assert told.detail == words
+
+
+def test_a_card_shown_in_part_is_told_once_more_at_another_width(host: Host) -> None:
+    """A stated limit: what is drawn then may as well be another."""
+    host.hook(COMMAND)
+    screen = pane("command_card_long")
+    assert len(host.look(WAITING, screen)) == 1
+
+    narrower = screen.replace("(Persist to settings.json)", "(Persist to\nsettings.json)")
+    assert narrower != screen
+    (told,) = host.look(WAITING, narrower)
+
+    assert _told(told) == _GUESSED
 
 
 def test_the_owner_is_alerted_to_each_question_and_not_to_one_twice(host: Host) -> None:
@@ -861,11 +945,11 @@ def test_a_word_longer_than_the_pane_is_broken_inside(host: Host) -> None:
 
 
 def test_a_second_card_is_told_after_one_that_could_only_be_guessed(host: Host) -> None:
-    """Two calls noted at once: the first card is not the last note's, and the second is."""
-    host.hook(an_edit("hello.txt"), COMMAND)
-    (told,) = host.look(WAITING, pane("edit_card"))
+    host.hook(a_call("run_command", CommandLine="ls"))
+    (told,) = host.look(WAITING, pane("edit_card_50"))
     assert _told(told) == _GUESSED
 
+    host.hook(COMMAND)
     (told,) = host.look(WAITING, drawn("command_card"))
     assert _told(told) == (_ASKED[0], f"$ {COPY}", _ASKED[1])
 

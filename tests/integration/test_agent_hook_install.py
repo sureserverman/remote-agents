@@ -2235,6 +2235,12 @@ def test_an_antigravity_entry_under_our_name_that_we_did_not_write_is_left_alone
         "remote-agents agent-event --provider agy",
         "'/home/a user/.local/bin/remote-agents' agent-event --provider agy",
         "sh -c 'remote-agents agent-event --provider agy'",
+        "bash -lc 'cd /; exec remote-agents agent-event --provider agy'",
+        'remote-agents agent-event "--provider" agy',
+        "remote-agents agent-event --provider=agy >> /dev/null 2>&1",
+        "remote-agents agent-event --activity-dir '/a;b' --provider agy",
+        "echo starting; uv run --locked remote-agents agent-event --provider agy",
+        "echo starting\nremote-agents agent-event --provider agy",
     ],
 )
 def test_our_command_under_another_antigravity_name_is_said_and_left(
@@ -2532,6 +2538,10 @@ def test_a_module_beside_antigravity_s_file_changes_nothing(tmp_path: Path) -> N
         "echo 'then run remote-agents agent-event' >> /dev/null",
         "true # remote-agents agent-event is off",
         "remote-agents agent-event --provider claude",
+        "echo 'install it with: remote-agents agent-event --provider agy' >> /dev/null",
+        "true # remote-agents agent-event --provider agy",
+        'sh -c "echo remote-agents agent-event --provider agy"',
+        "remote-agents agent-event --provider 'agy",
     ],
 )
 def test_an_owner_s_antigravity_hook_that_only_names_our_command_is_not_ours(

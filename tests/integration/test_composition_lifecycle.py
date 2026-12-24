@@ -136,9 +136,9 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
     assert set(noted.cards) == {"agy"}
     note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
     FileAskNotes(paths.activity_directory).keep("a-session", note)
-    assert noted.note("a-session") == note
+    assert noted.notes("a-session") == (note,)
     noted.sweep(())
-    assert noted.note("a-session") is None
+    assert noted.notes("a-session") == ()
 
 
 def test_the_composed_service_tells_a_question_with_its_words(tmp_path, monkeypatch) -> None:

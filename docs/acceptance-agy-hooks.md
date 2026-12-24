@@ -75,10 +75,16 @@ started.
 
 **Another `agy` run by the session** has the session's variable too. Its end is told as the session's.
 While a turn of the session runs, its conversation is not recorded; one that runs on after the turn
-ended is recorded in the session's place, until a turn of the session starts after it ended.
+ended is recorded in the session's place, until a turn of the session starts after it ended. A turn
+of the session that ends while it still runs leaves the session marked as running until then.
 
 **Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
-the first card. No other came while either card stood.
+the first card. No other came while either card stood. The service keeps the last calls, so each
+question is told with its own words. Two that are drawn alike, because the pane cuts both, with no look
+between them, are told as one.
+
+**A question the pane shows only in part**, such as a path cut at the pane's width or a command longer
+than the pane, is told without words, and once more when the pane's width changes.
 
 **An ending over 4 MiB** is read only in part. Its reason stands after the owner's message and is not
 read, so a turn that ended with no error is told as finished.

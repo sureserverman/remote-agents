@@ -127,6 +127,11 @@ def _by_a_subagent(fields: Mapping[str, object]) -> bool:
     return fields.get("root_session_id") != fields.get("session_id")
 
 
+def _by_another(fields: Mapping[str, object], owner: str | None) -> bool:
+    """A subagent, or another `agy` that the running turn started: it has a root of its own."""
+    return _by_a_subagent(fields) or owner not in (None, fields.get("root_session_id"))
+
+
 def _of_a_subagent(fields: Mapping[str, object]) -> bool:
     """Its turns are not the session's. Its tool calls are read: their question stands on this
     pane."""
@@ -166,7 +171,7 @@ HOOK_LICENCE = HookLicence(
     paused=lambda fields: fields.get("paused") is True,
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
-    noted_aside=_by_a_subagent,
+    noted_aside=_by_another,
     # Never an ask: the hook tells of calls, and the title watch of those that wait.
     reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
 )

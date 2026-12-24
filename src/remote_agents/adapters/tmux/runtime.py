@@ -1511,9 +1511,18 @@ class TmuxTerminal:
         except RuntimeError:
             over, back = False, ""
         # Asked after the look: a hook that wrote or ended the marker meanwhile has the last word.
-        if self._turn_markers is not None and (
-            self._turn_started(session_id) == started or (over and not interrupt.hook_tells)
-        ):
+        # One that says nothing of a key may have started the next turn, not drawn yet, or be an
+        # agent the ended turn ran: the screen is given as long again to tell.
+        marked = self._turn_started(session_id)
+        if marked not in (None, started) and over and not interrupt.hook_tells:
+            await asyncio.sleep(self._waits.cut_off_settle)
+            try:
+                _count_now, over, _back = await look()
+            except RuntimeError:
+                over = False
+            if over and self._turn_markers is not None:
+                self._turn_markers.end(str(session_id))
+        elif self._turn_markers is not None and marked == started:
             if over or (back and back == returned):
                 self._turn_markers.end(str(session_id))
             else:

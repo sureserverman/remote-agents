@@ -44,11 +44,16 @@ def card_on(screen: str) -> AskCard | None:
     while rows and not rows[-1]:
         rows.pop()
     for keys, headers in _KEYS.items():
-        if any(row.startswith(keys) for row in rows[-3:-1]):
+        if any(_is_keys(row, keys) for row in rows[-3:-1]):
             bold = [_BOLD.match(row) is not None for row in styled]
             return _at_the_bottom(rows, bold, headers)
     blocks = [match[1].rstrip() for row in rows if (match := _BLOCK.fullmatch(row))]
     return _subagents(blocks) if blocks else None
+
+
+def _is_keys(row: str, keys: str) -> bool:
+    """The row is cut at the pane's width; past `Navigate · ` one sign tells the kinds apart."""
+    return row.startswith(keys) or (len(row) > len("  ↑/↓ Navigate · ") and keys.startswith(row))
 
 
 def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> AskCard:

@@ -396,13 +396,15 @@ def spool_agent_event(
             return 0
         if edge is TurnEdge.ENDS and found is not None and found.ask_card is not None:
             # A turn paused for work of its own can still ask about the call that was noted.
-            if found.paused is None or not found.paused(document):
+            # Nor does another agent's end, inside a turn that goes on, take its calls away.
+            idle = found.paused is None or not found.paused(document)
+            if idle and turns.started_at(session_id) is None:
                 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 
                 FileAskNotes(activity_directory).forget(session_id)
         if entry is not None and entry.notes_ask:
             aside = found is not None and found.noted_aside is not None
-            aside = aside and found.noted_aside(document)
+            aside = aside and found.noted_aside(document, turns.owner(session_id))
             _note_ask(activity_directory, session_id, document, entry, now(), aside=aside)
             return 0
         # The agent's word that it came up, and nothing it said (DEC-135).
@@ -458,18 +460,13 @@ def _note_ask(
     *,
     aside: bool,
 ) -> None:
-    """Keep this call as the session's last, or nothing when it says nothing a surface could use.
-
-    The call before it is taken away either way: whatever is asked next is not about that one.
-    """
+    """Keep this call among the session's last, with no words when it has none to use: that it was
+    made tells that the question before it was answered."""
     from remote_agents.adapters.agents.ask_notes import FileAskNotes
     from remote_agents.ports.ask_notes import AskNote
 
     notes = FileAskNotes(activity_directory)
     detail = _detail(document, entry)
-    if detail is None:
-        notes.forget(session_id)
-        return
     ask = _first(document, entry.ask_fields, _plain_token)
     notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside))
 
