@@ -139,7 +139,8 @@ def _windows(document: object, now: object) -> tuple[tuple[UsageWindow, ...], st
         return read[0], _STAMP
     spent = [max((window.used_percent for window in windows), default=-1.0) for windows in read]
     most = spent.index(max(spent))
-    return read[most], f"{_STAMP}, {str(groups[most]['name'])[:_LONGEST_NAME]}"
+    name = "".join(sign for sign in str(groups[most]["name"]) if sign.isprintable())
+    return read[most], f"{_STAMP}, {name[:_LONGEST_NAME]}"
 
 
 def _group(group: dict, now: object) -> tuple[UsageWindow, ...]:

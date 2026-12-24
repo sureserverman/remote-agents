@@ -406,6 +406,35 @@ async def test_the_pane_comes_to_rest_at_every_height_with_no_word_under_a_scrol
     assert bars, "no height made the pane scroll, so this proved nothing"
 
 
+async def test_a_pane_with_no_width_is_not_drawn_at_every_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draw, draws = LimitsPaneScreen._draw_limits, []
+
+    def counted(screen: LimitsPaneScreen) -> None:
+        draws.append(screen)
+        assert len(draws) < 20, "the pane goes on drawing"
+        draw(screen)
+
+    monkeypatch.setattr(LimitsPaneScreen, "_draw_limits", counted)
+    app = _console(None)
+    async with app.run_test(size=(31, 20)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        shown = await _pane_rows(app, pilot)
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        pane.display = False
+        await pilot.pause()
+        draws.clear()
+        app.screen._draw_limits()
+        await _pane_rows(app, pilot)
+        assert row_width(pane) == 0 and len(draws) == 2
+
+        pane.display = True
+        await pilot.pause()
+        app.screen._draw_limits()
+        assert await _pane_rows(app, pilot) == shown
+
+
 async def test_an_opened_row_on_a_small_console_says_when_each_limit_resets() -> None:
     column = _Tmux(most=11)
     app = column.app = _console(column)

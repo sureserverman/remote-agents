@@ -656,6 +656,8 @@ class LimitsRegion:
     _limits_cursor: str | None = None
     #: Whether the region is too short for the stacked rows (R14), as the last draw decided.
     _compact: bool = False
+    #: Whether a draw for a pane with no width yet has asked for its one draw more.
+    _asked_again: bool = False
 
     def _rows_of(self, entries: tuple[AgentLimits, ...]) -> tuple[LimitRow, ...]:
         return limit_rows(
@@ -723,8 +725,13 @@ class LimitsRegion:
         if width <= 0:
             # Drawn inside `populate`, before the pane has been laid out: the lines are built
             # for an unknown width now and rebuilt for the real one after the first refresh --
-            # the same deferral `_fit_to_content` makes for its measurement.
-            pane.call_after_refresh(self._draw_limits)
+            # the same deferral `_fit_to_content` makes for its measurement. Once: a pane that
+            # still has no width is drawn when it is resized, not at every refresh until then.
+            if not self._asked_again:
+                self._asked_again = True
+                pane.call_after_refresh(self._draw_limits)
+        else:
+            self._asked_again = False
         if self._expanded not in {row.profile for row in rows if openable(row)}:
             self._expanded = None
         room = self._limits_room(pane) if width > 0 else None

@@ -183,6 +183,14 @@ def test_of_several_groups_the_most_spent_is_shown_and_named(left, spent, stamp)
     assert (week.used_percent, answer.stale_source) == (pytest.approx(spent, abs=1e-3), stamp)
 
 
+def test_a_group_s_name_brings_no_line_break_or_control_sign_to_the_screen() -> None:
+    document = _with_another_group(remaining_fraction=0.1)
+    document["command"]["data"]["groups"][1]["name"] = "Other\n\x1b[31m Models" + "x" * 80
+    stamp = a_reader(Program((0, json.dumps(document).encode(), b""))).limits().stale_source
+    assert stamp is not None and stamp.isprintable()
+    assert stamp.startswith("agy usage, Other[31m Models") and len(stamp) == len("agy usage, ") + 40
+
+
 def test_a_program_slower_than_the_wait_keeps_its_last_figure_at_every_read(monkeypatch) -> None:
     """Red if a late answer serves one read only: the row then flips every minute."""
     monkeypatch.setattr(usage_command, "WAIT_SECONDS", 0.05)
