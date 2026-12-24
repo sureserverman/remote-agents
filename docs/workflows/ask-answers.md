@@ -43,7 +43,9 @@ required before these become canonical.
   - Antigravity's card wraps a command without a mark. The request shown is the command its hook
     noted, only when it is the only command noted, and only while every row of the card is that
     command. So there are no buttons with a second command in the same step, or once a helper agent
-    or another `agy` ran a command in the turn, whatever it was. Nor are there without a note, on a
+    or another `agy` ran a command, whatever it was, until a turn ends with nothing left running or
+    the session ends. That can be a later turn: after a helper Antigravity can say that something
+    still runs when nothing does. Nor are there while another `agy` that began between two turns still runs, without a note, on a
     card that cuts the command, for a command that itself holds a tab or another sign that a screen
     does not show as it is, or after 32 calls in one step or 128 of the others in one turn: older ones
     are not kept. The notice then says "Cannot be shown whole here". If a helper agent or another `agy`
@@ -95,6 +97,9 @@ required before these become canonical.
   - A press never answers a request other than the one shown above it. One exception is known: Grok
     names no ask, so if a card was answered in the pane and the very same command is asked again, the
     old button answers the new card until its report is read, about half a minute, or longer while Telegram is slow.
+  - One message can be untrue: if the session runs one `agy` after another in the background, and one
+    ends and the next starts while a card waits or in the turn before it, a press may say that the
+    request is no longer waiting though its card stands. Nothing is sent. Answer in the pane.
   - A pane made too small to show Antigravity's whole card keeps the request, unless what is left of the
     card quotes another command. A press then sends nothing
     and says that the question stays in its pane; the buttons work again once the card fits.

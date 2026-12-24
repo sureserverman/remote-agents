@@ -958,8 +958,11 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
   on which you pressed `Tab` to add your own words, or a command that holds a tab or another sign
   that a screen does not show as it is. The card does not say which command it asks for, so there
   must be only one: when Antigravity asks for two commands in one step, or once a helper agent or
-  another `agy` ran a command in the turn, you answer in the pane. The same goes after 32 calls in
-  one step, or 128 by helper agents in one turn.
+  another `agy` ran a command, you answer in the pane. After a helper that can last for later turns
+  too, until one ends with nothing left running. The same goes after 32 calls in one step, or 128 by
+  helper agents in one turn. If the session runs one `agy` after another in the background, a press
+  may say that the request is no longer waiting while its card still stands: nothing was sent, so
+  answer in the pane.
 - **OpenCode:** its server, as before.
 
 > **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
