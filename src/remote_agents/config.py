@@ -108,7 +108,7 @@ DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
 AGY_LIMITS_SOURCES = ("off", "usage-command")
 """Whether Antigravity's account limits are read at all; a closed set, never free text.
 
-`off` starts nothing. `usage-command` lets the service run Antigravity's own usage command, which
+`off` asks nothing. `usage-command` lets the service run Antigravity's own usage command, which
 calls Google with the owner's login: an outbound call the service otherwise never makes, and so
 opt-in (DEC-061). The command is in `adapters.agents.agy.usage`.
 """
@@ -919,7 +919,7 @@ _LIMIT_COMMENTS: dict[str, str] = {
     ),
     "agy_limits_source": (
         '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
-        '# starts nothing. "usage-command" lets the service and the console each run\n'
+        '# asks nothing. "usage-command" lets the service and the console each run\n'
         "# `agy usage`, at most once a minute, which calls Google with your login. It spends no\n"
         "# quota. That is a call out the service otherwise never makes, which is why it is opt-in."
     ),
@@ -1074,6 +1074,19 @@ def _table_header(table: str) -> re.Pattern[str]:
 _LIMITS_HEADER = _table_header("limits")
 _ANY_HEADER = re.compile(r"^\s*\[")
 _LINE_END = re.compile(r"\r?\n$")
+
+
+def require_readable(path: Path) -> None:
+    """Refuse a file that is there and cannot be read, or is not TOML.
+
+    For a caller that shows a choice: the readers below then answer their default, and "off" on a
+    screen would state what nobody read. A file that is not there states its defaults."""
+    try:
+        tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
 def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:

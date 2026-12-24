@@ -324,8 +324,8 @@ are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
 Codex, Grok, OpenCode and Antigravity. Pi publishes no limits, so it has no row. Until their switches are
-on, the rows of Grok, OpenCode and Antigravity name the switch: *Grok limits: off in Settings* (a one-line
-summary cuts the end). Antigravity's asks its own command, `agy usage --json`, which uses your own login
+on, the rows of Grok, OpenCode and Antigravity name the switch: *Grok limits: off in Settings*, or just
+*off in Settings* beside the agent's name in a one-line summary. Antigravity's asks its own command, `agy usage --json`, which uses your own login
 and the network. With OpenCode's switch
 on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
@@ -349,7 +349,8 @@ few rows for the layout its width selects, it shows one line per agent instead, 
 console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.
 
-**Enter opens a row.** It shows the week's figures beside an even spend, how old the reading is
+**Enter opens a row.** It shows the week's figures beside an even spend, in a small window also every
+window and when it resets, how old the reading is
 and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
 expiry. Closed, banked resets are one line per agent: `codex · 3 banked resets · next expires
 in 21d · 1 unusable`.
@@ -362,7 +363,8 @@ fails marks every agent *unreadable* instead of removing the block.
 
 A reporting agent with no figure keeps its row and says which silence it is rather than
 leaving a blank: *no reading yet* (it does publish limits and none was found — including a
-Claude cache older than its freshness bound) or *unreadable* (the read itself failed). Those
+Claude cache older than its freshness bound, and an agent still answering) or *unreadable* (the read
+itself failed, or `config.toml` cannot be read, so nobody knows whether its switch is on). Those
 two are worth telling apart: the first may resolve on the agent's next turn, the second wants
 a person. The pane shows a single sentence before its first read, and on a host that wired no
 limits reader at all. Claude's

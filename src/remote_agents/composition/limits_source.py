@@ -15,13 +15,14 @@ So the rule it observes is DEC-015's, not a workaround of it: composition is whe
 and an adapter are allowed to meet, and the `composition` package is an enumerated member of
 the closed set that may do it.
 
-**Total on both verbs, which is the port's contract and not a courtesy.** `write_limits_key`
-refuses in more shapes than any other writer in this project -- a file that does not parse, a
-missing `[limits]` table, a value outside the closed set, a file changed since it was read, a
-`[limits]` value whose continuation lines cannot be re-scanned -- and every one of those is
-something an owner can produce by hand-editing their own config. None of them may reach a
-screen as a traceback. The Settings row finds out the same way it finds out about a refused
-Claude write: it reads back, and its intention is not there.
+**A write never raises, which is the port's contract and not a courtesy.** A read of a file that
+cannot be read does, and the row says so, where it would otherwise state a default nobody chose.
+`write_limits_key` refuses in more shapes than any other writer in this project -- a file that
+does not parse, a missing `[limits]` table, a value outside the closed set, a file changed since
+it was read, a `[limits]` value whose continuation lines cannot be re-scanned -- and every one of
+those is something an owner can produce by hand-editing their own config. None of them may reach a
+screen as a traceback. The Settings row finds out the same way it finds out about a refused Claude
+write: it reads back, and its intention is not there.
 
 **Both verbs go through `asyncio.to_thread`.** The read is a small parse, but the write is a
 read, a re-parse of its own output, an fsync and a rename, and neither surface may block its
@@ -36,6 +37,7 @@ import logging
 from collections.abc import Callable, Collection
 from functools import partial
 from pathlib import Path
+from typing import Concatenate
 
 from remote_agents.config import (
     ConfigError,
@@ -46,6 +48,7 @@ from remote_agents.config import (
     read_permission_default,
     read_resume_after_limit,
     read_resume_interrupted,
+    require_readable,
     write_config_key,
     write_limits_key,
 )
@@ -72,17 +75,26 @@ class ConfigPermissionSetting:
         await asyncio.to_thread(write_config_key, self._path, table, key, value.value)
 
 
+def _stated[**P, T](
+    path: Path, read: Callable[Concatenate[Path, P], T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """What the file says, or `ConfigError` where it cannot be read: no default is stated for it."""
+    require_readable(path)
+    return read(path, *args, **kwargs)
+
+
 def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
     """The factory the registry builds every declared limits switch with (BL-164, ARCH-10).
 
     Given a vertical's spec, it answers the switch that reads that spec's key from `path` on
-    each call, total, through `read_limits_choice`. The registry cannot take the path itself:
-    `adapters/agents` may not import `remote_agents.config`, so the reading half stays here,
-    and no composition module names a provider's switch.
+    each call. It raises where the file cannot be read, so that a row does not say "off" for a
+    switch nobody could read; each vertical takes that for no permission to ask. The registry
+    cannot take the path itself: `adapters/agents` may not import `remote_agents.config`, so the
+    reading half stays here, and no composition module names a provider's switch.
     """
 
     def switch_for(spec: LimitsSourceSpec) -> Callable[[], str]:
-        return partial(read_limits_choice, path, spec.config_key, spec.cycle, spec.default)
+        return partial(_stated, path, read_limits_choice, spec.config_key, spec.cycle, spec.default)
 
     return switch_for
 
@@ -111,7 +123,7 @@ class ConfigChoiceSetting:
         selector will actually consult on its next account read.
         """
         return await asyncio.to_thread(
-            read_limits_choice, self._path, self._key, self._allowed, self._default
+            _stated, self._path, read_limits_choice, self._key, self._allowed, self._default
         )
 
     async def write(self, value: str) -> None:
@@ -149,7 +161,7 @@ class ConfigResumeSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_resume_after_limit, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_resume_after_limit)
 
     async def write(self, value: bool) -> None:
         """Record the choice, or log why it could not be recorded. Never raises."""
@@ -233,7 +245,7 @@ class ConfigRestartResumeSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_resume_interrupted, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_resume_interrupted)
 
     async def write(self, value: bool) -> None:
         """Record the choice, or log why it could not be recorded. Never raises."""

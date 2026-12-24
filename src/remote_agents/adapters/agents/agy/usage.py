@@ -9,10 +9,11 @@ this reader, and only while the owner's switch is on.
 folder; `--no-server`, as every launch of it here. The program is run from `/` with stdin closed
 and a plain environment, within ten seconds.
 
-**Only the measured answer is a reading**: one group with weekly limits. Any other shape, a failed
-run or an overrun is `UNREADABLE`, never an invented window, and `limits` never raises. A program
-with no login also carries `LimitsNote.SIGN_IN`. The figures are shown and start or lift no limit
-stop, so the reading is not `live` (DEC-118).
+**Only the measured answer is a reading**: groups of models with weekly limits. One group was
+measured; of several in that same shape the most spent is shown, and the stamp names it. Any other
+shape or a failed run is `UNREADABLE`, never an invented window, and `limits` never raises. A
+program with no login also carries `LimitsNote.SIGN_IN`. The figures are shown and start or lift
+no limit stop, so the reading is not `live` (DEC-118).
 """
 
 from __future__ import annotations
@@ -54,6 +55,9 @@ _WINDOWS = {"weekly": "week"}
 
 _STAMP = "agy usage"
 
+#: Of a group's name in the stamp.
+_LONGEST_NAME = 40
+
 
 class _NotTheMeasuredAnswer(Exception):
     pass
@@ -85,7 +89,9 @@ class AgyUsageReader:
         return AgentUsage()
 
     def limits(self) -> AgentLimits:
-        return self._asked.answer(late=_unreadable())
+        # Not answered yet is no failure.
+        late = AgentLimits(PROFILE, absence=LimitsAbsence.NO_READING, stale_source=_STAMP)
+        return self._asked.answer(late=late)
 
     def _launched(self) -> str | None:
         found = resolve_profile_executable("agy", self._home)
@@ -104,27 +110,39 @@ class AgyUsageReader:
                 return _unreadable(LimitsNote.SIGN_IN if signed_out else None)
             if len(out) > MAX_OUTPUT_BYTES:
                 return _unreadable()
-            windows = _windows(_loads(out), self._now)
+            windows, stamp = _windows(_loads(out), self._now)
         except Exception:  # noqa: BLE001 -- a reader never takes a screen down
             return _unreadable()
         if not windows:
             return AgentLimits(PROFILE, absence=LimitsAbsence.NO_READING, stale_source=_STAMP)
-        return AgentLimits(PROFILE, windows, observed_at=asked_at, stale_source=_STAMP)
+        return AgentLimits(PROFILE, windows, observed_at=asked_at, stale_source=stamp)
 
 
 def _unreadable(note: LimitsNote | None = None) -> AgentLimits:
     return AgentLimits(PROFILE, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP, note=note)
 
 
-def _windows(document: object, now: object) -> tuple[UsageWindow, ...]:
-    """Each limit as its share spent and its reset; one whose reset has passed is dropped.
+def _windows(document: object, now: object) -> tuple[tuple[UsageWindow, ...], str]:
+    """Each limit of the most spent group as its share spent and its reset, and where it was read;
+    one whose reset has passed is dropped.
 
     `remaining_fraction` is what is left, from 0 to 1. A reset that cannot be read keeps the
     figure without a countdown.
     """
     if not isinstance(document, dict) or document.get("status") != "SUCCESS":
         raise _NotTheMeasuredAnswer
-    (group,) = document["command"]["data"]["groups"]
+    groups = document["command"]["data"]["groups"]
+    if not isinstance(groups, list) or not groups:
+        raise _NotTheMeasuredAnswer
+    read = [_group(group, now) for group in groups]
+    if len(read) == 1:
+        return read[0], _STAMP
+    spent = [max((window.used_percent for window in windows), default=-1.0) for windows in read]
+    most = spent.index(max(spent))
+    return read[most], f"{_STAMP}, {str(groups[most]['name'])[:_LONGEST_NAME]}"
+
+
+def _group(group: dict, now: object) -> tuple[UsageWindow, ...]:
     windows: dict[str, UsageWindow | None] = {}
     if not group["buckets"]:
         raise _NotTheMeasuredAnswer

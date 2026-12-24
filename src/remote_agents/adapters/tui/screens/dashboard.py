@@ -653,6 +653,10 @@ class LimitsRegion:
     #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
+    #: The list whose scroll bar is watched (`_draw_limits`).
+    _limits_watched: OptionList | None = None
+    #: The width the lines were last broken to.
+    _limits_width: int = 0
 
     def _rows_of(self, entries: tuple[AgentLimits, ...]) -> tuple[LimitRow, ...]:
         return limit_rows(
@@ -695,6 +699,8 @@ class LimitsRegion:
             return
         pane = found.first(OptionList)
         held_id, self._limits_cursor = self._limits_cursor or held_option_id(pane), None
+        # Before the list is emptied, which takes its scroll bar away and gives back the cells.
+        width = self._limits_width = row_width(pane)
         pane.clear_options()
         self._redraw_header()
         rows = self._limit_rows
@@ -713,7 +719,6 @@ class LimitsRegion:
             pane.add_option(Option(NO_LIMITS, id=_EMPTY_LIMITS_ROW, disabled=True))
             _fit_to_content(pane, (Content(NO_LIMITS),), on_measured=self._fit_own_pane)
             return
-        width = row_width(pane)
         if width <= 0:
             # Drawn inside `populate`, before the pane has been laid out: the lines are built
             # for an unknown width now and rebuilt for the real one after the first refresh --
@@ -748,6 +753,24 @@ class LimitsRegion:
             read = f"enter collapse · {read}" if read else "enter collapse"
         self.set_pane_subtitle(pane, read)
         _fit_to_content(pane, [line.content for line in lines], on_measured=self._fit_own_pane)
+        if pane is not self._limits_watched:
+            # The lines are broken to the width, and a scroll bar that comes with them covers
+            # their ends.
+            self._limits_watched = pane
+            self.watch(pane, "show_vertical_scrollbar", self._redraw_beside_a_bar, init=False)
+
+    def _redraw_beside_a_bar(self) -> None:
+        """Draw again once the bar has come or gone, if that left another width.
+
+        Fewer cells never need fewer rows, so the narrower draw does not take the bar away.
+        """
+
+        def settled() -> None:
+            pane = self._limits_watched
+            if pane is not None and pane.is_attached and row_width(pane) != self._limits_width:
+                self._draw_limits()
+
+        self.call_after_refresh(settled)
 
     def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
         """Whether this region is too short for the stacked rows (R14). Never, by default."""

@@ -2,8 +2,8 @@
 
 The read starts the owner's own program, which calls Google with the owner's login, so it is
 opt-in (DEC-061). The switch is asked on every account read, so turning it needs no restart. Only
-the one value below reaches the program: any other, or a switch that cannot be read, is off, and
-off starts nothing.
+the one value below reaches the program: any other is off. A switch that cannot be read starts
+nothing either, and reads `unreadable`: "off" would state what nobody read.
 
 The switch is a callable the composition root hands in (DEC-046): an adapter may not import
 `remote_agents.config`.
@@ -65,16 +65,13 @@ class AgyLimitsSource:
         return self._reader.read(query)
 
     def limits(self) -> AgentLimits:
-        if self._chosen() == USAGE_COMMAND:
-            return self._reader.limits()
-        # With no switch wired there is nothing the owner could turn on.
-        note = None if self._read_switch is None else LimitsNote.OFF
-        return AgentLimits(PROFILE, absence=LimitsAbsence.NOT_REPORTED, note=note)
-
-    def _chosen(self) -> str | None:
         if self._read_switch is None:
-            return None
+            # Nothing the owner could turn on.
+            return AgentLimits(PROFILE, absence=LimitsAbsence.NOT_REPORTED)
         try:
-            return self._read_switch()
-        except Exception:  # noqa: BLE001 -- a switch that cannot be read is off
-            return None
+            chosen = self._read_switch()
+        except Exception:  # noqa: BLE001 -- a reader never takes a screen down
+            return AgentLimits(PROFILE, absence=LimitsAbsence.UNREADABLE)
+        if chosen == USAGE_COMMAND:
+            return self._reader.limits()
+        return AgentLimits(PROFILE, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF)

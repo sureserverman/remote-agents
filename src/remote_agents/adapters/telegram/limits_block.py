@@ -39,6 +39,7 @@ from collections.abc import Sequence
 from html import escape
 
 from remote_agents.application.session_views import (
+    SUMMARY_LABEL_CELLS,
     BankedView,
     LimitRow,
     LimitWindow,
@@ -114,7 +115,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + SUMMARY_LABEL_CELLS + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
         reset=1 + len(_RESET_GLYPH) + reset_w if reset_w else 0,
         width=WIDTH,
     )
@@ -125,7 +126,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
         name = name.ljust(name_w) + "  "
         window = shown.get(index)
         if window is None:
-            lines.append(_cut(name + (row.absence or ""), WIDTH).rstrip())
+            lines.append(_cut(name + row.absence_beside_name, WIDTH).rstrip())
             continue
         label = summary_label(row, window)
         if row.stale_for is not None:

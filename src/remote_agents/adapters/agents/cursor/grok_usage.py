@@ -114,8 +114,9 @@ class GrokUsageReader:
         )
 
     def limits(self) -> AgentLimits | None:
+        # Not answered yet is no failure.
         late = AgentLimits(
-            self.limits_profile, absence=LimitsAbsence.UNREADABLE, stale_source=_STAMP
+            self.limits_profile, absence=LimitsAbsence.NO_READING, stale_source=_STAMP
         )
         return self._asked.answer(late=late)
 

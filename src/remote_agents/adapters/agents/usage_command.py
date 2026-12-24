@@ -29,6 +29,10 @@ WAIT_SECONDS = 4.5
 
 MEMO_SECONDS = 60.0
 
+#: How long the last answer still stands in for a run that outlasts the wait. Its own time says how
+#: old it is. Without it a program slower than the wait gave its figure at every other read only.
+STAND_IN_SECONDS = 300.0
+
 Runner = Callable[[tuple[str, ...], float, dict[str, str]], tuple[int, bytes, bytes]]
 
 
@@ -78,7 +82,8 @@ class AskedAside[T]:
         self._lock = threading.Lock()
 
     def answer(self, *, late: T) -> T:
-        """The remembered answer, or a new one, or `late` when the run outlasts the wait."""
+        """The remembered answer, or a new one. When the run outlasts the wait: the last answer
+        for a few minutes, and `late` where there is none."""
         with self._lock:
             # Read under the lock, so an answer that landed meanwhile is never "from the future".
             asked_at = _moment(self._now)
@@ -94,8 +99,11 @@ class AskedAside[T]:
             running = self._running
         running.join(WAIT_SECONDS)
         with self._lock:
-            if not running.is_alive() and self._remembered is not None:
-                return self._remembered[1]
+            if self._remembered is not None:
+                landed_at, answer = self._remembered
+                age = _moment(self._now) - landed_at
+                if not running.is_alive() or age < timedelta(seconds=STAND_IN_SECONDS):
+                    return answer
         return late
 
     def _refresh(self, asked_at: datetime) -> None:

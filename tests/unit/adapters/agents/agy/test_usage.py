@@ -81,8 +81,15 @@ def test_a_program_with_no_login_says_to_sign_in(said) -> None:
     assert (answer.absence, answer.note) == (LimitsAbsence.UNREADABLE, LimitsNote.SIGN_IN)
 
 
-_TWO_GROUPS = json.loads(SAVED)
-_TWO_GROUPS["command"]["data"]["groups"] *= 2
+def _with_another_group(**bucket: object) -> dict:
+    document = json.loads(SAVED)
+    (first,) = document["command"]["data"]["groups"]
+    second = json.loads(json.dumps(first)) | {"name": "Other Models"}
+    second["buckets"][0].update(bucket)
+    document["command"]["data"]["groups"].append(second)
+    return document
+
+
 _TWO_WEEKS = json.loads(SAVED)
 _TWO_WEEKS["command"]["data"]["groups"][0]["buckets"] *= 2
 
@@ -104,7 +111,8 @@ _TWO_WEEKS["command"]["data"]["groups"][0]["buckets"] *= 2
                 {**json.loads(SAVED), "status": "ERROR"},
                 {"status": "SUCCESS", "command": {"data": {"groups": []}}},
                 {"status": "SUCCESS", "command": {"data": {"groups": [{"buckets": []}]}}},
-                _TWO_GROUPS,
+                _with_another_group(window="monthly"),
+                _with_another_group(remaining_fraction=None),
                 _TWO_WEEKS,
                 changed(window="monthly"),
                 changed(window=["weekly"]),
@@ -157,11 +165,44 @@ def test_a_program_slower_than_a_caller_waits_has_no_figure_until_it_answers(mon
 
     reader = AgyUsageReader(locate=lambda: "/opt/agy", run=slow, now=lambda: NOW)
     early = reader.limits()
-    assert (early.absence, early.windows, early.note) == (LimitsAbsence.UNREADABLE, (), None)
+    assert (early.absence, early.windows, early.note) == (LimitsAbsence.NO_READING, (), None)
 
     release.set()
     monkeypatch.setattr(usage_command, "WAIT_SECONDS", 10)
     assert reader.limits().windows
+
+
+@pytest.mark.parametrize(
+    ("left", "spent", "stamp"),
+    [(0.1, 90.0, "agy usage, Other Models"), (0.9, 35.87655, "agy usage, Gemini Models")],
+)
+def test_of_several_groups_the_most_spent_is_shown_and_named(left, spent, stamp) -> None:
+    said = (0, json.dumps(_with_another_group(remaining_fraction=left)).encode(), b"")
+    answer = a_reader(Program(said)).limits()
+    (week,) = answer.windows
+    assert (week.used_percent, answer.stale_source) == (pytest.approx(spent, abs=1e-3), stamp)
+
+
+def test_a_program_slower_than_the_wait_keeps_its_last_figure_at_every_read(monkeypatch) -> None:
+    """Red if a late answer serves one read only: the row then flips every minute."""
+    monkeypatch.setattr(usage_command, "WAIT_SECONDS", 0.05)
+    now, gate = [NOW], threading.Semaphore(0)
+
+    def slow(*_: object) -> tuple[int, bytes, bytes]:
+        assert gate.acquire(timeout=10)
+        return 0, SAVED.encode(), b""
+
+    reader = AgyUsageReader(locate=lambda: "/opt/agy", run=slow, now=lambda: now[0])
+    assert not reader.limits().windows
+    for _ in range(4):
+        gate.release()
+        reader._asked._running.join(10)
+        now[0] += timedelta(seconds=61)
+        assert reader.limits().windows
+
+    now[0] += timedelta(seconds=usage_command.STAND_IN_SECONDS)
+    assert reader.limits().absence is LimitsAbsence.NO_READING, "an old figure is no present one"
+    gate.release()
 
 
 @pytest.mark.parametrize("value", ["off", "", "on", "usage-api", "agy", None, 1])
@@ -173,12 +214,13 @@ def test_with_the_switch_off_the_program_is_never_started(value) -> None:
     assert not program.calls
 
 
-def test_a_switch_that_cannot_be_read_is_off() -> None:
+def test_a_switch_that_cannot_be_read_asks_nothing_and_is_not_called_off() -> None:
     def broken() -> str:
         raise OSError("no such file")
 
     program = Program()
-    assert AgyLimitsSource(broken, a_reader(program)).limits().note is LimitsNote.OFF
+    answer = AgyLimitsSource(broken, a_reader(program)).limits()
+    assert (answer.absence, answer.note) == (LimitsAbsence.UNREADABLE, None)
     assert not program.calls
 
 

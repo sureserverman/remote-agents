@@ -5,11 +5,11 @@
 `[limits]` writer (DEC-088). On by default -- the owner asked for the nudge unless they
 switch it off.
 
-**Total on both verbs.** `read` answers the default for a file that is absent, malformed or
-holding a non-bool, and never raises: the Settings rows draw it. The service does not read the
-switch through this port -- it reads the file itself with `read_resume_after_limit(when_unsure=
-False)`, so a half-edited file that Settings draws as on is off to the service. A failed
-`write` is one log line, and the read-back is what reports it.
+`read` answers the default for a file that is absent or holds a non-bool, and raises for one that
+cannot be read: the Settings rows draw it, and say so instead of stating a value. The service does
+not read the switch through this port -- it reads the file itself with
+`read_resume_after_limit(when_unsure= False)`, so a half-edited file is off to the service. A
+failed `write` is one log line, and the read-back is what reports it.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ class ResumeSettingPort(Protocol):
     """What the stored resume switch can be asked."""
 
     async def read(self) -> bool:
-        """The switch as the file states it now, or on for every way reading fails."""
+        """The switch as the file states it now, or on where it states none."""
         ...
 
     async def write(self, value: bool) -> None:

@@ -19,12 +19,14 @@ from pathlib import Path
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from rich.cells import cell_len
 from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines
+from remote_agents.adapters.tui.screens.base import row_width
 from remote_agents.adapters.tui.screens.dashboard import LimitsPaneScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.session_views import BankedView, GrantView, LimitRow, LimitWindow
@@ -254,7 +256,7 @@ def test_no_line_of_any_layout_is_wider_than_its_pane_at_any_width() -> None:
     cases = 0
     for percent, left, delta, absence in grid:
         rows = _extreme_rows(percent, left, delta, absence)
-        for width in range(28, 101):
+        for width in range(25, 101):  # 25: an 80-column console with a scroll bar
             for opened in (None, *(row.profile for row in rows)):
                 layouts = [{"expanded": opened}]
                 if opened is None:
@@ -322,6 +324,30 @@ async def _pane_rows(app: RemoteAgentsTui, pilot) -> list[str]:
         await pilot.pause(0.05)
     pane = app.screen.query_one("#limits-pane", OptionList)
     return [str(pane.get_option_at_index(i).prompt) for i in range(pane.option_count)]
+
+
+@pytest.mark.parametrize(("height", "most"), [(7, 11), (15, 30)])
+async def test_an_opened_row_is_whole_beside_a_scroll_bar_and_says_when_it_resets(
+    height: int, most: int
+) -> None:
+    app = _console(_Column(most=most))
+    async with app.run_test(size=(31, height)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        await _pane_rows(app, pilot)
+        await app.screen.open_limits_row("limits:row:agy")
+        drawn = await _pane_rows(app, pilot)
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        assert pane.show_vertical_scrollbar
+        room = row_width(pane)
+        assert max(map(cell_len, drawn)) <= room == 25
+        said = " ".join(" ".join(drawn).split())
+        assert "17 points under an even spend" in said
+        (line,) = [row for row in drawn if row.startswith("antig")]
+        assert "resets in 2d" in said if "…" in line else "↻ 2d" in said
+
+        await app.screen.open_limits_row("limits:row:agy")
+        await _pane_rows(app, pilot)
+        assert row_width(pane) == 27 == app.screen._limits_width, "drawn wide again without a bar"
 
 
 @pytest.mark.parametrize("most", ["no console", None, RuntimeError("no such pane"), 15])

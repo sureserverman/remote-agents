@@ -104,8 +104,8 @@ class CursorLimitsSource:
     def limits(self) -> AgentLimits:
         try:
             chosen = self._read_switch()
-        except Exception:  # noqa: BLE001 -- a switch that cannot be read is off, never a screen down
-            chosen = None
+        except Exception:  # noqa: BLE001 -- nothing is asked, and "off" would state what nobody read
+            return AgentLimits(self.limits_profile, absence=LimitsAbsence.UNREADABLE)
         if isinstance(chosen, str) and chosen == USAGE_API:
             answer = self._api.limits()
             if self._fallback is None or answer.note is not LimitsNote.SIGN_IN:

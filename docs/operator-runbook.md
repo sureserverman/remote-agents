@@ -2977,7 +2977,8 @@ uv run --locked remote-agents tui
    at most once a minute and for at most ten seconds. That command calls Google with your own login and
    spends no quota. The row shows what is spent of the week and when it resets, stamped `agy usage`.
    Signed out it reads "sign in to antigravity": start `agy` in a terminal and sign in. Any other answer
-   than the measured one reads `unreadable`, also on an account with more than one group of limits.
+   than the measured one reads `unreadable`. An account with several groups of limits was not seen; if
+   they come in the measured shape, the row shows the most spent one, and the opened row names it.
    `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
    lifts no limit stop.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one

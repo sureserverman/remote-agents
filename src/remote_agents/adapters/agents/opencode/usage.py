@@ -382,8 +382,8 @@ class OpenCodeLimitsSource:
     def limits(self) -> AgentLimits:
         try:
             chosen = self._read_switch()
-        except Exception:  # noqa: BLE001 -- an unreadable switch is off
-            chosen = None
+        except Exception:  # noqa: BLE001 -- nothing is asked, and "off" would state what nobody read
+            return AgentLimits(self.limits_profile, absence=LimitsAbsence.UNREADABLE)
         if isinstance(chosen, str) and chosen == OLLAMA_CLOUD and self._ollama is not None:
             return self._ollama.limits()
         if isinstance(chosen, str) and chosen == USAGE_API:

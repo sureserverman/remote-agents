@@ -354,8 +354,8 @@ def test_a_caller_never_waits_past_its_bound_and_the_late_answer_is_kept() -> No
         second = grok.limits()
     finally:
         usage_command.WAIT_SECONDS = original
-    assert first is not None and first.absence is LimitsAbsence.UNREADABLE
-    assert second is not None and second.absence is LimitsAbsence.UNREADABLE
+    assert first is not None and first.absence is LimitsAbsence.NO_READING
+    assert second is not None and second.absence is LimitsAbsence.NO_READING
     assert runs.count(("usage", "--json")) == 1, "one run in flight at a time"
 
     release.set()

@@ -1225,12 +1225,17 @@ class SummaryFit:
     show_label: bool
 
 
+SUMMARY_LABEL_CELLS = 3
+"""A one-line summary's window label and its gap, within `summary_fit`'s `fixed`."""
+
+
 def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryFit:
     """The shed order both one-line summaries keep, for every line at once.
 
     `fixed` is a line's cells besides the name and the countdown, its label included;
     `reset` is the countdown column's cells, 0 when no line has one. The name is squeezed
-    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label.
+    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label; and a line
+    still too wide takes the rest from the name.
     """
     name_width = min(SUMMARY_LONGEST_NAME, longest)
     show_reset = reset > 0
@@ -1239,7 +1244,10 @@ def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryF
     if name_width + fixed + reset > width:
         show_reset = False
         name_width = max(SUMMARY_SHORTEST_NAME, min(SUMMARY_LONGEST_NAME, width - fixed, longest))
-    return SummaryFit(name_width, show_reset, name_width + fixed <= width)
+    show_label = name_width + fixed <= width
+    if not show_label:  # the last cell comes from the name, never from the figure or its mark
+        name_width = max(1, min(name_width, width - fixed + SUMMARY_LABEL_CELLS))
+    return SummaryFit(name_width, show_reset, show_label)
 
 
 def countdown(row: LimitRow, window: LimitWindow) -> str | None:
@@ -1340,6 +1348,13 @@ class LimitRow:
         `cursor-agent` runs Grok.
         """
         return self.name or self.profile
+
+    @property
+    def absence_beside_name(self) -> str:
+        """`absence` for a one-line summary, which cuts the end: without the switch's title, whose
+        agent the line already names, so that "off" is not what is cut."""
+        said = self.absence or ""
+        return said.removeprefix(f"{self.switch.title}: ") if self.switch else said
 
 
 @dataclass(frozen=True, slots=True)
@@ -1508,7 +1523,7 @@ def _switch(entry: AgentLimits | None, setting: LimitsSourceSetting | None) -> S
 def _absence_phrase(entry: AgentLimits | None, name: str, switch: SwitchView | None = None) -> str:
     """Why a row has no windows, in the words that say what would change it.
 
-    A switch's title comes first, because the one-line summaries cut the end of the phrase.
+    A one-line summary leaves the switch's title out (`LimitRow.absence_beside_name`).
     """
     if entry is None or entry.absence is None:
         return NO_READING

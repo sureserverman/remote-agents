@@ -117,13 +117,14 @@ def test_cursor_limits_source_reads_any_value_but_the_one_literal_as_off(
     assert opener.calls == []
 
 
-def test_cursor_limits_source_switch_that_raises_is_off(tmp_path: Path) -> None:
+def test_a_switch_that_cannot_be_read_asks_nothing_and_is_not_called_off(tmp_path: Path) -> None:
     def broken() -> str:
         raise OSError("the config went away")
 
     source, opener = router(tmp_path, broken)
 
-    assert source.limits() == OFF
+    answer = source.limits()
+    assert (answer.absence, answer.note) == (LimitsAbsence.UNREADABLE, None)
     assert opener.calls == []
 
 

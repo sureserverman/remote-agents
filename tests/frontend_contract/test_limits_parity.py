@@ -763,7 +763,7 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
     for row, line in zip(rows, lines, strict=True):
         shown = summary_window(row)
         if shown is None:
-            assert row.absence is not None and row.absence[:5] in line, line
+            assert row.absence_beside_name and row.absence_beside_name[:5] in line, line
             continue
         assert re.search(_figure(shown), line), (row.profile, line)
         others = [w for w in row.windows if w is not shown and w.percent != shown.percent]
@@ -888,18 +888,17 @@ def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path
         assert "sign in to opencode" not in drawn
 
 
-@pytest.mark.parametrize("surface", ("telegram", "tui"))
-def test_a_row_a_switch_could_fill_names_that_switch_even_where_it_is_cut(surface: str) -> None:
-    """The one-line summaries cut a long phrase, so the switch's title comes first."""
-    lines = _summary_lines(_switched_off() + _opencode_withheld(), surface)
-
-    for line, title in zip(
-        lines,
-        ("Grok limits", "OpenCode limits", "Antigravity limits", "OpenCode limits"),
-        strict=True,
-    ):
-        assert title in line, line
-        assert "unqualified" not in line
+def test_a_one_line_row_whose_switch_would_fill_it_says_so_beside_the_agent_s_name() -> None:
+    """At 80 columns with a scroll bar the console's line has 25 cells (red if the switch's title
+    comes first: the cut then takes the one word that says it is off)."""
+    off, withheld = _switched_off(), _opencode_withheld()
+    for rows, said in ((off, "off in Settings"), (withheld, "withheld, see")):
+        console = [line.content.plain for line in limit_rows_lines(rows, 25, compact=True)]
+        bot = _plain(limits_block(rows)).splitlines()[1:]
+        for lines in (console, bot):
+            assert len(lines) == len(rows)
+            for row, line in zip(rows, lines, strict=True):
+                assert said in line and line[:4] == row.shown[:4].ljust(4), line
 
 
 def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -> None:
