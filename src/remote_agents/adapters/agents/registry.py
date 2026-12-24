@@ -86,6 +86,7 @@ from re import Pattern
 from types import MappingProxyType
 
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
+from remote_agents.adapters.agents.agy.hooks import PROVIDER as _AGY
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -121,6 +122,11 @@ from remote_agents.adapters.agents.hook_settings import (
     embedded_command,
     read_hook_document,
     read_settings_document,
+)
+from remote_agents.adapters.agents.named_hook_entry import (
+    install_named_entry,
+    named_entry_state,
+    remove_named_entry,
 )
 from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.opencode.downgrade import (
@@ -1181,7 +1187,7 @@ see the comment on Claude's licence (``claude/hooks.py`` ``_RECORD``) for what t
 
 
 _PROVIDERS = {
-    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER, _PI)
+    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER, _PI, _AGY)
 }
 
 
@@ -1492,6 +1498,8 @@ def hook_state(provider: str, path: Path) -> HookState:
     selected = _provider(provider)
     try:
         _refuse_closed_folders(path, selected)
+        if selected.named_entry is not None:
+            return named_entry_state(path, selected)
         if selected.owned_file is not None:
             return _owned_file_state(path, selected.owned_file)
         if selected.dedicated_file:
@@ -1594,6 +1602,11 @@ def install_agent_hooks(
     _refuse_a_spool_others_can_reach(activity_directory)
     selected = _provider(provider)
     _refuse_closed_folders(settings_path, selected)
+    if selected.named_entry is not None:
+        interpreter = Path(sys.executable) if executable is None else executable
+        command = shlex.join(_agent_event_argv(interpreter, activity_directory, selected))
+        changed, summary = install_named_entry(settings_path, selected, command)
+        return HookInstallOutcome(settings_path, changed, summary)
     if selected.owned_file is not None:
         interpreter = Path(sys.executable) if executable is None else executable
         source = selected.owned_file.render(
@@ -1761,7 +1774,7 @@ def _may_hold_our_command(path: Path, file: _HookProvider) -> bool:
         raise HookInstallError(f"cannot read {path}: {error}") from error
     try:
         document = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return b"-m remote_agents agent-event" in content
     return isinstance(document, dict) and _holds_our_groups(document, file, None)
 
@@ -1769,6 +1782,9 @@ def _may_hold_our_command(path: Path, file: _HookProvider) -> bool:
 def _remove_hooks(settings_path: Path, selected: _HookProvider) -> HookInstallOutcome:
     """`remove_agent_hooks`, for a provider value: a retired file's is in no table of names."""
     _refuse_closed_folders(settings_path, selected)
+    if selected.named_entry is not None:
+        changed, summary = remove_named_entry(settings_path, selected)
+        return HookInstallOutcome(settings_path, changed, summary)
     if selected.owned_file is not None:
         _check_dedicated_hook_path(settings_path)
         removed = _remove_owned_file(settings_path, selected.owned_file.marker)

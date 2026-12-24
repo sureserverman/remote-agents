@@ -128,7 +128,8 @@ _ASKS: dict[str, dict[str, object]] = {
 }
 #: Measured to ask nothing its hook could tell of: Pi has no permission questions, and its one
 #: question, about a folder's trust, is read off the pane (docs/acceptance-pi-events.md).
-_ASKS_NOTHING = {"pi"}
+#: Antigravity asks, and is heard from Task 3.2 on.
+_ASKS_NOTHING = {"pi", "agy"}
 _AT = datetime(2026, 12, 22, tzinfo=UTC)
 
 

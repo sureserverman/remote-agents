@@ -59,7 +59,9 @@ def _lines(home: Path, monkeypatch, waiting=0) -> dict[str, str]:
 
 def test_every_curated_agent_that_takes_hooks_has_a_line(tmp_path, monkeypatch) -> None:
     lines = _lines(tmp_path, monkeypatch)
-    assert set(lines) == set(PROVIDERS) >= {"claude", "codex", "cursor-agent", "opencode", "pi"}
+    assert (
+        set(lines) == set(PROVIDERS) >= {"claude", "codex", "cursor-agent", "opencode", "pi", "agy"}
+    )
     for profile, provider in PROVIDERS.items():
         advice = f"(run remote-agents install-agent-hooks --provider {provider})"
         assert lines[profile] == f"missing {advice}"
@@ -325,3 +327,22 @@ def test_only_enabled_untrusted_hooks_wait() -> None:
     pending = pending_hooks({"data": [entry]}, folder)
     assert pending is not None and set(pending) == {"new", "changed"}
     assert pending_hooks({"data": []}, folder) is None
+
+
+def test_antigravity_s_entry_says_when_it_is_old_or_edited(tmp_path, monkeypatch) -> None:
+    path = _install(tmp_path, "agy")
+    ours = json.loads(path.read_text(encoding="utf-8"))
+    advice = "(run remote-agents install-agent-hooks --provider agy)"
+
+    without_stop = {name: held for name, held in ours["remote-agents"].items() if name != "Stop"}
+    path.write_text(json.dumps({"remote-agents": without_stop}), encoding="utf-8")
+    assert _lines(tmp_path, monkeypatch)["agy"] == f"stale {advice}"
+
+    switched_off = {"remote-agents": {**ours["remote-agents"], "enabled": False}}
+    path.write_text(json.dumps(switched_off), encoding="utf-8")
+    assert _lines(tmp_path, monkeypatch)["agy"].startswith(
+        "changed by hand (take the agent-event entry out of the agy settings"
+    )
+
+    path.write_text("not json", encoding="utf-8")
+    assert _lines(tmp_path, monkeypatch)["agy"].startswith("unreadable ")

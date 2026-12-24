@@ -507,6 +507,12 @@ class HookLicence:
     """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
     alone."""
 
+    in_standard_names: Callable[[Mapping[str, object]], Mapping[str, object]] | None = None
+    """The payload under the names the spool reads (`hook_event_name`, `session_id`, `reason`), or
+    None for a provider that writes them itself. Everything after it, the predicates here included,
+    sees only what this returns, so a field left out of it can be kept nowhere. Antigravity's.
+    """
+
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
     None for none. Such a payload starts, ends and records nothing: it is dropped before the

@@ -106,8 +106,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 60, its `composer`; 59, its `trust_dialog`; 57, its `hooks` and `activity`; 56, its
     # `turn_interrupt`; 54, its `usage` and `context_screen`; 53, its `screen_check`.
     # 53 -> 77 on 2026-12-23: Antigravity joined the same way (the Antigravity plan, Task 2.1).
-    # 77 -> 74 the same day: its `sessions`, `composer` and `trust_dialog`.
-    assert expected_skips() == 74, (
+    # 77 -> 74 the same day: its `sessions`, `composer` and `trust_dialog`. 72 on 2026-12-24: its
+    # `hooks` and `activity`.
+    assert expected_skips() == 72, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

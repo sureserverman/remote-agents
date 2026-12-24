@@ -201,6 +201,8 @@ def spool_agent_event(
             )
             if recovered is not None:
                 document = fields = recovered
+        if document is not None and found is not None and found.in_standard_names is not None:
+            document = fields = found.in_standard_names(document)
         event = fields.get("hook_event_name")
         from remote_agents.ports.provider_descriptor import HookIdentity
 

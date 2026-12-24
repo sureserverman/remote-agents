@@ -91,6 +91,18 @@ class _OwnedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class _NamedEntry:
+    """The fourth settings shape: one top-level entry of our own name, among the owner's.
+
+    `named_hook_entry` writes and reads it. Each event lists its handlers directly, and those of
+    `matched_events` inside a group with a matcher.
+    """
+
+    key: str
+    matched_events: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class _HookProvider:
     name: str
     configuration_relative_path: Path
@@ -114,6 +126,9 @@ class _HookProvider:
 
     owned_file: _OwnedFile | None = None
     """The one-file shape, or `None` for a provider with a settings file."""
+
+    named_entry: _NamedEntry | None = None
+    """The named-entry shape, or `None` for a provider whose file has a `hooks` key."""
 
     root_variable: str | None = None
     """An environment override for the first `root_parts` components of the settings path."""
@@ -223,6 +238,10 @@ def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None)
         raise HookInstallError(
             f"{path} is not valid JSON ({error}); it has been left untouched"
         ) from error
+    except RecursionError as error:
+        raise HookInstallError(
+            f"{path} is nested too deep to read; it has been left untouched"
+        ) from error
     if not isinstance(document, dict):
         raise HookInstallError(f"{path} does not hold a JSON object; it has been left untouched")
     if provider is not None:
@@ -230,7 +249,7 @@ def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None)
     return document
 
 
-def read_hook_document(path: Path, provider: _HookProvider) -> dict[str, Any]:
+def read_hook_document(path: Path, provider: _HookProvider | None) -> dict[str, Any]:
     """What a settings file says, for a report that will not write it back.
 
     `_read_settings` also refuses a layout it could not reproduce, which says nothing about
@@ -278,8 +297,11 @@ def _detected_style(path: Path, document: dict[str, Any], content: bytes) -> _Se
     that is nearly right would reformat the operator's file on the way past.
     """
     for style in _candidate_styles():
-        if style.render(document) == content:
-            return style
+        # Half a surrogate pair has no UTF-8, so a file holding one was written with escapes. One
+        # nested deeper than it can be written back is refused below, like any other layout.
+        with suppress(UnicodeEncodeError, RecursionError):
+            if style.render(document) == content:
+                return style
     raise HookInstallError(
         f"the formatting of {path} cannot be reproduced exactly, so removing these hooks "
         "later would rewrite the rest of the file; it has been left untouched"
@@ -1354,7 +1376,7 @@ def read_settings_document(path: Path) -> dict[str, Any]:
         return {}
     try:
         document = json.loads(content)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return {}
     return document if isinstance(document, dict) else {}
 

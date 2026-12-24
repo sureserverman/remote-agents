@@ -14,7 +14,8 @@
     ".config/opencode/opencode.json",
     ".cursor/hooks.json",
     ".grok/hooks/remote-agents.json",
-    ".pi/agent/extensions/remote-agents.js"
+    ".pi/agent/extensions/remote-agents.js",
+    ".gemini/config/hooks.json"
   ],
   "systemd_unit_paths": [
     ".config/systemd/user/remote-agents.service",

@@ -49,4 +49,4 @@ def test_what_cannot_be_read_is_not_called_missing(
 
 def test_which_agents_are_busy_over_more_than_a_turn_and_say_when_unreported() -> None:
     assert profiles_busy_outside_a_turn() == {"pi"}
-    assert profiles_marked_unreported() == {"pi"}
+    assert profiles_marked_unreported() == {"pi", "agy"}

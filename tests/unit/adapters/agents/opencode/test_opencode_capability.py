@@ -29,9 +29,9 @@ HOOK_SOURCED_PROFILES = frozenset(
 )
 
 
-def test_the_profiles_that_report_alone_are_these_four() -> None:
+def test_the_profiles_that_report_alone_are_these_five() -> None:
     """Pinned as values once, so the derived set above cannot shrink without failing here."""
-    assert HOOK_SOURCED_PROFILES == {"claude", "opencode", "cursor-agent", "pi"}
+    assert HOOK_SOURCED_PROFILES == {"claude", "opencode", "cursor-agent", "pi", "agy"}
 
 
 #: Which activity kind each measured event becomes. The plugin's whole vocabulary.
