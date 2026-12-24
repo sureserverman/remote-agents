@@ -208,3 +208,14 @@ def test_the_question_of_a_second_quit_key_is_read_off_the_last_row_alone() -> N
     assert not asked.search(f"press ctrl+d again to exit\n{RULE}\n>\n{CONTEXT}\n{LAST}")
     assert not asked.search(screen("idle"))
     assert AGY.composer.exit_ends_turn, "measured: the turn ends with the program"
+
+
+def test_a_row_the_terminal_draws_wider_than_the_box_counts_is_left_in_the_box() -> None:
+    """agy 1.6.3 counts `⚠️` as one cell and tmux draws two, so a full row of them spills over
+    to the first column (measured at 39x24). `Enter` is for a draft that reads as the message."""
+    rule = "─" * 39
+    box = [rule, "> ⚠ ok ⚠ ok ⚠ ok ⚠ ok ⚠ ok ⚠ ok", "⚠ ok", f"{rule[10:]} ctx 0% ──"]
+    capture = "\n".join([*box, " " * 19 + "Gemini Helium · high"])
+
+    assert enter_refusal(capture, AGY, "⚠\ufe0f ok " * 7) is PromptReason.DRAFT_NOT_SEEN
+    assert enter_refusal(capture.replace("\n⚠ ok", ""), AGY, "⚠\ufe0f ok " * 6) is None

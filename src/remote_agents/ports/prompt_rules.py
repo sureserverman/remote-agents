@@ -8,22 +8,34 @@ and an adapter may import only `domain` and `ports` (ARCH-02).
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from remote_agents.ports.provider_descriptor import ComposerScreen
 from remote_agents.ports.terminal import PromptReason
 
+_TAB = " " * 4
+
+_DRAWN_AS_NOTHING = re.compile(
+    r"[\s\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0"
+    r"\ufff0-\ufff8\U000e0000-\U000e0fff]+"
+)
+"""Whitespace, the empty braille pattern, and of Unicode's Default_Ignorable_Code_Point what is not
+a format character."""
+
 
 def prompt_text(text: str) -> str:
-    """The owner's message as it may be pasted: newlines kept, every other control removed.
+    """The owner's message as it may be pasted: newlines kept, a tab as spaces, no other control.
 
     A bracketed paste is ended early by `ESC [201~`, and a CR or an ETX inside it would act as a
     key in an agent that stopped honouring the brackets, so none of them reaches the buffer.
-    Line endings are folded to `\\n` first, so a CRLF from a phone keeps its line break.
+    Line endings are folded to `\\n` first, so a CRLF from a phone keeps its line break. A tab is a
+    key too, so it is pasted as the spaces it stands for: taken out, it would join two words.
     """
     folded = text.replace("\r\n", "\n").replace("\r", "\n")
     for separator in ("\u2028", "\u2029", "\u0085"):
         folded = folded.replace(separator, "\n")
+    folded = re.sub(r"[^\S\n -\U0010ffff]", " ", folded.replace("\t", _TAB))
     # Format characters too (Cf: BOM, zero-width space, bidi overrides): invisible, so they
     # could stand in front of a `!` or `/` and hide it from the checks that refuse one, while
     # an agent that trims them would still read the command.
@@ -32,7 +44,10 @@ def prompt_text(text: str) -> str:
         for character in folded
         if character == "\n" or unicodedata.category(character) not in ("Cc", "Cf")
     )
-    return kept.strip()
+    # What is drawn as nothing without being a format character is taken off the start alone:
+    # further in, a variation selector styles the sign before it.
+    hidden = _DRAWN_AS_NOTHING.match(kept)
+    return kept[hidden.end() if hidden else 0 :].strip()
 
 
 def text_refusal(text: str) -> PromptReason | None:

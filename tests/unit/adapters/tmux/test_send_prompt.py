@@ -986,6 +986,32 @@ def test_a_draft_taller_than_its_box_is_read_whole_before_enter(name: str) -> No
     assert set(pane.keys_pressed[1:-2]) <= {"Down"}
 
 
+@pytest.mark.parametrize("name", _ALONE)
+def test_a_word_typed_at_the_cursor_between_two_looks_is_seen_by_a_later_one(name: str) -> None:
+    """The row has room for it, so no count changes. Only what follows the last look goes unseen."""
+
+    class Typing(LongDraftPane):
+        looks, typed_after = 0, 0
+
+        def view(self) -> list[str]:
+            drawn = super().view()
+            self.looks += 1
+            if self.looks == self.typed_after:
+                self._rows = [*self._rows]
+                self._rows[self._cursor] += " no"
+            return drawn
+
+    draft = _LONG[name]
+    alone = Typing(draft["rows"], draft["size"])
+    assert _send(alone, draft["text"]).outcome is PromptOutcome.SENT
+
+    for look in range(1, alone.looks):
+        pane = Typing(draft["rows"], draft["size"])
+        pane.typed_after = look
+        assert _send(pane, draft["text"]).outcome is PromptOutcome.UNCONFIRMED, look
+        assert "Enter" not in pane.keys_pressed, look
+
+
 @pytest.mark.parametrize("name", [name for name in _LONG if name not in _ALONE])
 def test_words_typed_in_front_of_a_long_message_are_not_submitted_with_it(name: str) -> None:
     """Few words, the message's own sentence once more, or all of it: wherever they stand."""
@@ -1014,7 +1040,7 @@ def test_one_other_row_anywhere_in_a_long_draft_is_noticed(name: str) -> None:
     ("then", "reason"),
     [("dialog_trust", PromptReason.DIALOG), ("idle", PromptReason.DRAFT_NOT_SEEN)],
 )
-@pytest.mark.parametrize("pressed", [1, 24])
+@pytest.mark.parametrize("pressed", [1, 12, 23])
 def test_a_screen_that_changes_during_the_look_gets_no_enter(
     then: str, reason: PromptReason, pressed: int
 ) -> None:
@@ -1056,3 +1082,15 @@ def test_a_first_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message()
 
     assert _send(pane, "↑ 3 more lines\nthe rest of it").outcome is PromptOutcome.SENT
     assert pane.keys_pressed == ["C-Home", "C-End", "Enter"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 6])
+@pytest.mark.parametrize("mark", ["↑ 3 more lines", "↓ 3 more lines"])
+def test_a_last_line_that_reads_like_the_pane_s_mark_is_a_line_of_the_message(
+    mark: str, size: int
+) -> None:
+    lines = [f"line {number}" for number in range(12)] + [mark]
+    rows = ["> line 0", *(f"  {line}" for line in lines[1:])]
+    pane = LongDraftPane(rows, size)
+
+    assert _send(pane, "\n".join(lines)).outcome is PromptOutcome.SENT

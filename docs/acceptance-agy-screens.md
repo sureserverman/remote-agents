@@ -70,6 +70,14 @@ is not: it says what those sections say.
 - `Ctrl+Home` and `Ctrl+End` change nothing on an empty box, the trust question or the open command
   list. `Ctrl+End` and `Enter` sent as one submit the whole draft (through `send_prompt`,
   2026-12-24).
+- `Down` pressed one time less than the rows drawn puts the cursor on the last of them, and the next
+  view repeats that row. What is typed meanwhile lands at the cursor: ` no` typed after each of
+  the first looks was read by a later one (700 to 1,000 characters at 39x24, nothing submitted,
+  2026-12-24).
+- A tab is pasted as four spaces, by `prompt_text`: columns and indents are drawn as such.
+- `⚠️` counts as one cell for `agy` and is drawn two wide. A row full of them (seven `⚠️ ok` at 39
+  columns) spills over to the first column, and such a message is left in the box, unconfirmed.
+  One in every line of a long message is read and accepted.
 - At 80x8 the upper rule is out of the pane with a long draft, and the box is not known.
 - tmux gives an emoji back without its joiner, and `1️⃣` without its variation mark.
 - `!` at the start is shell mode: the mark becomes `!`, and the last row says

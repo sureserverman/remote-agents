@@ -562,15 +562,21 @@ class _View(NamedTuple):
     below: int
 
 
-def _view(capture: str, descriptor: ProviderDescriptor) -> _View | None:
+def _view(
+    capture: str, descriptor: ProviderDescriptor, *, at_start: bool = False, at_end: bool = False
+) -> _View | None:
+    """What the box shows, or None where no draft is drawn.
+
+    `at_start` and `at_end` say that nothing is out of sight on that side, so that a row there
+    which reads like the pane's mark is a row of the text."""
     declared = descriptor.composer
     if declared is None or declared.draft_paging is None or declared.scrolled is None:
         return None
     if classify(capture, descriptor) is not PaneState.COMPOSING:
         return None
     rows = [row.rstrip() for row in _draft_rows(_screen(capture, declared), declared) or [""]]
-    first = re.search(declared.scrolled, rows[0])
-    last = re.fullmatch(declared.draft_paging.below, rows[-1].strip())
+    first = None if at_start else re.search(declared.scrolled, rows[0])
+    last = None if at_end else re.fullmatch(declared.draft_paging.below, rows[-1].strip())
     return _View(
         int(first["rows"]) if first else 0,
         rows[1 if first else 0 : -1 if last else None],
@@ -589,8 +595,12 @@ class DraftReader:
     """Reads the whole of a pasted draft before `Enter`, view by view where its box is too small.
 
     Asked with each capture in turn, the first one that `enter_refusal` accepted. It reads every row
-    once, by the counts the pane draws of those out of sight, and gives `Enter` only when together
-    they are `text`. Words typed meanwhile change a row or a count.
+    from the first to the last, by the counts the pane draws of those out of sight, and gives
+    `Enter` only when together they are `text`.
+
+    The owner may type meanwhile, and that lands where the cursor stands. So the row the cursor
+    stands on is always read once more after the cursor has left it. Only what is typed between
+    the last look and `Enter` goes unseen, as for every agent.
     """
 
     _LOOKS = 3
@@ -603,43 +613,51 @@ class DraftReader:
         self._total = 0
         self._wanted: int | None = None
         self._cursor = 0
+        self._at_end = False
         self._looks = 0
 
     def next(self, capture: str) -> NextKeys:
         paging = self._descriptor.composer and self._descriptor.composer.draft_paging
-        view = _view(capture, self._descriptor)
-        if not paging or (self._wanted is None and (view is None or not view.above)):
-            return NextKeys(("Enter",))
+        if self._wanted is None:
+            # The cursor is at the end after a paste.
+            view = _view(capture, self._descriptor, at_end=True)
+            if not paging or view is None or not view.above:
+                return NextKeys(("Enter",))
+            self._total = view.above + len(view.rows)
+            self._wanted = 0
+            return NextKeys((paging.to_start,), look=True)
+        view = _view(capture, self._descriptor, at_end=self._at_end)
         stop, enter = NextKeys((paging.to_end,)), NextKeys((paging.to_end, "Enter"))
         if view is None:
             return stop
-        if self._wanted is None:
-            self._total = view.above + len(view.rows)
-            self._keep(view)
-            self._wanted = 0
-            return NextKeys((paging.to_start,), look=True)
         self._looks += 1
         if view.above != self._wanted:
             if self._looks < self._LOOKS:
                 return NextKeys((), look=True)
-            # Nothing moved because nothing is out of sight: a row of the text reads like the mark.
-            whole = _drawn_rows(capture, self._descriptor)
-            return enter if self._wanted == 0 and _letters(whole) == self._text else stop
-        if view.above + len(view.rows) + view.below != self._total:
+            if self._wanted:
+                return stop
+            # The first row of the text reads like the mark, or nothing is out of sight at all.
+            if _letters(_drawn_rows(capture, self._descriptor)) == self._text:
+                return enter
+            view = _view(capture, self._descriptor, at_start=True, at_end=self._at_end)
+        if view is None or view.above + len(view.rows) + view.below != self._total:
             return stop
-        self._keep(view)
+        for row, drawn in enumerate(view.rows, view.above):
+            if self._rows.setdefault(row, drawn) != drawn:
+                return stop
         self._looks = 0
-        unread = next((row for row in range(self._total) if row not in self._rows), None)
-        if unread is None:
+        bottom = view.above + len(view.rows) - 1
+        if self._cursor == bottom == self._total - 1:
             read = _letters("".join(self._rows[row] for row in range(self._total)))
             return enter if read == self._text else stop
-        # The view follows the cursor, which stands on the first row or on the last one drawn.
-        bottom = unread + len(view.rows) - 1
-        down, self._cursor, self._wanted = bottom - self._cursor, bottom, unread
+        # The view moves only when the cursor leaves it. After Ctrl+Home the cursor stands on the
+        # first row, and from then on it stands on the last one drawn, which the next view repeats.
+        if self._cursor == bottom:
+            bottom = min(bottom + max(len(view.rows) - 1, 1), self._total - 1)
+        down, self._cursor = bottom - self._cursor, bottom
+        self._wanted = bottom - len(view.rows) + 1
+        self._at_end = bottom == self._total - 1
         return NextKeys((paging.down,) * down, look=True)
-
-    def _keep(self, view: _View) -> None:
-        self._rows.update(enumerate(view.rows, view.above))
 
 
 def _drawn_rows(capture: str, descriptor: ProviderDescriptor) -> str:
