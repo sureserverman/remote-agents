@@ -37,7 +37,6 @@ from textual.content import Content
 from remote_agents.application.project_sessions import HistoryRow
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
-    SUMMARY_LABEL_CELLS,
     SUMMARY_SHORTEST_NAME,
     LimitRow,
     LimitWindow,
@@ -1105,10 +1104,12 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
+    label_w = max([2, *(len(summary_label(row, shown[row.profile])) for row in live)])
     longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + SUMMARY_LABEL_CELLS + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        label=label_w + 1,
         reset=1 + reset_w if reset_w else 0,
         width=width,
     )
@@ -1127,7 +1128,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
             else:
                 line: _Segments = [(name, None)]
                 if show_label:
-                    line.append((label.ljust(2) + " ", MUTED))
+                    line.append((label.ljust(label_w) + " ", MUTED))
                 line += [
                     *_window_gauge(row, window, _GAUGE_WIDTH),
                     (" " + _percent_text(window).rjust(pct_w), None),

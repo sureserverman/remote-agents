@@ -476,7 +476,7 @@ def test_the_limits_block_and_screen_escape_every_string_they_did_not_write() ->
             block,
             (
                 "5&lt;h █",
-                "pool&lt;ed  mo █",
+                "pool&lt;ed  mo  █",
                 "absent&amp;  sign in to &lt;absent&amp;&gt;",
             ),
         ),

@@ -28,6 +28,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from functools import partial
 
 from textual import events
 from textual.app import ComposeResult
@@ -356,7 +357,7 @@ DASHBOARD_HINT = "enter open · d detail · / filter · o order"
 class _RightColumn(Vertical):
     """The dashboard's right column, which redraws the limits region when its own size changes.
 
-    The region picks its layout from this column's height (R14, `_limits_are_compact`), and
+    The region picks its layout from this column's height (R14, `_limits_room`), and
     the column can change height with no terminal resize: after one, the status line above it
     still holds the text it was padded to for the old width, wraps to two rows for a layout
     pass, and only then settles back to one. Deciding once, on the terminal's resize, kept the
@@ -653,10 +654,8 @@ class LimitsRegion:
     #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
-    #: The list whose scroll bar is watched (`_draw_limits`).
-    _limits_watched: OptionList | None = None
-    #: The width the lines were last broken to.
-    _limits_width: int = 0
+    #: Whether the region is too short for the stacked rows (R14), as the last draw decided.
+    _compact: bool = False
 
     def _rows_of(self, entries: tuple[AgentLimits, ...]) -> tuple[LimitRow, ...]:
         return limit_rows(
@@ -699,8 +698,10 @@ class LimitsRegion:
             return
         pane = found.first(OptionList)
         held_id, self._limits_cursor = self._limits_cursor or held_option_id(pane), None
-        # Before the list is emptied, which takes its scroll bar away and gives back the cells.
-        width = self._limits_width = row_width(pane)
+        # As if no scroll bar were there. Whether one comes is worked out below from the rows the
+        # region can have, never read off the pane: a draw that follows the bar it caused itself
+        # can go on for ever.
+        width = row_width(pane) + pane.scrollbar_size_vertical
         pane.clear_options()
         self._redraw_header()
         rows = self._limit_rows
@@ -726,12 +727,13 @@ class LimitsRegion:
             pane.call_after_refresh(self._draw_limits)
         if self._expanded not in {row.profile for row in rows if openable(row)}:
             self._expanded = None
-        lines = limit_rows_lines(
-            rows,
-            width or None,
-            expanded=self._expanded,
-            compact=self._limits_are_compact(pane, rows, width),
-        )
+        room = self._limits_room(pane) if width > 0 else None
+        if room is not None:
+            self._compact = room < layout_height(rows, width)
+        lay = partial(limit_rows_lines, rows, expanded=self._expanded, compact=self._compact)
+        lines = lay(width or None)
+        if room is not None and room < len(lines):  # a scroll bar will cover the last cells
+            lines = lay(max(width - pane.styles.scrollbar_size_vertical, 1))
         for index, line in enumerate(lines):
             if line.profile is not None:
                 # An agent's first line, when it has a reading or an inventory: Enter opens it.
@@ -753,28 +755,14 @@ class LimitsRegion:
             read = f"enter collapse · {read}" if read else "enter collapse"
         self.set_pane_subtitle(pane, read)
         _fit_to_content(pane, [line.content for line in lines], on_measured=self._fit_own_pane)
-        if pane is not self._limits_watched:
-            # The lines are broken to the width, and a scroll bar that comes with them covers
-            # their ends.
-            self._limits_watched = pane
-            self.watch(pane, "show_vertical_scrollbar", self._redraw_beside_a_bar, init=False)
 
-    def _redraw_beside_a_bar(self) -> None:
-        """Draw again once the bar has come or gone, if that left another width.
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """The most lines this region can show without scrolling. `None`: not known.
 
-        Fewer cells never need fewer rows, so the narrower draw does not take the bar away.
+        Never what the pane is drawn at, which `_fit_to_content` sets from the very lines this
+        decides, so that no answer can flip between draws.
         """
-
-        def settled() -> None:
-            pane = self._limits_watched
-            if pane is not None and pane.is_attached and row_width(pane) != self._limits_width:
-                self._draw_limits()
-
-        self.call_after_refresh(settled)
-
-    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """Whether this region is too short for the stacked rows (R14). Never, by default."""
-        return False
+        return None
 
     def _redraw_header(self) -> None:
         """Nothing: only bare `tui`'s dashboard has a header to put the Remote Control words in."""
@@ -1004,18 +992,16 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
         self._timer = None
         #: The most rows tmux can give this pane, as its last fit answered. `None`: not known.
         self._most_rows: int | None = None
-        self._compact = False
 
-    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """Whether the rows this width selects are more than tmux can give the pane.
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """What tmux can give this pane, less its border and the rows beside the list.
 
         On an 80 by 24 console the stacked rows of four agents already took all but one row of
         the feed, and five did not fit even so. One line per agent leaves the feed the rest.
         """
-        if width > 0 and self._most_rows is not None:
-            needed = layout_height(rows, width) + pane.gutter.height + self._rows_beside()
-            self._compact = self._most_rows < needed
-        return self._compact
+        if self._most_rows is None:
+            return None
+        return self._most_rows - pane.gutter.height - self._rows_beside()
 
     def _rows_beside(self) -> int:
         """The rows of this pane beside its list: normally none, or the border of the body."""
@@ -1279,25 +1265,17 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._drawn_header = header.plain
         self.set_status(header, hint=hint)
 
-    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """R14: whether this region has fewer rows than the layout its width selects needs.
-
-        The region's room is what its own CSS caps the pane at (`max-height`, a share of the
-        right column), less the pane's border -- not what the pane is drawn at, which
-        `_fit_to_content` sets from the very content this decides, so the answer cannot flip
-        between draws. Unknown before the first layout, and then the layout the width selects is
-        drawn.
-        The console's own pane never asks: it sizes itself to what it draws.
-        """
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """R14: what the region's own CSS caps the pane at (`max-height`, a share of the right
+        column), less the pane's border. Unknown before the first layout."""
         cap = pane.styles.max_height
         right = self.query("#dashboard-right")
-        if cap is None or not right or width <= 0:
-            return False
+        if cap is None or not right:
+            return None
         room = right.first().content_size
         if room.height <= 0:
-            return False
-        available = int(cap.resolve(room, room)) - pane.gutter.height
-        return available < layout_height(rows, width)
+            return None
+        return int(cap.resolve(room, room)) - pane.gutter.height
 
     def _header_content(self, counts: Content | str) -> Content:
         """R15: the running count, with this machine's Remote Control words beside it.

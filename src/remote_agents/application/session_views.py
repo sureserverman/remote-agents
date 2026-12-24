@@ -1179,8 +1179,8 @@ _SHORT_LABELS = {"week": "wk", "day": "1d"}
 #: The console's stacked lines shorten `week` alone; they have room for `day`.
 _STACKED_LABELS = {"week": "wk"}
 
-#: A pooled row's summary label: Cursor's `mo`nth.
-SUMMARY_POOLED_LABEL = "mo"
+#: A month's summary label, pooled as Cursor's or plain as Grok's.
+SUMMARY_MONTH_LABEL = "mo"
 
 
 def short_label(kind: str) -> str:
@@ -1194,8 +1194,9 @@ def stacked_label(kind: str) -> str:
 
 
 def summary_label(row: LimitRow, window: LimitWindow) -> str:
-    """The label a one-line summary puts before its bar: `mo` for a pooled row, else short."""
-    return SUMMARY_POOLED_LABEL if is_pooled(row) else short_label(window.label)
+    """The label a one-line summary puts before its bar: `mo` for a month, else short."""
+    month = is_pooled(row) or window.label in ("month", "monthly")
+    return SUMMARY_MONTH_LABEL if month else short_label(window.label)
 
 
 def summary_mark(row: LimitRow, shown: LimitWindow) -> str | None:
@@ -1225,18 +1226,16 @@ class SummaryFit:
     show_label: bool
 
 
-SUMMARY_LABEL_CELLS = 3
-"""A one-line summary's window label and its gap, within `summary_fit`'s `fixed`."""
-
-
-def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryFit:
+def summary_fit(*, longest: int, fixed: int, label: int, reset: int, width: int) -> SummaryFit:
     """The shed order both one-line summaries keep, for every line at once.
 
-    `fixed` is a line's cells besides the name and the countdown, its label included;
+    `fixed` is a line's cells besides the name, the label and the countdown; `label` is the
+    widest window label's cells and its gap;
     `reset` is the countdown column's cells, 0 when no line has one. The name is squeezed
     first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label; and a line
     still too wide takes the rest from the name.
     """
+    fixed += label
     name_width = min(SUMMARY_LONGEST_NAME, longest)
     show_reset = reset > 0
     if name_width + fixed + reset > width:
@@ -1246,7 +1245,7 @@ def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryF
         name_width = max(SUMMARY_SHORTEST_NAME, min(SUMMARY_LONGEST_NAME, width - fixed, longest))
     show_label = name_width + fixed <= width
     if not show_label:  # the last cell comes from the name, never from the figure or its mark
-        name_width = max(1, min(name_width, width - fixed + SUMMARY_LABEL_CELLS))
+        name_width = max(1, min(name_width, width - fixed + label))
     return SummaryFit(name_width, show_reset, show_label)
 
 
