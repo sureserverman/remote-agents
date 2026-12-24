@@ -32,8 +32,10 @@ bounded, with the rollout file as the fallback; and, only when the owner has swi
 the owner's own token, five seconds bounded, with the status-line hop's recording as the
 fallback. A third is opt-in the same way: when the owner has switched
 `limits.cursor_limits_source` to `usage-api`, Cursor's month is asked of Cursor's server with
-the Cursor CLI's own login (`cursor.usage_api`). With the default switches nothing here touches
-the network.
+the Cursor CLI's own login (`cursor.usage_api`). OpenCode's and Antigravity's are opt-in too
+(`limits.opencode_limits_source`, `limits.agy_limits_source`); Antigravity's own `agy usage` is
+run, which asks Google. With the default switches nothing here but Codex's own server touches the
+network.
 
 **The providers publish very different amounts, and the asymmetry is the whole shape of this
 module.** Measured on this host on 2026-08-27 rather than taken from documentation, because
@@ -45,6 +47,8 @@ none of these formats is documented and all of them are free to change:
 | codex         | rollout `token_count.info`          | app server; rollout as fallback |
 | opencode      | `opencode.db` `message.data.tokens` | none written down               |
 | cursor-agent  | the pane's header, `grok_context`    | nothing; opt-in, Cursor's API   |
+| pi            | the last row it draws               | none                            |
+| agy           | the `ctx` mark under its input box  | nothing; opt-in, `agy usage`    |
 
 **Claude's limits are the one number that is not the session's own.** Claude Code receives
 `rate_limits` from the API and hands them to a *status line* command; it never persists them.
@@ -277,17 +281,15 @@ class ProfileUsageReaders:
         the read is a request on a connection rather than a sweep of a directory -- is awaited
         in place; every other reader is the file-backed kind and its `limits()` goes to a
         worker thread, because a filesystem sweep on the loop is what `_limits_reader` was
-        written to keep off it. Awaited one at a time rather than gathered, so the order the
-        readers were composed in is the order they answer in, with no sort afterwards.
+        written to keep off it. All are asked at once, since several ask a program or a server and
+        the lift pass gives the whole read 8 s; the answers keep the order the readers were
+        composed in.
 
         Dispatches to the readers it was given and composes none of its own (DEC-046): the set
         is built once by `compose_backend`, and this is only the second way of asking it.
         """
-        answers = []
-        for reader in self._readers:
-            profile = self._limits_profile_of(reader)
-            if profile is None:
-                continue
+
+        async def ask(reader: object, profile: ProfileId) -> AgentLimits:
             try:
                 limits_async = getattr(reader, "limits_async", None)
                 if limits_async is not None:
@@ -304,8 +306,12 @@ class ProfileUsageReaders:
                 # not `Exception` -- an `AttributeError` raised inside a reader is a bug, and it
                 # is meant to surface exactly as it does on the sync path.
                 answer = AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
-            answers.append(_publish_inventory_capability(reader, answer))
-        return tuple(answers)
+            return _publish_inventory_capability(reader, answer)
+
+        labelled = [(reader, self._limits_profile_of(reader)) for reader in self._readers]
+        return tuple(
+            await asyncio.gather(*(ask(reader, label) for reader, label in labelled if label))
+        )
 
     @staticmethod
     def _limits_profile_of(reader: object) -> ProfileId | None:

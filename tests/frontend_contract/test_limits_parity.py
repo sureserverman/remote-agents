@@ -841,7 +841,7 @@ def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
 ) -> None:
     """Every state, every layout, both surfaces, with the names the providers declare (red if
     either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that.
-    A name longer than the compact column is cut there with `…`."""
+    Only the two one-line forms cut a name longer than their column, with `…`."""
     names = profile_names()
     name = names[str(profile)].lower()
     for reading in _every_state(profile):
@@ -854,6 +854,7 @@ def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
         }
         for surface, text in drawn.items():
             cut = re.search(r"^\W*(\w{6,})…", text, re.MULTILINE)
+            cut = cut if surface in ("terminal, compact", "bot, summary") else None
             shown = name in text or (cut is not None and name.startswith(cut.group(1)))
             assert shown, (surface, text)
             assert "cursor-agent" not in text, (surface, text)

@@ -276,15 +276,16 @@ def test_a_clock_that_went_backwards_asks_again() -> None:
 
 
 def test_the_default_runner_passes_the_environment_and_bounds_the_output(tmp_path: Path) -> None:
-    """The production `run` hands over exactly the environment it was given, closes stdin and
-    reads no more than the bound."""
+    """The production `run` hands over exactly the environment it was given, closes stdin, runs
+    from `/` and reads no more than the bound."""
     from remote_agents.adapters.agents.usage_command import run_bounded
 
     script = tmp_path / "fake-grok"
     script.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then echo "grok 2.0.13 (x) [unified]"; exit 0; fi\n'
-        'printf \'{"home":"%s","token":"%s"}\' "$HOME" "${TELEGRAM_BOT_TOKEN-unset}"\n',
+        'printf \'{"home":"%s","token":"%s","from":"%s","told":"%s"}\' '
+        '"$HOME" "${TELEGRAM_BOT_TOKEN-unset}" "$(pwd)" "$(cat)"\n',
         encoding="utf-8",
     )
     script.chmod(0o700)
@@ -293,7 +294,10 @@ def test_the_default_runner_passes_the_environment_and_bounds_the_output(tmp_pat
     code, out, _ = run_bounded((str(script), "usage", "--json"), 5.0, env)
 
     assert code == 0
-    assert json.loads(out) == {"home": "/h", "token": "unset"}
+    assert json.loads(out) == {"home": "/h", "token": "unset", "from": "/", "told": ""}
+
+    script.write_text("#!/bin/sh\nhead -c 200000 /dev/zero\n", encoding="utf-8")
+    assert len(run_bounded((str(script),), 5.0, env)[1]) == 64 * 1024 + 1
 
 
 def test_a_run_that_overruns_is_killed_with_everything_it_started(tmp_path: Path) -> None:

@@ -59,10 +59,11 @@ remote-agents install-agent-hooks --provider claude
 
 Nothing else on the host is waiting on you for this. Codex's limits are asked of `codex
 app-server` and fall back to its own rollout files, so no hook of ours stands behind them.
-OpenCode's account limits and Cursor's are both read only once you switch them on in Settings;
+OpenCode's account limits, Cursor's and Antigravity's are read only once you switch them on in Settings;
 OpenCode's declared shape has no authorized measured sample yet, so its own account
 currently reads *withheld, see Settings*. `remote-agents doctor` reports which state this host is
-in on its `claude_limits`, `opencode_plugin` and `opencode_limits_source` lines, without moving
+in on its `claude_limits`, `opencode_plugin`, `opencode_limits_source` and
+`agy_limits_source` lines, without moving
 `healthy`.
 
 To pass the script an option you need bash's `-s --`. A piped `bash --no-onboard` is bash's own
@@ -136,7 +137,10 @@ exits non-zero; there is no restart to remember by hand. A service that was stop
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
 explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest.
 
-**Re-run the OpenCode plugin installer after upgrading**: `remote-agents install-agent-hooks
+**Upgrading to 0.95.0 or later, run the `install-agent-hooks` line of every agent you use again**;
+the [runbook](docs/operator-runbook.md) says why.
+
+**Re-run the OpenCode plugin installer after every upgrade**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
 The plugin is generated when the installer runs, so a new release otherwise leaves the old one
 in place and `doctor` says `OpenCode plugin out of date`. Until then new OpenCode 2 sessions send
@@ -295,9 +299,10 @@ press cannot be repeated into a second launch.
 A session's detail also reports what its agent has spent: the context window it is currently
 carrying. **The rate-limit windows are not there**, and deliberately — they belong to the whole
 agent rather than to any one session, so they are reported once per agent instead: under the
-counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. Both are read from the working
-files the provider itself writes, except the context of Grok, Pi and Antigravity (below) — nothing is asked of the agent,
-and nothing leaves the host.
+counts on the Sessions list in Telegram, and in the local terminal's own Limits pane. The context is read from the
+working files the provider itself writes, except that of Grok, Pi and Antigravity (below): nothing is asked of the
+agent, and nothing leaves the host. The limits can need a question: Codex's own server is asked, and each switch in
+Settings says what it asks and with which login.
 The providers publish very different amounts, and the screen says which case it is in rather
 than filling a gap: codex reports its context against a stated window and both its rate limits;
 claude's transcript records what a turn used and never the ceiling it used it out of, so its
@@ -683,7 +688,7 @@ an agent displayed in it at the time would go with it.
 binding of ours would be a key you lose without being able to tell which side took it.
 
 **An agent's own F2.** F2 opens Settings in the left pane. OpenCode, Grok Build and Antigravity bind F2
-themselves. With either focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
+themselves. With one of them focused, press the configured tmux prefix (usually Ctrl+B), then F2. In
 OpenCode that cycles the model. Antigravity also binds F4, F6 and F7, which the console keeps, and F5,
 which reaches it and starts its voice dictation.
 
@@ -717,7 +722,7 @@ which both begin by choosing a project. The sessions and feed panes offer neithe
 | F2 | Open Settings in the left pane. |
 | F3 | Hide or show the three right panes. |
 | F4 | Show sessions waiting for your answer. Each row gives a current reason. Enter opens that session. In the other session lists, here and on the bot, such a session reads *waiting for input*. A list follows an answer within about a minute, the bot’s open Sessions page within seconds; the bot’s project page and an open detail when you open them again. |
-| F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent. Use it to check an external change before the next automatic update. |
+| F5 | Refresh the current screen. From an agent, refresh the console session list and keep typing in the agent; Antigravity gets the key itself, and starts its voice dictation. Use it to check an external change before the next automatic update. |
 | F6 | Open a fresh session in the displayed agent’s exact working folder, with the same project, profile and effective permissions. It acts on one press; the result names the source and folder. The original closes gracefully once the replacement has a verified empty prompt. Enter your execution command yourself. |
 | F7 | Open Add Project. |
 | F8 | Gracefully stop the displayed session. With Projects displayed, select a visible Sessions row first. |

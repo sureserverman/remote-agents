@@ -39,9 +39,10 @@ claude_limits_source = "status-line"
 cursor_limits_source = "off"
 
 # Whether the service reads Antigravity's account limits at all. The default, "off", starts
-# nothing. "usage-command" lets the service run `agy usage`, at most once a minute, which calls
-# Google with your login. It spends no quota. That is an outbound call the service otherwise never
-# makes, which is why it is opt-in. Settings on either surface writes this key.
+# nothing. "usage-command" lets the service and the console each run `agy usage`, at most once a
+# minute, which calls Google with your login. It spends no quota. That is an outbound call the
+# service otherwise never makes, which is why it is opt-in. Settings on either surface writes this
+# key.
 agy_limits_source = "off"
 
 # Whether an early limits reset is told in Telegram, and how long the message stays before it

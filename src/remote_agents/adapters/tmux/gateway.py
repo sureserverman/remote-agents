@@ -1094,7 +1094,7 @@ class TmuxGateway:
         sessions list lost rows on every oversized fit until it was one row high.
 
         Returns that cap, so that a surface can draw less where its rows do not fit; `None`
-        where the pane is not found.
+        where tmux's answer does not name the pane. A pane that is gone raises.
         """
         listing = await self._runner.run(*self._base_argv(), *pane_column_args(pane_id))
         ceiling = fit_ceiling(pane_id, listing)

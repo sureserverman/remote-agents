@@ -919,9 +919,9 @@ _LIMIT_COMMENTS: dict[str, str] = {
     ),
     "agy_limits_source": (
         '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
-        '# starts nothing. "usage-command" lets the service run `agy usage`, at most once a\n'
-        "# minute, which calls Google with your login. It spends no quota. That is a call out\n"
-        "# the service otherwise never makes, which is why it is opt-in."
+        '# starts nothing. "usage-command" lets the service and the console each run\n'
+        "# `agy usage`, at most once a minute, which calls Google with your login. It spends no\n"
+        "# quota. That is a call out the service otherwise never makes, which is why it is opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"

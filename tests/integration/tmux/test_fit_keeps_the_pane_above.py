@@ -82,7 +82,7 @@ async def test_an_oversized_fit_and_its_shrink_leave_the_sessions_list_its_rows(
         await _stop(runner, socket)
 
 
-async def test_a_fit_of_a_pane_that_is_gone_names_no_number_and_moves_nothing(
+async def test_a_fit_of_a_pane_that_is_gone_raises_and_moves_nothing(
     tmp_path: Path,
 ) -> None:
     socket = _socket()

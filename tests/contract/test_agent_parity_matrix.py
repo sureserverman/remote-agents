@@ -79,11 +79,13 @@ def _register(name: str) -> str:
     """One register's text. The vault is a network drive that can stop answering, and a read then
     never returns: so a process of its own reads it, which can be killed."""
     try:
+        there = subprocess.run(["test", "-d", str(_REGISTERS)], timeout=20).returncode == 0
         ran = subprocess.run(["cat", str(_REGISTERS / name)], capture_output=True, timeout=20)
     except subprocess.TimeoutExpired:  # pragma: no cover - the drive did not answer
         pytest.skip("the drive that holds the decision and backlog registers does not answer")
-    if ran.returncode != 0:  # pragma: no cover - the vault is not always mounted
+    if not there:  # pragma: no cover - the vault is not always mounted
         pytest.skip("the decision and backlog registers are not mounted on this host")
+    assert ran.returncode == 0, ran.stderr.decode()
     return ran.stdout.decode()
 
 

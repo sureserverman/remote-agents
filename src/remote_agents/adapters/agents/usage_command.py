@@ -4,7 +4,8 @@
 it overruns. `AskedAside` keeps such a command off its callers' clocks: the run has a thread of
 its own, one at a time, a caller waits for it only so long, and an answer serves for a minute from
 when it landed. The lift pass reads every provider inside 8 s
-(`limit_lifts.READ_TIMEOUT_SECONDS`), so a slow program must cost its own reading only.
+(`limit_lifts.READ_TIMEOUT_SECONDS`) and asks them at once, so a slow program costs its own
+reading only.
 """
 
 from __future__ import annotations
@@ -23,8 +24,7 @@ from remote_agents.ports.agent_usage_support import _moment
 #: Such an answer is a few hundred bytes. A larger output is not that answer.
 MAX_OUTPUT_BYTES = 64 * 1024
 
-#: How long a caller waits for a run in flight: inside the lift pass's read bound, with room for
-#: a read before it.
+#: How long a caller waits for a run in flight: inside the lift pass's read bound.
 WAIT_SECONDS = 4.5
 
 MEMO_SECONDS = 60.0

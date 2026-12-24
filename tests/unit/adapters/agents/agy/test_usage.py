@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -144,6 +145,23 @@ def test_an_answer_serves_for_a_minute() -> None:
     for seconds, runs in ((0, 1), (59, 1), (60, 2)):
         now[0] = NOW + timedelta(seconds=seconds)
         assert reader.limits().windows and len(program.calls) == runs
+
+
+def test_a_program_slower_than_a_caller_waits_has_no_figure_until_it_answers(monkeypatch) -> None:
+    monkeypatch.setattr(usage_command, "WAIT_SECONDS", 0.1)
+    release = threading.Event()
+
+    def slow(*_: object) -> tuple[int, bytes, bytes]:
+        release.wait(10)
+        return 0, SAVED.encode(), b""
+
+    reader = AgyUsageReader(locate=lambda: "/opt/agy", run=slow, now=lambda: NOW)
+    early = reader.limits()
+    assert (early.absence, early.windows, early.note) == (LimitsAbsence.UNREADABLE, (), None)
+
+    release.set()
+    monkeypatch.setattr(usage_command, "WAIT_SECONDS", 10)
+    assert reader.limits().windows
 
 
 @pytest.mark.parametrize("value", ["off", "", "on", "usage-api", "agy", None, 1])

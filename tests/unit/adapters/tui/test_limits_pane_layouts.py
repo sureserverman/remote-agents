@@ -298,7 +298,7 @@ async def _five_agents() -> tuple[AgentLimits, ...]:
     )
 
 
-def _console(column: _Column) -> RemoteAgentsTui:
+def _console(column: _Column | None) -> RemoteAgentsTui:
     names = ("claude", "codex", "cursor-agent", "opencode", "agy")
     context = TuiContext(
         backend=backend_for(
@@ -312,7 +312,7 @@ def _console(column: _Column) -> RemoteAgentsTui:
         names=profile_names(),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
         console_hosted=True,
-        console_fit_pane=column.fit,
+        console_fit_pane=column.fit if column else None,
     )
     return RemoteAgentsTui(context)
 
@@ -324,20 +324,22 @@ async def _pane_rows(app: RemoteAgentsTui, pilot) -> list[str]:
     return [str(pane.get_option_at_index(i).prompt) for i in range(pane.option_count)]
 
 
-@pytest.mark.parametrize("most", [None, RuntimeError("no such pane"), 15])
+@pytest.mark.parametrize("most", ["no console", None, RuntimeError("no such pane"), 15])
 async def test_the_rows_stay_stacked_where_they_fit_or_tmux_names_no_number(most) -> None:
-    app = _console(_Column(most=most))
+    app = _console(None if most == "no console" else _Column(most=most))
     async with app.run_test(size=(31, 8)) as pilot:
         await app.push_screen(LimitsPaneScreen())
         assert len(await _pane_rows(app, pilot)) == 13
 
 
-async def test_five_agents_show_every_row_on_a_console_of_80_by_24() -> None:
+@pytest.mark.parametrize("most", [11, 14])
+async def test_five_agents_show_every_row_on_a_console_of_80_by_24(most: int) -> None:
     """The column there is 31 cells wide. Sessions keep 9 of its 23 rows, so this pane can have 11
-    with one left for the feed, and five agents' stacked rows need 15 (red if they stay stacked)."""
-    column = _Column(most=11)
+    with one left for the feed, and five agents' stacked rows need 15 (red if they stay stacked).
+    It has the 7 rows that it asked for, as tmux leaves it."""
+    column = _Column(most=most)
     app = _console(column)
-    async with app.run_test(size=(31, 8)) as pilot:
+    async with app.run_test(size=(31, 7)) as pilot:
         await app.push_screen(LimitsPaneScreen())
         small = await _pane_rows(app, pilot)
         assert [line.split()[0] for line in small] == [

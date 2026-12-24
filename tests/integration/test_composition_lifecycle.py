@@ -2293,7 +2293,7 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
 
     declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
     assert list(backend.limits_sources) == declaring
-    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent"]
+    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent", "agy"]
     specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
     for profile_id, setting in backend.limits_sources.items():
         assert setting.profile_id == profile_id

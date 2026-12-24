@@ -2459,8 +2459,8 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
   `model_cycle_recent`, and Grok Build and Antigravity bind `F2` too. At each of these panes, press the tmux prefix
   (usually `Ctrl-b`), then `F2`. Claude Code, Codex and Pi bind no function key.
-  Antigravity also binds `F4`, `F6` and `F7`, which the console keeps, and `F5`. The console does not
-  take `F5`, so it reaches Antigravity and starts its voice dictation.
+  Antigravity also binds `F4`, `F6` and `F7`, which the console keeps, and `F5`. The console hands
+  `F5` to it, which starts its voice dictation.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a

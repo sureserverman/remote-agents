@@ -64,7 +64,7 @@ def install_named_entry(path: Path, provider: _HookProvider, command: str) -> tu
     _refuse_an_entry_that_is_not_ours(path, document, provider)
     installed = {**document, shape.key: _entry(command, provider)}
     content = settings.style.render(installed)
-    note = _runs_beside(document, shape)
+    note = _runs_beside(document, provider)
     if note:
         note = f". Note: {note} runs this command too, so each event is now reported twice"
     if content == settings.content:
@@ -89,7 +89,7 @@ def remove_named_entry(path: Path, provider: _HookProvider) -> tuple[bool, str]:
         return False, f"no settings file at {path}"
     document = read_hook_document(path, None)
     _refuse_an_entry_that_is_not_ours(path, document, provider)
-    note = _runs_beside(document, shape)
+    note = _runs_beside(document, provider)
     if note:
         note = f". Note: {note} runs this command too, and was left as it is"
     if shape.key not in document:
@@ -117,7 +117,7 @@ def named_entry_state(path: Path, provider: _HookProvider, command: str) -> Hook
     document = read_hook_document(path, None)
     if shape.key in document and not _is_ours(document[shape.key], provider):
         return HookState.EDITED
-    if _runs_beside(document, shape):
+    if _runs_beside(document, provider):
         return HookState.EDITED
     if shape.key not in document:
         return HookState.MISSING
@@ -143,9 +143,9 @@ def runs_nothing_of_ours(path: Path, provider: _HookProvider) -> bool:
         return True
     ours = document.get(_shape(provider).key)
     switched_off = isinstance(ours, dict) and ours.get("enabled") is False
-    if not switched_off and any(_runs_ours(command) for command in _commands(ours)):
+    if not switched_off and any(_runs_ours(command, provider.name) for command in _commands(ours)):
         return False
-    return not _runs_beside(document, _shape(provider))
+    return not _runs_beside(document, provider)
 
 
 def _shape(provider: _HookProvider) -> _NamedEntry:
@@ -207,22 +207,21 @@ def _refuse_an_entry_that_is_not_ours(
         )
 
 
-def _runs_beside(document: Mapping[str, Any], shape: _NamedEntry) -> str:
+def _runs_beside(document: Mapping[str, Any], provider: _HookProvider) -> str:
     """The other entries that run our command, by name. One switched off runs nothing."""
     return ", ".join(
         f'"{name}"'
         for name, entry in document.items()
-        if name != shape.key
+        if name != _shape(provider).key
         and not (isinstance(entry, dict) and entry.get("enabled") is False)
-        and any(_runs_ours(command) for command in _commands(entry))
+        and any(_runs_ours(command, provider.name) for command in _commands(entry))
     )
 
 
-def _runs_ours(line: str) -> bool:
-    """Whether this command line runs the spool command for Antigravity, the one agent with a named
-    entry, however an owner spelled it. Quoted text, a comment, or a run for another agent does not.
-    """
-    return any(_runs_it(words) for words in _commands_on(line) if words)
+def _runs_ours(line: str, agent: str) -> bool:
+    """Whether this command line runs the spool command for this agent, however an owner spelled
+    it. Quoted text, a comment, or a run for another agent does not."""
+    return any(_runs_it(words, agent) for words in _commands_on(line) if words)
 
 
 def _commands_on(line: str) -> list[list[str]]:
@@ -250,7 +249,7 @@ def _unquoted(piece: re.Match[str]) -> str:
     return text[1:].strip("\n") if text[0] == "\\" else text
 
 
-def _runs_it(words: list[str]) -> bool:
+def _runs_it(words: list[str], agent: str) -> bool:
     while words and re.match(r"\w+=", words[0]):
         words = words[1:]
     words = [part for word in words for part in _MODULE.get(word, (word,))]
@@ -260,12 +259,14 @@ def _runs_it(words: list[str]) -> bool:
     for at, name in enumerate(names):
         if name in _SHELLS:
             scripts = zip(words[at + 1 :], words[at + 2 :], strict=False)
-            return any(re.fullmatch(r"-\w*c", flag) and _runs_ours(said) for flag, said in scripts)
+            return any(
+                re.fullmatch(r"-\w*c", flag) and _runs_ours(said, agent) for flag, said in scripts
+            )
         by_module = words[at : at + 2] == ["-m", "remote_agents"]
         if by_module or name == "remote-agents":
             rest = words[at + 1 + by_module :]
             pairs = zip(rest, rest[1:], strict=False)
-            named = "--provider=agy" in rest or ("--provider", "agy") in pairs
+            named = f"--provider={agent}" in rest or ("--provider", agent) in pairs
             return rest[:1] == ["agent-event"] and named
     return False
 
