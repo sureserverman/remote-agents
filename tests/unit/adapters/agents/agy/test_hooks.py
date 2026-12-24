@@ -93,7 +93,8 @@ class Host:
         self.clock = START
         self.title, self.pane = CLEAR, pane("busy")
         self.running = [SESSION]
-        self.on_capture = lambda: None
+        self.on_capture = self.on_settle = lambda: None
+        self.settled: list[object] = []
         self.spooled = b""
         self.hook(*notes_before)
 
@@ -112,12 +113,16 @@ class Host:
                 raise self.pane
             return self.pane
 
+        async def settle(session: object) -> None:
+            self.settled.append(session)
+            self.on_settle()
+
         notes = FileAskNotes(self.spool)
         self._watcher = CodexApprovalWatcher(
             Store(),
             title,
             watched_profiles=profiles_watched_by_title(),
-            noted=NotedAsks(ask_cards(), notes.latest, capture, notes.sweep),
+            noted=NotedAsks(ask_cards(), notes.latest, capture, notes.sweep, settle),
             now=self._tick,
         )
 
@@ -1025,3 +1030,27 @@ def test_the_watcher_keeps_no_word_of_the_pane_or_the_note(host: Host) -> None:
 )
 def test_only_antigravitys_own_title_waits(host: Host, title: str, waits: bool) -> None:
     assert bool(host.look(title, drawn("command_card"))) is waits
+
+
+def test_a_question_that_went_is_looked_at_once_for_the_end_of_its_turn(tmp_path) -> None:
+    """A No in the pane ends the turn, and no hook tells of it."""
+    host = Host(tmp_path)
+    assert not host.look(CLEAR) and host.settled == [], "nothing had waited"
+    assert host.look(WAITING, drawn("command_card")) and host.settled == []
+    host.look(CLEAR, pane("command_card_declined"))
+    host.look(CLEAR)
+    assert host.settled == [SESSION]
+
+
+def test_a_look_that_fails_or_hangs_stops_no_other(tmp_path, monkeypatch) -> None:
+    host = Host(tmp_path)
+    host._watcher._title_timeout = 0.05
+
+    def fail() -> None:
+        raise RuntimeError("no pane")
+
+    host.on_settle = fail
+    for _ in range(2):
+        assert host.look(WAITING, drawn("command_card"))
+        assert host.look(CLEAR) == ()
+    assert host.settled == [SESSION, SESSION]

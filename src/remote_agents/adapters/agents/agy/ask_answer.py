@@ -197,7 +197,7 @@ class AgyAskAnswers:
             if not note.aside
             and (_too_long(note) or _letters(note.command or "").endswith(end) and note.command)
         ]
-        if len(ends) != 1 or _too_long(ends[0]):
+        if not end or len(ends) != 1 or _too_long(ends[0]):
             return _unshown(session_id, mark)
         return replace(_shown(session_id, ends[0]), resources=())
 
@@ -216,9 +216,8 @@ class AgyAskAnswers:
         (asks,) = fitting
         if len(own) >= CALLS_KEPT or any(_may_be(card, note) for note in own if note is not asks):
             return _unshown(session_id, card.mark)
-        if len(aside) >= ASIDE_CALLS_KEPT or any(
-            _may_be(card, note) for note in aside if note.command != asks.command
-        ):
+        # The same command too: after `/clear` it may be the new conversation's own request.
+        if len(aside) >= ASIDE_CALLS_KEPT or any(_may_be(card, note) for note in aside):
             raise AskUnreadable("the card may be about another agent's call")
         return _shown(session_id, asks)
 

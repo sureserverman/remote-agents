@@ -127,7 +127,13 @@ async def test_a_real_card_is_told_with_its_words_once(tmp_path: Path) -> None:
             SimpleNamespace(list=running),
             drill.terminal.pane_title,
             watched_profiles=profiles_watched_by_title(),
-            noted=NotedAsks(ask_cards(), notes.latest, drill.terminal.styled_screen, notes.sweep),
+            noted=NotedAsks(
+                ask_cards(),
+                notes.latest,
+                drill.terminal.styled_screen,
+                notes.sweep,
+                drill.terminal.settle_turn,
+            ),
         )
         assert await watcher.poll() == ()
         await _say(drill, session_id, "Run this shell command: cp /dev/null made.txt")

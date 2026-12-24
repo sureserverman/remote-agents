@@ -325,6 +325,19 @@ async def test_a_card_of_the_conversation_that_counts_as_another_is_not_an_older
     assert await agy.call(later).unknown()
 
 
+async def test_an_old_allow_never_answers_the_same_command_of_the_next_conversation(
+    tmp_path,
+) -> None:
+    """No in the pane, then `/clear`, before anybody looked: the first conversation still counts as
+    the session's own, and its refused call stays noted."""
+    agy = Agy(tmp_path).call(_model_call(0), COMMAND)
+    ask = await agy.ask()
+    agy.call(saved("session_start", **ANOTHER), _model_call(0, **ANOTHER), COMMAND | ANOTHER)
+
+    assert await agy.unknown()
+    assert await agy.press(ask) is AskDelivery.NOT_SENT and agy.pane.keys == []
+
+
 async def test_another_agents_call_that_may_be_drawn_like_this_one_leaves_it(tmp_path) -> None:
     agy = Agy(tmp_path).call(_model_call(0), COMMAND)
     ask = await agy.ask()
@@ -392,23 +405,29 @@ async def test_a_card_that_is_cut_is_left_to_the_pane(tmp_path, cut) -> None:
     assert await Agy(tmp_path, cut).call(COMMAND).left_to_the_pane()
 
 
-@pytest.mark.parametrize("name", ["\x1b[1mRequesting", "\x1b[1mRun this"])
+@pytest.mark.parametrize("name", ["\x1b[1mRequesting", "finished-with-the-copy\n\n"])
 async def test_a_card_that_the_pane_shows_the_end_of_is_still_there(tmp_path, name) -> None:
     """The pane was made smaller. The card is the one that the owner was shown, and the buttons
     wait for it."""
     agy = Agy(tmp_path).call(COMMAND, a_call("run_command", CommandLine="git push"))
     ask = await agy.ask()
-    agy.pane.before = CARD[CARD.index(name) :]
-    if name.endswith("Run this"):  # no word of the command is left to tell by
-        agy = Agy(tmp_path / "alone").call(COMMAND)
-        ask = await agy.ask()
-        agy.pane.before = CARD[CARD.index(name) :]
-
+    agy.pane.before = CARD[CARD.rindex(name) :]
     assert out_of_sight(await agy.ask(), ask)
     rule = ask_rule(agy.agent)
     assert await rule.answer(agy.pane.session_id, ask, ONCE) is AskOutcome.UNREACHABLE
     agy.pane.before = CARD
     assert await rule.answer(agy.pane.session_id, ask, ONCE) is AskOutcome.ANSWERED
+
+
+async def test_a_card_with_no_word_of_its_command_on_the_pane_is_not_told_to_be_an_older_one(
+    tmp_path,
+) -> None:
+    agy = Agy(tmp_path).call(COMMAND)
+    ask = await agy.ask()
+    agy.pane.before = drawn("command_card_long")
+
+    assert await agy.left_to_the_pane()
+    assert await ask_rule(agy.agent).answer(agy.pane.session_id, ask, ONCE) is AskOutcome.GONE
 
 
 async def test_a_taller_card_that_took_its_place_is_another_request(tmp_path) -> None:
@@ -625,14 +644,18 @@ async def test_the_same_command_twice_in_one_step_is_left_to_the_pane(tmp_path) 
     assert await agy.press(ask) is AskDelivery.NOT_SENT and agy.pane.keys == []
 
 
-async def test_another_agents_call_does_not_replace_the_request(tmp_path) -> None:
-    """A second `agy` that runs the same words while the card stands."""
+async def test_another_agents_call_with_the_same_words_leaves_the_request_and_no_key(
+    tmp_path,
+) -> None:
+    """A second `agy` that runs the same words while the card stands, or the conversation that
+    `/clear` opened: nothing tells the two apart."""
     agy = Agy(tmp_path).call(saved("pre_invocation"), COMMAND)
     ask = await agy.ask()
     agy.call(COMMAND | {"conversationId": "another", "rootConversationId": "another"})
 
     assert [note.aside for note in agy.notes] == [False, True]
-    assert await agy.ask() == ask
+    assert await agy.unknown()
+    assert await agy.press(ask) is AskDelivery.NOT_SENT and agy.pane.keys == []
 
 
 async def test_a_card_that_stays_is_not_confirmed(tmp_path) -> None:

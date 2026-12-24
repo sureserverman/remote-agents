@@ -46,7 +46,7 @@ required before these become canonical.
     command twice in one step, on a card that cuts the command, or for a command that itself holds a
     tab or another sign that a screen does not show as it is. Nor are there after 32 calls in
     one step, or 128 of helper agents and other `agy`s in one turn: older ones are not kept. The notice
-    then says "Cannot be shown whole here", unless a helper agent's call is what makes it uncertain. This
+    then says "Cannot be shown whole here", unless a call of a helper agent or of another conversation is what makes it uncertain. This
     rests on the hook having noted the call: if it could not, and another noted call wraps to the same
     rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does

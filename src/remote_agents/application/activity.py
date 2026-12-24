@@ -414,6 +414,10 @@ class NotedAsks:
     sweep: Callable[[Collection[str]], None]
     """Forget the notes of every session but these (`AskNotes.sweep`)."""
 
+    settle: Callable[[SessionId], Awaitable[None]]
+    """Told when a question has gone from the pane (`AskPane.settle_turn`). A No there ends the
+    turn, and no hook tells of it."""
+
 
 class CodexApprovalWatcher:
     """Watch the titles of the agents whose hook cannot say that they wait: Antigravity, and Codex
@@ -545,7 +549,8 @@ class CodexApprovalWatcher:
             card_on = None if self._noted is None else self._noted.cards.get(str(record.profile_id))
             if card_on is not None:
                 if not action_required:
-                    self._told.pop(key, None)
+                    if self._told.pop(key, None) is not None:
+                        await self._settled(record.session_id)
                     continue
                 ask = await self._card_ask(record.session_id, card_on)
                 if ask is not None:
@@ -561,6 +566,13 @@ class CodexApprovalWatcher:
             ):
                 activities.append(activity)
         return tuple(activities)
+
+    async def _settled(self, session_id: SessionId) -> None:
+        assert self._noted is not None
+        try:
+            await asyncio.wait_for(self._noted.settle(session_id), timeout=self._title_timeout)
+        except Exception:
+            _LOG.warning("could not look whether a turn ended with its question")
 
     async def _card_ask(
         self, session_id: SessionId, card_on: Callable[[str], AskCard | None]

@@ -205,12 +205,15 @@ def _seen_on_its_card(directory: Path) -> AgentActivity:
     async def screen(_session: object) -> str:
         return (tests / "fixtures/panes/agy/command_card_styled.txt").read_text("utf-8")
 
+    async def nothing(_session: object) -> None:
+        return None
+
     notes = FileAskNotes(directory)
     watcher = CodexApprovalWatcher(
         SimpleNamespace(list=running),
         title,
         watched_profiles=profiles_watched_by_title(),
-        noted=NotedAsks(ask_cards(), notes.latest, screen, notes.sweep),
+        noted=NotedAsks(ask_cards(), notes.latest, screen, notes.sweep, nothing),
         now=lambda: _AT - timedelta(seconds=1),
     )
     (ask,) = asyncio.run(watcher.poll())

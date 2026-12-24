@@ -69,8 +69,9 @@ alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly ab
 
 **What follows from that.** The service goes on taking the cancelled turn for a running one, and its
 conversation for the session's own, until you press Interrupt, send a message from the bot or the
-terminal, or stop the session. A **Deny** from the bot is the exception: the service looks at the pane
-after it, and ends the turn itself. No payload tells a new conversation (`/clear`, `/resume`) begun before
+terminal, or stop the session. A question that is refused is the exception: the service looks at the
+pane after a **Deny** from the bot, and once it sees that a question went from the pane, some seconds
+after your own No. It then ends the turn itself. `/clear` within those seconds is too early. No payload tells a new conversation (`/clear`, `/resume`) begun before
 that from another `agy` that the turn itself started. So the session goes on naming the first one, also
 after later turns.
 
@@ -83,7 +84,8 @@ tells no end, and both last until you do one of the three things above.
 **While the wrong conversation counts as the session's own**, by either of these ways, whose call is
 whose is wrong too. The second of two questions drawn alike may not be told, and a standing question
 that matches no call is told again when the other `agy` makes one. A command card of the conversation
-that counts as another has no buttons in the bot, also when it is drawn like an older call.
+that counts as another has no buttons in the bot, also when it asks for the same command as an older
+call or is drawn like one.
 
 **Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
 the first card. No other came while either card stood. The service keeps the last 32 calls, so each
