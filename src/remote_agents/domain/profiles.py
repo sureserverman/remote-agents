@@ -29,30 +29,55 @@ class ProfileError(ValueError):
     """Raised when profile data is not one of the reviewed fixed definitions."""
 
 
-#: The one flag a preset may become, and the one value each preset may take. Reviewed data, like
-#: `_EXPECTED_LAUNCHES`: a vertical declares which of these it supports and can spell no other.
-_PERMISSION_FLAG = "--permission-mode"
-_PERMISSION_MODES: Mapping[PermissionPreset, str] = MappingProxyType(
+_CLAUDE_AND_GROK: Mapping[PermissionPreset, tuple[str, ...]] = MappingProxyType(
     {
-        PermissionPreset.ASK: "default",
-        PermissionPreset.APPROVE_FOR_ME: "auto",
-        PermissionPreset.FULL_ACCESS: "bypassPermissions",
+        PermissionPreset.ASK: ("--permission-mode", "default"),
+        PermissionPreset.APPROVE_FOR_ME: ("--permission-mode", "auto"),
+        PermissionPreset.FULL_ACCESS: ("--permission-mode", "bypassPermissions"),
+    }
+)
+#: What each preset adds to an agent's launch. Reviewed data, like `_EXPECTED_LAUNCHES`: a vertical
+#: declares which of its rows it supports and can spell no other.
+#:
+#: Antigravity takes the last `--settings` alone (1.6.4), so its Ask repeats the launch's own key.
+#: "Approve for me" has no row: it needs a sandbox this computer refuses, and Antigravity then asks
+#: instead without a word (1.6.3, `docs/acceptance-agy-permissions.md`).
+_PERMISSION_ARGUMENTS: Mapping[str, Mapping[PermissionPreset, tuple[str, ...]]] = MappingProxyType(
+    {
+        "claude": _CLAUDE_AND_GROK,
+        "cursor-agent": _CLAUDE_AND_GROK,
+        "agy": MappingProxyType(
+            {
+                PermissionPreset.ASK: (
+                    "--settings",
+                    '{"usageIndicators":["context"],'
+                    '"agentMode":"","toolPermission":"request-review"}',
+                ),
+                PermissionPreset.FULL_ACCESS: ("--dangerously-skip-permissions",),
+            }
+        ),
     }
 )
 
 
 @dataclass(frozen=True, slots=True)
 class LaunchPermissions:
-    """The presets one agent takes as a launch argument, and the argument each becomes."""
+    """The presets one agent takes at launch, and the arguments each becomes."""
 
-    modes: Mapping[PermissionPreset, str]
+    profile_id: ProfileId
+    rows: Mapping[PermissionPreset, tuple[str, ...]]
 
     def __post_init__(self) -> None:
-        if not self.modes or any(
-            _PERMISSION_MODES.get(preset) != mode for preset, mode in self.modes.items()
-        ):
+        reviewed = _PERMISSION_ARGUMENTS.get(str(self.profile_id), {})
+        if not self.rows or any(reviewed.get(preset) != row for preset, row in self.rows.items()):
             raise ProfileError("permission arguments must be curated exactly")
-        object.__setattr__(self, "modes", MappingProxyType(dict(self.modes)))
+        object.__setattr__(self, "rows", MappingProxyType(dict(self.rows)))
+
+    @classmethod
+    def reviewed(cls, profile_id: ProfileId, *presets: PermissionPreset) -> LaunchPermissions:
+        """The reviewed rows of `presets` for this agent. One it has no row for raises."""
+        rows = _PERMISSION_ARGUMENTS.get(str(profile_id), {})
+        return cls(profile_id, {preset: rows.get(preset, ()) for preset in presets})
 
     def arguments(self, preset: PermissionPreset | None) -> tuple[str, ...]:
         """What a launch or resume adds for `preset`: nothing for the agent's own configuration.
@@ -62,10 +87,10 @@ class LaunchPermissions:
         """
         if preset is None or preset is PermissionPreset.PROVIDER_DEFAULT:
             return ()
-        mode = self.modes.get(preset)
-        if mode is None:
+        row = self.rows.get(preset)
+        if row is None:
             raise ProfileError("this agent takes no such permission preset at launch")
-        return (_PERMISSION_FLAG, mode)
+        return row
 
 
 #: Each profile's executable, its ordinary launch argv, and the one remote-control variant

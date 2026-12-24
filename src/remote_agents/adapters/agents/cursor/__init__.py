@@ -92,12 +92,11 @@ def descriptor(
         # Measured 2026-12-22 on Grok 2.0.25: a launch with `--permission-mode` starts in the
         # mode named, whatever its own settings say. A resume passes the same argument.
         permission_presets=tuple(PermissionPreset),
-        launch_permissions=LaunchPermissions(
-            {
-                PermissionPreset.ASK: "default",
-                PermissionPreset.APPROVE_FOR_ME: "auto",
-                PermissionPreset.FULL_ACCESS: "bypassPermissions",
-            }
+        launch_permissions=LaunchPermissions.reviewed(
+            ProfileId("cursor-agent"),
+            PermissionPreset.ASK,
+            PermissionPreset.APPROVE_FOR_ME,
+            PermissionPreset.FULL_ACCESS,
         ),
         # One `Ctrl+C` ended an answer and a running command and fired `StopCancelled`; `Esc` did
         # nothing. Onto a draft it clears the draft and the turn goes on (2.0.25, 2026-12-22,

@@ -92,12 +92,11 @@ def descriptor(
         # Measured 2026-12-22 on 2.1.356: a launch with `--permission-mode` starts in the
         # mode named, whatever its own settings say. A resume passes the same argument.
         permission_presets=tuple(PermissionPreset),
-        launch_permissions=LaunchPermissions(
-            {
-                PermissionPreset.ASK: "default",
-                PermissionPreset.APPROVE_FOR_ME: "auto",
-                PermissionPreset.FULL_ACCESS: "bypassPermissions",
-            }
+        launch_permissions=LaunchPermissions.reviewed(
+            ProfileId("claude"),
+            PermissionPreset.ASK,
+            PermissionPreset.APPROVE_FOR_ME,
+            PermissionPreset.FULL_ACCESS,
         ),
         # One `Esc` ended an answer and a running command, and a typed draft stayed (2.1.356,
         # 2026-12-22, `docs/acceptance-2026-12-21-claude-interrupt.md`). `Ctrl+C` did too, but
