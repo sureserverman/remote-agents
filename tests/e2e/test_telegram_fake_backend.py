@@ -3080,7 +3080,7 @@ async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> N
     boundary.cancel_pending_redraw()
 
 
-async def _four_agents_at_their_widest() -> tuple[AgentLimits, ...]:
+async def _five_agents_at_their_widest() -> tuple[AgentLimits, ...]:
     soon = datetime.now(UTC) + timedelta(hours=23, minutes=30)
     return (
         AgentLimits(
@@ -3106,15 +3106,18 @@ async def _four_agents_at_their_widest() -> tuple[AgentLimits, ...]:
             stale_source="Cursor API",
         ),
         AgentLimits(ProfileId("opencode"), (UsageWindow("week", 100.0, soon),)),
+        AgentLimits(
+            ProfileId("agy"), (UsageWindow("week", 100.0, soon),), stale_source="agy usage"
+        ),
     )
 
 
 async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> None:
-    """A page of eight two-line rows over four agents at their widest is a third of the budget."""
+    """A page of eight two-line rows over five agents at their widest is a third of the budget."""
     boundary = _limits_block_boundary(
         *_many_sessions(8),
         claude=_FakeClaudeDefault(RemoteControlDefault.ON),
-        limits=_four_agents_at_their_widest,
+        limits=_five_agents_at_their_widest,
         host=FakeHostRemoteControl(HostConnection.CONNECTED),
     )
     chat = FakeChat()
@@ -3123,7 +3126,7 @@ async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> Non
 
     text = chat.content_messages[0].text
     # One `<code>` line per agent: the block no longer carries a source line or pace words.
-    assert text.count("↻ 23h ■</code>") == 4 and "<code>via " not in text, text
+    assert text.count("↻ 23h ■</code>") == 5 and "<code>via " not in text, text
     units = len(text.encode("utf-16-le")) // 2
     assert units < MAX_TELEGRAM_TEXT_UNITS // 2, units
 

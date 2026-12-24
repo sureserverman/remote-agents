@@ -1086,18 +1086,22 @@ class TmuxGateway:
         for tty in clients.split():
             await self._runner.run(*self._base_argv(), *paint_client_args(tty, palette.window))
 
-    async def fit_pane_height(self, pane_id: str, rows: int) -> None:
+    async def fit_pane_height(self, pane_id: str, rows: int) -> int | None:
         """Resize one console pane to *rows* rows; tmux takes them from the pane below. Raises.
 
         Capped at what the pane below can spare (`fit_ceiling`): past that tmux takes the rows
         from the pane above, and a later shrink gives them to the pane below instead, so the
         sessions list lost rows on every oversized fit until it was one row high.
+
+        Returns that cap, so that a surface can draw less where its rows do not fit; `None`
+        where the pane is not found.
         """
         listing = await self._runner.run(*self._base_argv(), *pane_column_args(pane_id))
         ceiling = fit_ceiling(pane_id, listing)
         if ceiling is None:
-            return
+            return None
         await self._runner.run(*self._base_argv(), *pane_height_args(pane_id, min(rows, ceiling)))
+        return ceiling
 
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]

@@ -979,18 +979,23 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
     def __init__(self) -> None:
         super().__init__()
         self._timer = None
+        #: The most rows tmux can give this pane, as its last fit answered. `None`: not known.
+        self._most_rows: int | None = None
+        self._compact = False
 
-    def _fit_own_pane(self, height: int) -> None:
-        """Ask tmux for exactly the rows this pane draws (the console facelift's cell budget).
+    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
+        """Whether the rows this width selects are more than tmux can give the pane.
 
-        The list's measured height, plus any other row the body shows (normally none: the
-        status, hint and filter are hidden here). Asked only when it differs from the pane's
-        height now, so the resize this causes, which redraws and re-measures, asks nothing
-        the second time round.
+        On an 80 by 24 console the stacked rows of four agents already took all but one row of
+        the feed, and five did not fit even so. One line per agent leaves the feed the rest.
         """
-        fit = self.services.console_fit_pane
-        if fit is None or not self.showing:
-            return
+        if width > 0 and self._most_rows is not None:
+            needed = layout_height(rows, width) + pane.gutter.height + self._rows_beside()
+            self._compact = self._most_rows < needed
+        return self._compact
+
+    def _rows_beside(self) -> int:
+        """The rows of this pane beside its list: normally none, or the border of the body."""
         body = self.query_one("#body")
         others = sum(
             child.outer_size.height
@@ -998,11 +1003,32 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
             if child.display and child.id != "limits-pane"
         )
         # Plus the frame's own border when the body carries it (`framed`).
-        wanted = height + others + body.gutter.height
-        if wanted != self.app.size.height:
+        return others + body.gutter.height
+
+    async def _fit(self, wanted: int) -> None:
+        fit = self.services.console_fit_pane
+        assert fit is not None
+        most = await fit(wanted)
+        if most is not None and most != self._most_rows:
+            self._most_rows = most
+            self._draw_limits()
+
+    def _fit_own_pane(self, height: int) -> None:
+        """Ask tmux for exactly the rows this pane draws (the console facelift's cell budget).
+
+        The list's measured height, plus any other row the body shows (normally none: the
+        status, hint and filter are hidden here). Asked only when it differs from the pane's
+        height now, so the resize this causes, which redraws and re-measures, asks nothing
+        the second time round. A compact pane asks at every draw: a taller window may have given
+        its rows to the panes beside this one, and only tmux knows.
+        """
+        if self.services.console_fit_pane is None or not self.showing:
+            return
+        wanted = height + self._rows_beside()
+        if wanted != self.app.size.height or self._compact:
             # Not exclusive (DEC-008 forbids a worker cancelling one in flight): a repeated fit
             # asks for the same rows, and tmux answers it the same way.
-            self.run_worker(fit(wanted), group="fit-pane", exit_on_error=False)
+            self.run_worker(self._fit(wanted), group="fit-pane", exit_on_error=False)
 
     def compose(self) -> ComposeResult:
         """The base body with the limits list in place of the list; same ids, no app chrome.

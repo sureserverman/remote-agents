@@ -26,6 +26,12 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 _AGENT_FOLDER = Path(".gemini") / "antigravity-cli"
 
 
+#: What its `?` page and `keybindings.json` bind (1.6.4): `F2` and `F4` on an entry of a list, the
+#: others on its voice modes. The console keeps `F4`, `F6` and `F7`. `F5`, and prefix with `F2`,
+#: reach the pane.
+_RESERVED_KEYS = frozenset({"F2", "F4", "F5", "F6", "F7"})
+
+
 def descriptor(
     *, limits_switch: Callable[[], str] | None = None, home: Path | None = None
 ) -> ProviderDescriptor:
@@ -66,6 +72,7 @@ def descriptor(
         sessions=sessions,
         usage=AgyLimitsSource(limits_switch, AgyUsageReader(home=home)),
         limits_source=LIMITS_SOURCE,
+        reserved_keys=_RESERVED_KEYS,
         turn_interrupt=AGY_INTERRUPT,
         ask_answers=lambda context: AgyAskAnswers(
             FileAskNotes(context.activity_directory), context.pane

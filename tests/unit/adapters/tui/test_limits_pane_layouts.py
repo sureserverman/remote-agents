@@ -14,12 +14,22 @@ pane -- the pane draws `nowrap`, so a wide line is a cut one.
 from __future__ import annotations
 
 import itertools
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from backends import SessionUseCaseDouble, backend_for
+from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines
+from remote_agents.adapters.tui.screens.dashboard import LimitsPaneScreen
+from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.session_views import BankedView, GrantView, LimitRow, LimitWindow
+from remote_agents.domain.models import ProfileId
+from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 
 GOLDEN = Path(__file__).parent / "golden" / "limits"
 
@@ -258,3 +268,89 @@ def test_no_line_of_any_layout_is_wider_than_its_pane_at_any_width() -> None:
                     ]
                     assert not too_wide, (width, how, percent, left, delta, too_wide[0])
     assert cases > 10_000
+
+
+class _Column:
+    """The console's right column under a limits pane, as `fit_pane_height` answers for it."""
+
+    def __init__(self, most: int | None | Exception) -> None:
+        self.most = most
+        self.asked: list[int] = []
+
+    async def fit(self, rows: int) -> int | None:
+        self.asked.append(rows)
+        if isinstance(self.most, Exception):
+            raise self.most
+        return self.most
+
+
+async def _five_agents() -> tuple[AgentLimits, ...]:
+    def window(kind: str, days: float) -> UsageWindow:
+        return UsageWindow(kind, 40.0, datetime.now(UTC) + timedelta(days=days))
+
+    both = (window("5h", 0.1), window("week", 3))
+    return (
+        AgentLimits(ProfileId("claude"), both),
+        AgentLimits(ProfileId("codex"), both),
+        AgentLimits(ProfileId("cursor-agent"), (window("month", 9),)),
+        AgentLimits(ProfileId("opencode"), both),
+        AgentLimits(ProfileId("agy"), (window("week", 3),)),
+    )
+
+
+def _console(column: _Column) -> RemoteAgentsTui:
+    names = ("claude", "codex", "cursor-agent", "opencode", "agy")
+    context = TuiContext(
+        backend=backend_for(
+            sessions=SessionUseCaseDouble(),  # type: ignore[arg-type]
+            projects=object(),  # type: ignore[arg-type]
+            refresh_catalogue=tuple,
+            catalogue=(),
+            limits=_five_agents,
+        ),
+        profiles=tuple(ProfileAvailability(name, True) for name in names),
+        names=profile_names(),
+        attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        console_hosted=True,
+        console_fit_pane=column.fit,
+    )
+    return RemoteAgentsTui(context)
+
+
+async def _pane_rows(app: RemoteAgentsTui, pilot) -> list[str]:
+    for _ in range(4):
+        await pilot.pause(0.05)
+    pane = app.screen.query_one("#limits-pane", OptionList)
+    return [str(pane.get_option_at_index(i).prompt) for i in range(pane.option_count)]
+
+
+@pytest.mark.parametrize("most", [None, RuntimeError("no such pane"), 15])
+async def test_the_rows_stay_stacked_where_they_fit_or_tmux_names_no_number(most) -> None:
+    app = _console(_Column(most=most))
+    async with app.run_test(size=(31, 8)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        assert len(await _pane_rows(app, pilot)) == 13
+
+
+async def test_five_agents_show_every_row_on_a_console_of_80_by_24() -> None:
+    """The column there is 31 cells wide. Sessions keep 9 of its 23 rows, so this pane can have 11
+    with one left for the feed, and five agents' stacked rows need 15 (red if they stay stacked)."""
+    column = _Column(most=11)
+    app = _console(column)
+    async with app.run_test(size=(31, 8)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        small = await _pane_rows(app, pilot)
+        assert [line.split()[0] for line in small] == [
+            "claude",
+            "codex",
+            "grok",
+            "openc…",
+            "antig…",
+        ]
+        assert column.asked[-1] == 5 + 2, "and the feed keeps the rows it does not need"
+
+        # The owner makes the window taller: the pane asks at each draw while it is compact.
+        column.most = 30
+        app.screen._draw_limits()
+        assert len(await _pane_rows(app, pilot)) == 13
+        assert column.asked[-1] == 13 + 2

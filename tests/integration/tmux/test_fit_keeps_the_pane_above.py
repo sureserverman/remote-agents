@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -69,13 +70,29 @@ async def test_an_oversized_fit_and_its_shrink_leave_the_sessions_list_its_rows(
         sessions, limits, feed = await _console_column(runner, socket)
         assert await _heights(runner, socket, sessions, limits, feed) == (17, 14, 11)
 
-        await gateway.fit_pane_height(limits, 30)
+        most = await gateway.fit_pane_height(limits, 30)
+        assert most == 24, "the surface is told how many rows it can have"
         assert await _heights(runner, socket, sessions, limits, feed) == (17, 24, 1), (
             "the fit took rows from the sessions list above it"
         )
 
-        await gateway.fit_pane_height(limits, 14)
+        assert await gateway.fit_pane_height(limits, 14) == most, "a fit does not change it"
         assert await _heights(runner, socket, sessions, limits, feed) == (17, 14, 11)
+    finally:
+        await _stop(runner, socket)
+
+
+async def test_a_fit_of_a_pane_that_is_gone_names_no_number_and_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    socket = _socket()
+    runner = AsyncTmuxRunner()
+    gateway = TmuxGateway(socket, runner, intent_directory=tmp_path / "intents")
+    try:
+        column = await _console_column(runner, socket)
+        with pytest.raises(RuntimeError):
+            await gateway.fit_pane_height("%999", 5)
+        assert await _heights(runner, socket, *column) == (17, 14, 11)
     finally:
         await _stop(runner, socket)
 
