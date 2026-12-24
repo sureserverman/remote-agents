@@ -438,9 +438,10 @@ class CodexApprovalWatcher:
     the note's words are the agent's own and the question is told with them. If not, it is told
     hedged and without words, as above. Each question is told once, and the next one is told though
     the title never went: it is drawn differently, or its call was noted after the last was told.
-    Missed is a second question drawn like the first, or on a screen no question can be read off,
-    when the title was not seen clear between them and its call was noted before the first was told
-    (two calls of one step) or is a subagent's. A question of which the pane shows only a part is
+    Missed, when the title was not seen clear between the two, is a second question on a screen no
+    question can be read off; and one drawn like the first that matches no note, when its call was
+    noted before the first was told (two calls of one step) or counts as another's. So is the second
+    of two calls of one step with the same words. A question of which the pane shows only a part is
     told once more when the pane's width changes. Of the screen a digest that names the question is
     kept, and of the look its time (DEC-194).
     """

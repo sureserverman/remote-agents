@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import stat
 import threading
@@ -52,7 +53,7 @@ def test_a_name_that_is_no_session_is_never_written(tmp_path: Path, name) -> Non
     assert not list(tmp_path.rglob("*x*"))
 
 
-def test_a_link_is_never_followed(tmp_path: Path) -> None:
+def test_a_link_is_replaced_and_never_followed(tmp_path: Path) -> None:
     theirs = tmp_path / "theirs"
     theirs.write_text("mine")
     link = _place(tmp_path) / _SESSION
@@ -63,7 +64,7 @@ def test_a_link_is_never_followed(tmp_path: Path) -> None:
     notes.keep(_SESSION, _NOTE)
 
     assert theirs.read_text() == "mine"
-    assert notes.latest(_SESSION) == ()
+    assert notes.latest(_SESSION) == (_NOTE,)
 
 
 def test_a_linked_directory_is_never_written_through(tmp_path: Path) -> None:
@@ -169,12 +170,37 @@ def test_two_hooks_at_once_lose_nothing(tmp_path: Path) -> None:
     assert sorted(note.detail or "" for note in kept) == sorted(note.detail or "" for note in notes)
 
 
-def test_a_long_session_keeps_its_last_calls_in_a_small_file(tmp_path: Path) -> None:
+def test_a_long_session_keeps_its_last_calls_alone(tmp_path: Path) -> None:
     notes = FileAskNotes(tmp_path)
-    for index in range(1200):
-        notes.keep(_SESSION, AskNote(_NOTE.at, f"$ {index} " + "\u00fc" * 200, None))
+    for index in range(40):
+        notes.keep(_SESSION, AskNote(_NOTE.at, f"$ {index}", None))
 
-    kept = [note.detail.split()[1] for note in notes.latest(_SESSION) if note.detail]
-    assert kept == [str(index) for index in range(1168, 1200)]
     (file,) = (tmp_path / "ask-notes").iterdir()
-    assert file.stat().st_size < 140_000 and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert len(file.read_bytes().splitlines()) == 32
+    kept = [note.detail for note in notes.latest(_SESSION)]
+    assert kept == [f"$ {index}" for index in range(8, 40)]
+
+
+def test_the_longest_calls_are_all_read_back(tmp_path: Path) -> None:
+    notes = FileAskNotes(tmp_path)
+    widest = AskNote(_NOTE.at, "\U0001f600" * 240, "a" * 64, aside=True)
+    for _ in range(33):
+        notes.keep(_SESSION, widest)
+
+    assert notes.latest(_SESSION) == (widest,) * 32
+
+
+def test_a_hook_that_cannot_have_the_lock_adds_its_call(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("remote_agents.adapters.agents.ask_notes._LOCK_SECONDS", 0.02)
+    notes = FileAskNotes(tmp_path)
+    notes.keep(_SESSION, _NOTE)
+    file = (tmp_path / "ask-notes" / _SESSION).stat().st_ino
+    held = os.open(tmp_path / "ask-notes", os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        notes.keep(_SESSION, _NOTE)
+        assert notes.latest(_SESSION) == (_NOTE, _NOTE)
+        # A new file here would drop what the lock's holder is writing.
+        assert (tmp_path / "ask-notes" / _SESSION).stat().st_ino == file
+    finally:
+        os.close(held)

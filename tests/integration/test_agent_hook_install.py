@@ -2241,6 +2241,10 @@ def test_an_antigravity_entry_under_our_name_that_we_did_not_write_is_left_alone
         "remote-agents agent-event --activity-dir '/a;b' --provider agy",
         "echo starting; uv run --locked remote-agents agent-event --provider agy",
         "echo starting\nremote-agents agent-event --provider agy",
+        "true # a note\nremote-agents agent-event --provider agy",
+        "remote-agents agent-event \\\n  --provider agy",
+        "SHELL=/bin/bash remote-agents agent-event --provider agy",
+        "python -mremote_agents agent-event --provider agy",
     ],
 )
 def test_our_command_under_another_antigravity_name_is_said_and_left(
@@ -2540,6 +2544,8 @@ def test_a_module_beside_antigravity_s_file_changes_nothing(tmp_path: Path) -> N
         "remote-agents agent-event --provider claude",
         "echo 'install it with: remote-agents agent-event --provider agy' >> /dev/null",
         "true # remote-agents agent-event --provider agy",
+        "true # off: remote-agents agent-event --provider agy",
+        "true # off; remote-agents agent-event --provider agy",
         'sh -c "echo remote-agents agent-event --provider agy"',
         "remote-agents agent-event --provider 'agy",
     ],

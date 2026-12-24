@@ -42,7 +42,7 @@ class AskCard:
 
 
 class AskNotes(Protocol):
-    """The last calls of each session, a bounded number; never raises."""
+    """The last calls of each session, 32 of them; never raises."""
 
     def keep(self, session_id: str, note: AskNote) -> None: ...
 

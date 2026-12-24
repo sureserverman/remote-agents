@@ -38,7 +38,9 @@ _LARGEST = 1024 * 1024
 #: What ends one command and begins the next, as `shlex` hands it over.
 _BETWEEN = frozenset(";&|()\n")
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
-#: Programs whose arguments are text: our command among them is named and not run.
+_MODULE = {"-mremote_agents": ("-m", "remote_agents")}
+#: Programs whose arguments are text: our command among them is named and not run. Any other program
+#: that is given our command is taken to run it, as `nohup` does.
 _SAY = frozenset({"echo", "printf", "grep", "true", "false", ":", "test", "[", "cat", "logger"})
 
 
@@ -214,23 +216,34 @@ def _runs_ours(line: str) -> bool:
     """Whether this command line runs the spool command for Antigravity, the one agent with a named
     entry, however an owner spelled it. Quoted text, a comment, or a run for another agent does not.
     """
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()\n")
+    lexer = shlex.shlex(line.replace("\\\n", ""), posix=True, punctuation_chars=";&|()\n")
     lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    # Its own comments would take the end of their line with them.
+    lexer.commenters = ""
     commands: list[list[str]] = [[]]
+    comment = False
     try:
         for word in lexer:
-            if word and set(word) <= _BETWEEN:
+            ends = bool(word) and set(word) <= _BETWEEN
+            comment = (comment or word.startswith("#")) and not (ends and "\n" in word)
+            if ends:
                 commands.append([])
-            else:
+            elif not comment:
                 commands[-1].append(word)
+            if comment:
+                # What stands behind the sign is no command, whatever ends it.
+                commands.append(["#"])
     except ValueError:
         return False
-    return any(_runs_it(words) for words in commands if words)
+    return any(_runs_it(words) for words in commands if words and words[0] != "#")
 
 
 def _runs_it(words: list[str]) -> bool:
+    while words and re.match(r"\w+=", words[0]):
+        words = words[1:]
+    words = [part for word in words for part in _MODULE.get(word, (word,))]
     names = [Path(word).name for word in words]
-    if names[0] in _SAY:
+    if not names or names[0] in _SAY:
         return False
     for at, name in enumerate(names):
         if name in _SHELLS:

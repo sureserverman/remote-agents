@@ -67,24 +67,32 @@ came after any of seven cancels:
 alone: `⎿  Interrupted · What should Antigravity CLI do instead?` directly above the box
 (`docs/acceptance-agy-screens.md` § Interrupt).
 
-**What follows from that.** The service goes on taking the cancelled turn for a running one until you
-press Interrupt, send a message from the bot or the terminal, or stop the session. If you start a new
-conversation (`/clear`, `/resume`) and write in it before that, the session goes on naming the first
-one, also after later turns: no payload tells the new one from another `agy` that the turn itself
-started.
+**What follows from that.** The service goes on taking the cancelled turn for a running one, and its
+conversation for the session's own, until you press Interrupt, send a message from the bot or the
+terminal, or stop the session. No payload tells a new conversation (`/clear`, `/resume`) begun before
+that from another `agy` that the turn itself started. So the session goes on naming the first one, also
+after later turns.
 
 **Another `agy` run by the session** has the session's variable too. Its end is told as the session's.
-While a turn of the session runs, its conversation is not recorded; one that runs on after the turn
-ended is recorded in the session's place, until a turn of the session starts after it ended. A turn
-of the session that ends while it still runs leaves the session marked as running until then.
+While a turn of the session runs, its conversation is not recorded. One that runs on after the turn
+ended is recorded in the session's place, and a turn of the session that ends while it runs leaves the
+session marked as running. The next turn that starts after it ended puts both right. If it was killed it
+tells no end, and both last until you do one of the three things above.
+
+**While the wrong conversation counts as the session's own**, by either of these ways, whose call is
+whose is wrong too. The second of two questions drawn alike may not be told, and a standing question
+that matches no call is told again when the other `agy` makes one.
 
 **Two calls in one step** (measured 2026-12-24, agy 1.6.4): both `PreToolUse` came within 0.05 s, before
-the first card. No other came while either card stood. The service keeps the last calls, so each
-question is told with its own words. Two that are drawn alike, because the pane cuts both, with no look
-between them, are told as one.
+the first card. No other came while either card stood. The service keeps the last 32 calls, so each
+question is told with its own words. Two of one step that are drawn alike, because the pane cuts both or
+both say the same (one file edited twice), are told as one when nobody looked between them.
 
 **A question the pane shows only in part**, such as a path cut at the pane's width or a command longer
-than the pane, is told without words, and once more when the pane's width changes.
+than the pane, is told without words. Each change of the pane's width under it tells it once more.
+
+**A turn that starts just as Interrupt settles** keeps its mark when its screen follows its hook within
+half a second. Later than that the session shows no Interrupt until its next turn.
 
 **An ending over 4 MiB** is read only in part. Its reason stands after the owner's message and is not
 read, so a turn that ended with no error is told as finished.

@@ -752,6 +752,25 @@ def test_both_questions_of_one_step_are_told_with_their_words(host: Host) -> Non
     assert (first.detail, second.detail) == (f"$ {COPY}", f"{_FOLDER}/hello.txt")
 
 
+def test_one_file_edited_twice_in_one_step_is_told_once(host: Host) -> None:
+    """A stated limit: nothing tells the second card from the first."""
+    host.hook(an_edit("hello.txt"), an_edit("hello.txt"))
+    (told,) = host.look(WAITING, pane("edit_card"))
+    assert told.detail == f"{_FOLDER}/hello.txt"
+
+    assert host.look() == ()
+
+
+def test_beside_a_mark_of_another_conversation_a_question_drawn_alike_is_told_once(
+    host: Host,
+) -> None:
+    """A stated limit: a key ended the turn, `/clear` came, and every call counts as another's."""
+    host.hook(saved("pre_invocation"))
+    for expected in (1, 0):
+        host.hook(an_edit("hello.txt") | _ANOTHER_AGY)
+        assert len(host.look(WAITING, pane("edit_card_50"))) == expected
+
+
 def test_a_call_with_no_words_still_tells_that_the_last_question_was_answered(host: Host) -> None:
     for call in (an_edit("hello.txt"), a_call("a_tool_of_another_kind")):
         host.hook(call)
