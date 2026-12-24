@@ -19,10 +19,12 @@ from agy_drill import QuotaLow, quota_left, restored_settings, settings_unchange
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import (
+    install_agent_hooks,
     profile_composers,
     profile_trust_dialogs,
     provider_descriptors,
 )
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.tmux.composer import PaneState, classify
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.profiles import build_launch_profile, build_resume_profile
@@ -40,6 +42,8 @@ class Drill:
     def __init__(self, root: Path, executable: Path) -> None:
         self.project = root / "project"
         self.project.mkdir()
+        self.spool = root / "activity"
+        self.markers = FileTurnMarkers(self.spool)
         self._executable = executable
         self._definition = next(p for p in closed_profiles() if p.profile_id == AGY)
         (self._agy,) = [d for d in provider_descriptors() if d.profile_id == AGY]
@@ -56,6 +60,7 @@ class Drill:
             startup_timeout=20,
             trust_dialogs=profile_trust_dialogs(),
             composers=profile_composers(),
+            turn_markers=self.markers,
         )
 
     def _launch(self, session_id: SessionId, *_: object):
@@ -67,6 +72,27 @@ class Drill:
         return build_resume_profile(
             self._definition, self._executable, session_id, source, self._environment
         )
+
+    def report(self, executable: Path | None = None) -> None:
+        """Install our entry as the owner does, but in this folder's own hook file: the owner's
+        is read by every session on the host. Antigravity reads it again at each turn."""
+        self.spool.mkdir(mode=0o700, exist_ok=True)
+        path = self.project / ".agents" / "hooks.json"
+        path.parent.mkdir(exist_ok=True)
+        installed = install_agent_hooks(
+            path, provider="agy", activity_directory=self.spool, executable=executable
+        )
+        assert installed.changed
+
+    async def open(self) -> SessionId:
+        """A new session, its folder trusted, at its empty box."""
+        session_id = SessionId.new()
+        launched = await self.terminal.launch(session_id, PROJECT, AGY)
+        assert launched.live or launched.awaiting_trust, launched.detail
+        if launched.awaiting_trust:
+            assert (await self.terminal.answer_trust(session_id)).pressed
+        await self.screen(session_id, lambda _: True)
+        return session_id
 
     async def history(self) -> list[ResolvedConversation]:
         assert self._agy.sessions is not None
