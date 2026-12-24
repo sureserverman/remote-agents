@@ -529,7 +529,7 @@ or restart, reopen the replacement in Sessions. Its card identifies the original
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
-(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok), 🥧 Pi — so two sessions of different
+(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok), 🥧 Pi, 🛸 Antigravity — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every
@@ -666,7 +666,7 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
-  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's `Stop`, Pi's
+  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
   `agent_settled`), and the
   pane is checked again first. Still busy means it keeps waiting. On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
@@ -685,7 +685,7 @@ screen. Send Cancel or Back instead to leave the step without sending.
   not recognised, or another sender was typing into the pane. Those last three can sit on an idle
   agent indefinitely, so a message queued behind one would fire hours later, out of context. An
   agent this service has no "finished" event for refuses a busy send rather than queueing it,
-  because nothing would deliver it. Claude, Codex, OpenCode, Grok and Pi all have one once
+  because nothing would deliver it. Claude, Codex, OpenCode, Grok, Pi and Antigravity all have one once
   their hooks are installed; without the install, nothing
   arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
   a compaction or a shell command of yours, which end in no "finished" event: a message is queued
@@ -703,7 +703,7 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 What the relay never does: type into a dialog, press `Enter` on one, send a keystroke or a key
 name, run a `!` shell command, or answer an approval. Slash commands are reachable where the
-agent shows a command menu this project reads (Claude, Codex and Grok), and in Pi, which opens no
+agent shows a command menu this project reads (Claude, Codex, Grok and Antigravity), and in Pi, which opens no
 menu for a pasted one. So a compromised Telegram
 account can `/clear`, `/logout` or `/exit` such a session; that is the accepted cost recorded in
 DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported as not confirmed,
@@ -924,11 +924,12 @@ One key or one request is sent, never two.
 | Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
 | Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
+| Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
 | Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
 | OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
 
-Claude, Grok, OpenCode and Pi need their hooks installed (`remote-agents install-agent-hooks --provider
-claude`, `--provider grok`, `--provider opencode`, `--provider pi`): the hook is what says a turn started. Without it
+Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
+--provider claude`, `--provider grok`, `--provider opencode`, `--provider pi`, `--provider agy`): the hook is what says a turn started. Without it
 there is no Interrupt button.
 
 When nothing was sent, the answer says why:
@@ -1173,7 +1174,7 @@ A session that runs no plan has no workflow to hand off, so **Rollover now** wou
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
 detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0) or OpenCode
-(since 0.92.0), not of Pi (BL-183), with no rollover open, **whatever the auto-rollover switch says**: your press is the
+(since 0.92.0), not of Pi (BL-183) or Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
 consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
@@ -1762,6 +1763,7 @@ uv run --locked remote-agents install-agent-hooks --provider codex
 uv run --locked remote-agents install-agent-hooks --provider opencode
 uv run --locked remote-agents install-agent-hooks --provider grok
 uv run --locked remote-agents install-agent-hooks --provider pi
+uv run --locked remote-agents install-agent-hooks --provider agy
 ```
 
 The `pi` line writes one generated file, `~/.pi/agent/extensions/remote-agents.js`, mode 0600, and
@@ -1777,6 +1779,14 @@ be, so a `~/.pi/agent` linked from a dotfiles folder is too. Run it with
 `/reload` in Pi. Until
 it is installed, Pi starts and takes messages, its row reads *activity not reported*, a message sent
 while it works is refused, and there is no Interrupt.
+
+The `agy` line writes one entry named `remote-agents` into `~/.gemini/config/hooks.json`, and makes the
+file if there is none. Every other entry stays as it is. It has four events: `SessionStart`,
+`PreInvocation`, `PreToolUse` and `Stop`. They report which conversation the session is in, and a turn's
+start and end. `PreToolUse` comes before every tool call. It notes the command, the path or the
+question for the notice, answers nothing, and leaves the decision to Antigravity. Your prompt stands
+in every payload and is never read. A turn's end carries no last words. Antigravity waits for a hook
+at most ten seconds.
 
 > **Upgrading to 0.45.0 or later: re-run the `claude` line.** Claude gained a
 > `PermissionRequest` hook on 2026-09-19 (DEC-098), and that is the hook that makes an approval
@@ -1832,6 +1842,12 @@ while it works is refused, and there is no Interrupt.
 
 > **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
 > rows read *activity not reported*.
+
+> **Upgrading to 0.95.0 or later: run the line of every agent you use again.** Each hook command now
+> starts Python isolated (`-I`, DEC-195). Before, a file such as `logging.py` in the project's folder
+> could be loaded by our hook in place of Python's own. Until it is re-run, `doctor` calls the entry
+> `stale`, and it works as before. Codex then opens a new session on *Hooks need review*: read them and
+> trust them. The `agy` line is new; without it an Antigravity session reads *activity not reported*.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -2000,10 +2016,11 @@ uv run --locked remote-agents install-agent-hooks --provider codex --remove
 uv run --locked remote-agents install-agent-hooks --provider opencode --remove
 uv run --locked remote-agents install-agent-hooks --provider grok --remove
 uv run --locked remote-agents install-agent-hooks --provider pi --remove
+uv run --locked remote-agents install-agent-hooks --provider agy --remove
 ```
 
 Use the first command for Claude (the default provider), the second for Codex, the third for
-OpenCode, the fourth for Grok Build, and the last for Pi; removal must name the same provider that installed the hooks. Pi's
+OpenCode, the fourth for Grok Build, the fifth for Pi, and the last for Antigravity; removal must name the same provider that installed the hooks. Pi's
 deletes its one generated file, only when it carries this project's marker, and leaves every other extension. Each of the others deletes only the
 groups — for OpenCode, the one `plugin` entry — its installer wrote, and
 restores that provider settings file to its pre-install content **byte for byte** — the file's own
@@ -2159,11 +2176,12 @@ notifications are still delivered and the menu simply stays where it was.
 
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
-| `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished` | reported |
+| `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished`; Antigravity's `Stop`, without last words | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted` | reported |
+| `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -2439,8 +2457,10 @@ Four facts that are easy to get wrong when a key appears not to work:
   scoped to our own panes; it is taken before any pane sees it, and then delivered to the
   console pane that owns the act.
 - **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
-  `model_cycle_recent`, and Grok Build binds `F2` too. At either pane, press the tmux prefix
+  `model_cycle_recent`, and Grok Build and Antigravity bind `F2` too. At each of these panes, press the tmux prefix
   (usually `Ctrl-b`), then `F2`. Claude Code, Codex and Pi bind no function key.
+  Antigravity also binds `F4`, `F6` and `F7`, which the console keeps, and `F5`. The console does not
+  take `F5`, so it reaches Antigravity and starts its voice dictation.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a
@@ -2465,7 +2485,7 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **That covers the position you are in most often, and it is how BL-097 was closed.**
   While an agent is *displayed* in the left slot, `F10` is taken by the tmux **root** binding and
   forwarded: the active pane carries no console slot mark and no curated agent reserves `F10`
-  (OpenCode and Grok Build reserve `F2`, and nothing else is reserved), so the forwarding script's third branch
+  (OpenCode and Grok Build reserve `F2`; Antigravity reserves `F2` and `F4` to `F7`), so the forwarding script's third branch
   delivers it **to the sessions pane** — exactly as if you had pressed it there, and that pane's
   quit is the console-aware one. The teardown's first step swaps the displayed agent back into
   its own window, so the agent survives a press made from inside it; if the verify that follows
@@ -2910,11 +2930,11 @@ uv run --locked remote-agents tui
 ```
 
 1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Grok and OpenCode; Pi publishes none and has no row — with the
-   window columns aligned by kind. Until their opt-in switches are on, Cursor's and OpenCode's rows read `Grok limits: off
-   in Settings` and `OpenCode limits: off in Settings`; OpenCode's then reads `OpenCode limits:
+   limits reader — Claude, Codex, Grok, OpenCode and Antigravity; Pi publishes none and has no row — with the
+   window columns aligned by kind. Until their opt-in switches are on, three rows read `Grok limits: off
+   in Settings`, `OpenCode limits: off in Settings` and `Antigravity limits: off in Settings`; OpenCode's then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on
-   either row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
+   such a row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
    `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
    back to the rollout file, stamped, when the child cannot answer. Claude's comes from the
    **status-line hop**: `install-agent-hooks --provider claude` wraps the owner's Claude Code
@@ -2952,6 +2972,14 @@ uv run --locked remote-agents tui
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
    reads "sign in to grok": run `cursor-agent`, which signs Grok in.
+   Antigravity's limits are opt-in too: `agy_limits_source` under `[limits]` is `"off"`; set it to
+   `"usage-command"` (one press in Settings on either surface) and each surface runs `agy usage --json`,
+   at most once a minute and for at most ten seconds. That command calls Google with your own login and
+   spends no quota. The row shows what is spent of the week and when it resets, stamped `agy usage`.
+   Signed out it reads "sign in to antigravity": start `agy` in a terminal and sign in. Any other answer
+   than the measured one reads `unreadable`, also on an account with more than one group of limits.
+   `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
+   lifts no limit stop.
    The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to
@@ -3165,6 +3193,12 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.95.0: end the Antigravity sessions, delete their schedules, and take the hooks of
+every agent out first**, while the newer version is still installed: run each line of
+[Removing the hooks](#removing-the-hooks). An older version does not recognise the new commands, and does
+not know Antigravity. It refuses a `config.toml` that holds `agy_limits_source`, or names `agy` under
+`mark_at` or `[permissions]`. Then install the hooks again with the older version.
 
 **Rolling back below 0.94.0: end the Pi sessions, delete their schedules and take Pi's reporting out
 first**, while the newer version is still installed: `remote-agents install-agent-hooks --provider pi
