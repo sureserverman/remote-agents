@@ -22,7 +22,7 @@ reasons are below the table.
 | Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-193) | yes |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, off its screen | yes, off its screen |
-| See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | **no** (DEC-061) |
+| See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (DEC-061) |
 | Roll a plan over to a fresh session | yes | yes | yes | yes | **no** (BL-183) | **no** (DEC-061) |
 | Roll over with a note | yes | yes | yes | yes | **no** (BL-183) | **no** (DEC-061) |
@@ -47,7 +47,6 @@ reasons are below the table.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
 - **See its account's limits** (Pi): Pi publishes none. It runs on whichever provider you log in to. DEC-193.
-- **See its account's limits** (Antigravity): Not wired for Antigravity yet, and declared absent until it is. DEC-061.
 - **A usage limit is read off its screen** (OpenCode): A limit is read only from words that were measured, and OpenCode's were not. DEC-107.
 - **A usage limit is read off its screen** (Grok): Grok's words at a limit have not been seen yet. BL-112.
 - **A usage limit is read off its screen** (Pi): The words differ by provider, and none have been seen yet. BL-184.

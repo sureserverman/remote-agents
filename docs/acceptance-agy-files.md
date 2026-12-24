@@ -69,6 +69,11 @@ across a checkpoint here.
 `agy usage --json` prints one JSON object in about three seconds, and spends nothing. The fixture is
 `tests/provider_contract/fixtures/agy/usage.json`.
 
+This project runs it as `agy --no-server --log-file /dev/null usage --json`, from `/`, with stdin closed
+and only `HOME`, `PATH=/usr/bin:/bin` and `LANG` set. That answered the same in 2.4 seconds (1.6.4,
+2026-12-24) and left no process. Without `--log-file` each run leaves a log of about 15 KB in
+`~/.gemini/antigravity-cli/log/`.
+
 With no login it prints `Error: Please sign in to view account usage. Launch the CLI without arguments
 to sign in.` and ends with status 1.
 

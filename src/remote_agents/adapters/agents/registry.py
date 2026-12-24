@@ -87,6 +87,8 @@ from types import MappingProxyType
 
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
 from remote_agents.adapters.agents.agy.hooks import PROVIDER as _AGY
+from remote_agents.adapters.agents.agy.limits_source import AgyLimitsSource
+from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -219,6 +221,7 @@ class ProfileUsageReaders:
                 OpenCodeUsageReader(),
                 CursorUsageReader(),
                 PiUsageReader(),
+                AgyLimitsSource(None, AgyUsageReader()),
             )
         )
         self._readers = resolved
@@ -409,7 +412,7 @@ def provider_descriptors(
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
         pi.descriptor(home=pi_home),
-        agy.descriptor(home=agy_home),
+        agy.descriptor(limits_switch=switch(agy.LIMITS_SOURCE), home=agy_home),
     )
 
 

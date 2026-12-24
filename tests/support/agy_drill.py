@@ -70,7 +70,15 @@ def settings_unchanged() -> bool:
 
 
 def quota_left() -> float:
-    """The share left of the lowest limit, from the owner's login; `QuotaLow` under a fifth.
+    """`share_left`, for a check that spends real turns: `QuotaLow` under a fifth."""
+    left = share_left()
+    if left < LEAST_LEFT:
+        raise QuotaLow(f"{left:.0%} is left of a limit")
+    return left
+
+
+def share_left() -> float:
+    """The share left of the lowest limit, from the owner's login. Asking spends nothing.
 
     The answer's shape is in `docs/acceptance-agy-files.md` § Usage rows.
     """
@@ -85,12 +93,9 @@ def quota_left() -> float:
                 timeout=40,
             )
         groups = json.loads(ran.stdout)["command"]["data"]["groups"]
-        left = min(float(row["remaining_fraction"]) for group in groups for row in group["buckets"])
+        return min(float(row["remaining_fraction"]) for group in groups for row in group["buckets"])
     except (OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError) as error:
         raise QuotaLow("the limits could not be read") from error
-    if left < LEAST_LEFT:
-        raise QuotaLow(f"{left:.0%} is left of a limit")
-    return left
 
 
 def _restore(settings: Path, saved: Path, root: Path, running: Path) -> None:

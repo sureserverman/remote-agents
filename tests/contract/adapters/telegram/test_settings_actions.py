@@ -1283,6 +1283,7 @@ _DECLARED_LIMITS = {
     "claude_limits_source": "claude",
     "cursor_limits_source": "cursor_agent",
     "opencode_limits_source": "opencode",
+    "agy_limits_source": "agy",
 }
 
 
@@ -1322,6 +1323,7 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
         ("claude_limits_source", "Usage limits"),
         ("cursor_limits_source", "Usage limits"),
         ("opencode_limits_source", "Usage limits"),
+        ("agy_limits_source", "Usage limits"),
         ("early_reset_notice", "Usage limits"),
         ("resume_after_limit", "Recovery"),
         ("resume_interrupted", "Recovery"),
@@ -1366,6 +1368,7 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
             "claude_limits_source",
             "cursor_limits_source",
             "opencode_limits_source",
+            "agy_limits_source",
             "early_reset_notice",
         ),
         "Recovery": ("resume_after_limit", "resume_interrupted", "auto_rollover"),
@@ -1376,6 +1379,7 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
         "claude_limits_source": "off",
         "cursor_limits_source": "off",
         "opencode_limits_source": "off",
+        "agy_limits_source": "off",
         "early_reset_notice": "1h",
         "resume_after_limit": True,
         "resume_interrupted": False,

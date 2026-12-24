@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.agy.ask_answer import AgyAskAnswers
 from remote_agents.adapters.agents.agy.context import divider_context
 from remote_agents.adapters.agents.agy.conversations import AgyConversationCatalogue
 from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
+from remote_agents.adapters.agents.agy.limits_source import LIMITS_SOURCE, AgyLimitsSource
 from remote_agents.adapters.agents.agy.screens import (
     AGY_COMPOSER,
     AGY_INTERRUPT,
     AGY_TRUST_DIALOG,
 )
+from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
@@ -24,7 +26,9 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 _AGENT_FOLDER = Path(".gemini") / "antigravity-cli"
 
 
-def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
+def descriptor(
+    *, limits_switch: Callable[[], str] | None = None, home: Path | None = None
+) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
     Its screens, keys, hooks and files were measured on Antigravity CLI 1.6.3
@@ -60,6 +64,8 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
             ProfileId("agy"), PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
         ),
         sessions=sessions,
+        usage=AgyLimitsSource(limits_switch, AgyUsageReader(home=home)),
+        limits_source=LIMITS_SOURCE,
         turn_interrupt=AGY_INTERRUPT,
         ask_answers=lambda context: AgyAskAnswers(
             FileAskNotes(context.activity_directory), context.pane

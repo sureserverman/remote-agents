@@ -109,8 +109,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 77 -> 74 the same day: its `sessions`, `composer` and `trust_dialog`. 72 on 2026-12-24: its
     # `hooks` and `activity`; 71, its `action_required_title`;
     # 70, its `turn_interrupt`; 69, its `context_screen`; 67, its `permission_presets` and
-    # `launch_permissions`; 66, its `ask_answers`.
-    assert expected_skips() == 66, (
+    # `launch_permissions`; 66, its `ask_answers`; 64, its `usage` and `limits_source`.
+    assert expected_skips() == 64, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

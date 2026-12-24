@@ -278,7 +278,7 @@ def test_a_clock_that_went_backwards_asks_again() -> None:
 def test_the_default_runner_passes_the_environment_and_bounds_the_output(tmp_path: Path) -> None:
     """The production `run` hands over exactly the environment it was given, closes stdin and
     reads no more than the bound."""
-    from remote_agents.adapters.agents.cursor.grok_usage import _run
+    from remote_agents.adapters.agents.usage_command import run_bounded
 
     script = tmp_path / "fake-grok"
     script.write_text(
@@ -290,7 +290,7 @@ def test_the_default_runner_passes_the_environment_and_bounds_the_output(tmp_pat
     script.chmod(0o700)
 
     env = {"HOME": "/h", "PATH": "/usr/bin:/bin"}
-    code, out, _ = _run((str(script), "usage", "--json"), 5.0, env)
+    code, out, _ = run_bounded((str(script), "usage", "--json"), 5.0, env)
 
     assert code == 0
     assert json.loads(out) == {"home": "/h", "token": "unset"}
@@ -301,7 +301,7 @@ def test_a_run_that_overruns_is_killed_with_everything_it_started(tmp_path: Path
     import os
     import time
 
-    from remote_agents.adapters.agents.cursor.grok_usage import _run
+    from remote_agents.adapters.agents.usage_command import run_bounded
 
     helper = tmp_path / "helper.pid"
     script = tmp_path / "hangs"
@@ -310,7 +310,7 @@ def test_a_run_that_overruns_is_killed_with_everything_it_started(tmp_path: Path
 
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        _run((str(script),), 0.5, {"PATH": "/usr/bin:/bin"})
+        run_bounded((str(script),), 0.5, {"PATH": "/usr/bin:/bin"})
     assert time.monotonic() - started < 5
     pid = int(helper.read_text())
     for _ in range(40):
@@ -330,7 +330,7 @@ def test_a_run_that_overruns_is_killed_with_everything_it_started(tmp_path: Path
 def test_a_caller_never_waits_past_its_bound_and_the_late_answer_is_kept() -> None:
     import threading
 
-    from remote_agents.adapters.agents.cursor import grok_usage
+    from remote_agents.adapters.agents import usage_command
 
     release = threading.Event()
     runs: list[tuple[str, ...]] = []
@@ -343,20 +343,20 @@ def test_a_caller_never_waits_past_its_bound_and_the_late_answer_is_kept() -> No
         return 0, json.dumps(usage_document()).encode(), b""
 
     grok = GrokUsageReader(locate=lambda: GROK_PATH, run=slow, now=lambda: NOW)
-    original = grok_usage._WAIT_SECONDS
-    grok_usage._WAIT_SECONDS = 0.2
+    original = usage_command.WAIT_SECONDS
+    usage_command.WAIT_SECONDS = 0.2
     try:
         first = grok.limits()
         second = grok.limits()
     finally:
-        grok_usage._WAIT_SECONDS = original
+        usage_command.WAIT_SECONDS = original
     assert first is not None and first.absence is LimitsAbsence.UNREADABLE
     assert second is not None and second.absence is LimitsAbsence.UNREADABLE
     assert runs.count(("usage", "--json")) == 1, "one run in flight at a time"
 
     release.set()
     for _ in range(100):
-        if grok._running is None:
+        if grok._asked._running is None:
             break
         threading.Event().wait(0.05)
     late = grok.limits()

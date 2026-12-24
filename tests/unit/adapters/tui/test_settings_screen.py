@@ -613,6 +613,7 @@ class RaisingRemoteControlDefault:
         ("claude_limits_source", "read", "status-line", "usage-api"),
         ("cursor_limits_source", "read", "off", "usage-api"),
         ("opencode_limits_source", "read", "off", "usage-api"),
+        ("agy_limits_source", "read", "off", "usage-command"),
         ("resume_after_limit", "read", False, True),
         ("early_reset_notice", "read", "off", "1h"),
         ("auto_rollover", "read", False, True),
@@ -681,6 +682,7 @@ async def test_failed_reads_around_a_change_keep_the_last_verified_value():
         ("claude_limits_source", "Claude limits source", "status-line"),
         ("cursor_limits_source", "Grok limits", "usage-api"),
         ("opencode_limits_source", "OpenCode limits", "usage-api"),
+        ("agy_limits_source", "Antigravity limits", "usage-command"),
         ("resume_after_limit", "Resume after a limit lifts", True),
         ("early_reset_notice", "Early limits reset notice", "1h"),
         ("auto_rollover", "Roll over to a fresh session on handoff", True),
@@ -1115,6 +1117,7 @@ _DECLARED_LIMITS = {
     "claude_limits_source": "claude",
     "cursor_limits_source": "cursor_agent",
     "opencode_limits_source": "opencode",
+    "agy_limits_source": "agy",
 }
 
 

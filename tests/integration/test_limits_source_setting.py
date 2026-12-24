@@ -21,8 +21,10 @@ import pytest
 
 from remote_agents.composition.limits_source import ConfigChoiceSetting
 from remote_agents.config import (
+    AGY_LIMITS_SOURCES,
     CLAUDE_LIMITS_SOURCES,
     CURSOR_LIMITS_SOURCES,
+    DEFAULT_AGY_LIMITS_SOURCE,
     DEFAULT_CLAUDE_LIMITS_SOURCE,
     DEFAULT_CURSOR_LIMITS_SOURCE,
     DEFAULT_OPENCODE_LIMITS_SOURCE,
@@ -57,10 +59,17 @@ def _opencode(path: Path) -> ConfigChoiceSetting:
     )
 
 
+def _agy(path: Path) -> ConfigChoiceSetting:
+    return ConfigChoiceSetting(
+        path, "agy_limits_source", AGY_LIMITS_SOURCES, DEFAULT_AGY_LIMITS_SOURCE
+    )
+
+
 _SWITCHES = [
     pytest.param(_claude, "claude_limits_source", "status-line", "usage-api", id="claude"),
     pytest.param(_cursor, "cursor_limits_source", "off", "usage-api", id="cursor"),
     pytest.param(_opencode, "opencode_limits_source", "off", "usage-api", id="opencode"),
+    pytest.param(_agy, "agy_limits_source", "off", "usage-command", id="agy"),
 ]
 
 

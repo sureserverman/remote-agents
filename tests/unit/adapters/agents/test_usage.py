@@ -811,8 +811,7 @@ def test_the_default_reader_set_covers_every_curated_profile() -> None:
     """
     covered = ProfileUsageReaders().profiles
 
-    uncovered = {definition.profile_id for definition in closed_profiles()} - covered
-    assert uncovered == {ProfileId("agy")}, "Antigravity's is built in Task 5.1"
+    assert {definition.profile_id for definition in closed_profiles()} <= covered
 
 
 # --- the account-wide limits read --------------------------------------------------------

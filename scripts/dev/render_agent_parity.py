@@ -168,7 +168,6 @@ _MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
 #: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
 _AGY_NOT_YET = (
-    "See its account's limits",
     "A usage limit is read off its screen",
     "Roll a plan over to a fresh session",
     "Roll over with a note",
