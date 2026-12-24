@@ -12,10 +12,11 @@ daemon was started once, for 15 seconds, and the measurement was stopped because
 |---|---|
 | never started, or stopped | `Daemon status: inactive` |
 | running | `Daemon status: active` |
+| signed out (an empty home), daemon never started | `Daemon status: inactive` |
 | no address of the user's systemd in the environment, daemon running | `Daemon status: Failed to connect to bus: No medium found` |
 
 So the exit status says nothing, and a first line that is neither word is "unknown", never "off".
-Starting, failed and signed out were not seen.
+Signed out reads like stopped. Starting and failed were not seen.
 
 ## Start
 
