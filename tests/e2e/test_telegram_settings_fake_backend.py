@@ -495,7 +495,8 @@ async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
-    assert ("settings.limits_source", "claude") in limits
+    # Since 0.96.1 with the value it shows; the agent's name is still answered (the next test).
+    assert ("settings.limits_source", "status-line") in limits
     assert ("settings.cursor_limits.set", "usage-api") in limits
     assert ("settings.opencode_limits.set", "usage-api") in limits
     assert not [action for action, _ in limits if action.endswith(".ask")], limits
