@@ -111,6 +111,7 @@ import segno
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
+from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -143,7 +144,21 @@ from remote_agents.ports.host_pairing import PairingLink, PairingReading
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 
-class ConfirmScreen(ModalScreen[bool]):
+class _Dialog[Answer](ModalScreen[Answer]):
+    """A dialog that closes itself and never what is beneath it.
+
+    `Screen.dismiss` pops the top of the stack, whichever screen that is. Several keys in one read
+    all reach the dialog before the first has closed it, so each further one closed the screen
+    beneath, and the last raised `ScreenStackError` and ended the console.
+    """
+
+    def dismiss(self, result: Answer | None = None) -> AwaitComplete:
+        if self.app.screen is not self:
+            return AwaitComplete()
+        return super().dismiss(result)
+
+
+class ConfirmScreen(_Dialog[bool]):
     """One irreversible question, answered yes or no, with the abort under the cursor.
 
     Dismissed with `True` only by choosing the confirm row. Every other way out — the abort
@@ -336,7 +351,7 @@ class ForceConfirmModal(ConfirmScreen):
         )
 
 
-class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
+class HostRemoteControlDirectionModal(_Dialog[RemoteControlState | None]):
     """Ask *which* direction, where the policy declines to say which way the host is set.
 
     `ERRORED` and `UNREACHABLE` both mean "we could not read the setting", so the policy
@@ -417,7 +432,7 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         self.dismiss(None)
 
 
-class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
+class OpenCodePairingActionModal(_Dialog[PairingAction | None]):
     """Choose one OpenCode host-pairing action; the chosen row acts (DEC-169).
 
     No confirmation follows the choice, so this list is the warning: above the rows it names
@@ -508,7 +523,7 @@ def pairing_qr(url: str) -> Text:
     return drawn
 
 
-class OpenCodePairingLinkModal(ModalScreen[None]):
+class OpenCodePairingLinkModal(_Dialog[None]):
     """Show an OpenCode pairing link once, then forget it.
 
     Like `HostPairingCodeModal`, this declares no `position` so no snapshot baseline can hold
@@ -619,7 +634,7 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
         self._qr = None
 
 
-class HostPairingCodeModal(ModalScreen[None]):
+class HostPairingCodeModal(_Dialog[None]):
     """Show a pairing code once, then take it off the screen for good.
 
     **The only screen in this surface that renders a secret**, and every difference from the

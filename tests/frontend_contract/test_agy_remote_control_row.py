@@ -297,6 +297,34 @@ async def test_a_second_enter_on_the_console_never_undoes_the_first(before, gap)
     assert len(daemon.asked) == 1, daemon.asked
 
 
+async def test_an_enter_held_down_on_an_unknown_row_asks_nothing_and_harms_nothing(
+    monkeypatch,
+) -> None:
+    """It opens the list, which rests on Cancel, and closes it. Then it is dropped."""
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
+    daemon = Daemon("unknown", "unknown")
+    app = _app(daemon)
+    opened: list[object] = []
+    ask = app.ask_for_host_direction
+
+    async def counted(*asked):  # noqa: ANN002, ANN202
+        opened.append(asked)
+        return await ask(*asked)
+
+    monkeypatch.setattr(app, "ask_for_host_direction", counted)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        settings = app.screen
+        for _ in range(40):
+            await _enter(app)
+            await _enter(app)
+            await asyncio.sleep(0.04)
+        await pilot.pause()
+        assert app.screen is settings
+    assert daemon.asked == []
+    assert len(opened) == 1
+
+
 async def test_an_enter_that_is_held_down_acts_once(monkeypatch) -> None:
     monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
     daemon = Daemon("on", "off")

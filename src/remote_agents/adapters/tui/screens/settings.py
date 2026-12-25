@@ -975,7 +975,7 @@ class SettingsScreen(ChoiceScreen):
         settled = self._host_settled.get(profile_id)
         if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
             self._host_settled[profile_id] = time.monotonic()
-            self.announce(f"{spec.title} has only just changed. Read the row and press again.")
+            self.announce(f"{spec.title} was pressed only just now. Read the row and press again.")
             return
         drawn = self._host_drawn.get(profile_id, ())
         async with self.holding_the_guard():
@@ -1011,6 +1011,8 @@ class SettingsScreen(ChoiceScreen):
                 explanation = host_explanation(status, spec) if status else ""
                 picked = await self.tui.ask_for_host_direction(spec, directions, explanation)
                 if picked is None:
+                    # A key held down opens the list and cancels it. It is not to open it again.
+                    self._host_settled[profile_id] = time.monotonic()
                     return
                 chosen = picked
         try:

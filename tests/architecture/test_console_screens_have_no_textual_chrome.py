@@ -61,6 +61,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
+    _Dialog,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
@@ -238,7 +239,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
 }
 
 #: Bases, not positions: nothing navigates to one, so there is nothing to mount.
-_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen}
+_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen, _Dialog}
 
 _FUNCTION_KEYS = {entry.key for entry in FUNCTION_KEYS}
 
