@@ -662,10 +662,10 @@ async def test_failed_reads_around_a_change_keep_the_last_verified_value():
         assert port.writes == []
         assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE).endswith("Last known: off")
 
-        port.read.side_effect = [RemoteControlDefault.ON, RuntimeError("lost after write")]
+        port.read.side_effect = [RemoteControlDefault.OFF, RuntimeError("lost after write")]
         await pilot.press("enter")
         assert len(port.writes) == 1
-        assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE).endswith("Last known: on")
+        assert _row(app, REMOTE_CONTROL_DEFAULT_TITLE).endswith("Last known: off")
         assert any("could not be confirmed" in msg for msg in announcements(app))
         assert "is now" not in status(app)
 

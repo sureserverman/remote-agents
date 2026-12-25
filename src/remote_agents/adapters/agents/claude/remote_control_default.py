@@ -149,4 +149,5 @@ class ClaudeRemoteControlDefault:
 REMOTE_CONTROL_DEFAULT = RemoteControlDefaultSpec(
     title="Claude Remote Control",
     port=ClaudeRemoteControlDefault,
+    summary="Claude sets the default for future sessions.",
 )

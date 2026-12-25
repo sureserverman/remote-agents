@@ -137,6 +137,7 @@ from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
     next_remote_control_default,
     remote_control_default_line,
+    remote_control_default_press,
     remote_control_default_word,
 )
 from remote_agents.application.restart_resume_setting import (
@@ -248,7 +249,10 @@ def _remote_default_line(
     setting: RemoteControlDefaultSetting,
 ) -> Callable[[RemoteControlDefault | None], str]:
     def line(value: RemoteControlDefault | None) -> str:
-        return remote_control_default_line(value, setting.title)
+        held = remote_control_default_line(value, setting.title)
+        # What the press writes and opens, drawn before it, where the agent declares it.
+        press = remote_control_default_press(setting.spec, value)
+        return f"{held}\n{press}" if press else held
 
     return line
 
@@ -377,6 +381,9 @@ class SettingsScreen(ChoiceScreen):
         self._host_drawn: dict[ProfileId, tuple[RemoteControlState, ...]] = {}
         self._host_reads = HostReads(self._draw_settings_rows)
         self._host_settled: dict[ProfileId, float] = {}
+        #: The same for a stored default whose agent says what a press opens. The others are walked
+        #: with quick presses.
+        self._default_settled: dict[ProfileId, float] = {}
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
@@ -878,16 +885,35 @@ class SettingsScreen(ChoiceScreen):
         to say so (a `HookInstallError` from an unreproducible settings file is one log line by
         contract), so the only signal available on this side is that the re-read is not the value
         asked for. Found by the Stage 3 gate's adversarial review.
+
+        **A press acts only on the value its row showed.** The other surface may have written since,
+        and the step from there is another one: a press meant as "off" could open every session to
+        come. The row is drawn again and the press is the owner's to repeat.
         """
         setting = self.services.backend.remote_control_defaults.get(profile_id)
         reading = self._remote_defaults.get(profile_id)
         if setting is None or reading is None or self.tui.busy:
             return
-        port, title = setting.port, setting.title
+        port, title, spec = setting.port, setting.title, setting.spec
+        settled = self._default_settled.get(profile_id)
+        if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self._default_settled[profile_id] = time.monotonic()
+            self.announce(f"{title} was pressed only just now. Read the row and press again.")
+            return
+        drawn = reading.value
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {title}…"):
-                    intended = next_remote_control_default(await reading.read(port.read))
+                    held = await reading.read(port.read)
+                    if held is not drawn:
+                        self._draw_settings_rows()
+                        self.announce(
+                            f"{title} was read again, and is not what this row showed. "
+                            "Nothing was changed. Read the row and press again.",
+                            severity="warning",
+                        )
+                        return
+                    intended = next_remote_control_default(held, spec.states)
                     await port.write(intended)
                     # Read back rather than drawing `intended`. The write may have been refused,
                     # and `PROVIDER_DEFAULT` is stored as the key's *absence*, so the file is the
@@ -903,12 +929,15 @@ class SettingsScreen(ChoiceScreen):
                     f"{title} could not be confirmed: {error} Reopen Settings to see what it says."
                 )
                 return
+            finally:
+                if spec.cautions:
+                    self._default_settled[profile_id] = time.monotonic()
             if not self.showing:
                 return
             self._draw_settings_rows()
             word = remote_control_default_word(verified)
             if verified is intended:
-                self.set_status(f"{title} is now {word}.")
+                self.set_status(f"{title} is now {word}. {spec.holds_for}".rstrip())
             else:
                 self.announce(f"{title} could not be changed; it is still {word}.")
 

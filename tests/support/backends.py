@@ -122,7 +122,7 @@ def declared_remote_defaults(**ports: object) -> dict:
     assert not unknown, f"no vertical declares a Remote Control default for {sorted(unknown)}"
     return {
         d.profile_id: RemoteControlDefaultSetting(
-            d.profile_id, d.remote_control_default.title, ports[name]
+            d.profile_id, d.remote_control_default, ports[name]
         )
         for name, d in declared.items()
         if ports.get(name) is not None

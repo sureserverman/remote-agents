@@ -772,6 +772,10 @@ class RemoteControlDefaultSpec:
        A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
        the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
        in its order; without a setting of the provider's there is nothing to leave to it.
+
+    `cautions` says what each state a press can write opens or ends, drawn before the press
+    (DEC-169), and `holds_for` which sessions it holds for, told with the result. `summary` is a
+    sentence for the bot's page. An agent that declares none of them has its row alone.
     The words a row shows for each state stay in
        `application/remote_control_default.py` (DEC-091); the title is the vertical's.
     """
@@ -784,12 +788,17 @@ class RemoteControlDefaultSpec:
         RemoteControlDefault.OFF,
         RemoteControlDefault.PROVIDER_DEFAULT,
     )
+    cautions: Mapping[RemoteControlDefault, str] = MappingProxyType({})
+    holds_for: str = ""
+    summary: str = ""
 
     def __post_init__(self) -> None:
         if (self.port is None) == (self.config_key is None):
             raise ValueError("a stored default lives in the provider's file or in config.toml")
         if self.config_key is not None and RemoteControlDefault.PROVIDER_DEFAULT in self.states:
             raise ValueError("config.toml holds on or off: there is no setting to leave it to")
+        if self.cautions and set(self.cautions) != set(self.states):
+            raise ValueError("a press is explained for each state it can write, or for none")
 
 
 @dataclass(frozen=True, slots=True)

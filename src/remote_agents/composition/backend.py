@@ -837,7 +837,7 @@ def compose_backend(
         remote_control_defaults={
             descriptor.profile_id: RemoteControlDefaultSetting(
                 descriptor.profile_id,
-                descriptor.remote_control_default.title,
+                descriptor.remote_control_default,
                 stored_defaults[descriptor.profile_id],
             )
             for descriptor in descriptors

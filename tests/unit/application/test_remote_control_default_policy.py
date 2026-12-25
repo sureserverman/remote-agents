@@ -26,9 +26,11 @@ from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
     next_remote_control_default,
     remote_control_default_line,
+    remote_control_default_press,
     remote_control_default_word,
 )
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 ON = RemoteControlDefault.ON
 OFF = RemoteControlDefault.OFF
@@ -155,3 +157,40 @@ def test_an_unwired_default_says_unavailable_rather_than_guessing_a_state() -> N
     assert remote_control_default_word(None) == UNAVAILABLE
     assert remote_control_default_line(None) == f"{REMOTE_CONTROL_DEFAULT_TITLE} · {UNAVAILABLE}"
     assert UNAVAILABLE not in REMOTE_CONTROL_DEFAULT_LABELS.values()
+
+
+# --- An agent with no setting of its own: on and off, kept in `config.toml` --------------------
+
+
+def _spec(**changes) -> RemoteControlDefaultSpec:
+    fields = {"config_key": "example", "states": (ON, OFF), "cautions": {ON: "opens", OFF: "ends"}}
+    return RemoteControlDefaultSpec("Example", **{**fields, **changes})
+
+
+def test_two_states_step_between_themselves_and_nowhere_else() -> None:
+    assert next_remote_control_default(ON, (ON, OFF)) is OFF
+    assert next_remote_control_default(OFF, (ON, OFF)) is ON
+    with pytest.raises(ValueError):
+        next_remote_control_default(PROVIDER_DEFAULT, (ON, OFF))
+
+
+def test_a_press_is_explained_by_what_it_writes() -> None:
+    assert remote_control_default_press(_spec(), OFF) == "A press sets: on. opens"
+    assert remote_control_default_press(_spec(), ON) == "A press sets: off. ends"
+    assert remote_control_default_press(_spec(), None) == "", "nothing read, nothing claimed"
+    assert remote_control_default_press(_spec(cautions={}), ON) == ""
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"config_key": None},
+        {"port": lambda _path: None},
+        {"states": EVERY_STATE, "cautions": {}},
+        {"cautions": {ON: "opens"}},
+    ],
+    ids=["kept nowhere", "kept twice", "a third state in config.toml", "one press unexplained"],
+)
+def test_a_declaration_that_could_not_be_drawn_or_kept_is_refused(changes) -> None:
+    with pytest.raises(ValueError):
+        _spec(**changes)

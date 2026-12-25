@@ -219,7 +219,9 @@ async def test_pressing_the_claude_row_writes_the_next_state_and_reads_it_back()
 
     advanced = next_remote_control_default(RemoteControlDefault.ON)
     assert claude.value is advanced
-    assert claude.calls == ["read", "read", f"write:{advanced.value}", "read"], claude.calls
+    # Written as the button was drawn, with no read between: the other surface may have moved the
+    # value, and the step from there is not the one the owner pressed.
+    assert claude.calls == ["read", f"write:{advanced.value}", "read"], claude.calls
     labels = [
         unmarked(unpadded(button.text))
         for row in result["reply_markup"].inline_keyboard
@@ -394,7 +396,7 @@ async def test_a_refused_write_says_so_rather_than_redrawing_an_unchanged_row() 
     result = await _press_claude(bot, screen)
 
     refused = next_remote_control_default(RemoteControlDefault.ON)
-    assert claude.calls == ["read", "read", f"write:{refused.value}", "read"], claude.calls
+    assert claude.calls == ["read", f"write:{refused.value}", "read"], claude.calls
     assert claude.value is RemoteControlDefault.ON, "the fake refused, so the state is unchanged"
     text = str(result["text"])
     assert "could not be changed" in text, text

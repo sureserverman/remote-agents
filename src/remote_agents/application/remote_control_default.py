@@ -26,7 +26,10 @@ two different meanings on the one screen that shows both.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 #: What the fact itself is called. Named for the provider, exactly as
 #: `HostRemoteControlSpec.title` is and for the same reason: the settings screen carries this row
@@ -60,15 +63,17 @@ _CYCLE: tuple[RemoteControlDefault, ...] = (
 )
 
 
-def next_remote_control_default(current: RemoteControlDefault) -> RemoteControlDefault:
-    """What one press advances to from `current`.
+def next_remote_control_default(
+    current: RemoteControlDefault, states: Sequence[RemoteControlDefault] = _CYCLE
+) -> RemoteControlDefault:
+    """What one press advances to from `current`, among the `states` its agent declares.
 
-    Total over the three states and never answers `current`: a press that redrew an identical
-    row would read to the owner as a control that does not work. Three presses return to where
-    they started, which is what makes one row able to reach every state.
+    Total over them and never answers `current`: a press that redrew an identical
+    row would read to the owner as a control that does not work. As many presses as there are
+    states return to where they started, which is what makes one row able to reach every state.
     """
     try:
-        position = _CYCLE.index(current)
+        position = states.index(current)
     except ValueError:
         # This project runs no type checker, so a string or a stale member arrives as a value
         # rather than as a diagnostic. Answering in the domain's vocabulary keeps a caller's
@@ -76,9 +81,20 @@ def next_remote_control_default(current: RemoteControlDefault) -> RemoteControlD
         # re-raises its own KeyError the same way.
         raise ValueError(
             f"{current!r} is not a Remote Control default this project knows -- "
-            f"one of {[member.value for member in RemoteControlDefault]}"
+            f"one of {[member.value for member in states]}"
         ) from None
-    return _CYCLE[(position + 1) % len(_CYCLE)]
+    return states[(position + 1) % len(states)]
+
+
+def remote_control_default_press(
+    spec: RemoteControlDefaultSpec, current: RemoteControlDefault | None
+) -> str:
+    """What one press on a row reading `current` writes and opens; empty for an agent whose
+    declaration explains no press, and where nothing was read."""
+    if current is None or not spec.cautions:
+        return ""
+    target = next_remote_control_default(current, spec.states)
+    return f"A press sets: {REMOTE_CONTROL_DEFAULT_LABELS[target]}. {spec.cautions[target]}"
 
 
 #: What a capability nobody wired reads as -- a host that wired no toggle at all, or a

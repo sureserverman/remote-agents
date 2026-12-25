@@ -50,3 +50,37 @@ still required before these become canonical.
 - **See also:** DEC-071, DEC-167, DEC-169; `docs/acceptance-agy-remote-control.md` for what was measured.
 - **Last verified:** 2026-12-24 on branch `agy-remote`, by
   `tests/frontend_contract/test_agy_remote_control_row.py` with a stand-in program.
+
+## WF-AGY-002 — Start Antigravity sessions connected
+
+- **Entry:** Bot: Settings → Remote Control → `Antigravity sessions start connected`. Console: Settings →
+  the same row.
+- **Preconditions:** none to set it. A session connects only where `agy` is signed in and has a network.
+- **Steps:**
+  1. The row says on or off, and under it (on the bot, above the buttons) what the press sets and what that
+     opens or ends.
+  2. One press writes `remote_control.agy_start_connected` in this project's `config.toml` and reads it
+     back. Nothing is asked.
+  3. The answer says what the file now holds and that it holds for sessions started or resumed from then on.
+  4. Each later Antigravity launch, resume and resume after a restart reads the file and adds
+     `--remote-control` only where it says `true`.
+- **Postconditions:** The row shows what the file holds, never what was asked for.
+- **Side effects:** On: whoever is signed in to the same Google account can use each such session from
+  Antigravity's app or website until it ends. It needs no daemon and does not change the switch of
+  WF-AGY-001 or Antigravity's own settings.
+- **Refusals:**
+  - `config.toml` cannot be written: nothing changes, and the answer says what it still is.
+  - The file holds something else than `true` or `false`: the service and the console do not start, and
+    name the key. A file broken while they run reads as off.
+  - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
+    console changes nothing, draws the row again and asks for another press.
+  - A second quick press does not undo the first.
+- **Invariants:**
+  - Off until the owner turns it on. Whatever cannot be read is off.
+  - Two states. There is no "as Antigravity decides", because it has no such setting.
+  - No running session changes, on or off. One that was started connected stays reachable until it ends.
+  - Claude's row keeps its three states and its own file.
+- **See also:** DEC-085, DEC-088, DEC-169; `docs/acceptance-agy-remote-control.md` § Launch connected.
+- **Last verified:** 2026-12-25 on branch `agy-remote`, by
+  `tests/frontend_contract/test_connected_sessions_row.py` and
+  `tests/integration/test_launch_permission_arguments.py`.

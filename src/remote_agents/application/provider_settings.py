@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.limits_source import LimitsSourcePort
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 
 
@@ -34,11 +34,15 @@ class LimitsSourceSetting:
 
 @dataclass(frozen=True, slots=True)
 class RemoteControlDefaultSetting:
-    """One provider's stored Remote Control default: its row's title, and the port over it."""
+    """One provider's stored Remote Control default: what its vertical declared, and the port."""
 
     profile_id: ProfileId
-    title: str
+    spec: RemoteControlDefaultSpec
     port: RemoteControlDefaultPort
+
+    @property
+    def title(self) -> str:
+        return self.spec.title
 
 
 def next_choice(cycle: Sequence[str], current: str) -> str:

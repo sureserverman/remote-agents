@@ -56,6 +56,7 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
     next_remote_control_default,
+    remote_control_default_press,
 )
 from remote_agents.application.restart_resume_setting import (
     RESTART_RESUME_LABELS,
@@ -567,27 +568,28 @@ class SettingsScreens(ScreenActions):
         lines = ["<b>Remote Control</b>"]
         rows: list[tuple[Button, ...]] = []
         switches = self.backend.host_remote_controls
-        lines.append(
-            " ".join(
-                (
-                    "Claude sets the default for future sessions.",
-                    *(escape(switch.spec.summary) for switch in switches.values()),
-                )
-            )
-        )
-        for setting in self.backend.remote_control_defaults.values():
+        defaults = self.backend.remote_control_defaults
+        subjects = (*defaults.values(), *switches.values())
+        summaries = [escape(subject.spec.summary) for subject in subjects if subject.spec.summary]
+        if summaries:
+            lines.append(" ".join(summaries))
+        for setting in defaults.values():
             current = await _read_value(
                 setting.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
             if current is not None:
+                held = f"{setting.title}: {REMOTE_CONTROL_DEFAULT_LABELS[current]}"
+                press = remote_control_default_press(setting.spec, current)
+                if press:
+                    lines.append(escape(f"{held}. {press}"))
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {setting.title}: "
-                            f"{REMOTE_CONTROL_DEFAULT_LABELS[current]}",
+                            f"{_REMOTE_EMOJI} {held}",
+                            # The value the press writes: the other surface may have written since.
                             self._callback(
                                 _remote_default_action(setting),
-                                str(setting.profile_id),
+                                next_remote_control_default(current, setting.spec.states).value,
                                 mutation=True,
                             ),
                         ),
@@ -855,9 +857,11 @@ class SettingsScreens(ScreenActions):
         draw: Callable[[T], Awaitable[RenderedMessage]],
         *,
         carried: bool = False,
+        holds_for: str = "",
     ) -> dict[str, object]:
         """Claim the press, write, read back and redraw. `carried` is a press whose button
         names its value: it writes that value without reading first, as those rows always did.
+        `holds_for` is said over the page with the value that landed.
         """
         if choice is None:
             return _reply_arguments(self.root(f"{title} is unavailable."))
@@ -874,6 +878,9 @@ class SettingsScreens(ScreenActions):
         except Exception:
             return _reply_arguments(self.root(f"{title} could not be changed or verified."))
         screen = await draw(landed)
+        if landed == intended and holds_for:
+            notice = escape(f"{title} is now {labels.get(landed, str(landed))}. {holds_for}")
+            screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         if landed != intended:
             notice = (
                 f"{escape(title)} could not be changed; it is still "
@@ -1025,15 +1032,19 @@ class SettingsScreens(ScreenActions):
             return await self._settings_permissions_reply(entity_id, token, message_id)
         for remote_default in self.backend.remote_control_defaults.values():
             if action == _remote_default_action(remote_default):
-                profile_id = remote_default.profile_id
+                profile_id, spec = remote_default.profile_id, remote_default.spec
+                # A button of an older bot names the agent instead of a value.
+                named = {state.value: state for state in spec.states}.get(entity_id)
                 return await self._advance(
                     token,
                     message_id,
                     remote_default.port,
                     remote_default.title,
                     REMOTE_CONTROL_DEFAULT_LABELS,
-                    next_remote_control_default,
+                    lambda value: named or next_remote_control_default(value, spec.states),
                     lambda value: self.remote({profile_id: value}),
+                    carried=named is not None,
+                    holds_for=spec.holds_for,
                 )
         for setting in self.backend.limits_sources.values():
             reply = await self._limits_reply(setting, action, entity_id, token, message_id)
