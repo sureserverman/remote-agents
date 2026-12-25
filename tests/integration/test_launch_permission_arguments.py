@@ -1,4 +1,5 @@
-"""The preset the owner chose reaches a fake agent's own arguments, on a launch and a resume."""
+"""What the owner chose reaches a fake agent's own arguments, on a launch and a resume: the
+permission preset, and whether an Antigravity session starts connected."""
 
 import json
 from dataclasses import replace
@@ -7,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.registry import launch_permissions, provider_descriptors
+from remote_agents.adapters.agents.registry import (
+    connected_resumes,
+    launch_permissions,
+    provider_descriptors,
+)
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -16,7 +21,10 @@ from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.application.commands import LaunchCommand, ResumeCommand
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.application.services import SessionService
-from remote_agents.composition.limits_source import ConfigPermissionSetting
+from remote_agents.composition.limits_source import (
+    ConfigPermissionSetting,
+    ConfigRemoteControlDefault,
+)
 from remote_agents.composition.tui import _profile_factory, _resume_profile_factory
 from remote_agents.domain.conversations import (
     ConversationReference,
@@ -27,6 +35,7 @@ from remote_agents.domain.conversations import (
 )
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset, closed_profiles
+from remote_agents.domain.remote_control import RemoteControlDefault
 
 PROJECT = ProjectId("fixture-project")
 DESCRIPTORS = provider_descriptors()
@@ -57,6 +66,22 @@ SAID = {
     ),
 }
 CHOICES = [(agent, preset) for agent, (_, _, modes) in SAID.items() for preset in modes]
+
+
+#: What `config.toml` holds, by what a start then reads.
+CONNECTED = {
+    "on": "[remote_control]\nagy_start_connected = true\n",
+    "off": "[remote_control]\nagy_start_connected = false\n",
+    "never set": "",
+    "another value": '[remote_control]\nagy_start_connected = "true"\n',
+}
+
+
+class ClaudesOwn:
+    """Claude's default, on in Claude's own file."""
+
+    async def read(self) -> RemoteControlDefault:
+        return RemoteControlDefault.ON
 
 
 class Rig:
@@ -103,8 +128,12 @@ class Rig:
                     for key, value in definitions.items()
                 },
                 launch_permissions=launch_permissions(DESCRIPTORS),
+                connected_resumes=connected_resumes(DESCRIPTORS),
             ),
             permissions=SessionPermissions(self.settings, self.bindings, self.store),
+            remote_control_defaults={
+                AGY: ConfigRemoteControlDefault(self.config, "agy_start_connected"),
+            },
         )
 
     def argv(self, outcome) -> list[str]:
@@ -236,3 +265,83 @@ def test_the_preset_follows_the_remote_control_name_and_is_not_taken_for_it(rig,
     said = terminal._permitted(built, claude, preset).argv
     assert said == (*built.argv, *MODES[preset])
     assert built.argv[-2] == "--remote-control" and not built.argv[-1].startswith("-")
+
+
+@pytest.mark.parametrize("stored", CONNECTED)
+@pytest.mark.parametrize("preset", AGY_MODES, ids=str)
+@pytest.mark.parametrize("start", ["launch", "resume by the owner", "resume after a restart"])
+async def test_an_antigravity_session_is_connected_only_where_the_file_says_true(
+    rig, start, preset, stored
+) -> None:
+    """The flag last of the session's own arguments, as it was measured, and the preset after it."""
+    own, resume, modes = SAID[AGY]
+    before = None
+    if start == "resume after a restart":
+        # It was started the other way: the default counts as it is now, not as it was then.
+        rig.config.write_text("[limits]\n" + CONNECTED["off" if stored == "on" else "on"])
+        before = await rig.service.launch(LaunchCommand(PROJECT, AGY, "before", permissions=preset))
+        assert ("--remote-control" in rig.argv(before)) is (stored != "on")
+    rig.config.write_text("[limits]\n" + CONNECTED[stored])
+    if start == "launch":
+        outcome = await rig.service.launch(LaunchCommand(PROJECT, AGY, "it", permissions=preset))
+        assert outcome.remote_control is (stored == "on"), "the launch reply names the flag"
+    else:
+        chosen = (
+            {"permissions": preset}
+            if before is None
+            else {"inherit_permissions_of": before.record.session_id}
+        )
+        outcome = await rig.service.resume(
+            ResumeCommand(PROJECT, AGY, _conversation(AGY), "it", **chosen)
+        )
+    conversation = [] if start == "launch" else [resume, "source-123"]
+    flag = ["--remote-control"] if stored == "on" else []
+    assert rig.argv(outcome) == ["/fixture/agent", *own, *conversation, *flag, *modes[preset]]
+
+
+@pytest.mark.parametrize("preset", AGY_MODES, ids=str)
+@pytest.mark.parametrize("broken", ["no file", "not TOML"])
+async def test_a_default_that_cannot_be_read_connects_nothing(
+    rig, broken, preset, tmp_path
+) -> None:
+    """On every way to start. The rest of the settings still reads, or no session would start."""
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, AGY, "launch", permissions=preset))
+    (tmp_path / "broken.toml").write_text("[remote_control\nagy_start_connected = true\n")
+    path = tmp_path / ("broken.toml" if broken == "not TOML" else "absent.toml")
+    rig.service._remote_control_defaults[AGY] = ConfigRemoteControlDefault(
+        path, "agy_start_connected"
+    )
+    own, resume, modes = SAID[AGY]
+    launched = await rig.service.launch(LaunchCommand(PROJECT, AGY, "again", permissions=preset))
+    assert rig.argv(launched) == ["/fixture/agent", *own, *modes[preset]]
+    for key, chosen in (
+        ("owner", {"permissions": preset}),
+        ("restart", {"inherit_permissions_of": fresh.record.session_id}),
+    ):
+        conversation = replace(
+            _conversation(AGY), provider_conversation_id=ProviderConversationId(key)
+        )
+        resumed = await rig.service.resume(ResumeCommand(PROJECT, AGY, conversation, key, **chosen))
+        assert rig.argv(resumed) == ["/fixture/agent", *own, resume, key, *modes[preset]]
+
+
+async def test_claude_s_launch_and_resume_stay_as_they_were(rig) -> None:
+    """Its own file decides a resume: `claude` reads it at every start. Only a launch says it."""
+    rig.service._remote_control_defaults[CLAUDE] = ClaudesOwn()
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, CLAUDE, "launch"))
+    resumed = await rig.service.resume(
+        ResumeCommand(PROJECT, CLAUDE, _conversation(CLAUDE), "resume")
+    )
+    name = f"ra-{fresh.record.session_id}"
+    assert rig.argv(fresh) == ["/fixture/agent", "--remote-control", name]
+    assert rig.argv(resumed) == ["/fixture/agent", "--resume", "source-123"]
+
+
+async def test_grok_is_never_connected(rig) -> None:
+    rig.config.write_text("[limits]\n" + CONNECTED["on"])
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, GROK, "launch"))
+    assert rig.argv(fresh) == ["/fixture/agent"]
+
+
+def test_only_an_agent_with_no_setting_of_its_own_is_told_on_a_resume() -> None:
+    assert connected_resumes(DESCRIPTORS) == {AGY: ("--remote-control",)}

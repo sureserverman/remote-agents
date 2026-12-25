@@ -30,7 +30,7 @@ otherwise carries force alone.
 | `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
 | `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | Grok's own record of each session, `~/.grok/agent-host/sessions/<uuid>/meta.json`: its id, its one folder, its title and the end of its last turn. A session with no finished turn, an archived one and one naming several folders are not listed; `session.sqlite` is never opened. Offered only while the alias runs Grok. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 | `pi` | `pi` | executable must be present; sign-in stays local; asks `Trust project folder?`, answered yes with the key `Enter` while the row marked is the one that says only that | Pi's own session files, `~/.pi/agent/sessions/--<folder>--/*.jsonl`: the id and the folder in the first line, and the name given with `/name`, else the first message. A session appears when its first answer has ended | `%/` on the screen, the context figure on Pi's last row | Ctrl-C, Ctrl-D |
-| `agy` | `agy --no-server --settings {"usageIndicators":["context"]}` | executable must be present; sign-in stays local; asks `Do you trust the contents of this project?`, answered yes on the row `Yes, I trust this folder` | Antigravity's own list, `~/.gemini/antigravity-cli/conversation_summaries.db`: the id, the title, else the first words, and the first folder. The file and its write-ahead log are copied, and the copy is read. Subagents and sessions with no message are not listed | `? for shortcuts` on the screen, the last row under the empty box | Ctrl-D, Ctrl-D |
+| `agy` | `agy --no-server --settings {"usageIndicators":["context"]}`, or `agy --no-server --settings {"usageIndicators":["context"]} --remote-control` when *Antigravity sessions start connected* reads *on*; a resume adds the same word after its conversation | executable must be present; sign-in stays local; asks `Do you trust the contents of this project?`, answered yes on the row `Yes, I trust this folder` | Antigravity's own list, `~/.gemini/antigravity-cli/conversation_summaries.db`: the id, the title, else the first words, and the first folder. The file and its write-ahead log are copied, and the copy is read. Subagents and sessions with no message are not listed | `? for shortcuts` on the screen, the last row under the empty box | Ctrl-D, Ctrl-D |
 
 ### Pi qualification, December 23, 2026
 
@@ -119,9 +119,11 @@ Control of that kind.
 The second curated spelling, `claude-remote`, is **retired as of 0.41.0**. It was
 `claude --remote-control ra-<uuid>`: one launch flag modelled as a separate agent, which put
 the choice in every picker and made it a property of whichever session the owner happened to
-start. The flag is now chosen once per launch from a host-wide setting — Claude's own
+start. Claude's flag is now chosen once per launch from a host-wide setting — Claude's own
 `remoteControlAtStartup`, edited from either surface's Settings screen — and stored sessions
-that named the retired id were rewritten by migration 13.
+that named the retired id were rewritten by migration 13. Antigravity has no setting of its own for
+this, so its choice is `remote_control.agy_start_connected` in this project's `config.toml`, off until
+it is set. It governs launches and resumes, and changes no session that is already running.
 
 That is a statement about the pane action and not about the words "Remote Control". Codex
 publishes one too, with a different subject — the machine rather than a pane — and it is

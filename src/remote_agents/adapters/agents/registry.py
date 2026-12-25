@@ -633,6 +633,30 @@ def launch_permissions(
     }
 
 
+def connected_resumes(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, tuple[str, ...]]:
+    """What a resume adds after its conversation to start connected, for the agents it is said to.
+
+    They are the ones whose default is kept in `config.toml`: an agent with a setting of its own
+    reads that at every start, a resumed one too, and an argument would override it. The words are
+    what the curated connected launch adds to the ordinary one.
+    """
+    built = provider_descriptors() if descriptors is None else descriptors
+    curated = {definition.profile_id: definition for definition in closed_profiles()}
+    said = {}
+    for descriptor in built:
+        default = descriptor.remote_control_default
+        if default is None or default.config_key is None:
+            continue
+        definition = curated[descriptor.profile_id]
+        ordinary, connected = definition.launch_argv, definition.remote_control_argv
+        if connected is None or connected[: len(ordinary)] != ordinary:
+            raise ValueError(f"{descriptor.profile_id}'s connected launch is not its own and more")
+        said[descriptor.profile_id] = connected[len(ordinary) :]
+    return said
+
+
 def turn_interrupts(
     keyed: TurnInterrupt,
     activity_directory: Path,

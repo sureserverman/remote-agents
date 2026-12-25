@@ -2366,3 +2366,33 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
     assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
         "the Settings row and the launch must read one instance"
     )
+
+
+async def test_the_composed_terminal_resumes_antigravity_connected(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """The arguments a resume really gets are pinned over a rig in
+    `test_launch_permission_arguments.py`; this is that production hands the terminal the same
+    declarations. Red if either composition argument is dropped."""
+    from remote_agents.adapters.agents.registry import (
+        connected_resumes,
+        launch_permissions,
+        provider_descriptors,
+    )
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition import tui as composition
+    from remote_agents.config import load_config
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setattr(composition, "probe_profiles", lambda definitions, resolve: ())
+    paths = ProductionPaths.for_home(composed_home)
+    descriptors = provider_descriptors()
+    runtime = composition._local_runtime(
+        load_config(_config_file(composed_home, paths)),
+        paths,
+        {},
+        descriptors,
+        folder_for=SessionFolders({}, None).folder_for,
+    )
+    assert runtime.terminal._connected_resumes == connected_resumes(descriptors) != {}
+    assert runtime.terminal._launch_permissions == launch_permissions(descriptors) != {}

@@ -311,7 +311,8 @@ class TerminalPort(Protocol):
     # settings file (`docs/acceptance-2026-09-11-surface-refresh.md` section 8 part C): a
     # caller that passed it without meaning to would contradict a setting the owner had
     # turned off, which is the one direction this project must not be able to take. An
-    # adapter whose agent has no such variant ignores it.
+    # adapter whose agent has no such variant ignores it. A resume ignores it too for an agent
+    # that reads a setting of its own at every start: only one with no such setting is told.
     async def launch(
         self,
         session_id: SessionId,
@@ -328,6 +329,7 @@ class TerminalPort(Protocol):
         profile_id: ProfileId,
         source_id: ProviderConversationId,
         *,
+        remote_control: bool = False,
         permissions: PermissionPreset | None = None,
     ) -> TerminalObservation: ...
     async def copy_attach(self, session_id: SessionId) -> str | None: ...

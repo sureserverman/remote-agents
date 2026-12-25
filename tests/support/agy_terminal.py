@@ -20,6 +20,7 @@ from agy_drill import QuotaLow, quota_left, restored_settings, settings_unchange
 from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import (
+    connected_resumes,
     install_agent_hooks,
     launch_permissions,
     profile_composers,
@@ -71,11 +72,16 @@ class Drill:
             composers=profile_composers(),
             turn_markers=self.markers,
             launch_permissions=launch_permissions(),
+            connected_resumes=connected_resumes(),
         )
 
-    def _launch(self, session_id: SessionId, *_: object):
+    def _launch(self, session_id: SessionId, remote_control: bool, *_: object):
         profile = build_launch_profile(
-            self._definition, self._executable, session_id, self._environment
+            self._definition,
+            self._executable,
+            session_id,
+            self._environment,
+            remote_control=remote_control,
         )
         assert profile.argv.count(SETTINGS) == 1
         said = tuple(self.settings if word == SETTINGS else word for word in profile.argv)

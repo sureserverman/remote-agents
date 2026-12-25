@@ -307,7 +307,7 @@ class Backend:
         default_factory=dict
     )
     """Each provider's stored Remote Control default, with its row's title and the port over
-    it, keyed by profile id in registry order (ARCH-10). Claude's alone today."""
+    it, keyed by profile id in registry order (ARCH-10). Claude and Antigravity today."""
 
     resume_after_limit: ResumeSettingPort | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.

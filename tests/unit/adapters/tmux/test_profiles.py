@@ -205,7 +205,13 @@ def test_the_settle_each_agent_gets_is_the_one_that_was_measured_for_it() -> Non
             "agy",
             ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
             ("C-d", "C-d"),
-            None,
+            (
+                "agy",
+                "--no-server",
+                "--settings",
+                '{"usageIndicators":["context"]}',
+                "--remote-control",
+            ),
             1.8,
         ),
     ):

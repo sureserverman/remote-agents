@@ -4,7 +4,7 @@ A descriptor is the provider-side counterpart of `application.backend.Backend`: 
 record of what one curated agent's integration wired, read by callers as declared fields
 rather than discovered by probing. Every capability field is `<something> | None`, and the
 `None` is a statement, not a gap (DEC-061): the providers genuinely disagree about what they
-publish — Codex has no limits switch, only Claude keeps a Remote Control default — so a host that
+publish — Codex has no limits switch, OpenCode keeps no Remote Control default — so a host that
 wired nothing for a capability says so in a way a frontend can read with `is None` and
 render honestly, never invent.
 
@@ -996,8 +996,8 @@ class ProviderDescriptor:
     its rollouts)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
-    """The stored Remote Control default this provider's settings file keeps, or None for a
-    provider that keeps none (Claude's alone today)."""
+    """The stored Remote Control default of this provider's next sessions, in its own settings file
+    or in `config.toml`, or None for a provider with none (Claude and Antigravity have one)."""
 
     program: VerifiedProgram | None = None
     """The program this profile's panes must be verified to run, or None for a profile whose
