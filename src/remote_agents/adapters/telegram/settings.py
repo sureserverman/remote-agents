@@ -241,7 +241,8 @@ class _LimitsRowActions:
 
     `ask` opened the row's question, carrying `entity`; an older button still carries it and is
     answered with the group. `set` writes the value its entity names.
-    `advance`, where present, is a press that reads the file afresh and writes the next value.
+    `advance`, where present, is a press that writes the value after the one its button showed,
+    which its entity names; an older button names the agent.
     """
 
     ask: str
@@ -294,6 +295,15 @@ def _remote_default_action(setting: RemoteControlDefaultSetting) -> str:
     """`settings.<profile id>`: the rule that gives Claude's row the `settings.claude` it
     minted in v0.84.2, so a message already sent keeps its button."""
     return f"settings.{setting.profile_id}"
+
+
+#: What a button that steps on from its value carried before 0.96.1: no value to compare.
+_NAMES_NO_VALUE = frozenset({"service", "claude"})
+
+
+def _shown(value: object) -> str:
+    """The value a row shows, as its button carries it."""
+    return str(value).lower()
 
 
 class _ChoicePort[T](Protocol):
@@ -671,7 +681,7 @@ class SettingsScreens(ScreenActions):
                     Button(
                         f"{_LIMITS_EMOJI} {EARLY_RESET_TITLE}: "
                         f"{EARLY_RESET_LABELS.get(chosen_early, chosen_early)}",
-                        self._callback("settings.early_reset", "service", mutation=True),
+                        self._callback("settings.early_reset", _shown(chosen_early), mutation=True),
                     ),
                 )
             )
@@ -694,7 +704,9 @@ class SettingsScreens(ScreenActions):
                 (
                     Button(
                         f"{_LIMITS_EMOJI} {RESUME_TITLE}: {RESUME_LABELS[chosen_resume]}",
-                        self._callback("settings.resume_after_limit", "service", mutation=True),
+                        self._callback(
+                            "settings.resume_after_limit", _shown(chosen_resume), mutation=True
+                        ),
                     ),
                 )
             )
@@ -711,7 +723,9 @@ class SettingsScreens(ScreenActions):
                     Button(
                         f"{_LIMITS_EMOJI} {RESTART_RESUME_TITLE}: "
                         f"{RESTART_RESUME_LABELS[chosen_restart]}",
-                        self._callback("settings.resume_interrupted", "service", mutation=True),
+                        self._callback(
+                            "settings.resume_interrupted", _shown(chosen_restart), mutation=True
+                        ),
                     ),
                 )
             )
@@ -727,7 +741,9 @@ class SettingsScreens(ScreenActions):
                 (
                     Button(
                         f"{_LIMITS_EMOJI} {ROLLOVER_TITLE}: {ROLLOVER_LABELS[chosen_rollover]}",
-                        self._callback("settings.auto_rollover", "service", mutation=True),
+                        self._callback(
+                            "settings.auto_rollover", _shown(chosen_rollover), mutation=True
+                        ),
                     ),
                 )
             )
@@ -864,11 +880,15 @@ class SettingsScreens(ScreenActions):
         draw: Callable[[T], Awaitable[RenderedMessage]],
         *,
         carried: bool = False,
+        shown: str | None = None,
         holds_for: str = "",
         by_hand: str = "",
     ) -> dict[str, object]:
         """Claim the press, write, read back and redraw. `carried` is a press whose button
         names its value: it writes that value without reading first, as those rows always did.
+        `shown` is what the row said where the press steps on from it: on an old message, where
+        the console has stored another value since, the step would be one the owner did not mean,
+        so nothing is written and the page is drawn again.
         `holds_for` is said over the page with the value that landed, and `by_hand` with one
         that did not.
         """
@@ -881,7 +901,15 @@ class SettingsScreens(ScreenActions):
         # The terminal may have written since the button was drawn. Read before advancing
         # and after writing so that the row shows what the two frontends now share.
         try:
-            intended = advance(None) if carried else advance(await choice.read())
+            held = None if carried else await choice.read()
+            if shown not in {None, *_NAMES_NO_VALUE} and _shown(held) != shown:
+                screen = await draw(held)
+                notice = (
+                    f"{escape(title)} is not what that button showed. Nothing was changed. "
+                    "Read the row and press again."
+                )
+                return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+            intended = advance(held)
             await choice.write(intended)
             landed = await choice.read()
         except Exception:
@@ -904,7 +932,7 @@ class SettingsScreens(ScreenActions):
         actions = _limits_row_actions(setting)
         target = next_choice(setting.spec.cycle, chosen)
         if actions.advance is not None:
-            return self._callback(actions.advance, actions.entity, mutation=True)
+            return self._callback(actions.advance, _shown(chosen), mutation=True)
         return self._callback(actions.set, target, mutation=True)
 
     async def _limits_reply(
@@ -918,7 +946,7 @@ class SettingsScreens(ScreenActions):
         """Answer a press on a limits row: one handler for every declared switch, the row told
         apart by the action its stored strings name. `None` for an action no row owns.
 
-        A set carries its value; an advance reads afresh and writes the next. Either way the
+        A set carries its value; an advance writes the next after the one it showed. Either way the
         row is redrawn from what the file says after the write, so a refused write shows the
         unchanged value with a sentence saying so.
         """
@@ -956,6 +984,7 @@ class SettingsScreens(ScreenActions):
                 spec.labels,
                 lambda value: next_choice(spec.cycle, value),
                 draw,
+                shown=entity_id,
             )
         return None
 
@@ -1000,6 +1029,7 @@ class SettingsScreens(ScreenActions):
                 RESUME_LABELS,
                 not_,
                 lambda value: self.recovery(resume=value),
+                shown=entity_id,
             )
         if action == "settings.early_reset":
             return await self._advance(
@@ -1010,6 +1040,7 @@ class SettingsScreens(ScreenActions):
                 EARLY_RESET_LABELS,
                 next_early_reset_notice,
                 lambda value: self.limits(early_reset=value),
+                shown=entity_id,
             )
         if action == "settings.auto_rollover":
             return await self._advance(
@@ -1020,6 +1051,7 @@ class SettingsScreens(ScreenActions):
                 ROLLOVER_LABELS,
                 not_,
                 lambda value: self.recovery(rollover=value),
+                shown=entity_id,
             )
         if action == "settings.resume_interrupted":
             return await self._advance(
@@ -1030,6 +1062,7 @@ class SettingsScreens(ScreenActions):
                 RESTART_RESUME_LABELS,
                 not_,
                 lambda value: self.recovery(resume_interrupted=value),
+                shown=entity_id,
             )
         if action == "settings.open":
             return _reply_arguments(self.root())

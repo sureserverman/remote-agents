@@ -1422,3 +1422,83 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
         }
         for reader in readers.values():
             reader.reset_mock()
+
+
+# --- A button on an old message ----------------------------------------------------------------
+
+#: Each switch whose button steps on from what is stored: its page, its fake, what the button
+#: showed, and what the console has stored since.
+_STEPPED = pytest.mark.parametrize(
+    ("field", "group", "action", "shown", "since"),
+    [
+        ("claude", "limits", "settings.limits_source", "status-line", "usage-api"),
+        ("early_reset_notice", "limits", "settings.early_reset", "off", "1h"),
+        ("resume_after_limit", "recovery", "settings.resume_after_limit", False, True),
+        ("resume_interrupted", "recovery", "settings.resume_interrupted", True, False),
+        ("auto_rollover", "recovery", "settings.auto_rollover", False, True),
+    ],
+)
+
+
+def _bot_with(field: str, value: object) -> tuple[PrivateBotBoundary, object]:
+    setting = FakeLimitsSource(value) if isinstance(value, str) else FakeResumeSetting(value)
+    bot = _bot(None, None)
+    wired = {"limits_sources": declared_limits(claude=setting)} if field == "claude" else None
+    bot.backend = replace(bot.backend, **(wired or {field: setting}))
+    return bot, setting
+
+
+async def _press_the_only_switch(bot: PrivateBotBoundary, screen, action: str):
+    bot.callbacks.bind_pending(CHAT, 1)
+    for row in screen.keyboard:
+        for button in row:
+            state = bot.callbacks.resolve(
+                button.callback_data, owner_id=OWNER, chat_id=CHAT, message_id=1
+            )
+            if state is not None and state.action == action:
+                return await bot._reply_for(
+                    action, state.entity_id, token=button.callback_data, message_id=1
+                )
+    raise AssertionError(f"no button for {action}")
+
+
+@_STEPPED
+async def test_a_button_that_is_out_of_date_changes_nothing(
+    field, group, action, shown, since
+) -> None:
+    """An old message says "off", the console has turned it on: the press is not to turn it off."""
+    bot, setting = _bot_with(field, shown)
+    old = await getattr(bot.settings, group)()
+    setting.value = since
+    now = await getattr(bot.settings, group)()
+
+    result = await _press_the_only_switch(bot, old, action)
+
+    assert setting.value == since
+    assert not [call for call in setting.calls if call.startswith("write")]
+    assert "Nothing was changed" in result["text"]
+    drawn = [
+        unmarked(unpadded(b.text)) for row in result["reply_markup"].inline_keyboard for b in row
+    ]
+    assert drawn[0] == _rows(now)[0][0] != _rows(old)[0][0]
+
+
+@_STEPPED
+async def test_a_button_that_shows_what_is_stored_acts(field, group, action, shown, since) -> None:
+    bot, setting = _bot_with(field, shown)
+    result = await _press_the_only_switch(bot, await getattr(bot.settings, group)(), action)
+    assert len([call for call in setting.calls if call.startswith("write")]) == 1
+    assert setting.value != shown
+    assert "Nothing was changed" not in result["text"]
+
+
+@_STEPPED
+async def test_a_button_an_older_bot_sent_still_steps_on(
+    field, group, action, shown, since
+) -> None:
+    """It names no value, so there is nothing to compare."""
+    bot, setting = _bot_with(field, shown)
+    entity = "claude" if field == "claude" else "service"
+    token = bot.callbacks.create(action, entity, OWNER, CHAT, 1, mutation=True)
+    await bot._reply_for(action, entity, token=token, message_id=1)
+    assert setting.value != shown
