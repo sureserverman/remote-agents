@@ -1,7 +1,9 @@
-"""The runbook's hand command turns *Antigravity sessions start connected* off in each spelling.
+"""The runbook's hand command turns *Antigravity sessions start connected* off.
 
 It is what is left when neither the bot nor the console answers, and `sed` says nothing where it
-found nothing. So the line is taken out of the runbook and run.
+found nothing. So the line is taken out of the runbook and run. It leaves a key alone that is
+dotted, in an inline table or in single quotes: the runbook's own check still prints `true` there,
+and says to change the word by hand.
 """
 
 from __future__ import annotations
