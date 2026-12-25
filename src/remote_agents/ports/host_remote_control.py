@@ -79,9 +79,9 @@ class HostRemoteControlSpec:
     `cautions` says what each direction does, and is drawn before the press, which acts at once
     (DEC-169). `summary` is the sentence of the row's group. `explanations` says what a reading
     means, before a press and as its result; one it does not name is explained in the surface's own
-    words for a daemon with a link to a relay. `unknown_offers` is what a press may do while
-    nothing can be read. `pairs` says that `pair` can mint a code. `launches_share_daemon` says that
-    the provider's launches attach to the daemon a change restarts, so both hold `DaemonGuard`.
+    words for a daemon with a link to a relay. `pairs` says that `pair` can mint a code.
+    `launches_share_daemon` says that the provider's launches attach to the daemon a change
+    restarts, so both hold `DaemonGuard`.
     """
 
     control: HostRemoteControl
@@ -89,10 +89,6 @@ class HostRemoteControlSpec:
     summary: str
     cautions: Mapping[RemoteControlState, str]
     explanations: Mapping[HostConnection, str] = field(default_factory=dict)
-    unknown_offers: tuple[RemoteControlState, ...] = (
-        RemoteControlState.ACTIVE,
-        RemoteControlState.INACTIVE,
-    )
     pairs: bool = False
     launches_share_daemon: bool = False
 

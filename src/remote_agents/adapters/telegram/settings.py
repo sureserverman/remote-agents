@@ -443,7 +443,7 @@ class SettingsScreens(ScreenActions):
         out whether it still will not take.
         """
         spec = self.backend.host_remote_controls[profile_id].spec
-        directions = host_remote_control_directions(status, spec)
+        directions = host_remote_control_directions(status)
         # One press acts (DEC-169, OD-19): each direction button is the change itself, a
         # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(

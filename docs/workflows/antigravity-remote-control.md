@@ -10,9 +10,11 @@ still required before these become canonical.
 - **Preconditions:** `agy` is installed and signed in. There is no pairing: whoever is signed in to the
   same Google account can use it.
 - **Steps:**
-  1. The page reads the state from `agy remote-control status`: on, off, or unknown with a reason.
+  1. The page reads the state from `agy remote-control status`: on, off, or unknown with a reason. A
+     console that has no answer yet says `unavailable` and is drawn again when it lands.
   2. It says what the offered press does, before the press. Off offers only on, and on offers only off.
-     Unknown offers only on.
+     Unknown offers both, so that one which may be on can always be stopped (OD-46). On the console the
+     press then asks which.
   3. One press acts; nothing is asked after it. On reads the state again, and runs
      `agy remote-control start --session` only if it is off. Off runs `agy remote-control stop`,
      whatever the state is.
@@ -26,9 +28,11 @@ still required before these become canonical.
   - No login: nothing starts, and the page says to sign in with `agy`.
   - `agy` is missing, fails, is late, or answers in words that were not measured: unknown, with the reason.
     From an unknown state nothing is started.
-  - A start or a stop that did not answer in time is unknown, since it may have taken effect.
+  - A start or a stop that failed or did not answer in time is unknown, since it may have taken effect.
+  - It does not run and its unit is still set to start: unknown, since it comes back at the next login.
+    Off ends that.
   - Pairing: there is none, so no button for it.
-  - A second press of the same button does nothing.
+  - A second quick press does nothing. A console row takes no press for 2 seconds after its result.
   - The state had changed since the console's row was drawn, so that the press would do what the row did
     not warn of: nothing is done, and the row is drawn again. The bot's button names its direction.
   - Another change is still running after 5 seconds, or, for on, the lock file cannot be opened: nothing

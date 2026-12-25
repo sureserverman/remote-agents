@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from datetime import datetime
 from functools import cached_property, partial
 
@@ -62,6 +62,7 @@ from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsS
 from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
+    HostRemoteControlService,
     first_profile,
     host_remote_control_explanation,
     pair_available,
@@ -279,6 +280,41 @@ def host_remote_control_line(status: HostRemoteControlStatus | None, title: str)
     """
     word = _HOST_UNAVAILABLE if status is None else _host_word(status)
     return f"{title} · {word}"
+
+
+#: How long a pane waits for a switch's reading before it is drawn without it.
+HOST_READ_PATIENCE = 0.5
+
+
+class HostReads:
+    """The readings of this computer's switches in flight, one an agent.
+
+    Each runs its agent's own program, which can be slow. A pane is not painted before its first
+    load ends, so waiting for one would leave the whole console blank. `landed` is called for each
+    that ends after the wait did."""
+
+    def __init__(self, landed: Callable[[], None]) -> None:
+        self._landed = landed
+        self._running: dict[ProfileId, asyncio.Task[None]] = {}
+
+    async def run(
+        self,
+        reads: Mapping[ProfileId, Callable[[], Coroutine[object, object, None]]],
+        patience: float | None,
+    ) -> None:
+        """Start each read, unless its last one still runs, and wait `patience` for them all."""
+        for profile_id, read in reads.items():
+            if profile_id not in self._running:
+                task = asyncio.create_task(read())
+                self._running[profile_id] = task
+                task.add_done_callback(partial(self._ended, profile_id))
+        if self._running:
+            _, late = await asyncio.wait(set(self._running.values()), timeout=patience)
+            for task in late:
+                task.add_done_callback(lambda _task: self._landed())
+
+    def _ended(self, profile_id: ProfileId, _task: asyncio.Task[None]) -> None:
+        del self._running[profile_id]
 
 
 def _host_word(status: HostRemoteControlStatus) -> str:
@@ -588,11 +624,29 @@ class LimitsRegion:
         wrong, and a background read having a bad moment must never blank a line the owner is
         reading.
         """
-        for profile_id, switch in self.services.backend.host_remote_controls.items():
-            try:
-                self._host_statuses[profile_id] = await switch.status()
-            except Exception:
-                _LOG.exception("%s could not be read", switch.spec.title)
+        await self._host_reads.run(
+            {
+                profile_id: partial(self._read_host_remote_control, profile_id, switch)
+                for profile_id, switch in self.services.backend.host_remote_controls.items()
+            },
+            HOST_READ_PATIENCE,
+        )
+
+    async def _read_host_remote_control(
+        self, profile_id: ProfileId, switch: HostRemoteControlService
+    ) -> None:
+        try:
+            self._host_statuses[profile_id] = await switch.status()
+        except Exception:
+            _LOG.exception("%s could not be read", switch.spec.title)
+
+    @cached_property
+    def _host_reads(self) -> HostReads:
+        return HostReads(self._draw_late_reading)
+
+    def _draw_late_reading(self) -> None:
+        if self.is_attached and self.showing:
+            self._draw_limits()
 
     def show_host_remote_control(
         self, profile_id: ProfileId, status: HostRemoteControlStatus | None

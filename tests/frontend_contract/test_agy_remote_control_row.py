@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from html import unescape
@@ -17,6 +18,7 @@ import pytest
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
+from textual import events
 from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
@@ -24,6 +26,8 @@ from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import settings as settings_screen
+from remote_agents.adapters.tui.screens.confirm import HostRemoteControlDirectionModal
 from remote_agents.adapters.tui.screens.dashboard import host_settings_row
 from remote_agents.application.host_remote_control import HostRemoteControlService
 from remote_agents.application.reconcile import SessionLocks
@@ -61,7 +65,11 @@ class Daemon:
         self.now, self.after = before, after
         self.asked: list[RemoteControlState] = []
 
+    #: How long a reading takes.
+    slow = 0.0
+
     async def status(self) -> HostRemoteControlStatus:
+        await asyncio.sleep(self.slow)
         return _reading(self.now)
 
     async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
@@ -112,7 +120,7 @@ def _plain(text: str) -> str:
     return " ".join(unescape(re.sub(r"<[^>]+>", "", text)).split())
 
 
-async def _bot(daemon: Daemon, presses: int) -> Seen:
+async def _bot(daemon: Daemon, presses: int, pick: RemoteControlState | None = None) -> Seen:
     boundary = build_private_bot(OWNER, CHAT, backend=_backend(daemon))
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await boundary.remote_command(chat.message_update("/remote"), None)
@@ -125,9 +133,14 @@ async def _bot(daemon: Daemon, presses: int) -> Seen:
 
     before = page()
     rows = chat.messages[anchor].reply_markup.inline_keyboard
-    token = next(
-        (b.callback_data for r in rows for b in r if unmarked(unpadded(b.text)) in {ON, OFF}), None
-    )
+    named = {ON: RemoteControlState.ACTIVE, OFF: RemoteControlState.INACTIVE}
+    buttons = {
+        named[unmarked(unpadded(b.text))]: b.callback_data
+        for r in rows
+        for b in r
+        if unmarked(unpadded(b.text)) in named
+    }
+    token = buttons.get(pick) or next(iter(buttons.values()), None)
     after = before
     if presses:
         await asyncio.gather(
@@ -137,35 +150,52 @@ async def _bot(daemon: Daemon, presses: int) -> Seen:
     return Seen(before, after)
 
 
-async def _console(
-    daemon: Daemon, presses: int, before_press: Callable[[], None] = lambda: None
-) -> Seen:
-    app = RemoteAgentsTui(
+def _app(daemon: Daemon) -> RemoteAgentsTui:
+    return RemoteAgentsTui(
         TuiContext(backend=_backend(daemon), profiles=(), attach_argv=lambda _: ())
     )
+
+
+async def _open(app: RemoteAgentsTui, pilot) -> None:  # noqa: ANN001
+    await pilot.pause()
+    await app.show_settings(at_row=host_settings_row(AGY))
+    await pilot.pause()
+    await app.workers.wait_for_complete()
+
+
+def _row(app: RemoteAgentsTui) -> str:
+    choices = app.screen.query_one("#choices", OptionList)
+    options = [choices.get_option_at_index(i) for i in range(choices.option_count)]
+    return _plain(next(str(o.prompt) for o in options if SPEC.title in str(o.prompt)))
+
+
+async def _enter(app: RemoteAgentsTui) -> None:
+    """The key as the terminal's driver hands it over, which waits for nothing."""
+    app.post_message(events.Key("enter", "\r"))
+
+
+async def _console(
+    daemon: Daemon,
+    presses: int,
+    pick: RemoteControlState | None = None,
+    before_press: Callable[[], None] = lambda: None,
+) -> Seen:
+    app = _app(daemon)
     async with app.run_test(size=(120, 60)) as pilot:
-        await pilot.pause()
-        await app.show_settings(at_row=host_settings_row(AGY))
-        await pilot.pause()
-        await app.workers.wait_for_complete()
-        screen = app.screen
-
-        def row() -> str:
-            choices = screen.query_one("#choices", OptionList)
-            options = [choices.get_option_at_index(i) for i in range(choices.option_count)]
-            return _plain(next(str(o.prompt) for o in options if SPEC.title in str(o.prompt)))
-
-        before = row()
+        await _open(app, pilot)
+        before = _row(app)
         before_press()
         # What Enter on the highlighted row does, as often as the owner pressed it.
         for _ in range(presses):
-            screen.query_one("#choices", OptionList).action_select()
+            app.screen.query_one("#choices", OptionList).action_select()
         for _ in range(100):
             await pilot.pause(0.01)
-            if len(daemon.asked) >= min(presses, 1) and not app.busy:
+            if isinstance(app.screen, HostRemoteControlDirectionModal):
+                app.screen.dismiss(pick)
+            elif len(daemon.asked) >= min(presses, 1) and not app.busy:
                 break
         await pilot.pause(0.15 if presses > 1 else 0)
-        return Seen(before, row())
+        return Seen(before, _row(app))
 
 
 SURFACES = surface_pairs(telegram=_bot, tui=_console)
@@ -191,12 +221,12 @@ async def test_before_the_press_on_says_a_connected_session_may_stay(surface, us
 @pytest.mark.parametrize("reading", ["off", "unknown"])
 async def test_before_the_press_turning_on_says_what_it_does(surface, use, reading) -> None:
     seen = await use(Daemon(reading, "on"), 0)
-    assert _offers(seen.before) == {ON}, surface
+    assert _offers(seen.before) == ({ON} if reading == "off" else {ON, OFF}), surface
     warned = seen.before.split(f"{ON}:")[1]
     _says(warned, "Google account", "resume conversations that were cut off", "run commands")
     _says(warned, "use quota", "stays on after a restart")
     if reading == "unknown":
-        _says(seen.before, REASON)
+        _says(seen.before, REASON, "started connected may stay reachable")
 
 
 @pytest.mark.parametrize(("surface", "use"), SURFACES)
@@ -229,18 +259,75 @@ async def test_after_the_press_unknown_gives_the_reason_and_no_direction(
     told = seen.after.split(f"{ON}:")[0]
     _says(told, REASON, "unknown")
     assert not re.search(r"\b(is|now) (on|off)\b|· (on|off)\b|unreachable", told), (surface, told)
-    assert _offers(seen.after) == {ON}
+    assert _offers(seen.after) == {ON, OFF}
+
+
+@pytest.mark.parametrize(("surface", "use"), SURFACES)
+@pytest.mark.parametrize("wanted", [RemoteControlState.ACTIVE, RemoteControlState.INACTIVE])
+async def test_from_an_unknown_reading_the_owner_picks_the_direction(surface, use, wanted) -> None:
+    """Off above all: an unreadable switch that may be on must still have a way to be stopped."""
+    daemon = Daemon("unknown", "off" if wanted is RemoteControlState.INACTIVE else "on")
+    seen = await use(daemon, 1, pick=wanted)
+    assert daemon.asked == [wanted], surface
+    assert _offers(seen.after) == ({ON} if wanted is RemoteControlState.INACTIVE else {OFF})
 
 
 @pytest.mark.parametrize(("surface", "use"), SURFACES)
 @pytest.mark.parametrize("before", ["on", "off", "unknown"])
 async def test_a_repeat_of_the_press_is_dropped(surface, use, before) -> None:
     daemon = Daemon(before, "off" if before == "on" else "on")
-    await use(daemon, 2)
+    await use(daemon, 2, pick=RemoteControlState.ACTIVE)
     assert len(daemon.asked) == 1, (surface, daemon.asked)
 
 
-@pytest.mark.parametrize(("drawn", "now"), [("on", "off"), ("off", "on")])
+@pytest.mark.parametrize("before", ["on", "off"])
+@pytest.mark.parametrize("gap", [0.0, 0.05, 0.15, 0.3])
+async def test_a_second_enter_on_the_console_never_undoes_the_first(before, gap) -> None:
+    """Two real keys. The second waits behind the change and lands on the row drawn after it,
+    which offers the way back."""
+    daemon = Daemon(before, "off" if before == "on" else "on")
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        for wait in (gap, 0.5):
+            await _enter(app)
+            await asyncio.sleep(wait)
+        await pilot.pause()
+    assert len(daemon.asked) == 1, daemon.asked
+
+
+async def test_the_console_takes_the_way_back_once_the_result_has_stood(monkeypatch) -> None:
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.1)
+    daemon = Daemon("off", "on")
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        for _ in range(2):
+            await _enter(app)
+            await asyncio.sleep(0.6)
+        await pilot.pause()
+    assert daemon.asked == [RemoteControlState.ACTIVE, RemoteControlState.INACTIVE]
+
+
+async def test_a_slow_reading_does_not_hold_the_console(monkeypatch) -> None:
+    """Until it lands, the bar and the row say that there is none yet, and claim nothing."""
+    daemon = Daemon("on", "off")
+    daemon.slow = 6.0
+    app = _app(daemon)
+    started = time.monotonic()
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        row = _row(app)
+        assert time.monotonic() - started < daemon.slow
+        assert "unavailable" in row and _offers(row) == {ON, OFF}
+        while "unavailable" in _row(app) and time.monotonic() - started < 5 * daemon.slow:
+            await pilot.pause(0.1)
+        assert " on " in _row(app) and _offers(_row(app)) == {OFF}
+
+
+@pytest.mark.parametrize(
+    ("drawn", "now"), [("on", "off"), ("off", "on"), ("unknown", "on"), ("unknown", "off")]
+)
 async def test_the_console_acts_only_in_a_direction_its_row_had_drawn(drawn, now) -> None:
     """The bot turned it between the drawing and the press. A press meant as "off" would turn it
     on, with no warning drawn before it. The bot's own button names its direction."""

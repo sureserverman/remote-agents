@@ -73,7 +73,8 @@ is immediate and only the memory of it can fail.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from functools import partial
 
@@ -100,6 +101,8 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 # by identity rather than by agreement.
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
+    HOST_READ_PATIENCE,
+    HostReads,
     host_explanation,
     host_remote_control_line,
     host_settings_row,
@@ -152,6 +155,10 @@ from remote_agents.domain.remote_control import (
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
 
 _LOG = logging.getLogger(__name__)
+
+#: How long a switch's result stands before its row takes another press. A second quick Enter waits
+#: behind the change and lands on the new row, which offers the way back.
+HOST_SETTLE_SECONDS = 2.0
 
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
@@ -367,6 +374,8 @@ class SettingsScreen(ChoiceScreen):
         self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
         #: The directions each host row had its cautions drawn for.
         self._host_drawn: dict[ProfileId, tuple[RemoteControlState, ...]] = {}
+        self._host_reads = HostReads(self._draw_settings_rows)
+        self._host_settled: dict[ProfileId, float] = {}
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
@@ -411,19 +420,24 @@ class SettingsScreen(ChoiceScreen):
         self._theme = theme if theme in THEME_LABELS else read_theme(self.services.preferences_path)
         self._project_order = read_project_order(self.services.preferences_path)
 
-    async def _read_every_row(self) -> None:
-        """Refresh each backend independently so that one failed read only marks its row."""
+    async def _read_every_row(self, patience: float | None = HOST_READ_PATIENCE) -> None:
+        """Refresh each backend independently so that one failed read only marks its row.
+
+        A switch of this computer is asked through its agent's own program. One that is slower
+        than `patience` is drawn as it was, and again when it lands; None waits for each."""
         backend = self.services.backend
         for setting in backend.remote_control_defaults.values():
             reading = self._remote_defaults.setdefault(
                 setting.profile_id, _Reading(_remote_default_line(setting))
             )
             await reading.refresh(setting.port.read)
+        reads: dict[ProfileId, Callable[[], Coroutine[object, object, None]]] = {}
         for profile_id, switch in backend.host_remote_controls.items():
             status = self._host_statuses.setdefault(
                 profile_id, _Reading(partial(host_remote_control_line, title=switch.spec.title))
             )
-            await status.refresh(switch.status)
+            reads[profile_id] = partial(status.refresh, switch.status)
+        await self._host_reads.run(reads, patience)
         pairing = backend.host_pairing
         await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
@@ -913,9 +927,7 @@ class SettingsScreen(ChoiceScreen):
         line = self._host_statuses[profile_id].line()
         reading = self._host_statuses[profile_id].value
         directions = (
-            host_remote_control_directions(reading, spec)
-            if reading is not None
-            else tuple(cautions)
+            host_remote_control_directions(reading) if reading is not None else tuple(cautions)
         )
         self._host_drawn[profile_id] = directions
         meaning = []
@@ -958,9 +970,14 @@ class SettingsScreen(ChoiceScreen):
         if control is None or self.tui.busy:
             return
         spec = control.spec
+        settled = self._host_settled.get(profile_id)
+        if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self.announce(f"{spec.title} has only just changed. Read the row and press again.")
+            return
         drawn = self._host_drawn.get(profile_id, ())
+        was_read = self._host_statuses[profile_id].value is not None
         async with self.holding_the_guard():
-            await self._read_every_row()
+            await self._read_every_row(patience=None)
             if not self.showing:
                 return
             self._draw_settings_rows()
@@ -968,10 +985,12 @@ class SettingsScreen(ChoiceScreen):
                 self.announce(f"{spec.title} could not be read. Try refreshing Settings.")
                 return
             status = self._host_statuses[profile_id].value
-            directions = host_remote_control_directions(status, spec)
+            directions = host_remote_control_directions(status)
             if not directions:
                 return
-            if not set(directions) <= set(drawn):
+            # With no reading drawn, the row warned of both and either may follow.
+            if directions != drawn and (was_read or not set(directions) <= set(drawn)):
+                self._host_settled[profile_id] = time.monotonic()
                 self.announce(
                     f"{spec.title} had changed since this row was drawn. Nothing was done. "
                     "Read the row and press again.",
@@ -980,7 +999,9 @@ class SettingsScreen(ChoiceScreen):
                 return
             chosen = directions[0]
             if len(directions) > 1:
-                remedy = _HOST_AMBIGUOUS_REMEDY.get(status.connection, "") if status else ""
+                # The remedy is for an agent that does not say itself what its readings mean.
+                own_words = status is None or status.reason or spec.explanations
+                remedy = "" if own_words else _HOST_AMBIGUOUS_REMEDY.get(status.connection, "")
                 if remedy:
                     self.announce(
                         f"{host_remote_control_line(status, spec.title)}. {remedy}".strip(),
@@ -991,7 +1012,10 @@ class SettingsScreen(ChoiceScreen):
                 if picked is None:
                     return
                 chosen = picked
-        await self.tui.set_host_remote_control(profile_id, chosen, self)
+        try:
+            await self.tui.set_host_remote_control(profile_id, chosen, self)
+        finally:
+            self._host_settled[profile_id] = time.monotonic()
 
     async def confirm_opencode_pairing(self) -> None:
         """Choose one OpenCode host-pairing transition and act on it, from this screen handler.

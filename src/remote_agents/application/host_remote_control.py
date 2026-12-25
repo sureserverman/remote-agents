@@ -91,16 +91,17 @@ _DIRECTIONS: dict[HostConnection, tuple[RemoteControlState, ...]] = {
     HostConnection.DISABLED: (RemoteControlState.ACTIVE,),
     HostConnection.DAEMON_ABSENT: (RemoteControlState.ACTIVE,),
     HostConnection.ERRORED: (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
+    # Both, for the reason ERRORED offers both and another besides: a boundary that would not
+    # answer is often transient, and a press is how the owner finds out whether it still will not.
+    # Off above all: one that may be on and cannot be read must have a way to be stopped (OD-46).
+    HostConnection.UNREACHABLE: (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE),
 }
-"""UNREACHABLE is not here: what it offers is the vertical's to say (`unknown_offers`). The default
-is both, for the reason ERRORED offers both and another besides: a boundary that would not answer is
-often transient, and a press is how the owner finds out whether it still will not."""
 
 _LOG = logging.getLogger(__name__)
 
 
 def host_remote_control_directions(
-    status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec
+    status: HostRemoteControlStatus | None,
 ) -> tuple[RemoteControlState, ...]:
     """Which directions a surface should offer for this host's Remote Control.
 
@@ -111,8 +112,6 @@ def host_remote_control_directions(
     """
     if status is None:
         return ()
-    if status.connection is HostConnection.UNREACHABLE:
-        return spec.unknown_offers
     return _DIRECTIONS[status.connection]
 
 

@@ -59,6 +59,7 @@ from tui_feedback import status as _status
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import settings as settings_screen
 from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ConfirmScreen,
@@ -464,13 +465,14 @@ async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, 
         assert len(_set_calls(control)) == 1, control.calls
 
 
-async def test_each_press_mints_a_fresh_idempotency_key() -> None:
+async def test_each_press_mints_a_fresh_idempotency_key(monkeypatch) -> None:
     """Two toggles, two keys — the fake refuses a repeat, exactly as the store does.
 
     A failed toggle burns its key, so a surface that reused one would make the owner's retry
     impossible: the second press would be answered "already handled" for something that
     demonstrably did not happen.
     """
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0)
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:

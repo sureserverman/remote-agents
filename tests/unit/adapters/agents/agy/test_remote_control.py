@@ -85,8 +85,16 @@ class Program:
         return 0, PRINTED, b""
 
 
-def _control(program: Program, *, installed: bool = True, lock=None) -> AgyRemoteControl:
-    return AgyRemoteControl(run=program, locate=lambda: PROGRAM if installed else None, lock=lock)
+#: No test reads the real home: there the owner's own daemon may be set to start.
+NO_HOME = Path("/nonexistent/home")
+
+
+def _control(
+    program: Program, *, installed: bool = True, lock=None, home: Path = NO_HOME
+) -> AgyRemoteControl:
+    return AgyRemoteControl(
+        run=program, locate=lambda: PROGRAM if installed else None, lock=lock, home=home
+    )
 
 
 def _says_nothing_private(status) -> None:
@@ -214,8 +222,38 @@ async def test_on_from_an_unknown_reading_starts_nothing(program) -> None:
 
 async def test_a_failed_start_is_unknown_and_not_tried_again() -> None:
     program = Program(fails=(START,))
-    _unknown(await _control(program).set_state(RemoteControlState.ACTIVE), "failed")
+    status = await _control(program).set_state(RemoteControlState.ACTIVE)
+    _unknown(status, "failed", "may be on")
     assert program.ran == [STATUS, START]
+
+
+def _set_to_start(home: Path) -> Path:
+    """The link that `start` was measured to leave, here to a unit that is not there."""
+    wants = home / ".config" / "systemd" / "user" / "default.target.wants"
+    wants.mkdir(parents=True)
+    link = wants / "antigravity-cli-daemon.service"
+    link.symlink_to(home / "gone.service")
+    return link
+
+
+async def test_one_that_is_down_and_set_to_start_again_is_not_off(tmp_path) -> None:
+    """It died, or was stopped by hand: `status` reads inactive, and the next login starts it."""
+    link = _set_to_start(tmp_path)
+    program = Program()
+    control = _control(program, home=tmp_path)
+    _unknown(await control.status(), "not running", "starts again")
+    _unknown(await control.set_state(RemoteControlState.ACTIVE), "Nothing was started")
+    assert START not in program.ran
+    link.unlink()  # as `stop` does
+    status = await control.set_state(RemoteControlState.INACTIVE)
+    assert status.connection is HostConnection.DISABLED
+    assert STOP in program.ran
+
+
+async def test_one_that_runs_and_is_set_to_start_again_is_on(tmp_path) -> None:
+    _set_to_start(tmp_path)
+    status = await _control(Program(on=True), home=tmp_path).status()
+    assert status.connection is HostConnection.CONNECTED
 
 
 async def test_a_late_start_says_it_may_have_started() -> None:

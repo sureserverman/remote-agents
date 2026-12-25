@@ -436,7 +436,7 @@ async def test_both_surfaces_offer_exactly_the_host_policy_s_directions(
     """
     status = HostRemoteControlStatus.observed(connection, server_name=None)
     expected = frozenset(
-        _HOST_LABELS[direction] for direction in host_remote_control_directions(status, CODEX_HOST)
+        _HOST_LABELS[direction] for direction in host_remote_control_directions(status)
     )
     offered, _ = await offer(status)
     assert offered == expected, f"{surface_name} disagrees with the policy on {connection}"

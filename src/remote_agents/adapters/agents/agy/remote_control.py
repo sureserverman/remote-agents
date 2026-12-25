@@ -23,6 +23,10 @@ cannot be opened, on is refused and off still runs.
 this computer was opened. Once the start itself runs it is let through. The service that is stopped
 waits for the thread, so the time limits below add up to less than its stop budget.
 
+**Down and still set to start is unknown too.** `status` reads inactive for a daemon that died or
+was stopped by hand, while its unit is enabled and comes back at the next login. "Off" there would
+hide that, and only `stop` ends it. So the link that enables the unit is looked for.
+
 **A change that was accepted and cannot be seen is unknown.** After a start, "off" is not believed
 either: the unit was just enabled and comes back by itself.
 
@@ -88,6 +92,9 @@ _STATES = MappingProxyType(
         b"Daemon status: inactive": HostConnection.DISABLED,
     }
 )
+
+#: What `start` leaves and `stop` removes, under the owner's home, while the unit is enabled.
+_ENABLED = Path(".config/systemd/user/default.target.wants/antigravity-cli-daemon.service")
 
 _NAME_STARTS, _NAME_ENDS = "Instance name: ", " (find it at "
 _LONGEST_NAME = 100
@@ -168,6 +175,8 @@ class AgyRemoteControl:
         connection = _STATES.get(first)
         if connection is None or len(out) > MAX_OUTPUT_BYTES:
             return _unknown("It answered something this version does not know.")
+        if connection is HostConnection.DISABLED and os.path.lexists(self._home / _ENABLED):
+            return _unknown("It is not running now, and starts again at the next login.")
         return HostRemoteControlStatus.observed(connection, server_name=_name(rest))
 
     def _turn_on(self, gone: threading.Event) -> HostRemoteControlStatus:
@@ -186,7 +195,7 @@ class AgyRemoteControl:
         if code != 0:
             if _SIGNED_OUT in out or _SIGNED_OUT in err:
                 return _unknown("Antigravity has no login here. Sign in with `agy` first.")
-            return _unknown("`agy remote-control start` failed.")
+            return _unknown("`agy remote-control start` failed. It may be on all the same.")
         after = self._status()
         if after.connection is HostConnection.CONNECTED:
             return after
@@ -326,5 +335,4 @@ def host_remote_control(
                 HostConnection.UNREACHABLE: "Nothing could be read, so it may be on.",
             }
         ),
-        unknown_offers=(RemoteControlState.ACTIVE,),
     )
