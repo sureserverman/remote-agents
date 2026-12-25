@@ -262,6 +262,7 @@ async def test_after_the_press_unknown_gives_the_reason_and_no_direction(
     told = seen.after.split(f"{ON}:")[0]
     _says(told, REASON, "unknown")
     assert not re.search(r"\b(is|now) (on|off)\b|· (on|off)\b|unreachable", told), (surface, told)
+    assert "nothing could be read" not in told, "the reason may say what was read"
     assert _offers(seen.after) == {ON, OFF}
 
 

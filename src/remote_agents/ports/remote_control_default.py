@@ -33,7 +33,8 @@ absent, empty, unreadable, malformed or carrying a value
 this version does not know, and never raises for reading one: a settings file the owner edited
 by hand may not be a reason a screen will not draw (DEC-053's rule, and
 `adapters/tui/preferences.py`'s). A failed *write* is likewise one log line and not an
-exception -- the cost is a forgotten choice, and the surface re-reads and shows the truth.
+exception -- the cost is a forgotten choice, and the surface re-reads and shows the truth --
+but where that re-read would tell it wrong, it raises (`write`).
 """
 
 from __future__ import annotations

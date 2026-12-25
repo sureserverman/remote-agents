@@ -284,6 +284,12 @@ def _limits_row_actions(setting: LimitsSourceSetting) -> _LimitsRowActions:
     )
 
 
+def _host_word(status: HostRemoteControlStatus) -> str:
+    """The word for a reading. One with a reason of its own is only *unknown*, as on the console:
+    the reason is drawn under it, and may say what was read."""
+    return "unknown" if status.reason else _HOST_CONNECTION_WORDS[status.connection]
+
+
 def _remote_default_action(setting: RemoteControlDefaultSetting) -> str:
     """`settings.<profile id>`: the rule that gives Claude's row the `settings.claude` it
     minted in v0.84.2, so a message already sent keeps its button."""
@@ -322,7 +328,7 @@ class SettingsScreens(ScreenActions):
         in the one part that needs it, because the escape is a property of the boundary and not
         a judgement made string by string.
         """
-        reading = _HOST_CONNECTION_WORDS[status.connection]
+        reading = _host_word(status)
         if status.server_name:
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
@@ -603,7 +609,7 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {title}: {_HOST_CONNECTION_WORDS[status.connection]}",
+                            f"{_REMOTE_EMOJI} {title}: {_host_word(status)}",
                             self._callback("host.remote.open", str(profile_id)),
                         ),
                     )

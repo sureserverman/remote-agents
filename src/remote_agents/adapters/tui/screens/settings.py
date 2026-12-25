@@ -903,10 +903,10 @@ class SettingsScreen(ChoiceScreen):
         the status line solved that on its own -- *"a row that changed and a row that refused look
         identical to someone who has just pressed a key"* -- and it did not: the line named
         whatever the file held, so a refused advance to `on` produced *"is now on"*, which is
-        character-for-character what a successful advance to `on` produces. The port cannot raise
-        to say so (a `HookInstallError` from an unreproducible settings file is one log line by
-        contract), so the only signal available on this side is that the re-read is not the value
-        asked for. Found by the Stage 3 gate's adversarial review.
+        character-for-character what a successful advance to `on` produces. The port raises only
+        where the re-read would tell it wrong; any other refusal is one log line (a
+        `HookInstallError` from an unreproducible settings file), so the signal here is that the
+        re-read is not the value asked for. Found by the Stage 3 gate's adversarial review.
 
         **A press acts only on the value its row showed.** The other surface may have written since,
         and the step from there is another one: a press meant as "off" could open every session to
