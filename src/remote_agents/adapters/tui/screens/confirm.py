@@ -111,6 +111,7 @@ import segno
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
+from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -119,9 +120,7 @@ from textual.widgets.option_list import Option
 
 from remote_agents.adapters.tui.model import _CANCEL
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_QR_TOO_SMALL,
@@ -142,9 +141,24 @@ from remote_agents.application.session_actions import (
 from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 
-class ConfirmScreen(ModalScreen[bool]):
+class _Dialog[Answer](ModalScreen[Answer]):
+    """A dialog that closes itself and never what is beneath it.
+
+    `Screen.dismiss` pops the top of the stack, whichever screen that is. Several keys in one read
+    all reach the dialog before the first has closed it, so each further one closed the screen
+    beneath, and the last raised `ScreenStackError` and ended the console.
+    """
+
+    def dismiss(self, result: Answer | None = None) -> AwaitComplete:
+        if self.app.screen is not self:
+            return AwaitComplete()
+        return super().dismiss(result)
+
+
+class ConfirmScreen(_Dialog[bool]):
     """One irreversible question, answered yes or no, with the abort under the cursor.
 
     Dismissed with `True` only by choosing the confirm row. Every other way out — the abort
@@ -337,7 +351,7 @@ class ForceConfirmModal(ConfirmScreen):
         )
 
 
-class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
+class HostRemoteControlDirectionModal(_Dialog[RemoteControlState | None]):
     """Ask *which* direction, where the policy declines to say which way the host is set.
 
     `ERRORED` and `UNREACHABLE` both mean "we could not read the setting", so the policy
@@ -348,7 +362,7 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
     found the gap: the terminal used to decline here, and declining is a smaller set.
 
     The chosen row acts, with no further question (DEC-169): each direction's row is
-    preceded by what it costs (`HOST_DIRECTION_CAUTIONS`), so the warning is read before the
+    preceded by what it costs (`HostRemoteControlSpec.cautions`), so the warning is read before the
     press, as on the bot's host screen, whose direction buttons act the same way.
 
     **Not in `ALL_CONFIRMS`, and no `position`.** That registry is swept for a resting row
@@ -360,8 +374,14 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
 
     BINDINGS = [Binding("escape", "dismiss_direction", "Cancel", show=False)]
 
-    def __init__(self, directions: tuple[RemoteControlState, ...], explanation: str = "") -> None:
+    def __init__(
+        self,
+        spec: HostRemoteControlSpec,
+        directions: tuple[RemoteControlState, ...],
+        explanation: str = "",
+    ) -> None:
         super().__init__()
+        self._spec = spec
         self._directions = directions
         # The reading's own sentence, passed in rather than derived here: this class knows
         # about directions, and which reading produced them is the dashboard's fact. It used
@@ -380,11 +400,11 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         with Vertical(id="dialog"):
             explained = self._explanation or "This machine's setting could not be read."
             cautions = "\n".join(
-                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {self._spec.cautions[direction]}"
                 for direction in self._directions
             )
             yield Static(
-                f"{HOST_REMOTE_CONTROL_TITLE}\n{explained}\n{cautions}\n"
+                f"{self._spec.title}\n{explained}\n{cautions}\n"
                 "Choose the direction to assert; it changes at once.",
                 id="status",
                 markup=False,
@@ -412,7 +432,7 @@ class HostRemoteControlDirectionModal(ModalScreen[RemoteControlState | None]):
         self.dismiss(None)
 
 
-class OpenCodePairingActionModal(ModalScreen[PairingAction | None]):
+class OpenCodePairingActionModal(_Dialog[PairingAction | None]):
     """Choose one OpenCode host-pairing action; the chosen row acts (DEC-169).
 
     No confirmation follows the choice, so this list is the warning: above the rows it names
@@ -503,7 +523,7 @@ def pairing_qr(url: str) -> Text:
     return drawn
 
 
-class OpenCodePairingLinkModal(ModalScreen[None]):
+class OpenCodePairingLinkModal(_Dialog[None]):
     """Show an OpenCode pairing link once, then forget it.
 
     Like `HostPairingCodeModal`, this declares no `position` so no snapshot baseline can hold
@@ -614,7 +634,7 @@ class OpenCodePairingLinkModal(ModalScreen[None]):
         self._qr = None
 
 
-class HostPairingCodeModal(ModalScreen[None]):
+class HostPairingCodeModal(_Dialog[None]):
     """Show a pairing code once, then take it off the screen for good.
 
     **The only screen in this surface that renders a secret**, and every difference from the
@@ -653,8 +673,9 @@ class HostPairingCodeModal(ModalScreen[None]):
         Binding("ctrl+p", "dismiss_code", "Dismiss", show=False, priority=True),
     ]
 
-    def __init__(self, code: PairingCode) -> None:
+    def __init__(self, code: PairingCode, title: str) -> None:
         super().__init__()
+        self._switch_title = title
         # Held on the instance and never on the screen's own state beyond it. The value is
         # read back by `rendered_code()` for the test that proves it reached the screen; it
         # is deliberately not exposed through a property that survives dismissal.
@@ -678,7 +699,7 @@ class HostPairingCodeModal(ModalScreen[None]):
             return "This pairing code has been dismissed."
         expires = self._code.expires_at.astimezone().strftime("%H:%M:%S %Z")
         return (
-            f"{HOST_REMOTE_CONTROL_TITLE} pairing code\n\n"
+            f"{self._switch_title} pairing code\n\n"
             f"    {self._code.code}\n\n"
             f"It expires at {expires}, and this is the only time it is shown.\n"
             "Type it into the ChatGPT app's manual pairing screen.\n"

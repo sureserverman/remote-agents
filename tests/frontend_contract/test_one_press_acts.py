@@ -30,6 +30,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -40,6 +41,7 @@ from backends import (
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     tui_context_for,
 )
 from fake_telegram import FakeChat
@@ -462,7 +464,7 @@ def _settings_backend(*, switch=None, control=None, pairing=None):  # noqa: ANN0
         projects=object(),  # type: ignore[arg-type]
         catalogue=(),
         refresh_catalogue=lambda: (),
-        host_remote_control=control,
+        host_remote_controls=codex_host(control),
         host_pairing=pairing,
     )
     if switch is not None:
@@ -561,7 +563,10 @@ async def _host_tui(_row: Row) -> Pressed:
         screen = app.screen
         assert isinstance(screen, SettingsScreen)
         return await _console(
-            app, pilot, screen.confirm_codex_remote_control, lambda: _set_states(control)
+            app,
+            pilot,
+            partial(screen.press_host_remote_control, ProfileId("codex")),
+            lambda: _set_states(control),
         )
 
 

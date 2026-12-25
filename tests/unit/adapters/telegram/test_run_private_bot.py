@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from backends import backend_for
+from backends import backend_for, codex_host
 from fake_telegram import FakeChat
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 
@@ -462,7 +462,7 @@ async def test_the_published_menu_is_the_one_this_composition_can_actually_serve
 
     wired = _harness(monkeypatch)
     await run_private_bot(
-        SECRETS, _boundary(wired.log, host_remote_control=FakeHostRemoteControl())
+        SECRETS, _boundary(wired.log, host_remote_controls=codex_host(FakeHostRemoteControl()))
     )
     bare = _harness(monkeypatch)
     await run_private_bot(SECRETS, _boundary(bare.log))

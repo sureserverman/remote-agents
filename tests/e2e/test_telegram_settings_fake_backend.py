@@ -16,9 +16,11 @@ from __future__ import annotations
 from dataclasses import replace
 
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_limits,
     declared_remote_defaults,
 )
@@ -33,7 +35,6 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
@@ -82,7 +83,7 @@ class FakeClaudeDefault:
 
 def _boundary(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     boundary = build_private_bot(
-        7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
+        7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_controls=codex_host(codex))
     )
     boundary.backend = replace(
         boundary.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
@@ -136,7 +137,7 @@ async def test_settings_opens_with_both_providers_reading_their_own_value() -> N
     assert _claude_label(screen) == (
         f"{REMOTE_CONTROL_DEFAULT_TITLE}: {REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF]}"
     )
-    assert f"{HOST_REMOTE_CONTROL_TITLE}: on" in _labels(screen), _labels(screen)
+    assert f"{CODEX_HOST.title}: on" in _labels(screen), _labels(screen)
     assert claude.writes == [], "opening the screen must not change anything"
     assert len(chat.content_messages) == 1, chat.transcript()
 
@@ -186,7 +187,7 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     await boundary.settings_command(chat.message_update("/settings"), None)
     await boundary.callback(chat.press(_button(chat.content_messages[0], "Remote Control")), None)
     anchor = chat.content_messages[0].message_id
-    codex_row = _row(chat.messages[anchor], HOST_REMOTE_CONTROL_TITLE)
+    codex_row = _row(chat.messages[anchor], CODEX_HOST.title)
     await boundary.callback(chat.press(codex_row), None)
     assert ON in _labels(chat.messages[anchor]), _labels(chat.messages[anchor])
     assert "daemon restarts" in chat.messages[anchor].text, "the caution precedes the press"
@@ -208,7 +209,7 @@ async def test_a_host_that_wired_neither_row_is_told_rather_than_left_pressing()
     screen = chat.content_messages[0]
     assert "Remote Control is unavailable." in screen.text
     assert not any(
-        label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, HOST_REMOTE_CONTROL_TITLE))
+        label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, CODEX_HOST.title))
         for label in _labels(screen)
     ), _labels(screen)
 
@@ -498,7 +499,9 @@ async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     assert ("settings.cursor_limits.set", "usage-api") in limits
     assert ("settings.opencode_limits.set", "usage-api") in limits
     assert not [action for action, _ in limits if action.endswith(".ask")], limits
-    assert ("settings.claude", "claude") in remote
+    # The same action since 0.96.0, now with the value it writes, as the limits rows have. The
+    # agent's name that v0.84.2 put there is still answered (the next test).
+    assert ("settings.claude", "provider_default") in remote
 
     turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     on = _minted(turned_on, await turned_on.settings.limits())

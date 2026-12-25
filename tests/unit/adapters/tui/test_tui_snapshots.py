@@ -80,6 +80,7 @@ from backends import (
     FakeHostPairingService,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_limits,
     declared_remote_defaults,
 )
@@ -613,7 +614,7 @@ def _context(
             conversations=_Conversations() if conversations is None else conversations,  # type: ignore[arg-type]
             activity_feed=_activity_reader() if activity_feed is None else activity_feed,
             limits=_limits_reader() if limits is None else limits,
-            host_remote_control=_HostRemoteControl(),
+            host_remote_controls=codex_host(_HostRemoteControl()),
             # Wired here, not only in `_settings_context`, because the limits pane draws
             # `remote_control_default_line` directly above its host line -- so leaving it out
             # made DASHBOARD, LIMITS_PANE and the four themed dashboards photograph a row

@@ -261,9 +261,8 @@ def build_launch_profile(
     """Resolve a reviewed definition into a fixed tmux profile for one opaque session.
 
     `remote_control` selects between the definition's two curated argvs. An agent with no
-    reviewed variant **ignores** it rather than refusing: the answer comes from one host-wide
-    setting read once per launch, not per agent, so launching codex while the Claude row reads
-    *on* is the ordinary case and not an error to report to the owner.
+    reviewed variant **ignores** it rather than refusing: the answer comes from that agent's own
+    stored default, read at each launch, and an agent with no variant has none to read.
     """
     if not executable.is_absolute():
         raise ValueError("profile executable must be absolute")

@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.95.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.96.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.95.0 bash
+  | REMOTE_AGENTS_VERSION=v0.96.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -823,6 +823,79 @@ section is the operator summary.
   session. Remove the plugin with `remote-agents install-agent-hooks --provider opencode
   --remove`; removal deletes the generated file only if it carries this project's marker and
   restores `opencode.json` byte for byte.
+
+## Antigravity Remote Control
+
+Two settings, both under Settings → **Remote Control** on the bot and in Settings on the console, and
+both off until you turn them on. The contracts are
+[WF-AGY-001 and WF-AGY-002](workflows/antigravity-remote-control.md), and what was measured is in the
+[record](acceptance-agy-remote-control.md).
+
+| Setting | What it makes reachable | How long |
+|---|---|---|
+| **Antigravity Remote Control** | This computer. From Antigravity's app or website one can open any folder on it, start Antigravity there and see its active conversations. | Until you turn it off. A restart of the computer does not end it. |
+| **Antigravity sessions start connected** | Each Antigravity session that is started or resumed here while it is on. | Until that session ends. |
+
+**Who can reach it:** whoever is signed in to your Google account. That, and what the app can open, is
+Antigravity's own statement and was not tested here. There is no pairing code to give out or take back.
+
+**What the switch can start by itself.** Turning it on starts Antigravity's own daemon, and that resumes
+conversations that were cut off in the middle of a turn or with a question open. They can run commands
+and they use quota: one start used the last 8.9 percent of a week's limit. A force stop, a crash or a
+reboot can leave such a conversation. Expect the same when the daemon starts by itself after a restart.
+
+**What a connected session gives.** A session that resumes by itself after a restart and a scheduled one
+start connected too. Whoever opens a session has the access it was started with: with **Full access**,
+commands run with nobody asked. The pane shows a private link that opens the session, and **Inspect** sends
+what the pane shows, the link with it, to the chat. Do not pass it on.
+
+**What is not shown here.** A conversation started from Antigravity's app runs in Antigravity's daemon. It is
+not a managed session: no list here shows it, and it sends no notices.
+
+**Turn both off by hand**, without the bot or the console (Linux):
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+agy remote-control stop
+sed -E -i.bak --follow-symlinks 's/^([[:space:]]*"?agy_start_connected"?[[:space:]]*=[[:space:]]*)true/\1false/' ~/.config/remote-agents/config.toml
+```
+
+The first command after `export` stops the daemon and takes away its systemd unit, so it does not come back.
+Expect work that was started from the app to end with it; sessions running here go on. The second is read at
+the next launch, with no restart of the service.
+
+**Neither cuts a session that was started connected.** This lists the `agy` programs that were started so, each
+with its folder:
+
+```bash
+for p in $(pgrep -f 'agy .*--remote-control'); do echo "$p $(readlink /proc/$p/cwd)"; done
+```
+
+End each of those sessions. Antigravity's own page also names `/remote-control off`, typed in the pane; that
+was not tested here. A session where someone typed `/remote-control` is not in the list.
+
+**Check the two settings:**
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+agy remote-control status
+systemctl --user list-unit-files 'antigravity-cli-daemon*'
+grep -n agy_start_connected ~/.config/remote-agents/config.toml
+```
+
+- `status` must say `Daemon status: inactive`. Any other word there is not "off". Its output holds your
+  account's address and a private link, so do not paste it anywhere.
+- The second command must list no unit. If one is still there, run
+  `systemctl --user disable antigravity-cli-daemon.service`.
+- The third must print the key with `false`, or nothing. If it still prints `true` on a line that does not start
+  with `#`, open the file and change that word by hand: the command above leaves a key written as
+  `remote_control.agy_start_connected` or inside `{ }` alone.
+
+`remote-agents doctor` prints the switch's state without the address and the link. It does not print the other
+setting.
+
+All of this was measured on Linux with systemd. On macOS only `agy remote-control status` tells how the
+switch stands.
 
 ## Screen checks after an agent update
 
@@ -3194,6 +3267,13 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any
+line that starts with `remote_control`. An older version refuses the file while one is there, even empty or
+with the key off, and then neither the service nor the console starts. Turn **Antigravity Remote Control** off
+before you go back, too: an older version has no switch for it, and the daemon would stay on. End the
+sessions that were started connected, or they stay reachable; [how to find
+them](#antigravity-remote-control).
 
 **Rolling back below 0.95.0: end the Antigravity sessions, delete their schedules, and take the hooks of
 every agent out first**, while the newer version is still installed: run each line of

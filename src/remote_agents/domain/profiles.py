@@ -108,7 +108,9 @@ class LaunchPermissions:
 #: carry another pane's environment (DEC-126), and draws its context mark. `--settings` is for that
 #: session only and saves nothing (`docs/acceptance-agy-screens.md`, 1.6.3).
 #:
-#: Only `claude` carries a variant. `{managed_name}` is substituted per session by
+#: `claude` and `agy` carry a variant. Antigravity's connects that one session, needs no daemon and
+#: leaves its settings as they were (`docs/acceptance-agy-remote-control.md` § Launch connected,
+#: 1.6.4). `{managed_name}` is substituted per session by
 #: `adapters/tmux/profiles.build_launch_profile`, and is the only substitution any argv here
 #: takes.
 _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None]] = {
@@ -120,7 +122,7 @@ _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None
     "agy": (
         "agy",
         ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
-        None,
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}', "--remote-control"),
     ),
 }
 _GRACEFUL_KEYS = {
@@ -157,12 +159,12 @@ class ProfileDefinition:
     A second argv rather than a second profile. The retired `claude-remote` profile said the
     same thing as an agent of its own, which put the choice in every picker on both surfaces
     and made it a property of the session the owner happened to start. It is not: the answer
-    comes from one host-wide setting (`remoteControlAtStartup` in Claude's own settings file),
-    read at launch, so what varies between two launches of the same agent is a flag and not
-    an identity.
+    comes from one host-wide setting for that agent (`remoteControlAtStartup` in Claude's own
+    settings file, `remote_control.agy_start_connected` in ours), read at launch, so what varies
+    between two launches of the same agent is a flag and not an identity.
 
     Defaulted to `None` because that is the correct value for every other profile --
-    but **not** a value `claude` may take: `__post_init__` requires the curated variant there,
+    but **not** a value `claude` or `agy` may take: `__post_init__` requires the curated variant,
     so a definition that simply omitted it raises rather than launching unconnected while the
     Settings row reads *on*.
     """

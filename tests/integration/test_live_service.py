@@ -734,6 +734,12 @@ class _Paths:
         return _Connection()
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_program_for_doctor(monkeypatch) -> None:
+    """`doctor` reads each Remote Control from the agent's real program; none runs here."""
+    monkeypatch.setattr("remote_agents.bootstrap._remote_control_lines", lambda _paths: {})
+
+
 class _DoctorPaths:
     """Stands in for `ProductionPaths` in every `doctor` test.
 

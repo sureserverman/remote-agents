@@ -21,6 +21,7 @@ from pathlib import Path
 from kit import drive_or_skip
 
 from remote_agents.domain.models import SessionId
+from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import AgentUsage, UsageQuery
 from remote_agents.ports.ask_answer import AskAnswerContext, AskUnreadable
 from remote_agents.ports.provider_descriptor import TurnEdge
@@ -231,7 +232,7 @@ def test_action_required_title_contract(descriptor) -> None:
 
 
 def test_remote_control_contract(descriptor) -> None:
-    """The host-level toggle answers three verbs and offers no way to tear the daemon down.
+    """The host-level toggle answers three verbs, and states every word both surfaces draw.
 
     Behavior, not address: the contract is that a provider declaring `remote_control` can be
     asked to read, to flip, and to mint a pairing code. Driving `status()` for real would
@@ -240,7 +241,14 @@ def test_remote_control_contract(descriptor) -> None:
     """
     import inspect
 
-    control = drive_or_skip(descriptor, "remote_control")
+    spec = drive_or_skip(descriptor, "remote_control")
+    where = descriptor.profile_id
+    assert spec.title.strip() and spec.summary.strip(), f"{where}'s switch has no words"
+    assert set(spec.cautions) == set(RemoteControlState) - {RemoteControlState.UNKNOWN}, (
+        f"{where} does not say what each direction does before the press"
+    )
+    assert all(caution.strip() for caution in spec.cautions.values())
+    control = spec.control
     for verb in ("status", "set_state", "pair"):
         method = getattr(control, verb, None)
         assert inspect.iscoroutinefunction(method), (
@@ -276,13 +284,25 @@ def test_limits_source_contract(descriptor) -> None:
 
 async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:
     """A provider declaring a stored Remote Control default gives its row a title and a port
-    factory; the port built over a settings file that does not exist yet answers a state
+    factory, or the key of `config.toml` that keeps it where the provider has no setting; the
+    port built over a settings file that does not exist yet answers a state
     rather than raising (DEC-085). A throwaway path, so the host's own file is never read."""
     from remote_agents.domain.remote_control import RemoteControlDefault
 
     spec = drive_or_skip(descriptor, "remote_control_default")
     assert spec.title.strip(), f"{descriptor.profile_id}'s default has no title"
-    port = spec.port(tmp_path / "absent" / "settings.json")
+    if spec.port is None:
+        # Kept in this project's own file: the key is one its schema writes and reads back.
+        from remote_agents.composition.limits_source import ConfigRemoteControlDefault
+
+        port = ConfigRemoteControlDefault(tmp_path / "absent" / "config.toml", spec.config_key)
+        stored = tmp_path / "config.toml"
+        stored.write_text("[limits]\n")
+        for state in spec.states:
+            await ConfigRemoteControlDefault(stored, spec.config_key).write(state)
+            assert await ConfigRemoteControlDefault(stored, spec.config_key).read() is state
+    else:
+        port = spec.port(tmp_path / "absent" / "settings.json")
     assert isinstance(await port.read(), RemoteControlDefault)
     assert not (tmp_path / "absent").exists(), "a read created the settings file"
 

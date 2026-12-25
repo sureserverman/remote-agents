@@ -16,6 +16,8 @@ from remote_agents.domain.profiles import (
     closed_profiles,
 )
 
+AGY_ARGV = ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}')
+
 
 def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None:
     profiles = closed_profiles()
@@ -47,7 +49,13 @@ def test_closed_profile_catalogue_has_only_the_approved_fixed_launches() -> None
         "opencode": None,
         "cursor-agent": None,
         "pi": None,
-        "agy": None,
+        "agy": (
+            "agy",
+            "--no-server",
+            "--settings",
+            '{"usageIndicators":["context"]}',
+            "--remote-control",
+        ),
     }
 
 
@@ -210,6 +218,11 @@ def test_every_curated_profile_has_a_label_on_the_bot() -> None:
             ("/exit", "Enter"),
             ("claude", "--dangerously-skip-permissions", "{managed_name}"),
         ),
+        # Antigravity's is its ordinary launch and the flag: without it, or with a word more, it
+        # is nobody's.
+        ("agy", AGY_ARGV, ("C-d", "C-d"), None),
+        ("agy", AGY_ARGV, ("C-d", "C-d"), ("agy", "--remote-control")),
+        ("agy", AGY_ARGV, ("C-d", "C-d"), (*AGY_ARGV, "--remote-control", "{managed_name}")),
         # No other agent has a reviewed remote-control launch, so any variant on one
         # is an argv nobody curated.
         (
@@ -268,7 +281,7 @@ def test_a_claude_launch_carries_the_remote_control_flag_only_when_it_is_asked_f
     assert plain.argv == ("/tools/claude",)
 
 
-@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi", "agy"))
+@pytest.mark.parametrize("profile_id", ("codex", "opencode", "cursor-agent", "pi"))
 def test_a_profile_with_no_curated_variant_ignores_the_remote_control_flag(
     profile_id: str,
 ) -> None:

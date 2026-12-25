@@ -89,6 +89,10 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     )
     monkeypatch.setattr("remote_agents.bootstrap._command_succeeds", _fake_command_succeeds)
     monkeypatch.setattr("remote_agents.bootstrap._supervisor_for_host", lambda: supervisor)
+    # Each reading runs the agent's real program (`test_doctor_remote_control.py` covers them).
+    monkeypatch.setattr(
+        "remote_agents.bootstrap._remote_control_lines", lambda _paths: {"example": "off"}
+    )
     monkeypatch.setattr(
         "remote_agents.bootstrap._telegram_credentials_are_private", lambda _paths: True
     )
@@ -649,6 +653,16 @@ def test_doctor_reports_the_grok_hook_independently_of_delivery(
         path.write_text("broken json")
     assert main(["doctor", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["grok_hook"] == expected
+
+
+def test_doctor_prints_each_remote_control_beside_the_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    assert main(["doctor", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["remote_control"] == {"example": "off"}
+    assert report["healthy"] is True and "remote_control" not in report["components"]
 
 
 def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(

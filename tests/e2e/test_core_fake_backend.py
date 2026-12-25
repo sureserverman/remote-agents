@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from backends import codex_host
 from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.projects.registry import RegisteredProject
@@ -134,7 +135,7 @@ async def test_core_fake_lifecycle(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_core_fake_host_remote_control_round_trip() -> None:
-    """Drive the host toggle through `Backend.host_remote_control` and nothing else.
+    """Drive the host toggle through `Backend.host_remote_controls` and nothing else.
 
     The point of routing it through the `Backend` rather than the service directly: both
     frontends reach this capability by that field and by no other name, so a round trip that
@@ -150,9 +151,8 @@ async def test_core_fake_host_remote_control_round_trip() -> None:
     )
     from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 
-    backend = backend_for(host_remote_control=FakeHostRemoteControl())
-    control = backend.host_remote_control
-    assert control is not None, "this host wired the capability"
+    backend = backend_for(host_remote_controls=codex_host(FakeHostRemoteControl()))
+    (control,) = backend.host_remote_controls.values()
 
     assert (await control.status()).state is RemoteControlState.INACTIVE
 
@@ -184,12 +184,12 @@ async def test_core_fake_host_remote_control_round_trip() -> None:
 
 @pytest.mark.asyncio
 async def test_a_host_that_wired_no_host_remote_control_says_so() -> None:
-    """`None` is the declared absence both surfaces read with `is None` (DEC-061/067).
+    """An empty mapping is the declared absence both surfaces draw no row from (DEC-061/067).
 
-    Asserted here rather than assumed, because it is the branch every "unavailable" render
-    depends on -- and a `backend_for` that quietly defaulted it to a working double would
+    Asserted here rather than assumed, because it is the branch every missing
+    row depends on -- and a `backend_for` that quietly defaulted it to a working double would
     have made that branch unreachable across the whole suite.
     """
     from support.backends import backend_for
 
-    assert backend_for().host_remote_control is None
+    assert not backend_for().host_remote_controls

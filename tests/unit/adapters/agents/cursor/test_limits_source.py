@@ -269,6 +269,7 @@ def test_cursor_limits_source_each_composition_root_hands_cursor_its_own_switch(
         home=tmp_path / "home",
         claude_limits_path=tmp_path / "claude-limits.json",
         claude_context_directory=tmp_path / "claude-context",
+        agy_remote_control_lock_path=tmp_path / "agy-remote-control.lock",
         config_path=config_file if loaded_from_default_path else elsewhere,
     )
 

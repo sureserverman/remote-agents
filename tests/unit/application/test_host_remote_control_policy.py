@@ -9,12 +9,15 @@ two tables that happen to agree (DEC-007).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
+from backends import CODEX_HOST
 
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
     host_remote_control_directions,
+    host_remote_control_explanation,
     pair_available,
 )
 from remote_agents.application.session_actions import REMOTE_CONTROL_LABELS
@@ -71,7 +74,24 @@ def test_an_errored_reading_offers_both_rather_than_guessing() -> None:
     Offering one direction on a guess is the failure the pane policy exists to avoid; a
     daemon that says "enabled, but the connection is errored" is exactly that case.
     """
-    assert host_remote_control_directions(status(HostConnection.ERRORED)) == (ACTIVE, INACTIVE)
+    assert host_remote_control_directions(status(HostConnection.ERRORED)) == (
+        ACTIVE,
+        INACTIVE,
+    )
+
+
+def test_a_reading_is_explained_by_its_reason_then_the_vertical_then_the_surface() -> None:
+    otherwise = {HostConnection.CONNECTED: "surface", HostConnection.DISABLED: "surface"}
+    spec = replace(CODEX_HOST, explanations={HostConnection.CONNECTED: "vertical"})
+
+    def told(connection: HostConnection, reason: str | None = None) -> str:
+        reading = HostRemoteControlStatus.observed(connection, server_name=None, reason=reason)
+        return host_remote_control_explanation(reading, spec, otherwise)
+
+    assert told(HostConnection.CONNECTED, "reason") == "reason"
+    assert told(HostConnection.CONNECTED) == "vertical"
+    assert told(HostConnection.DISABLED) == "surface"
+    assert told(HostConnection.ERRORED) == ""
 
 
 def test_a_host_with_no_capability_offers_nothing() -> None:
@@ -87,11 +107,11 @@ def test_a_host_with_no_capability_offers_nothing() -> None:
 def test_pairing_is_offered_only_where_there_is_a_link_to_pair_to(
     connection: HostConnection,
 ) -> None:
-    assert pair_available(status(connection)) is PAIRABLE[connection]
+    assert pair_available(status(connection), CODEX_HOST) is PAIRABLE[connection]
 
 
 def test_pairing_is_not_offered_without_the_capability() -> None:
-    assert pair_available(None) is False
+    assert pair_available(None, CODEX_HOST) is False
 
 
 def test_the_host_labels_are_its_own_table_because_the_pane_toggle_stopped_having_two() -> None:
@@ -125,4 +145,4 @@ def test_every_offerable_direction_has_a_label() -> None:
 
 def test_the_title_names_the_provider_because_the_subject_is_the_host() -> None:
     """`Remote Control` alone would read as the pane action the owner already knows."""
-    assert HOST_REMOTE_CONTROL_TITLE == "Codex Remote Control"
+    assert CODEX_HOST.title == "Codex Remote Control"

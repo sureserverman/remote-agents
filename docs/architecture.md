@@ -524,10 +524,13 @@ field, and no frontend edit.
 - **Declared on the descriptor.** `ports/provider_descriptor.py: LimitsSourceSpec` holds a
   limits switch's title, labels, cycle, config key, default; each label says what
   that value reads and where it calls, since the press asks nothing (DEC-169). `RemoteControlDefaultSpec` holds a stored Remote
-  Control default's title and the port factory. Each vertical declares its own
+  Control default's title, its states, and where it is kept: a port factory over the agent's own
+  settings file, or a key of `[remote_control]` in `config.toml` for an agent with no such setting.
+  Each vertical declares its own
   (`adapters/agents/<provider>/limits_source.py: LIMITS_SOURCE`,
-  `adapters/agents/claude/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode
-  and Cursor declare a limits switch; Claude alone declares a Remote Control default.
+  `adapters/agents/<provider>/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode,
+  Cursor and Antigravity declare a limits switch. Claude declares a Remote Control default in its own
+  file, and Antigravity one in `config.toml`.
 - **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
   `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
   (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry

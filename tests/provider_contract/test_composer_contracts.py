@@ -13,7 +13,7 @@ from pathlib import Path
 
 from kit import drive_or_skip
 
-from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.agents.registry import connected_resumes, provider_descriptors
 from remote_agents.adapters.tmux.composer import PaneState, classify
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -38,6 +38,19 @@ def test_a_declared_composer_reads_its_own_idle_and_busy_screens(descriptor) -> 
 
     assert classify(_screen(profile, "idle"), descriptor) is PaneState.IDLE
     assert classify(_screen(profile, "busy"), descriptor) is PaneState.BUSY
+
+
+def test_an_agent_we_start_connected_is_read_the_same_when_it_is() -> None:
+    """A connected session draws more than an ordinary one, and a relay still has to read it."""
+    connected = connected_resumes()
+    assert connected, "no agent is started connected, so this reads no screen"
+    for descriptor in provider_descriptors():
+        if descriptor.profile_id not in connected:
+            continue
+        for width in ("", "_50"):
+            for name, state in (("idle", PaneState.IDLE), ("busy", PaneState.BUSY)):
+                screen = _screen(str(descriptor.profile_id), f"remote_{name}{width}")
+                assert classify(screen, descriptor) is state, (name, width)
 
 
 def test_a_declared_composer_reads_no_other_agent_s_idle_screen_as_idle(descriptor) -> None:

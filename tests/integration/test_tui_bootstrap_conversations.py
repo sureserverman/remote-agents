@@ -344,13 +344,14 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "limits",
         # The first capability whose subject is neither a session nor a project but the
         # *machine*: Codex's Remote Control is a property of the shared app-server daemon
-        # this host runs. It sits here for the reason `limits` does -- the fact is the same
-        # fact whichever session is open, or none -- and it reaches the surfaces from the
-        # provider registry, so a host whose providers declare no host-level toggle carries
-        # a `None` both surfaces read as "unavailable" (DEC-061/067).
-        "host_remote_control",
+        # this host runs, and more than one agent may declare one. It sits here for the
+        # reason `limits` does -- the fact is the same fact whichever session is open, or
+        # none -- and it reaches the surfaces from the provider registry, so a host whose
+        # providers declare no host-level toggle carries an empty mapping, and both surfaces
+        # draw no row (DEC-061/067).
+        "host_remote_controls",
         # Its sibling, and the pair is worth reading together because the difference is easy to
-        # miss: `host_remote_control` asks a live daemon what is true *now*, while this reads an
+        # miss: `host_remote_controls` asks a live daemon what is true *now*, while this reads an
         # intention out of a file that decides what happens *next* time. Both are about the
         # machine rather than a session, which is why both are here; neither can answer for the
         # other, which is why there are two. Unenrolling Codex's daemon says nothing about

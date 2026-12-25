@@ -5,11 +5,11 @@
 Off by default -- a rollover launches and stops sessions unattended, so the owner turns it on
 (DEC-115).
 
-**Total on both verbs.** `read` answers off for a file that is absent, malformed or holding a
+**A total read.** It answers off for a file that is absent, malformed or holding a
 non-bool, and never raises. Off is the default and the safe answer at once, so the Settings
 rows and the rollover pass share this one read: the pass asks it on every run, which is what
 lets a flip land without a restart. A failed `write` is one log line, and the read-back is
-what reports it.
+what reports it, but over a file that cannot be read, where it raises.
 """
 
 from __future__ import annotations
@@ -25,5 +25,8 @@ class RolloverSettingPort(Protocol):
         ...
 
     async def write(self, value: bool) -> None:
-        """Record the owner's choice. Never raises; the read-back reports a refused write."""
+        """Record the owner's choice. The read-back reports a refused write.
+
+        It raises only where the file cannot be read: the read-back would then state the default
+        for what the file holds."""
         ...

@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from backends import host_spec
 
 from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.application import host_remote_control as host_remote_control_module
@@ -152,7 +153,7 @@ class FakeControl:
 
 
 def service(control: FakeControl, store: Store | None = None) -> HostRemoteControlService:
-    return HostRemoteControlService(control, store or Store(), SessionLocks())
+    return HostRemoteControlService(host_spec(control), store or Store(), SessionLocks())
 
 
 # ------------------------------------------------------------------------------- commands
@@ -205,7 +206,7 @@ async def test_a_toggle_runs_inside_the_daemon_guard(desired: RemoteControlState
             seen.append(guard.inside)
             return await super().set_state(desired)
 
-    toggles = HostRemoteControlService(Watching(), Store(), SessionLocks(), guard=guard)
+    toggles = HostRemoteControlService(host_spec(Watching()), Store(), SessionLocks(), guard=guard)
     await toggles.set_state(HostRemoteControlCommand(desired, "key-1"))
 
     assert seen == [True]
@@ -215,7 +216,9 @@ async def test_a_toggle_runs_inside_the_daemon_guard(desired: RemoteControlState
 async def test_a_toggle_refused_by_the_guard_runs_nothing_and_spends_no_key() -> None:
     control = FakeControl()
     store = Store()
-    toggles = HostRemoteControlService(control, store, SessionLocks(), guard=Guard(busy=True))
+    toggles = HostRemoteControlService(
+        host_spec(control), store, SessionLocks(), guard=Guard(busy=True)
+    )
     with pytest.raises(CodexRemoteControlBusy):
         await toggles.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "key-1"))
     assert control.calls == []
@@ -286,7 +289,7 @@ async def test_a_toggle_participates_in_the_shutdown_drain() -> None:
     locks = SessionLocks()
     control = FakeControl()
     control.gate = asyncio.Event()
-    subject = HostRemoteControlService(control, Store(), locks)
+    subject = HostRemoteControlService(host_spec(control), Store(), locks)
 
     task = asyncio.create_task(
         subject.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "key-1"))

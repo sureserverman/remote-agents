@@ -1,4 +1,5 @@
-"""Every capture of Antigravity 1.6.3 reads as its own state (`docs/acceptance-agy-screens.md`)."""
+"""Every capture of Antigravity 1.6.3 and 1.6.4 reads as its own state
+(`docs/acceptance-agy-screens.md`, `docs/acceptance-agy-remote-control.md`)."""
 
 from __future__ import annotations
 
@@ -41,6 +42,8 @@ STATES = {
     "question_card": PaneState.DIALOG,
     "dialog": PaneState.DIALOG,
     "signed_out": PaneState.DIALOG,
+    "remote_idle": PaneState.IDLE,
+    "remote_busy": PaneState.BUSY,
 }
 
 

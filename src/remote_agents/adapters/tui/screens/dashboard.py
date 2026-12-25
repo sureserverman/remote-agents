@@ -26,9 +26,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from datetime import datetime
-from functools import partial
+from functools import cached_property, partial
 
 from textual import events
 from textual.app import ComposeResult
@@ -62,9 +62,11 @@ from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsS
 from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
-    host_remote_control_directions,
+    HostRemoteControlService,
+    first_profile,
+    host_remote_control_explanation,
     pair_available,
+    pairing_profile,
 )
 
 # The same word this pane's reading has always used, kept under its old private name so the
@@ -83,10 +85,10 @@ from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
     RemoteControlDefault,
-    RemoteControlState,
 )
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence
 from remote_agents.ports.console import RemoteControlMark, RemoteControlTone, StatusBarPalette
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
 _LOG = logging.getLogger(__name__)
@@ -130,10 +132,16 @@ LIMITS_TITLE = "Limits"
 
 HOST_REMOTE_CONTROL_KEY = "h"
 
-#: The Settings row `HOST_REMOTE_CONTROL_KEY` opens: Codex Remote Control's, the row that draws
-#: what each direction costs and acts on its press. Defined here, beside the key, because the
-#: Settings screen imports from this module and not the reverse.
-HOST_SETTINGS_ROW = "settings:codex-remote-control"
+
+def host_settings_row(profile_id: ProfileId) -> str:
+    """The Settings row of one agent's switch for this computer, the row that draws what each
+    direction costs and acts on its press.
+
+    Defined here, beside the key that opens the first of them, because the Settings screen
+    imports from this module and not the reverse.
+    """
+    return f"settings:{profile_id}-remote-control"
+
 
 #: Pairing, on the same screen as the reading it depends on. `P` rather than `p` because
 #: the sessions pane advertises `p` for Projects, and a key the frame names for one subject
@@ -142,7 +150,7 @@ HOST_PAIR_KEY = "P"
 """`h` for *host*, which is the one thing that distinguishes this toggle from `m`.
 
 `m` on a session row toggles Remote Control for that pane; this toggles it for the machine.
-Sharing a letter across the two subjects is precisely the confusion `HOST_REMOTE_CONTROL_TITLE`
+Sharing a letter across the two subjects is precisely the confusion `HostRemoteControlSpec.title`
 names the provider to avoid, so they are deliberately different keys.
 
 Free on both screens that carry the line, which is not the same as being free everywhere:
@@ -263,15 +271,65 @@ _HOST_CONNECTION_EXPLANATIONS: dict[HostConnection, str] = {
 }
 
 
-def host_remote_control_line(status: HostRemoteControlStatus | None) -> str:
+def host_remote_control_line(status: HostRemoteControlStatus | None, title: str) -> str:
     """The one line about this machine's host Remote Control, where there is room for it.
 
     Module-level and named so the render can be asserted across all six connections without
     driving a Textual app to reach each one -- the same reason `remote_control_entries` is a
     function beside the screen that calls it rather than a method on it.
     """
-    word = _HOST_UNAVAILABLE if status is None else _HOST_CONNECTION_WORDS[status.connection]
-    return f"{HOST_REMOTE_CONTROL_TITLE} · {word}"
+    word = _HOST_UNAVAILABLE if status is None else _host_word(status)
+    return f"{title} · {word}"
+
+
+#: How long a pane waits for a switch's reading before it is drawn without it.
+HOST_READ_PATIENCE = 0.5
+
+
+class HostReads:
+    """The readings of this computer's switches in flight, one an agent.
+
+    Each runs its agent's own program, which can be slow. A pane is not painted before its first
+    load ends, so waiting for one would leave the whole console blank. `landed` is called for each
+    that ends after the wait did."""
+
+    def __init__(self, landed: Callable[[], None]) -> None:
+        self._landed = landed
+        self._running: dict[ProfileId, asyncio.Task[None]] = {}
+
+    async def run(
+        self,
+        reads: Mapping[ProfileId, Callable[[], Coroutine[object, object, None]]],
+        patience: float | None,
+    ) -> None:
+        """Start each read, unless its last one still runs, and wait `patience` for these, None for
+        as long as they take."""
+        for profile_id, read in reads.items():
+            if profile_id not in self._running:
+                task = asyncio.create_task(read())
+                self._running[profile_id] = task
+                task.add_done_callback(partial(self._ended, profile_id))
+        asked = {self._running[profile_id] for profile_id in reads}
+        if asked:
+            _, late = await asyncio.wait(asked, timeout=patience)
+            for task in late:
+                task.add_done_callback(lambda _task: self._landed())
+
+    def _ended(self, profile_id: ProfileId, _task: asyncio.Task[None]) -> None:
+        del self._running[profile_id]
+
+
+def _host_word(status: HostRemoteControlStatus) -> str:
+    """The word for a reading. One with a reason of its own is *unknown*: "unreachable" there would
+    be read as a computer that nobody can reach."""
+    if status.reason:
+        return "unknown"
+    return _HOST_CONNECTION_WORDS[status.connection]
+
+
+def host_explanation(status: HostRemoteControlStatus, spec: HostRemoteControlSpec) -> str:
+    """What a reading means, for the screens that have room for it."""
+    return host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
 
 
 #: How the console bar marks each host reading (R6). Only a live link is `on` and only an
@@ -284,36 +342,51 @@ _HOST_CONNECTION_TONES: dict[HostConnection, RemoteControlTone] = {
     HostConnection.ERRORED: RemoteControlTone.BROKEN,
 }
 
-#: How the console bar marks Claude's stored default. `Claude's default` is not `off`
+#: How the console bar marks a stored default. `Claude's default` is not `off`
 #: (`REMOTE_CONTROL_DEFAULT_LABELS` says why), so it is `?`.
-_CLAUDE_DEFAULT_TONES: dict[RemoteControlDefault, RemoteControlTone] = {
+_STORED_DEFAULT_TONES: dict[RemoteControlDefault, RemoteControlTone] = {
     RemoteControlDefault.ON: RemoteControlTone.ON,
     RemoteControlDefault.OFF: RemoteControlTone.OFF,
 }
 
 
-def remote_control_marks(
-    host: HostRemoteControlStatus | None, claude: RemoteControlDefault | None
-) -> tuple[RemoteControlMark, ...]:
-    """The two Remote Control readings as the console bar draws them: `claude …  · codex …`.
+def _host_mark(profile_id: ProfileId, host: HostRemoteControlStatus | None) -> RemoteControlMark:
+    if host is None:
+        return RemoteControlMark(str(profile_id), _HOST_UNAVAILABLE, RemoteControlTone.UNKNOWN)
+    return RemoteControlMark(
+        str(profile_id),
+        _host_word(host),
+        _HOST_CONNECTION_TONES.get(host.connection, RemoteControlTone.UNKNOWN),
+    )
 
-    The words are the ones the pane's own lines end in -- `remote_control_default_word` and
+
+def _default_mark(profile_id: ProfileId, stored: RemoteControlDefault | None) -> RemoteControlMark:
+    tone = RemoteControlTone.UNKNOWN
+    if stored is not None:
+        tone = _STORED_DEFAULT_TONES.get(stored, tone)
+    return RemoteControlMark(str(profile_id), remote_control_default_word(stored), tone)
+
+
+def remote_control_marks(
+    hosts: Mapping[ProfileId, HostRemoteControlStatus | None],
+    defaults: Mapping[ProfileId, RemoteControlDefault | None],
+) -> tuple[RemoteControlMark, ...]:
+    """The declared Remote Control readings as the console bar draws them: `claude … · codex …`.
+
+    One mark for each agent, the stored defaults first and then the switches of this computer. An
+    agent that declares both is marked by its switch, unless its default is on: sessions that
+    start connected can be reached with the switch off, so "off" would be false. The words are
+    the ones the pane's own lines end in -- `remote_control_default_word` and
     `_HOST_CONNECTION_WORDS` -- so the bar and the pane cannot disagree (DEC-084/DEC-085).
     """
-    host_word = _HOST_UNAVAILABLE if host is None else _HOST_CONNECTION_WORDS[host.connection]
-    host_tone = (
-        RemoteControlTone.UNKNOWN
-        if host is None
-        else _HOST_CONNECTION_TONES.get(host.connection, RemoteControlTone.UNKNOWN)
-    )
-    claude_tone = (
-        RemoteControlTone.UNKNOWN
-        if claude is None
-        else _CLAUDE_DEFAULT_TONES.get(claude, RemoteControlTone.UNKNOWN)
-    )
     return (
-        RemoteControlMark("claude", remote_control_default_word(claude), claude_tone),
-        RemoteControlMark("codex", host_word, host_tone),
+        *(_default_mark(agent, value) for agent, value in defaults.items() if agent not in hosts),
+        *(
+            _default_mark(agent, RemoteControlDefault.ON)
+            if defaults.get(agent) is RemoteControlDefault.ON
+            else _host_mark(agent, status)
+            for agent, status in hosts.items()
+        ),
     )
 
 
@@ -401,6 +474,17 @@ class LimitsRegion:
     #: read (`_tick_limit_ages`); `None` until a read succeeds.
     _limit_entries: tuple[AgentLimits, ...] | None = None
 
+    @cached_property
+    def _host_statuses(self) -> dict[ProfileId, HostRemoteControlStatus | None]:
+        """The last reading of each switch of this computer. One with none reads *unavailable*:
+        before the first read there is nothing this surface can honestly claim about it."""
+        return {}
+
+    @cached_property
+    def _stored_defaults(self) -> dict[ProfileId, RemoteControlDefault | None]:
+        """The last reading of each stored default, on the same terms."""
+        return {}
+
     def _publish_remote_control(self) -> None:
         """Give the bar the readings this pane draws, in the active theme's colours.
 
@@ -412,7 +496,7 @@ class LimitsRegion:
             return
         if self.services.console_publish_remote_control is None:
             return
-        marks = remote_control_marks(self._host_status, self._claude_default)
+        marks = self._remote_control_marks()
         wanted = (marks, status_bar_palette(self.app.current_theme))
         if wanted == self._remote_control_wanted:
             return
@@ -477,8 +561,8 @@ class LimitsRegion:
         redraw happens once, after all three, so a pane never flickers between one fact and
         three.
         """
-        await self._reload_host_remote_control()
-        await self._reload_claude_remote_control_default()
+        await self._reload_host_remote_controls()
+        await self._reload_remote_control_defaults()
         reader = self.services.backend.limits
         if reader is not None:
             try:
@@ -538,8 +622,8 @@ class LimitsRegion:
         """
         return tuple(ProfileId(profile.profile_id) for profile in self.services.profiles)
 
-    async def _reload_host_remote_control(self) -> None:
-        """Re-read this machine's host Remote Control, or leave the last reading drawn.
+    async def _reload_host_remote_controls(self) -> None:
+        """Re-read each switch of this computer, or leave its last reading drawn.
 
         `HostRemoteControlService.status()` answers a reading rather than raising -- a boundary
         that would not answer *is* UNREACHABLE -- so the `except` here is for the shapes it
@@ -548,57 +632,75 @@ class LimitsRegion:
         wrong, and a background read having a bad moment must never blank a line the owner is
         reading.
         """
-        control = self.services.backend.host_remote_control
-        if control is None:
-            # A declared absence, not a failure (DEC-061). Left as `None` so the line says
-            # "unavailable" rather than keeping a reading from a capability that is gone.
-            self._host_status = None
-            return
-        try:
-            self._host_status = await control.status()
-        except Exception:
-            _LOG.exception("this host's Remote Control could not be read")
+        switches = self.services.backend.host_remote_controls
+        await self._read_host_remote_controls(switches, HOST_READ_PATIENCE)
 
-    def show_host_remote_control(self, status: HostRemoteControlStatus | None) -> None:
+    async def _read_host_remote_controls(
+        self, switches: Mapping[ProfileId, HostRemoteControlService], patience: float | None
+    ) -> None:
+        reads = {
+            profile_id: partial(self._read_host_remote_control, profile_id, switch)
+            for profile_id, switch in switches.items()
+        }
+        await self._host_reads.run(reads, patience)
+
+    async def _read_host_remote_control(
+        self, profile_id: ProfileId, switch: HostRemoteControlService
+    ) -> None:
+        try:
+            self._host_statuses[profile_id] = await switch.status()
+        except Exception:
+            _LOG.exception("%s could not be read", switch.spec.title)
+
+    @cached_property
+    def _host_reads(self) -> HostReads:
+        return HostReads(self._draw_late_reading)
+
+    def _draw_late_reading(self) -> None:
+        if self.is_attached and self.showing:
+            self._draw_limits()
+
+    def show_host_remote_control(
+        self, profile_id: ProfileId, status: HostRemoteControlStatus | None
+    ) -> None:
         """Draw a reading this region did not read itself.
 
         The one caller is `RemoteAgentsTui.set_host_remote_control`, which has just been
         handed the daemon's own reading of the change it made. Named rather than reaching
-        into `_host_status` from the app, so the pane's one write path is a method the pane
+        into `_host_statuses` from the app, so the pane's one write path is a method the pane
         declares instead of an attribute a caller happens to know about.
         """
-        self._host_status = status
+        self._host_statuses[profile_id] = status
         self._draw_limits()
 
-    async def _reload_claude_remote_control_default(self) -> None:
-        """Re-read Claude's stored Remote Control default, or leave the last reading drawn.
+    async def _reload_remote_control_defaults(self) -> None:
+        """Re-read each stored Remote Control default, or leave its last reading drawn.
 
         The third read, and the one whose subject is an *intention* rather than an observation:
-        the host line says what the machine's daemon is doing now, this one says what the next
-        `claude` pane will come up as. Neither can answer for the other, which is why the pane
-        carries both lines and reads both capabilities.
+        a host line says what the machine's daemon is doing now, this one says what the agent's
+        next pane will come up as. Neither can answer for the other, which is why both are read.
 
-        The port promises never to raise for a read -- every way a settings file can be
-        unreadable resolves to `PROVIDER_DEFAULT` -- so the `except` here is for the shapes it
+        The port promises never to raise for a read, so the `except` here is for the shapes it
         cannot promise about (a composition wiring something else, a cancelled read), and it
         keeps the pane's contract rather than inventing one: what is drawn is stale, not wrong.
-        Clearing the reading on a failure would be worse than useless here, because the row it
-        would repaint says *unavailable*, which states that no Claude provider is wired at all.
         """
-        # The pane carries one stored-default line, Claude's: the first declared default in
-        # registry order, and the only one any vertical declares (ARCH-10).
-        setting = next(iter(self.services.backend.remote_control_defaults.values()), None)
-        if setting is None:
-            # A declared absence, not a failure (DEC-061). Left as `None` so the line says
-            # "unavailable" rather than keeping a reading from a capability that is gone.
-            self._claude_default = None
-            return
-        try:
-            self._claude_default = await setting.port.read()
-        except Exception:
-            _LOG.exception("Claude's stored Remote Control default could not be read")
+        for profile_id, setting in self.services.backend.remote_control_defaults.items():
+            try:
+                self._stored_defaults[profile_id] = await setting.port.read()
+            except Exception:
+                _LOG.exception("%s's stored default could not be read", setting.title)
 
-    def show_claude_remote_control_default(self, value: RemoteControlDefault | None) -> None:
+    def _remote_control_marks(self) -> tuple[RemoteControlMark, ...]:
+        """The bar's marks: one for each declared switch and default, read or not yet."""
+        backend = self.services.backend
+        return remote_control_marks(
+            {agent: self._host_statuses.get(agent) for agent in backend.host_remote_controls},
+            {agent: self._stored_defaults.get(agent) for agent in backend.remote_control_defaults},
+        )
+
+    def show_remote_control_default(
+        self, profile_id: ProfileId, value: RemoteControlDefault | None
+    ) -> None:
         """Draw a stored default this region did not read itself.
 
         Shaped after `show_host_remote_control` above, and **it has no production caller today**
@@ -626,22 +728,11 @@ class LimitsRegion:
         through. If sub-plan 03's console leaves no such position, the honest change is to
         delete this and its test rather than to keep explaining it.
         """
-        self._claude_default = value
+        self._stored_defaults[profile_id] = value
         self._draw_limits()
 
     #: The last successful read, so a resize can re-measure without a provider sweep.
     _limit_rows: tuple[LimitRow, ...] = ()
-
-    #: The last reading of the host toggle. `None` is both "not read yet" and "no capability
-    #: wired", which the line renders identically and on purpose: before the first read there
-    #: is nothing this surface can honestly claim about the machine either.
-    _host_status: HostRemoteControlStatus | None = None
-
-    #: The last reading of Claude's stored default. `None` is both "not read yet" and "no
-    #: capability wired", which the line renders identically and on purpose, exactly as
-    #: `_host_status` does: before the first read there is nothing this surface can honestly
-    #: claim about what the next pane will come up as either.
-    _claude_default: RemoteControlDefault | None = None
 
     #: When the figures drawn were last read successfully, as `HH:MM` in local time. `None`
     #: until a read has succeeded, which is also what a host with no limits reader stays at.
@@ -1169,17 +1260,14 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # key only means something while the sessions pane holds a highlighted row — the
         # sessions pane's border title advertises it instead, where it is true.
         Binding("d", "session_detail", "Session detail", show=False),
-        # The way to the host toggle: it opens Settings on the Codex row, which says what each
-        # direction costs and acts on its press. Hidden for the same reason `d` is, and
-        # labelled from the application's title rather than spelled here: the two Remote
-        # Controls share one vocabulary by identity, not by agreement (DEC-007).
-        Binding(
-            HOST_REMOTE_CONTROL_KEY, "host_remote_control", HOST_REMOTE_CONTROL_TITLE, show=False
-        ),
+        # The way to the switches of this computer: it opens Settings on the first of their rows,
+        # which says what each direction costs and acts on its press. Hidden for the reason `d`
+        # is, and it names no agent, since which ones have a switch is theirs to declare.
+        Binding(HOST_REMOTE_CONTROL_KEY, "host_remote_control", "Remote Control", show=False),
         # Pairing, hidden for the same reason and offered only where the policy says a code
         # could pair anything -- the key exists on the screen, the availability is checked
         # when it is pressed.
-        Binding(HOST_PAIR_KEY, "host_pair", f"{HOST_REMOTE_CONTROL_TITLE} pairing", show=False),
+        Binding(HOST_PAIR_KEY, "host_pair", "Remote Control pairing", show=False),
         # Settings, reached from the resting position because its two rows are facts about this
         # machine rather than about a highlighted row. Hidden for the reason the three above
         # are: the footer is shared with every inherited binding, and six more entries would
@@ -1296,7 +1384,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         base = Content(counts) if isinstance(counts, str) else counts
         if self.services.console_hosted:
             return base
-        marks = remote_control_marks(self._host_status, self._claude_default)
+        marks = self._remote_control_marks()
+        if not marks:
+            return base
         tones = {
             RemoteControlTone.ON: "$success",
             RemoteControlTone.BROKEN: "$error",
@@ -1510,40 +1600,35 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         The code is never returned from here, never announced, and never stored. It exists on
         the modal for as long as the modal is on screen and nowhere else (DEC-013).
         """
-        if self.tui.busy or self.services.backend.host_remote_control is None:
+        switches = self.services.backend.host_remote_controls
+        profile_id = pairing_profile(switches)
+        if self.tui.busy or profile_id is None:
             return
         async with self.holding_the_guard():
-            await self._reload_host_remote_control()
+            # Its own reading, and to its end: a code is not minted on what was drawn before.
+            await self._read_host_remote_controls({profile_id: switches[profile_id]}, None)
             if not self.showing:
                 return
             self._draw_limits()
-            if not self.host_pair_offered(self._host_status):
+            status = self._host_statuses.get(profile_id)
+            if not self.host_pair_offered(status):
                 self.announce(
-                    f"{host_remote_control_line(self._host_status)}. "
+                    f"{host_remote_control_line(status, switches[profile_id].spec.title)}. "
                     "Pairing needs a live connection to pair to.",
                     severity="warning",
                 )
                 return
-        await self.tui.pair_host_remote_control(self)
-
-    def host_directions_offered(
-        self, status: HostRemoteControlStatus | None
-    ) -> tuple[RemoteControlState, ...]:
-        """Which directions this screen will act on for `status`.
-
-        The policy's answer, returned rather than re-derived, and consulted by the real key
-        path below so the two cannot disagree. It exists as a method because the terminal's
-        directions live in what the key is willing to do rather than in a keyboard a parity
-        test could scrape -- the bot has buttons to read; this is its equal.
-        """
-        return host_remote_control_directions(status)
+        await self.tui.pair_host_remote_control(profile_id, self)
 
     def host_pair_offered(self, status: HostRemoteControlStatus | None) -> bool:
         """Whether this screen will mint a code for `status`. Same reason as above."""
-        return pair_available(status)
+        switches = self.services.backend.host_remote_controls
+        profile_id = pairing_profile(switches)
+        return profile_id is not None and pair_available(status, switches[profile_id].spec)
 
     async def open_host_remote_control(self) -> None:
-        """Open Settings with the cursor on the Codex row; the press that acts is made there.
+        """Open Settings with the cursor on the first switch of this computer; the press that acts
+        is made there.
 
         **The key used to act from here, and it cannot any more** (DEC-169). The toggle
         restarts the Codex daemon, so running Codex sessions lose the conversation they are in,
@@ -1551,14 +1636,15 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         screen has no room for it -- R15 took Remote Control's lines off it, and its bar draws
         a mark, not words -- so a key acting here would act with nothing on screen saying what
         it costs. The Settings row draws each direction's caution under it and acts on one
-        press (`SettingsScreen.confirm_codex_remote_control`), so the key takes the owner there.
+        press (`SettingsScreen.press_host_remote_control`), so the key takes the owner there.
 
         A host with no toggle wired keeps a dead key rather than a door onto a row that could
         do nothing, and a busy surface opens nothing, as before.
         """
-        if self.tui.busy or self.services.backend.host_remote_control is None:
+        first = first_profile(self.services.backend.host_remote_controls)
+        if self.tui.busy or first is None:
             return
-        await self.tui.show_settings(at_row=HOST_SETTINGS_ROW)
+        await self.tui.show_settings(at_row=host_settings_row(first))
 
     async def populate(self) -> None:
         await super().populate()

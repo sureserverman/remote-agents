@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Static
 from textual.widgets._footer import FooterKey
@@ -61,6 +61,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
+    _Dialog,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
@@ -213,10 +214,11 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
-        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+        CODEX_HOST, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
-        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5))
+        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),
+        CODEX_HOST.title,
     ),
     OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
         PairingReading(PairingState.SERVING, remote_route=False),
@@ -237,7 +239,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
 }
 
 #: Bases, not positions: nothing navigates to one, so there is nothing to mount.
-_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen}
+_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen, _Dialog}
 
 _FUNCTION_KEYS = {entry.key for entry in FUNCTION_KEYS}
 

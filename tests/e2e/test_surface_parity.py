@@ -24,7 +24,7 @@ import re
 from datetime import UTC, datetime
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for, codex_host
 from stop_results import a_clean_stop, a_verified_force_stop
 from textual.widgets import OptionList, TextArea
 from tui_feedback import status
@@ -172,7 +172,7 @@ def _app(state: SessionState = SessionState.RUNNING) -> tuple[RemoteAgentsTui, _
                     catalogue=(_PROJECT,),
                     capture=_capture,
                     conversations=_Conversations(),  # type: ignore[arg-type]
-                    host_remote_control=_HOST_CONTROL,
+                    host_remote_controls=codex_host(_HOST_CONTROL),
                 ),
                 profiles=(ProfileAvailability("claude", True),),
                 attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -349,8 +349,8 @@ async def _probe_host_remote_control(app, launcher, pilot) -> None:
     machine -- there is no row to open first, which is the structural difference from
     `_probe_remote_control` above and the reason both are listed.
 
-    **It presses the key.** The first version asked the screen
-    `host_directions_offered(a status it built itself)`, which is the "ask the surface what it
+    **It presses the key.** The first version asked the screen which directions it would offer
+    for a status the test built itself, which is the "ask the surface what it
     would do" shape this file exists to avoid: deleting the binding, or stopping
     `action_host_remote_control` from posting, left it green. This one goes through the
     binding to the daemon's own command, which is what "losing one names itself in the

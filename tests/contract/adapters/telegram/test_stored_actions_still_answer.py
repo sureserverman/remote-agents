@@ -28,6 +28,7 @@ from backends import (
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     fake_pairing_reading,
 )
 from fake_telegram import FakeChat
@@ -255,7 +256,7 @@ def _world():
     backend = backend_for(
         sessions=world.sessions,
         pane_reconnect=world.reconnect,
-        host_remote_control=world.control,
+        host_remote_controls=codex_host(world.control),
         host_pairing=world.pairing,
         schedules=world.book,
     )
@@ -412,7 +413,7 @@ async def test_no_screen_mints_a_question_or_its_answer_any_more() -> None:
     screens = [
         await boundary.settings.limits(),
         await boundary.settings.pairing_reply(),
-        await boundary.settings._host_remote_control_reply(),
+        await boundary.settings.host_reply(),
     ]
     tokens = [
         button.callback_data

@@ -968,7 +968,7 @@ class SessionService:
             _LOG.exception("could not publish which sessions are live")
 
     async def _remote_control_at_launch(self, profile_id: ProfileId) -> bool:
-        """Whether this launch carries the remote-control flag, read now rather than remembered.
+        """Whether this launch or resume is to start connected, read now rather than remembered.
 
         **Read per launch, deliberately.** This service is built once and lives for the life
         of the process, while the Settings row that writes the value is pressed whenever the
@@ -977,7 +977,7 @@ class SessionService:
 
         **`is ON`, never `== ON`, and never a truthiness test.** `RemoteControlDefault` is a
         `StrEnum`, so `== "on"` is true for a bare string and every member is truthy -- which
-        would make `PROVIDER_DEFAULT` pass the flag. That third state is not an *off*; it is
+        would make `PROVIDER_DEFAULT` pass the flag. Claude's third state is not an *off*; it is
         "whatever Claude decides", and the flag overrides the file rather than deferring to it
         (`docs/acceptance-2026-09-11-surface-refresh.md` section 8 part C), so only an explicit
         `ON` may produce a `True` here. This stage has already paid for one `==` where `is` was
@@ -1097,12 +1097,14 @@ class SessionService:
                     folder_unavailable=bound is _Bound.REFUSED,
                     worktree_removed=bound is _Bound.GONE,
                 )
+            remote_control = await self._remote_control_at_launch(command.profile_id)
             await self.announce_sessions()
             observation = await self._terminal.resume(
                 session_id,
                 command.project_id,
                 command.profile_id,
                 command.conversation.provider_conversation_id,
+                **({"remote_control": True} if remote_control else {}),
                 **({"permissions": preset} if preset is not None else {}),
             )
             if observation.live and self._after_launch is not None:

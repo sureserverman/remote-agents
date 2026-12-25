@@ -400,6 +400,7 @@ class TmuxTerminal:
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
         programs: ProgramTable | None = None,
         launch_permissions: Mapping[ProfileId, LaunchPermissions] | None = None,
+        connected_resumes: Mapping[ProfileId, tuple[str, ...]] | None = None,
         server_permissions: Mapping[ProfileId, ServerPermissions] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
@@ -450,6 +451,7 @@ class TmuxTerminal:
         self._profiles = profiles
         #: How each agent that takes a preset at launch is told it, from the verticals.
         self._launch_permissions = dict(launch_permissions or {})
+        self._connected_resumes = dict(connected_resumes or {})
         #: The same for an agent told on its server, before its pane opens.
         self._server_permissions = dict(server_permissions or {})
         #: Called with the session being started and whether to use the agent's
@@ -520,11 +522,13 @@ class TmuxTerminal:
         profile_id: ProfileId,
         source_id: ProviderConversationId,
         *,
+        remote_control: bool = False,
         permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Launch only a curated, adapter-resolved resume profile on the owned tmux server.
 
         `permissions` is said again, as in `launch`: a resumed agent starts in its own default.
+        So is `remote_control`, for an agent that needs it said (`connected_resumes`).
         """
         factory = self._resume_profile_factories.get(profile_id)
         if factory is None:
@@ -537,10 +541,19 @@ class TmuxTerminal:
             profile_id,
             None,
             resolve=lambda server: self._permitted(
-                factory(session_id, source_id, server), profile_id, permissions
+                self._connected(factory(session_id, source_id, server), profile_id, remote_control),
+                profile_id,
+                permissions,
             ),
             permissions=permissions,
         )
+
+    def _connected(
+        self, profile: LaunchProfile, profile_id: ProfileId, wanted: bool
+    ) -> LaunchProfile:
+        """A resume's `profile` with what its agent takes to start connected, or as it is."""
+        arguments = self._connected_resumes.get(profile_id, ()) if wanted else ()
+        return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
 
     def _permitted(
         self, profile: LaunchProfile, profile_id: ProfileId, permissions: PermissionPreset | None

@@ -34,7 +34,7 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_LABELS
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import RemoteControlDefault
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 
 OWNER, CHAT = 7, 11
 
@@ -50,6 +50,7 @@ SPEC = LimitsSourceSpec(
 )
 
 REMOTE_TITLE = "Example agent Remote Control"
+REMOTE_SPEC = RemoteControlDefaultSpec(REMOTE_TITLE, port=lambda _path: _StoredDefault())
 
 
 class _Switch:
@@ -99,7 +100,7 @@ def _backend(switch: _Switch, stored: _StoredDefault):
         backend,
         limits_sources={UNKNOWN: LimitsSourceSetting(UNKNOWN, SPEC, switch)},
         remote_control_defaults={
-            UNKNOWN: RemoteControlDefaultSetting(UNKNOWN, REMOTE_TITLE, stored)
+            UNKNOWN: RemoteControlDefaultSetting(UNKNOWN, REMOTE_SPEC, stored)
         },
     )
 

@@ -1,4 +1,4 @@
-"""The three-state Remote Control default: what each state is called, and what a press does.
+"""The stored Remote Control default: what each state is called, and what a press does.
 
 The third member of a family whose other two are `session_actions.remote_control_directions`
 (one pane) and `host_remote_control.host_remote_control_directions` (this machine's daemon).
@@ -6,7 +6,8 @@ Siblings, not generalisations -- and this one is the least like the other two, b
 subject is a stored intention rather than a thing that can be observed. That difference shows
 up in the shape of the policy: the other two answer *which directions are worth offering for
 this reading*, and can offer two when a reading is ambiguous. This one cannot be ambiguous --
-the file says exactly one of three things -- so its policy is a **cycle** instead of a
+the file says exactly one of the states its agent declares, three for Claude and two for
+Antigravity -- so its policy is a **cycle** instead of a
 direction set, and one press always advances by one.
 
 **Why a cycle rather than three buttons.** The owner asked for one control -- *"toggle it
@@ -26,10 +27,13 @@ two different meanings on the one screen that shows both.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 #: What the fact itself is called. Named for the provider, exactly as
-#: `HOST_REMOTE_CONTROL_TITLE` is and for the same reason: the settings screen carries this row
+#: `HostRemoteControlSpec.title` is and for the same reason: the settings screen carries this row
 #: and Codex's side by side, and a bare "Remote Control" on that screen names neither.
 REMOTE_CONTROL_DEFAULT_TITLE = "Claude Remote Control"
 
@@ -60,15 +64,17 @@ _CYCLE: tuple[RemoteControlDefault, ...] = (
 )
 
 
-def next_remote_control_default(current: RemoteControlDefault) -> RemoteControlDefault:
-    """What one press advances to from `current`.
+def next_remote_control_default(
+    current: RemoteControlDefault, states: Sequence[RemoteControlDefault] = _CYCLE
+) -> RemoteControlDefault:
+    """What one press advances to from `current`, among the `states` its agent declares.
 
-    Total over the three states and never answers `current`: a press that redrew an identical
-    row would read to the owner as a control that does not work. Three presses return to where
-    they started, which is what makes one row able to reach every state.
+    Total over them and never answers `current`: a press that redrew an identical
+    row would read to the owner as a control that does not work. As many presses as there are
+    states return to where they started, which is what makes one row able to reach every state.
     """
     try:
-        position = _CYCLE.index(current)
+        position = states.index(current)
     except ValueError:
         # This project runs no type checker, so a string or a stale member arrives as a value
         # rather than as a diagnostic. Answering in the domain's vocabulary keeps a caller's
@@ -76,9 +82,30 @@ def next_remote_control_default(current: RemoteControlDefault) -> RemoteControlD
         # re-raises its own KeyError the same way.
         raise ValueError(
             f"{current!r} is not a Remote Control default this project knows -- "
-            f"one of {[member.value for member in RemoteControlDefault]}"
+            f"one of {[member.value for member in states]}"
         ) from None
-    return _CYCLE[(position + 1) % len(_CYCLE)]
+    return states[(position + 1) % len(states)]
+
+
+def remote_control_default_press(
+    spec: RemoteControlDefaultSpec, current: RemoteControlDefault | None
+) -> str:
+    """What one press on a row reading `current` writes and opens; empty for an agent whose
+    declaration explains no press, and where nothing was read."""
+    if current is None or not spec.cautions:
+        return ""
+    target = next_remote_control_default(current, spec.states)
+    return f"A press sets: {REMOTE_CONTROL_DEFAULT_LABELS[target]}. {spec.cautions[target]}"
+
+
+def remote_control_default_by_hand(spec: RemoteControlDefaultSpec) -> str:
+    """The way that is left when a press could not be written: the key in the operator's file.
+
+    Empty where the choice is in the agent's own file, whose key is its vertical's to know.
+    """
+    if spec.config_key is None:
+        return ""
+    return f"It is remote_control.{spec.config_key} in config.toml, which you can change by hand."
 
 
 #: What a capability nobody wired reads as -- a host that wired no toggle at all, or a

@@ -11,3 +11,5 @@
   pane, and with a stale button.
 - [Project sessions](project-sessions.md) — WF-PROJ-001 through WF-PROJ-004: what a project opens
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
+- [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch
+  it on or off for this computer, and start sessions connected.

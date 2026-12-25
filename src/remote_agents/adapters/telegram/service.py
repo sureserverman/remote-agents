@@ -94,7 +94,6 @@ from remote_agents.application.errors import (
     SessionNotFoundError,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_COPY_HINT,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
@@ -102,6 +101,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_TITLE,
     PairCommand,
     PairingAction,
+    first_profile,
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
@@ -182,23 +182,24 @@ _OWNER_COMMANDS = (
     BotCommand("help", "Show available actions"),
 )
 """Settings is always a destination. Its root explains which controls this host provides."""
-_HOST_REMOTE_COMMAND = BotCommand("remote", HOST_REMOTE_CONTROL_TITLE)
-"""The one command this bot lists conditionally, named by `application` rather than here.
+_HOST_REMOTE_COMMAND = "remote"
+"""The one command this bot lists conditionally, described by the switch it opens.
 
-The description is the shared title and not a literal, for the reason the direction labels
-are shared: an owner who already knows the pane toggle would read a bare "Remote Control" as
-that one, and the two must not be able to drift apart in this file (DEC-007).
+The description is the switch's declared title and not a literal: an owner who already knows the
+pane toggle would read a bare "Remote Control" as that one.
 
-Offered only where a provider declared the capability, because a host with no `codex` has no
-relay to enrol with, and an entry whose only possible answer is no is worse than none.
+Offered only where a provider declared the capability: an entry whose only possible answer is no
+is worse than none.
 """
 
 
 def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
     """The command menu this composition should publish, given what it actually wired."""
-    if backend.host_remote_control is None:
+    opened = first_profile(backend.host_remote_controls)
+    if opened is None:
         return _OWNER_COMMANDS
-    return _OWNER_COMMANDS + (_HOST_REMOTE_COMMAND,)
+    title = backend.host_remote_controls[opened].spec.title
+    return _OWNER_COMMANDS + (BotCommand(_HOST_REMOTE_COMMAND, title),)
 
 
 _GUIDED_TEXT_ENTRY = {
@@ -1138,7 +1139,7 @@ class PrivateBotBoundary:
             await self._suspend_entry(update.effective_message.get_bot())
             await self._answer_command(
                 update.effective_message,
-                _reply_arguments(await self.settings._host_remote_control_reply()),
+                _reply_arguments(await self.settings.host_reply()),
             )
 
     def _mark_screen(self, screen: str) -> None:
@@ -1254,9 +1255,11 @@ class PrivateBotBoundary:
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:
             lines.append("<b>Add Project</b>, under Projects, registers a new one.")
-        if self.backend.host_remote_control is not None:
+        opened = first_profile(self.backend.host_remote_controls)
+        if opened is not None:
+            title = self.backend.host_remote_controls[opened].spec.title
             lines.append(
-                f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b> (/remote) shows enrollment status "
+                f"<b>{escape(title)}</b> (/remote) shows enrollment status "
                 "and turns the relay connection on or off for the whole machine."
             )
         sections = [title for _, title, available in available_sections(self.backend) if available]
@@ -1390,7 +1393,9 @@ class PrivateBotBoundary:
             # 'protect_content'` on every press and no code ever reached the owner. Found in
             # production on 2026-09-04, by the owner pressing the button.
             if state.action == "host.remote.pair":
-                await self._send_pairing_code(query, token=query.data or "", message_id=message_id)
+                await self._send_pairing_code(
+                    query, state.entity_id, token=query.data or "", message_id=message_id
+                )
                 return
             # The same shape for OpenCode's link, for the same two reasons: `protect_content`
             # is a `sendMessage` parameter, and a secret must not be edited into the message
@@ -1936,7 +1941,9 @@ class PrivateBotBoundary:
                 self.held_relay_notices.insert(0, text)
                 return
 
-    async def _send_pairing_code(self, query, *, token: str, message_id: int) -> None:
+    async def _send_pairing_code(
+        self, query, entity_id: str, *, token: str, message_id: int
+    ) -> None:
         """Mint one pairing code and send it once, with no keyboard under it.
 
         **Sent apart from the live view, never edited into it.** Two independent reasons, and
@@ -1965,18 +1972,22 @@ class PrivateBotBoundary:
         The token is the idempotency key, as it is for the toggle, and it is claimed after
         the capability check so a press that could never have worked does not spend it.
         """
-        control = self.backend.host_remote_control
-        if control is None:
+        profile_id = self.settings._host_profile(entity_id)
+        if profile_id is None:
             await self._render(query, _reply_arguments(self.settings._host_unavailable()))
             return
+        control = self.backend.host_remote_controls[profile_id]
+        title = control.spec.title
         # Re-read before minting, exactly as the terminal does. The button was drawn against
         # a reading that may be a screen old, and a link that has dropped since would mint a
         # live code that pairs nothing -- which reads to an owner as a broken feature rather
         # than as an action that was never available. Checked before the claim, so a press
         # that could never have worked does not spend its one-shot.
         status = await control.status()
-        if not pair_available(status):
-            await self._render(query, _reply_arguments(self.settings._host_remote_screen(status)))
+        if not pair_available(status, control.spec):
+            await self._render(
+                query, _reply_arguments(self.settings._host_remote_screen(profile_id, status))
+            )
             return
         if not self.callbacks.claim_mutation(
             token,
@@ -1998,7 +2009,7 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     self._message(
-                        f"No {escape(HOST_REMOTE_CONTROL_TITLE)} pairing code reached you. If "
+                        f"No {escape(title)} pairing code reached you. If "
                         "one was minted before the failure it expires on its own; nothing "
                         "about this machine's setting changed."
                     )
@@ -2015,13 +2026,13 @@ class PrivateBotBoundary:
         # be pressed into a second copy.
         arguments = _reply_arguments(
             render_message(
-                f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)} pairing code</b>\n"
+                f"<b>{escape(title)} pairing code</b>\n"
                 f"<code>{escape(code.code)}</code>\n\n"
                 "Anyone who types this into ChatGPT gets control of this machine: it can "
                 "read the files in every project a session is open in, and run commands "
                 "there. Do not forward it.\n"
                 f"{escape(expires)}. A phone that pairs keeps its access after that — turn "
-                f"{escape(HOST_REMOTE_CONTROL_TITLE)} off to end it.\n"
+                f"{escape(title)} off to end it.\n"
                 "<b>This message removes itself</b> the next time you use this bot. Until "
                 "then Telegram keeps it here and on every device signed into this account, "
                 "so delete it yourself if you are stepping away."
@@ -2045,7 +2056,9 @@ class PrivateBotBoundary:
         )
         # The acknowledgement first, so the code is the last thing in the chat -- it is what
         # the owner is looking for, and a screen drawn after it would push it up.
-        await self._render(query, _reply_arguments(self.settings._host_remote_screen(status)))
+        await self._render(
+            query, _reply_arguments(self.settings._host_remote_screen(profile_id, status))
+        )
         # Tracked so it can take itself out of the chat again. A pairing code is read once and
         # then it is a live secret sitting in a chat history, so it is released on the owner's
         # next interaction the way a captured document is released when its session leaves the
@@ -2186,7 +2199,7 @@ class PrivateBotBoundary:
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
     async def _host_remote_block(self) -> str:
-        """This machine's reading for the sessions list, or nothing at all.
+        """This machine's readings for the sessions list, a line for each switch, or nothing at all.
 
         Placed under `Limits` and for the same reason that block sits where it does: it is
         a statement about the host rather than about any row, so it must not read as the state
@@ -2197,16 +2210,21 @@ class PrivateBotBoundary:
         this line is a decoration on the one screen that is the only way to reach a session at
         all, and no provider change may cost the owner that list.
         """
-        control = self.backend.host_remote_control
-        if control is None:
-            return ""
-        try:
-            status = await control.status()
-        except Exception:
-            _LOG.debug("host remote control read failed", exc_info=True)
-            return ""
-        reading = self.settings._host_reading(status)
-        return f"\n\n<code>{escape(HOST_REMOTE_CONTROL_TITLE)} · {reading}</code>"
+        block = ""
+        switches = tuple(self.backend.host_remote_controls.values())
+        # At once: each reading may run its agent's program, and the list waits for them all.
+        readings = await asyncio.gather(
+            *(switch.status() for switch in switches), return_exceptions=True
+        )
+        for switch, status in zip(switches, readings, strict=True):
+            if isinstance(status, Exception):
+                _LOG.debug("host remote control read failed", exc_info=status)
+                continue
+            if isinstance(status, BaseException):
+                raise status
+            reading = self.settings._host_reading(status)
+            block += f"\n\n<code>{escape(switch.spec.title)} · {reading}</code>"
+        return block
 
     async def _claude_default_block(self) -> str:
         """Claude's stored Remote Control default for the sessions list, or nothing at all.
@@ -2237,8 +2255,8 @@ class PrivateBotBoundary:
         that mean the same thing.
 
         The broad `except` is `_host_remote_block`'s trade, made for the same screen and for a
-        port that promises not to need it: `read` answers `PROVIDER_DEFAULT` for every way a
-        settings file can be unreadable rather than raising. What it cannot promise about is a
+        port that promises not to need it: `read` answers `PROVIDER_DEFAULT` or `OFF` for every way
+        a settings file can be unreadable rather than raising. What it cannot promise about is a
         composition wiring something else or a read cancelled under a redraw, and neither of
         those may cost the owner the list.
         """
@@ -2849,7 +2867,7 @@ async def audit_bot_metadata(bot, owner_chat_id: int) -> dict[str, object]:
     # publishes one command more, and reporting that as unhealthy would make the audit fail on
     # every machine with `codex` installed. What it still catches is the failure it was written
     # for -- a menu that has drifted from the reviewed set in any other way.
-    healthy_commands = (expected_commands, [*expected_commands, _HOST_REMOTE_COMMAND.command])
+    healthy_commands = (expected_commands, [*expected_commands, _HOST_REMOTE_COMMAND])
     report = {
         "default_commands": [command.command for command in default_commands],
         "owner_commands": [command.command for command in owner_commands],

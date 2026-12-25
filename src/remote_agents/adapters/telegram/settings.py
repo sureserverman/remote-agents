@@ -21,9 +21,7 @@ from remote_agents.application.early_reset_setting import (
 )
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCOPE,
@@ -31,7 +29,9 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_TITLE,
     HostRemoteControlCommand,
     PairingAction,
+    first_profile,
     host_remote_control_directions,
+    host_remote_control_explanation,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
@@ -39,6 +39,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_result_text,
     opencode_pairing_state_key,
     pair_available,
+    pairing_profile,
 )
 from remote_agents.application.permission_presets import (
     PERMISSION_EFFECT,
@@ -55,6 +56,8 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
     next_remote_control_default,
+    remote_control_default_by_hand,
+    remote_control_default_press,
 )
 from remote_agents.application.restart_resume_setting import (
     RESTART_RESUME_LABELS,
@@ -183,6 +186,11 @@ press the toggle forever without ever being told that.
 """
 
 
+def _host_entity(profile_id: ProfileId, direction: RemoteControlState) -> str:
+    """What a direction button carries: whose switch it is, and which way."""
+    return f"{profile_id}|{direction.value}"
+
+
 def _host_direction(entity_id: str) -> RemoteControlState | None:
     """The direction a host token carries, or `None` for anything that is not one.
 
@@ -190,9 +198,10 @@ def _host_direction(entity_id: str) -> RemoteControlState | None:
     raises `ValueError`: a token minted before a deploy is still live (DEC-011), so this
     boundary answers an entity it no longer draws with a sentence rather than a traceback.
     """
-    if entity_id not in {RemoteControlState.ACTIVE.value, RemoteControlState.INACTIVE.value}:
+    direction = entity_id.rpartition("|")[2]
+    if direction not in {RemoteControlState.ACTIVE.value, RemoteControlState.INACTIVE.value}:
         return None
-    return RemoteControlState(entity_id)
+    return RemoteControlState(direction)
 
 
 def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
@@ -202,9 +211,8 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
             "remote",
             "Remote Control",
             bool(backend.remote_control_defaults)
-            or any(
-                port is not None for port in (backend.host_remote_control, backend.host_pairing)
-            ),
+            or bool(backend.host_remote_controls)
+            or backend.host_pairing is not None,
         ),
         (
             "limits",
@@ -276,6 +284,12 @@ def _limits_row_actions(setting: LimitsSourceSetting) -> _LimitsRowActions:
     )
 
 
+def _host_word(status: HostRemoteControlStatus) -> str:
+    """The word for a reading. One with a reason of its own is only *unknown*, as on the console:
+    the reason is drawn under it, and may say what was read."""
+    return "unknown" if status.reason else _HOST_CONNECTION_WORDS[status.connection]
+
+
 def _remote_default_action(setting: RemoteControlDefaultSetting) -> str:
     """`settings.<profile id>`: the rule that gives Claude's row the `settings.claude` it
     minted in v0.84.2, so a message already sent keeps its button."""
@@ -314,7 +328,7 @@ class SettingsScreens(ScreenActions):
         in the one part that needs it, because the escape is a property of the boundary and not
         a judgement made string by string.
         """
-        reading = _HOST_CONNECTION_WORDS[status.connection]
+        reading = _host_word(status)
         if status.server_name:
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
@@ -412,9 +426,23 @@ class SettingsScreens(ScreenActions):
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
-        return self._message(f"{escape(HOST_REMOTE_CONTROL_TITLE)} is unavailable.")
+        return self._message("Remote Control for this machine is unavailable.")
 
-    def _host_remote_screen(self, status: HostRemoteControlStatus) -> RenderedMessage:
+    def _host_profile(self, entity_id: str) -> ProfileId | None:
+        """The agent whose switch a host button names, or None for one that is not wired.
+
+        A button an older bot drew names no agent. The one switch there was then is the one that
+        pairs a phone, so such a button is that one's and never another's.
+        """
+        switches = self.backend.host_remote_controls
+        named = entity_id.partition("|")[0]
+        if named in {"host", RemoteControlState.ACTIVE.value, RemoteControlState.INACTIVE.value}:
+            return pairing_profile(switches)
+        return next((profile for profile in switches if str(profile) == named), None)
+
+    def _host_remote_screen(
+        self, profile_id: ProfileId, status: HostRemoteControlStatus
+    ) -> RenderedMessage:
         """The reading, what it means, and the direction (or directions) still worth offering.
 
         One button per direction the policy returns, which is one for a host whose connection
@@ -422,47 +450,55 @@ class SettingsScreens(ScreenActions):
         both leave the true setting unknown, and pressing a direction is how the owner finds
         out whether it still will not take.
         """
+        spec = self.backend.host_remote_controls[profile_id].spec
         directions = host_remote_control_directions(status)
         # One press acts (DEC-169, OD-19): each direction button is the change itself, a
         # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
             Button(
                 f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_LABELS[direction]}",
-                self._callback("host.remote.set", direction.value, mutation=True),
+                self._callback(
+                    "host.remote.set", _host_entity(profile_id, direction), mutation=True
+                ),
             )
             for direction in directions
         )
         cautions = "".join(
             f"\n\n<b>{escape(HOST_REMOTE_CONTROL_LABELS[direction])}</b>: "
-            f"{escape(HOST_DIRECTION_CAUTIONS[direction])}"
+            f"{escape(spec.cautions[direction])}"
             for direction in directions
         )
         # Pairing sits behind its own predicate rather than beside the directions: a code
         # minted with no live link expires unused, which reads as a broken feature rather
         # than as an action that was never offered. `mutation=True` because the token it
         # mints is the idempotency key the request will carry.
-        if pair_available(status):
+        if pair_available(status, spec):
             buttons += (
                 Button(
                     f"{_REMOTE_EMOJI} Pair a phone",
-                    self._callback("host.remote.pair", "host", mutation=True),
+                    self._callback("host.remote.pair", str(profile_id), mutation=True),
                 ),
             )
+        explanation = host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
         return self._message(
-            f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b>\n"
+            f"<b>{escape(spec.title)}</b>\n"
             f"<code>{self._host_reading(status)}</code>\n"
-            f"{escape(_HOST_CONNECTION_EXPLANATIONS[status.connection])}{cautions}",
+            f"{escape(explanation)}{cautions}",
             (buttons,) if buttons else (),
             back=self._callback("settings.section", "remote"),
             back_label="‹ Back to Remote Control",
         )
 
-    async def _host_remote_control_reply(self) -> RenderedMessage:
-        """Read this machine and draw it. No claim and no confirmation -- it is a read."""
-        control = self.backend.host_remote_control
-        if control is None:
+    async def host_reply(self, entity_id: str = "") -> RenderedMessage:
+        """Read one agent's switch and draw it. No claim and no confirmation -- it is a read.
+
+        With no agent named, the one a door with room for one opens (`first_profile`).
+        """
+        switches = self.backend.host_remote_controls
+        profile_id = self._host_profile(entity_id) if entity_id else first_profile(switches)
+        if profile_id is None:
             return self._host_unavailable()
-        return self._host_remote_screen(await control.status())
+        return self._host_remote_screen(profile_id, await switches[profile_id].status())
 
     async def _host_remote_control_act_reply(
         self, entity_id: str, token: str, message_id: int
@@ -478,9 +514,10 @@ class SettingsScreens(ScreenActions):
         claimed *after* the capability check for the reason `_launch_reply` gives: spending the
         one-shot on a press that could never have worked answers the retry with "already run".
         """
-        control = self.backend.host_remote_control
-        if control is None:
+        profile_id = self._host_profile(entity_id)
+        if profile_id is None:
             return _reply_arguments(self._host_unavailable())
+        control = self.backend.host_remote_controls[profile_id]
         direction = _host_direction(entity_id)
         if direction is None:
             return _reply_arguments(self._message("That Remote Control request is incomplete."))
@@ -506,7 +543,7 @@ class SettingsScreens(ScreenActions):
         # claiming the press succeeded would be asserting something this layer cannot see --
         # the service answers a failed enable with a reading rather than an exception, and
         # that reading is exactly what the owner needs in order to decide what to do next.
-        return _reply_arguments(self._host_remote_screen(status))
+        return _reply_arguments(self._host_remote_screen(profile_id, status))
 
     def root(self, notice: str = "") -> RenderedMessage:
         lines = ["<b>Settings</b>", "Choose what to configure on this machine."]
@@ -537,42 +574,46 @@ class SettingsScreens(ScreenActions):
     ) -> RenderedMessage:
         lines = ["<b>Remote Control</b>"]
         rows: list[tuple[Button, ...]] = []
-        lines.append(
-            "Claude sets the default for future sessions. "
-            "Codex controls enrollment for the whole machine."
-        )
-        for setting in self.backend.remote_control_defaults.values():
+        switches = self.backend.host_remote_controls
+        defaults = self.backend.remote_control_defaults
+        subjects = (*defaults.values(), *switches.values())
+        summaries = [escape(subject.spec.summary) for subject in subjects if subject.spec.summary]
+        if summaries:
+            lines.append(" ".join(summaries))
+        for setting in defaults.values():
             current = await _read_value(
                 setting.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
             )
             if current is not None:
+                held = f"{setting.title}: {REMOTE_CONTROL_DEFAULT_LABELS[current]}"
+                press = remote_control_default_press(setting.spec, current)
+                if press:
+                    lines.append(escape(f"{held}. {press}"))
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {setting.title}: "
-                            f"{REMOTE_CONTROL_DEFAULT_LABELS[current]}",
+                            f"{_REMOTE_EMOJI} {held}",
+                            # The value the press writes: the other surface may have written since.
                             self._callback(
                                 _remote_default_action(setting),
-                                str(setting.profile_id),
+                                next_remote_control_default(current, setting.spec.states).value,
                                 mutation=True,
                             ),
                         ),
                     )
                 )
-        control = self.backend.host_remote_control
-        status = await _read_value(
-            HOST_REMOTE_CONTROL_TITLE, control.status if control is not None else None, lines
-        )
-        if status is not None:
-            rows.append(
-                (
-                    Button(
-                        f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_TITLE}: "
-                        f"{_HOST_CONNECTION_WORDS[status.connection]}",
-                        self._callback("host.remote.open", "host"),
-                    ),
+        for profile_id, switch in switches.items():
+            title = switch.spec.title
+            status = await _read_value(title, switch.status, lines)
+            if status is not None:
+                rows.append(
+                    (
+                        Button(
+                            f"{_REMOTE_EMOJI} {title}: {_host_word(status)}",
+                            self._callback("host.remote.open", str(profile_id)),
+                        ),
+                    )
                 )
-            )
         pairing = self.backend.host_pairing
         if pairing is not None:
             reading = await _read_value(OPENCODE_PAIRING_TITLE, pairing.reading, lines)
@@ -823,9 +864,13 @@ class SettingsScreens(ScreenActions):
         draw: Callable[[T], Awaitable[RenderedMessage]],
         *,
         carried: bool = False,
+        holds_for: str = "",
+        by_hand: str = "",
     ) -> dict[str, object]:
         """Claim the press, write, read back and redraw. `carried` is a press whose button
         names its value: it writes that value without reading first, as those rows always did.
+        `holds_for` is said over the page with the value that landed, and `by_hand` with one
+        that did not.
         """
         if choice is None:
             return _reply_arguments(self.root(f"{title} is unavailable."))
@@ -842,11 +887,14 @@ class SettingsScreens(ScreenActions):
         except Exception:
             return _reply_arguments(self.root(f"{title} could not be changed or verified."))
         screen = await draw(landed)
+        if landed == intended and holds_for:
+            notice = escape(f"{title} is now {labels.get(landed, str(landed))}. {holds_for}")
+            screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         if landed != intended:
             notice = (
                 f"{escape(title)} could not be changed; it is still "
-                f"<code>{escape(labels.get(landed, str(landed)))}</code>."
-            )
+                f"<code>{escape(labels.get(landed, str(landed)))}</code>. {escape(by_hand)}"
+            ).rstrip()
             screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         return _reply_arguments(screen)
 
@@ -936,11 +984,11 @@ class SettingsScreens(ScreenActions):
                 return _reply_arguments(await group())
             return _reply_arguments(self.root("That group is unavailable."))
         if action == "host.remote.open":
-            return _reply_arguments(await self._host_remote_control_reply())
+            return _reply_arguments(await self.host_reply(entity_id))
         if action == "host.remote":
             # The question an older bot drew a button for. The direction buttons act now
             # (DEC-169), so this one shows the screen that carries them, and changes nothing.
-            return _reply_arguments(await self._host_remote_control_reply())
+            return _reply_arguments(await self.host_reply(entity_id))
         if action in _HOST_DIRECTION_PRESSES:
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
         if action == "settings.resume_after_limit":
@@ -993,15 +1041,20 @@ class SettingsScreens(ScreenActions):
             return await self._settings_permissions_reply(entity_id, token, message_id)
         for remote_default in self.backend.remote_control_defaults.values():
             if action == _remote_default_action(remote_default):
-                profile_id = remote_default.profile_id
+                profile_id, spec = remote_default.profile_id, remote_default.spec
+                # A button of an older bot names the agent instead of a value.
+                named = {state.value: state for state in spec.states}.get(entity_id)
                 return await self._advance(
                     token,
                     message_id,
                     remote_default.port,
                     remote_default.title,
                     REMOTE_CONTROL_DEFAULT_LABELS,
-                    next_remote_control_default,
+                    lambda value: named or next_remote_control_default(value, spec.states),
                     lambda value: self.remote({profile_id: value}),
+                    carried=named is not None,
+                    holds_for=spec.holds_for,
+                    by_hand=remote_control_default_by_hand(spec),
                 )
         for setting in self.backend.limits_sources.values():
             reply = await self._limits_reply(setting, action, entity_id, token, message_id)

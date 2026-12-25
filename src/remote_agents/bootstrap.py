@@ -63,6 +63,8 @@ if TYPE_CHECKING:
     # reach the bot — naming them here would undo that.
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.adapters.tui.model import AttachRequest
+    from remote_agents.domain.remote_control import HostRemoteControlStatus
+    from remote_agents.ports.host_remote_control import HostRemoteControl
 from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS, run_session_id, spool_from_stdin
 from remote_agents.application.console import CloseOutcome
 from remote_agents.application.doctor import (
@@ -1049,6 +1051,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         limits_sources=_limits_source_lines(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
+        remote_control=_remote_control_lines(paths),
     )
 
 
@@ -1085,6 +1088,35 @@ def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
             name, state, review=None if review is None else review.title, waiting=waiting
         )
     return lines
+
+
+_REMOTE_CONTROL_TIMEOUT_SECONDS = 15.0
+"""Bounds one agent's reading, which runs that agent's own program."""
+
+
+def _remote_control_lines(paths: ProductionPaths) -> dict[str, str]:
+    """How Remote Control for this computer stands, for each agent that declares one. A read
+    changes nothing, and one that fails costs its own line's reading and never the report."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.doctor import remote_control_line
+
+    async def read(control: HostRemoteControl) -> HostRemoteControlStatus | None:
+        try:
+            return await asyncio.wait_for(control.status(), _REMOTE_CONTROL_TIMEOUT_SECONDS)
+        except Exception as error:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+            _LOG.warning("could not read a Remote Control: %s", type(error).__name__)
+            return None
+
+    async def read_all(controls: list[HostRemoteControl]) -> list[HostRemoteControlStatus | None]:
+        return await asyncio.gather(*map(read, controls))
+
+    declared = {
+        str(descriptor.profile_id): descriptor.remote_control.control
+        for descriptor in provider_descriptors(agy_home=paths.home)
+        if descriptor.remote_control is not None
+    }
+    read_now = asyncio.run(read_all(list(declared.values())))
+    return dict(zip(declared, map(remote_control_line, read_now), strict=True))
 
 
 def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:

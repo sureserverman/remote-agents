@@ -384,6 +384,7 @@ def provider_descriptors(
     opencode_home: Path | None = None,
     pi_home: Path | None = None,
     agy_home: Path | None = None,
+    agy_remote_control_lock: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
@@ -418,7 +419,11 @@ def provider_descriptors(
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
         pi.descriptor(home=pi_home),
-        agy.descriptor(limits_switch=switch(agy.LIMITS_SOURCE), home=agy_home),
+        agy.descriptor(
+            limits_switch=switch(agy.LIMITS_SOURCE),
+            home=agy_home,
+            remote_control_lock=agy_remote_control_lock,
+        ),
     )
 
 
@@ -626,6 +631,30 @@ def launch_permissions(
         for descriptor in built
         if descriptor.launch_permissions is not None
     }
+
+
+def connected_resumes(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, tuple[str, ...]]:
+    """What a resume adds after its conversation to start connected, for the agents it is said to.
+
+    They are the ones whose default is kept in `config.toml`: an agent with a setting of its own
+    reads that at every start, a resumed one too, and an argument would override it. The words are
+    what the curated connected launch adds to the ordinary one.
+    """
+    built = provider_descriptors() if descriptors is None else descriptors
+    curated = {definition.profile_id: definition for definition in closed_profiles()}
+    said = {}
+    for descriptor in built:
+        default = descriptor.remote_control_default
+        if default is None or default.config_key is None:
+            continue
+        definition = curated[descriptor.profile_id]
+        ordinary, connected = definition.launch_argv, definition.remote_control_argv
+        if connected is None or connected[: len(ordinary)] != ordinary:
+            raise ValueError(f"{descriptor.profile_id}'s connected launch is not its own and more")
+        said[descriptor.profile_id] = connected[len(ordinary) :]
+    return said
 
 
 def turn_interrupts(
@@ -1259,7 +1288,8 @@ def remote_control_defaults(
     module resolves the file it lives in, because a vertical asking the registry for its own
     path is a cycle -- the registry is the only module allowed to import the vertical
     (`test_a_provider_lives_in_one_package`). The composition root asks for the capability and
-    never learns which package implements it.
+    never learns which package implements it. A default kept in `config.toml` is not here: the
+    root builds it, for an adapter may not import `remote_agents.config`.
     """
     return {
         descriptor.profile_id: descriptor.remote_control_default.port(
@@ -1267,6 +1297,7 @@ def remote_control_defaults(
         )
         for descriptor in descriptors
         if descriptor.remote_control_default is not None
+        and descriptor.remote_control_default.port is not None
     }
 
 

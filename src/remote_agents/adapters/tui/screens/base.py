@@ -1771,6 +1771,10 @@ class ChoiceScreen(Screen[None]):
         key = event.option_id
         if key is None or self.tui.busy:
             return
+        if self.tui.screen is not self:
+            # The second Enter of one read, on the row that left this screen: acting on it would
+            # leave the screen beneath as well.
+            return
         if _is_from_a_replaced_fill(event):
             # **A selection built against a fill this list no longer holds is not acted on**
             # (DEC-069). One terminal read can carry several Enters — autorepeat, a double tap,

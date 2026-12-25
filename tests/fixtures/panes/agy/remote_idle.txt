@@ -1,0 +1,18 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+> /remote-control
+  ⎿  Remote control on for this session.
+     Hostname: example-host-quiet-river
+     Open https://antigravity.google.com/r/<id>-v2 on another
+     device to take over.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+? for shortcuts                                                                 Gemini Helium · high

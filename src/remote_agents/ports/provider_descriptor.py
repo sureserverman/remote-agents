@@ -4,7 +4,7 @@ A descriptor is the provider-side counterpart of `application.backend.Backend`: 
 record of what one curated agent's integration wired, read by callers as declared fields
 rather than discovered by probing. Every capability field is `<something> | None`, and the
 `None` is a statement, not a gap (DEC-061): the providers genuinely disagree about what they
-publish — Codex has no limits switch, only Claude keeps a Remote Control default — so a host that
+publish — Codex has no limits switch, OpenCode keeps no Remote Control default — so a host that
 wired nothing for a capability says so in a way a frontend can read with `is None` and
 render honestly, never invent.
 
@@ -18,8 +18,8 @@ the provider name the hook-install surface in `adapters.agents.registry` accepts
 vertical's `hooks.py` holds the configuration value), `activity` the `HookLicence` the
 same `hooks.py` declares — what its hook may record, which turn it marks, how it is observed
 and which kinds it reports, wired by every vertical since BL-050 — and `remote_control` the
-host-level Remote Control object, wired only by Codex because only Codex has a toggle
-whose subject is the machine rather than a pane.
+host-level Remote Control's spec, wired by each vertical whose toggle has the machine as its
+subject rather than a pane: Codex and Antigravity.
 
 Identity and capabilities are not the whole record: `reserved_keys` is a third kind of field,
 a declared set whose *empty* value is an answer rather than an absence. Its own docstring and
@@ -38,6 +38,7 @@ from typing import Literal
 
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -45,6 +46,7 @@ from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
@@ -761,16 +763,41 @@ class LimitsSourceSpec:
 class RemoteControlDefaultSpec:
     """A provider's stored Remote Control default, as its vertical declares it (ARCH-10).
 
-    The three-state setting a provider keeps in its own settings file (DEC-085): whether its
-    next session starts with Remote Control on, off, or as the provider decides. `port` builds
-    the port over that file; the file's path is the registry's to resolve
-    (`default_settings_path`), since a vertical asking the registry for its own path would be
-    an import cycle. The words a row shows for each state stay in
-    `application/remote_control_default.py` (DEC-091); the title is the vertical's.
+    Whether its next session starts with Remote Control on (DEC-085). A provider with a setting of
+    its own for it names `port`, which builds the port over that file; the file's path is the
+    registry's to resolve (`default_settings_path`), since a vertical asking the registry for its
+    own path would be an import cycle.
+
+    A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
+    the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
+    in its order; without a setting of the provider's there is nothing to leave to it.
+
+    `cautions` says what each state a press can write opens or ends, drawn before the press
+    (DEC-169), and `holds_for` which sessions it holds for, told with the result. `summary` is a
+    sentence for the bot's page. An agent that declares none of them has its row alone.
+    The words a row shows for each state stay in `application/remote_control_default.py`
+    (DEC-091); the title is the vertical's.
     """
 
     title: str
-    port: Callable[[Path], RemoteControlDefaultPort]
+    port: Callable[[Path], RemoteControlDefaultPort] | None = None
+    config_key: str | None = None
+    states: tuple[RemoteControlDefault, ...] = (
+        RemoteControlDefault.ON,
+        RemoteControlDefault.OFF,
+        RemoteControlDefault.PROVIDER_DEFAULT,
+    )
+    cautions: Mapping[RemoteControlDefault, str] = MappingProxyType({})
+    holds_for: str = ""
+    summary: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.port is None) == (self.config_key is None):
+            raise ValueError("a stored default lives in the provider's file or in config.toml")
+        if self.config_key is not None and RemoteControlDefault.PROVIDER_DEFAULT in self.states:
+            raise ValueError("config.toml holds on or off: there is no setting to leave it to")
+        if self.cautions and set(self.cautions) != set(self.states):
+            raise ValueError("a press is explained for each state it can write, or for none")
 
 
 @dataclass(frozen=True, slots=True)
@@ -921,12 +948,12 @@ class ProviderDescriptor:
     Typed, like `trust_dialog`, because it is one string.
     """
 
-    remote_control: object | None = None
-    """The provider's host-level Remote Control, shaped like `ports.host_remote_control`'s
-    protocol, or None when the provider has no host-level toggle.
+    remote_control: HostRemoteControlSpec | None = None
+    """The provider's host-level Remote Control with the words both surfaces draw it in, or None
+    when the provider has no host-level toggle.
 
-    The sixth field, added deliberately (DEC-070) rather than grown into: only Codex
-    publishes a Remote Control whose subject is *this machine*. Claude's toggle is a pane
+    The sixth field, added deliberately (DEC-070) rather than grown into: its subject is
+    *this machine*. Claude's toggle is a pane
     action and lives on the terminal port instead, so claude declares None here and is not
     thereby less capable — the two are different subjects, not two depths of one
     capability."""
@@ -977,8 +1004,8 @@ class ProviderDescriptor:
     its rollouts)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
-    """The stored Remote Control default this provider's settings file keeps, or None for a
-    provider that keeps none (Claude's alone today)."""
+    """The stored Remote Control default of this provider's next sessions, in its own settings file
+    or in `config.toml`, or None for a provider with none (Claude and Antigravity have one)."""
 
     program: VerifiedProgram | None = None
     """The program this profile's panes must be verified to run, or None for a profile whose

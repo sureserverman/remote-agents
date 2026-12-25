@@ -42,7 +42,7 @@ from its vertical's spec (ARCH-10): a limits switch's title and labels from its
 default's row, live in `application/remote_control_default.py`, not here, because the bot's
 `/settings` screen renders that same row and `tests/architecture/check_imports.py` confines
 each driver adapter to its own subtree, so a line the bot must also draw cannot live in the
-terminal's. `HOST_REMOTE_CONTROL_TITLE` and `host_remote_control_line` spell the Codex
+terminal's. `HostRemoteControlSpec.title` and `host_remote_control_line` spell a switch's
 one. The bot's `/settings` screen draws the shared settings from the same words; the two
 terminal rows are this terminal's alone.
 That is DEC-007's point rather than a tidiness preference:
@@ -52,9 +52,9 @@ vocabulary is the one place in the project where a wrong word is acted on by not
 disconnected when the measured behaviour is that they come up connected.
 
 **The rows are deliberately not symmetrical in what a press costs, and each argues its own
-case where it is declared.** The Claude row writes
-a key into a file and the next `claude` start reads it: reversible, three presses back to where
-it began. No row asks a yes-or-no question (DEC-169). The Codex row changes a daemon this
+case where it is declared.** A stored default's row writes
+a key into a file that the agent's next start goes by: as many presses as it has states lead back
+to where it began. No row asks a yes-or-no question (DEC-169). The Codex row changes a daemon this
 machine is enrolled with, and asks only which direction, where the reading leaves more than
 one -- and that chooser is raised from `choose`, a screen handler on this screen's
 own message pump, never from a binding body (DEC-025 as DEC-068 extends it). An `await` on a
@@ -72,8 +72,10 @@ is immediate and only the memory of it can fail.
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from functools import partial
 
@@ -100,9 +102,11 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 # by identity rather than by agreement.
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
-    _HOST_CONNECTION_EXPLANATIONS,
-    HOST_SETTINGS_ROW,
+    HOST_READ_PATIENCE,
+    HostReads,
+    host_explanation,
     host_remote_control_line,
+    host_settings_row,
 )
 from remote_agents.application.backend import Backend
 from remote_agents.application.early_reset_setting import (
@@ -111,7 +115,6 @@ from remote_agents.application.early_reset_setting import (
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
@@ -134,7 +137,9 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
     next_remote_control_default,
+    remote_control_default_by_hand,
     remote_control_default_line,
+    remote_control_default_press,
     remote_control_default_word,
 )
 from remote_agents.application.restart_resume_setting import (
@@ -145,15 +150,23 @@ from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.domain.remote_control import HostRemoteControlStatus, RemoteControlDefault
+from remote_agents.domain.remote_control import (
+    HostRemoteControlStatus,
+    RemoteControlDefault,
+    RemoteControlState,
+)
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
 
 _LOG = logging.getLogger(__name__)
 
+#: How long a switch's result stands before its row takes another press. A second quick Enter waits
+#: behind the change and lands on the new row, which offers the way back. A press that is dropped
+#: starts the time again, so that a key held down acts once.
+HOST_SETTLE_SECONDS = 2.0
+
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
 #: provider the day a third one is added.
-_CODEX_ROW = HOST_SETTINGS_ROW
 _OPENCODE_ROW = "settings:opencode-remote-control"
 _RESUME_ROW = "settings:resume-after-limit"
 _EARLY_RESET_ROW = "settings:early-reset-notice"
@@ -182,15 +195,16 @@ def permissions_row(profile_id: ProfileId) -> str:
 
 
 #: The rows that do not come from a vertical's declaration, by the group they sit in.
-_MACHINE_ROWS = (_CODEX_ROW, _OPENCODE_ROW)
+_MACHINE_ROWS = (_OPENCODE_ROW,)
 _RECOVERY_ROWS = (_RESUME_ROW, _EARLY_RESET_ROW, _ROLLOVER_ROW, _RESTART_RESUME_ROW)
 _TERMINAL_ROWS = (_THEME_ROW, _ORDER_ROW)
 
 
 def settings_rows(backend: Backend) -> tuple[str, ...]:
     """The rows this screen draws for `backend`, in the order it draws them: each declared
-    stored default, the machine's other subjects, each agent's launch permissions, each declared
-    limits switch in registry order (ARCH-10), recovery, then the two the terminal keeps for itself.
+    stored default, each declared switch of this computer, OpenCode's pairing, each agent's
+    launch permissions, each declared limits switch in registry order (ARCH-10), recovery, then
+    the two the terminal keeps for itself.
 
     A function rather than a counted tuple, for the reason `ALL_SCREENS` gives next door -- a
     numeral written once is a numeral the list grows past in silence -- and because the
@@ -199,6 +213,7 @@ def settings_rows(backend: Backend) -> tuple[str, ...]:
     presets = backend.permission_presets
     return (
         *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
+        *map(host_settings_row, backend.host_remote_controls),
         *_MACHINE_ROWS,
         *map(
             permissions_row, (*presets.profiles, *presets.unoffered) if presets is not None else ()
@@ -236,7 +251,10 @@ def _remote_default_line(
     setting: RemoteControlDefaultSetting,
 ) -> Callable[[RemoteControlDefault | None], str]:
     def line(value: RemoteControlDefault | None) -> str:
-        return remote_control_default_line(value, setting.title)
+        held = remote_control_default_line(value, setting.title)
+        # What the press writes and opens, drawn before it, where the agent declares it.
+        press = remote_control_default_press(setting.spec, value)
+        return f"{held}\n{press}" if press else held
 
     return line
 
@@ -353,13 +371,24 @@ class SettingsScreen(ChoiceScreen):
     def __init__(self, at_row: str | None = None) -> None:
         super().__init__()
         #: The row the cursor rests on at the first draw that has it, then forgotten
-        #: (`DashboardScreen.open_host_remote_control` opens this screen at the Codex row).
+        #: (`DashboardScreen.open_host_remote_control` opens this screen at the first of
+        #: this computer's switches).
         self._at_row = at_row
         #: One reading per declared setting, by profile id, made when the backend is first
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
         self._limits: dict[ProfileId, _Reading[str]] = {}
-        self._host_status = _Reading[HostRemoteControlStatus](host_remote_control_line)
+        self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
+        #: The value each stored default's row was last drawn with. A refresh reads them first and
+        #: draws last, so the reading itself can be newer than the row.
+        self._default_drawn: dict[ProfileId, RemoteControlDefault | None] = {}
+        #: The directions each host row had its cautions drawn for.
+        self._host_drawn: dict[ProfileId, tuple[RemoteControlState, ...]] = {}
+        self._host_reads = HostReads(self._draw_settings_rows)
+        self._host_settled: dict[ProfileId, float] = {}
+        #: The same for a stored default whose agent says what a press opens. The others are walked
+        #: with quick presses.
+        self._default_settled: dict[ProfileId, float] = {}
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
@@ -380,8 +409,23 @@ class SettingsScreen(ChoiceScreen):
 
     async def refresh_contents(self) -> None:
         """`ctrl+r`: re-read every row and redraw, leaving the cursor where it is."""
+        if not self.tui.busy:
+            self._drop_the_last_answer()
         await self._read_every_row()
         self._draw_settings_rows()
+
+    def _drop_the_last_answer(self) -> None:
+        """What an earlier press did is not to stand over rows that may say otherwise by now."""
+        if self.showing:
+            self.set_status(SETTINGS_INSTRUCTION)
+
+    @contextlib.asynccontextmanager
+    async def holding_the_guard(self) -> AsyncIterator[None]:
+        """Every press that does something comes through here. One that was refused is told in a
+        toast, which passes, and the answer to the press before it would be left standing."""
+        self._drop_the_last_answer()
+        async with super().holding_the_guard():
+            yield
 
     async def on_reveal(self) -> None:
         await self.refresh_contents()
@@ -404,16 +448,24 @@ class SettingsScreen(ChoiceScreen):
         self._theme = theme if theme in THEME_LABELS else read_theme(self.services.preferences_path)
         self._project_order = read_project_order(self.services.preferences_path)
 
-    async def _read_every_row(self) -> None:
-        """Refresh each backend independently so that one failed read only marks its row."""
+    async def _read_every_row(self, patience: float | None = HOST_READ_PATIENCE) -> None:
+        """Refresh each backend independently so that one failed read only marks its row.
+
+        A switch of this computer is asked through its agent's own program. One that is slower
+        than `patience` is drawn as it was, and again when it lands; None waits for each."""
         backend = self.services.backend
         for setting in backend.remote_control_defaults.values():
             reading = self._remote_defaults.setdefault(
                 setting.profile_id, _Reading(_remote_default_line(setting))
             )
             await reading.refresh(setting.port.read)
-        host_status = backend.host_remote_control
-        await self._host_status.refresh(host_status.status if host_status is not None else None)
+        reads: dict[ProfileId, Callable[[], Coroutine[object, object, None]]] = {}
+        for profile_id, switch in backend.host_remote_controls.items():
+            status = self._host_statuses.setdefault(
+                profile_id, _Reading(partial(host_remote_control_line, title=switch.spec.title))
+            )
+            reads[profile_id] = partial(status.refresh, switch.status)
+        await self._host_reads.run(reads, patience)
         pairing = backend.host_pairing
         await self._opencode_pairing.refresh(pairing.reading if pairing is not None else None)
         permissions = backend.permission_presets
@@ -453,13 +505,18 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
+        self._default_drawn = {agent: row.value for agent, row in self._remote_defaults.items()}
         entries: tuple[tuple[str, str], ...] = (
             *(
                 (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
                 for setting in backend.remote_control_defaults.values()
                 if setting.profile_id in self._remote_defaults
             ),
-            (_CODEX_ROW, self._codex_row_line()),
+            *(
+                (host_settings_row(profile_id), self._host_row_line(profile_id))
+                for profile_id in backend.host_remote_controls
+                if profile_id in self._host_statuses
+            ),
             (_OPENCODE_ROW, self._opencode_pairing.line()),
             *(
                 (permissions_row(profile_id), self._permissions[profile_id].line())
@@ -539,9 +596,10 @@ class SettingsScreen(ChoiceScreen):
             if key == limits_row(setting):
                 await self.advance_declared_limits(setting.profile_id)
                 return
-        if key == _CODEX_ROW:
-            await self.confirm_codex_remote_control()
-            return
+        for profile_id in backend.host_remote_controls:
+            if key == host_settings_row(profile_id):
+                await self.press_host_remote_control(profile_id)
+                return
         if key == _OPENCODE_ROW:
             await self.confirm_opencode_pairing()
             return
@@ -830,8 +888,9 @@ class SettingsScreen(ChoiceScreen):
 
         **No confirmation**, and that is a decision rather than an omission. A confirmation
         exists to stop an owner changing something they cannot put back; this writes one key
-        into a file, takes effect at the next `claude` start, and three presses return it to
-        where it began. Asking here would be the confirmation fatigue DEC-018 declined to buy.
+        into a file, takes effect at the agent's next start, and as many presses as it has states
+        return it to where it began. What a press opens is drawn under the row instead
+        (DEC-169). Asking here would be the confirmation fatigue DEC-018 declined to buy.
 
         **The row is redrawn from a fresh read rather than from the value written.** Writing
         `PROVIDER_DEFAULT` *removes* the key instead of storing a third value, and a failed
@@ -844,20 +903,39 @@ class SettingsScreen(ChoiceScreen):
         the status line solved that on its own -- *"a row that changed and a row that refused look
         identical to someone who has just pressed a key"* -- and it did not: the line named
         whatever the file held, so a refused advance to `on` produced *"is now on"*, which is
-        character-for-character what a successful advance to `on` produces. The port cannot raise
-        to say so (a `HookInstallError` from an unreproducible settings file is one log line by
-        contract), so the only signal available on this side is that the re-read is not the value
-        asked for. Found by the Stage 3 gate's adversarial review.
+        character-for-character what a successful advance to `on` produces. The port raises only
+        where the re-read would tell it wrong; any other refusal is one log line (a
+        `HookInstallError` from an unreproducible settings file), so the signal here is that the
+        re-read is not the value asked for. Found by the Stage 3 gate's adversarial review.
+
+        **A press acts only on the value its row showed.** The other surface may have written since,
+        and the step from there is another one: a press meant as "off" could open every session to
+        come. The row is drawn again and the press is the owner's to repeat.
         """
         setting = self.services.backend.remote_control_defaults.get(profile_id)
         reading = self._remote_defaults.get(profile_id)
         if setting is None or reading is None or self.tui.busy:
             return
-        port, title = setting.port, setting.title
+        port, title, spec = setting.port, setting.title, setting.spec
+        settled = self._default_settled.get(profile_id)
+        if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self._default_settled[profile_id] = time.monotonic()
+            self.announce(f"{title} was pressed only just now. Read the row and press again.")
+            return
+        drawn = self._default_drawn.get(profile_id)
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {title}…"):
-                    intended = next_remote_control_default(await reading.read(port.read))
+                    held = await reading.read(port.read)
+                    if held is not drawn:
+                        self._draw_settings_rows()
+                        self.announce(
+                            f"{title} was read again, and is not what this row showed. "
+                            "Nothing was changed. Read the row and press again.",
+                            severity="warning",
+                        )
+                        return
+                    intended = next_remote_control_default(held, spec.states)
                     await port.write(intended)
                     # Read back rather than drawing `intended`. The write may have been refused,
                     # and `PROVIDER_DEFAULT` is stored as the key's *absence*, so the file is the
@@ -873,43 +951,59 @@ class SettingsScreen(ChoiceScreen):
                     f"{title} could not be confirmed: {error} Reopen Settings to see what it says."
                 )
                 return
+            finally:
+                if spec.cautions:
+                    self._default_settled[profile_id] = time.monotonic()
             if not self.showing:
                 return
             self._draw_settings_rows()
             word = remote_control_default_word(verified)
             if verified is intended:
-                self.set_status(f"{title} is now {word}.")
+                self.set_status(f"{title} is now {word}. {spec.holds_for}".rstrip())
             else:
-                self.announce(f"{title} could not be changed; it is still {word}.")
+                by_hand = remote_control_default_by_hand(spec)
+                self.announce(
+                    f"{title} could not be changed; it is still {word}. {by_hand}".rstrip()
+                )
 
-    def _codex_row_line(self) -> str:
-        """The Codex row: its reading, then what the press it offers costs (DEC-169).
+    def _host_row_line(self, profile_id: ProfileId) -> str:
+        """One switch of this computer: its reading, then what the press it offers costs (DEC-169).
+
+        A switch that declares what its readings mean has that drawn between the two, with the
+        name the computer has there. It is the page before a press and its result after one.
 
         The toggle acts on one press, so the warning a confirmation used to carry is drawn
         here, under the row, before the press -- for the one direction the drawn reading
-        opens, or for both where it opens both. With no reading yet both are drawn: the press
-        re-reads before acting, and whichever way it then goes was warned of.
+        opens, or for both where it opens both. With no reading yet both are drawn, and a press
+        then reads and draws the row again without acting: nothing had been claimed, so it cannot
+        have meant what was read after it.
         """
-        line = self._host_status.line()
-        reading = self._host_status.value
+        spec = self.services.backend.host_remote_controls[profile_id].spec
+        cautions = spec.cautions
+        line = self._host_statuses[profile_id].line()
+        reading = self._host_statuses[profile_id].value
         directions = (
-            host_remote_control_directions(reading)
-            if reading is not None
-            else tuple(HOST_DIRECTION_CAUTIONS)
+            host_remote_control_directions(reading) if reading is not None else tuple(cautions)
         )
+        self._host_drawn[profile_id] = directions
+        meaning = []
+        if reading is not None and spec.explanations:
+            if reading.server_name:
+                meaning.append(f"This computer's name there: {reading.server_name}")
+            meaning.append(host_explanation(reading, spec))
         return "\n".join(
-            [line]
+            [line, *meaning]
             + [
-                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {HOST_DIRECTION_CAUTIONS[direction]}"
+                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {cautions[direction]}"
                 for direction in directions
             ]
         )
 
-    async def confirm_codex_remote_control(self) -> None:
+    async def press_host_remote_control(self, profile_id: ProfileId) -> None:
         """Re-read the daemon and act in the direction its reading opens, on the press.
 
         One press acts (DEC-169, OD-19): the row itself carries what each direction costs
-        (`HOST_DIRECTION_CAUTIONS`, drawn under it), so nothing is asked after the press.
+        (`HostRemoteControlSpec.cautions`, drawn under it), so nothing is asked after the press.
         The one press that sets this machine's host toggle in the terminal: the dashboard's `h`
         key opens this row rather than acting (`DashboardScreen.open_host_remote_control`),
         because this row is where what each direction costs is drawn before the press.
@@ -919,43 +1013,66 @@ class SettingsScreen(ChoiceScreen):
         that takes the guard itself.
 
         **The direction comes from the fresh read, not from the drawn row**, which may be as
-        old as the last time this screen was opened. Where the policy opens *two* directions --
+        old as the last time this screen was opened. One that the row had not drawn is not acted
+        on: a press meant as "off" would open this computer, unwarned, where the other surface
+        had turned it off since. The row is drawn again and the press is the owner's to repeat.
+        Where the policy opens *two* directions --
         ERRORED and UNREACHABLE, the two readings that mean "we do not know" -- this asks which
         rather than guessing, and announces the reading and its remedy first, because an owner
         pressing a button that cannot explain itself is the failure this whole line exists to
         end.
         """
-        control = self.services.backend.host_remote_control
+        control = self.services.backend.host_remote_controls.get(profile_id)
         if control is None or self.tui.busy:
             return
+        spec = control.spec
+        settled = self._host_settled.get(profile_id)
+        if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self._host_settled[profile_id] = time.monotonic()
+            self.announce(f"{spec.title} was pressed only just now. Read the row and press again.")
+            return
+        drawn = self._host_drawn.get(profile_id, ())
         async with self.holding_the_guard():
-            await self._read_every_row()
+            await self._read_every_row(patience=None)
             if not self.showing:
                 return
             self._draw_settings_rows()
-            if self._host_status.stale:
-                self.announce("Codex Remote Control could not be read. Try refreshing Settings.")
+            if self._host_statuses[profile_id].stale:
+                self.announce(f"{spec.title} could not be read. Try refreshing Settings.")
                 return
-            status = self._host_status.value
+            status = self._host_statuses[profile_id].value
             directions = host_remote_control_directions(status)
             if not directions:
                 return
+            if directions != drawn:
+                self._host_settled[profile_id] = time.monotonic()
+                self.announce(
+                    f"{spec.title} was read again, and is not what this row showed. "
+                    "Nothing was done. Read the row and press again.",
+                    severity="warning",
+                )
+                return
             chosen = directions[0]
             if len(directions) > 1:
-                remedy = _HOST_AMBIGUOUS_REMEDY.get(status.connection, "") if status else ""
+                # The remedy is for an agent that does not say itself what its readings mean.
+                own_words = status is None or status.reason or spec.explanations
+                remedy = "" if own_words else _HOST_AMBIGUOUS_REMEDY.get(status.connection, "")
                 if remedy:
                     self.announce(
-                        f"{host_remote_control_line(status)}. {remedy}".strip(),
+                        f"{host_remote_control_line(status, spec.title)}. {remedy}".strip(),
                         severity="warning",
                     )
-                explanation = (
-                    _HOST_CONNECTION_EXPLANATIONS.get(status.connection, "") if status else ""
-                )
-                picked = await self.tui.ask_for_host_direction(directions, explanation)
+                explanation = host_explanation(status, spec) if status else ""
+                picked = await self.tui.ask_for_host_direction(spec, directions, explanation)
                 if picked is None:
+                    # A key held down opens the list and cancels it. It is not to open it again.
+                    self._host_settled[profile_id] = time.monotonic()
                     return
                 chosen = picked
-        await self.tui.set_host_remote_control(chosen, self)
+        try:
+            await self.tui.set_host_remote_control(profile_id, chosen, self)
+        finally:
+            self._host_settled[profile_id] = time.monotonic()
 
     async def confirm_opencode_pairing(self) -> None:
         """Choose one OpenCode host-pairing transition and act on it, from this screen handler.
@@ -1037,11 +1154,13 @@ class SettingsScreen(ChoiceScreen):
             link, remote = link_to_show
             await self.tui.show_opencode_pairing_link(link, remote=remote)
 
-    def mark_host_remote_control_unconfirmed(self) -> None:
-        self._host_status.stale = True
+    def mark_host_remote_control_unconfirmed(self, profile_id: ProfileId) -> None:
+        self._host_statuses[profile_id].stale = True
         self._draw_settings_rows()
 
-    def show_host_remote_control(self, status: HostRemoteControlStatus | None) -> None:
+    def show_host_remote_control(
+        self, profile_id: ProfileId, status: HostRemoteControlStatus | None
+    ) -> None:
         """Draw a reading this screen did not read itself, and name it in words.
 
         The one caller is `RemoteAgentsTui.set_host_remote_control`, which has just been handed
@@ -1050,10 +1169,11 @@ class SettingsScreen(ChoiceScreen):
         `LimitsRegion`'s method of the same job, because the app drives both positions through
         it and a second name would be a second thing for that one caller to know about.
         """
-        self._host_status.value = status
-        self._host_status.stale = False
+        reading = self._host_statuses[profile_id]
+        reading.value = status
+        reading.stale = False
         self._draw_settings_rows()
-        self.set_status(f"{host_remote_control_line(status)}.")
+        self.set_status(f"{reading.line()}.")
 
 
 def _pairing_idempotency_key() -> str:

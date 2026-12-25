@@ -113,11 +113,12 @@ class FakeTerminal:
         profile_id: ProfileId,
         source_id: ProviderConversationId,
         *,
+        remote_control: bool = False,
         permissions: PermissionPreset | None = None,
     ) -> TerminalObservation:
         """Model a trusted provider selection without accepting Telegram arguments."""
-        del source_id
-        # Not recorded as a launch: a resume carries no remote-control flag, and filing it
+        del source_id, remote_control
+        # Not recorded as a launch: what a resume says is the terminal's own to add, and filing it
         # under `launched_remote_control` would answer a question about launches with an
         # event that is not one.
         return await self.launch(session_id, project_id, profile_id, record_launch=False)

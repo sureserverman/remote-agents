@@ -12,7 +12,7 @@ from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
-from remote_agents.adapters.agents.codex.remote_control import CodexRemoteControl
+from remote_agents.adapters.agents.codex.remote_control import host_remote_control
 from remote_agents.adapters.agents.codex.sessions import (
     CodexAppServerClient,
     CodexSessionCatalogue,
@@ -49,7 +49,7 @@ def _sessions(
 def descriptor() -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
-    Codex is the one provider wiring `remote_control`: its Remote Control is a property of
+    Its Remote Control is a property of
     the shared app-server daemon this machine runs, which is a host fact with no session to
     hang off. Constructed here with its default collaborators; everything below
     `tests/live` injects its own, so nothing but the live drill runs a real `codex`.
@@ -67,7 +67,7 @@ def descriptor() -> ProviderDescriptor:
         usage=CodexAccountLimitsReader(),
         hooks="codex",
         activity=HOOK_LICENCE,
-        remote_control=CodexRemoteControl(),
+        remote_control=host_remote_control(),
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
         thread_permissions=daemon,

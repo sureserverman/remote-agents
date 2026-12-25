@@ -4,8 +4,8 @@ A third Remote Control port, and the three are not alternatives to each other --
 different subject and none can answer for another:
 
 - `ports/terminal.py` owns Claude's **pane** toggle: one live session, read by capturing it.
-- `ports/host_remote_control.py` owns Codex's **daemon** enrollment: this machine's link to
-  OpenAI's relay, read over a socket.
+- `ports/host_remote_control.py` owns an agent's **daemon** that opens this whole machine:
+  Codex's link to OpenAI's relay, and Antigravity's daemon.
 - this port owns a provider's **stored default**: what the owner has asked for next time,
   read from a file the provider itself reads at startup.
 
@@ -24,12 +24,17 @@ that would implement a local copy's *off* instead overrides the file
 provider looks. Which file that is, and how the key is spelled, is adapter knowledge and lives
 in exactly one module per provider (ARCH-02).
 
+**A provider with no such setting keeps the choice in our `config.toml`** (Antigravity): there is
+no value of its own for ours to disagree with, and the launch argument is what carries it.
+
 **Total, like every preference boundary in this project.** An implementation answers
-`PROVIDER_DEFAULT` for a file that is absent, empty, unreadable, malformed or carrying a value
+`PROVIDER_DEFAULT` -- `OFF` where the choice is kept in our `config.toml` -- for a file that is
+absent, empty, unreadable, malformed or carrying a value
 this version does not know, and never raises for reading one: a settings file the owner edited
 by hand may not be a reason a screen will not draw (DEC-053's rule, and
 `adapters/tui/preferences.py`'s). A failed *write* is likewise one log line and not an
-exception -- the cost is a forgotten choice, and the surface re-reads and shows the truth.
+exception -- the cost is a forgotten choice, and the surface re-reads and shows the truth --
+but where that re-read would tell it wrong, it raises (`write`).
 """
 
 from __future__ import annotations
@@ -49,7 +54,8 @@ class RemoteControlDefaultPort(Protocol):
     """
 
     async def read(self) -> RemoteControlDefault:
-        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails.
+        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails
+        (`OFF` where the choice is kept in our `config.toml`).
 
         Never raises. A surface calls this to draw a row, and a row has one branch for a
         reading and none for a traceback -- the same contract `HostRemoteControl.status`
@@ -61,7 +67,9 @@ class RemoteControlDefaultPort(Protocol):
         """Record the owner's choice where the provider will read it.
 
         `PROVIDER_DEFAULT` **removes** the stored value rather than writing a third one, so
-        the provider resolves its own default afresh. Never raises: a write that could not
-        land is a forgotten choice, which the next `read` will report honestly.
+        the provider resolves its own default afresh. A write that could not land is a
+        forgotten choice, which the next `read` will report honestly. It raises only where that
+        read would tell it wrong: the refused choice shown as made, or a default for what a
+        file that cannot be read holds.
         """
         ...

@@ -30,7 +30,7 @@ otherwise carries force alone.
 | `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
 | `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | Grok's own record of each session, `~/.grok/agent-host/sessions/<uuid>/meta.json`: its id, its one folder, its title and the end of its last turn. A session with no finished turn, an archived one and one naming several folders are not listed; `session.sqlite` is never opened. Offered only while the alias runs Grok. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
 | `pi` | `pi` | executable must be present; sign-in stays local; asks `Trust project folder?`, answered yes with the key `Enter` while the row marked is the one that says only that | Pi's own session files, `~/.pi/agent/sessions/--<folder>--/*.jsonl`: the id and the folder in the first line, and the name given with `/name`, else the first message. A session appears when its first answer has ended | `%/` on the screen, the context figure on Pi's last row | Ctrl-C, Ctrl-D |
-| `agy` | `agy --no-server --settings {"usageIndicators":["context"]}` | executable must be present; sign-in stays local; asks `Do you trust the contents of this project?`, answered yes on the row `Yes, I trust this folder` | Antigravity's own list, `~/.gemini/antigravity-cli/conversation_summaries.db`: the id, the title, else the first words, and the first folder. The file and its write-ahead log are copied, and the copy is read. Subagents and sessions with no message are not listed | `? for shortcuts` on the screen, the last row under the empty box | Ctrl-D, Ctrl-D |
+| `agy` | `agy --no-server --settings {"usageIndicators":["context"]}`, or `agy --no-server --settings {"usageIndicators":["context"]} --remote-control` when *Antigravity sessions start connected* reads *on*; a resume adds the same word after its conversation | executable must be present; sign-in stays local; asks `Do you trust the contents of this project?`, answered yes on the row `Yes, I trust this folder` | Antigravity's own list, `~/.gemini/antigravity-cli/conversation_summaries.db`: the id, the title, else the first words, and the first folder. The file and its write-ahead log are copied, and the copy is read. Subagents and sessions with no message are not listed | `? for shortcuts` on the screen, the last row under the empty box | Ctrl-D, Ctrl-D |
 
 ### Pi qualification, December 23, 2026
 
@@ -45,7 +45,8 @@ Log in first: start `pi` in a terminal and type `/login`. What Pi lacks here is 
 
 Measured on Antigravity CLI 1.6.3 and 1.6.4 with the owner's own login: [its screens and
 keys](acceptance-agy-screens.md), [its hooks](acceptance-agy-hooks.md), [its files and its usage
-command](acceptance-agy-files.md), [its permissions](acceptance-agy-permissions.md). Its activity comes
+command](acceptance-agy-files.md), [its permissions](acceptance-agy-permissions.md), [its Remote
+Control](acceptance-agy-remote-control.md). Its activity comes
 from one entry in `~/.gemini/config/hooks.json`: `remote-agents install-agent-hooks --provider agy` writes
 it, and the same command with `--remove` takes it out. Log in first: start `agy` in a terminal. No screen
 that says a usage limit was reached has been seen (BL-188). What Antigravity lacks here is in [the
@@ -118,9 +119,11 @@ Control of that kind.
 The second curated spelling, `claude-remote`, is **retired as of 0.41.0**. It was
 `claude --remote-control ra-<uuid>`: one launch flag modelled as a separate agent, which put
 the choice in every picker and made it a property of whichever session the owner happened to
-start. The flag is now chosen once per launch from a host-wide setting — Claude's own
+start. Claude's flag is now chosen once per launch from a host-wide setting — Claude's own
 `remoteControlAtStartup`, edited from either surface's Settings screen — and stored sessions
-that named the retired id were rewritten by migration 13.
+that named the retired id were rewritten by migration 13. Antigravity has no setting of its own for
+this, so its choice is `remote_control.agy_start_connected` in this project's `config.toml`, off until
+it is set. It governs launches and resumes, and changes no session that is already running.
 
 That is a statement about the pane action and not about the words "Remote Control". Codex
 publishes one too, with a different subject — the machine rather than a pane — and it is
@@ -346,8 +349,8 @@ to provider-catalogued conversations started in a new managed tmux pane.
 **It is a property of this machine, not of a pane.** Claude's Remote Control is a fixed action
 on one live owned pane. Codex's is a machine-wide setting on the shared `codex app-server`
 daemon: turning it on enrols this host with OpenAI's relay so a paired phone can drive the
-agent sessions running here. There is one reading and one toggle for the whole computer, and
-both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
+agent sessions running here. Codex has one reading and one toggle for the whole computer
+(Antigravity has another, of its own), and both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
 fact about any session.
 
 **Which command each direction runs, and the one that is never run.** Turning it *on* picks
@@ -459,6 +462,15 @@ whether this host is enrolled — the preference outlives the daemon that serves
 it is not reported as off. `link broken` means the daemon answered and said its own connection
 to the relay is broken. `unreachable` means `codex` did not answer at all, which on a host
 without it installed is every path at once.
+
+## Antigravity Remote Control
+
+It comes in two kinds, and each has a row in Settings (DEC-198). One is a switch for this computer,
+which starts and stops Antigravity's own daemon by `agy remote-control start --session` and `agy
+remote-control stop`. The other is the start-connected default above, which connects one session by its
+launch argument. Neither needs the other. There is no pairing, and no switch in a session's pane. What each
+makes reachable, and how to turn both off by hand, is in the
+[runbook](operator-runbook.md#antigravity-remote-control).
 
 ## OpenCode 2 control and host pairing
 

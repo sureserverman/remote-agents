@@ -241,7 +241,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "sessions": (SUPPORTED, "its own list of conversations, read from a copy; 1.6.3"),
         "usage": (SUPPORTED, "its own `usage --json`, behind the owner's switch; 1.6.4"),
         "hooks": (SUPPORTED, "one named entry in its hooks.json; 1.6.3, 2026-12-24"),
-        "remote_control": (UNSUPPORTED, "built by the next sub-plan"),
+        "remote_control": (SUPPORTED, "its own daemon, by three fixed commands; 1.6.4, 2026-12-24"),
         "activity": (SUPPORTED, "its own turn events; 1.6.3, 2026-12-24"),
         "trust_dialog": (SUPPORTED, "asks about project trust, two rows; 1.6.3, 2026-12-23"),
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),
@@ -254,7 +254,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "action_required_title": (SUPPORTED, "`⚑ 1 needs you` while a card waits; 1.6.3"),
         "screen_check": (UNSUPPORTED, "a new home stops at terms only the owner can accept"),
         "limits_source": (SUPPORTED, "`agy_limits_source`, off until the owner turns it on"),
-        "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
+        "remote_control_default": (SUPPORTED, "agy_start_connected in config.toml"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
 }

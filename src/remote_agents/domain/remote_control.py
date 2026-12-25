@@ -113,16 +113,20 @@ _DERIVED_STATE: dict[HostConnection, RemoteControlState] = {
 
 @dataclass(frozen=True, slots=True)
 class HostRemoteControlStatus:
-    """One reading of this host's Codex Remote Control, as the daemon reported it.
+    """One reading of this host's Remote Control, as the provider's daemon reported it.
 
     `server_name` is the daemon's name for this machine -- the string the phone shows, and a
     string this project did not decode, so every surface passes it through the presentation
     boundary encoder before rendering it (DEC-014).
+
+    `reason` is why there is no answer, where the provider's vertical can say, in this project's
+    words and never the program's, for a surface to draw in place of the reading's explanation.
     """
 
     state: RemoteControlState
     connection: HostConnection
     server_name: str | None
+    reason: str | None = None
 
     def __post_init__(self) -> None:
         derived = _DERIVED_STATE.get(self.connection)
@@ -143,13 +147,14 @@ class HostRemoteControlStatus:
 
     @classmethod
     def observed(
-        cls, connection: HostConnection, *, server_name: str | None
+        cls, connection: HostConnection, *, server_name: str | None, reason: str | None = None
     ) -> "HostRemoteControlStatus":
         """The snapshot for a connection the daemon reported, with its state derived."""
         return cls(
             state=_DERIVED_STATE[connection],
             connection=connection,
             server_name=server_name,
+            reason=reason,
         )
 
 

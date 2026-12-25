@@ -82,7 +82,6 @@ from remote_agents.application.commands import (
     ResumeCommand,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
@@ -143,7 +142,7 @@ from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.console import StatusBarPalette
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
-from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.host_remote_control import CodexRemoteControlBusy, HostRemoteControlSpec
 from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 from remote_agents.ports.terminal import RemoteControlRefused
@@ -2341,7 +2340,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             self._busy = False
 
     async def ask_for_host_direction(
-        self, directions: tuple[RemoteControlState, ...], explanation: str = ""
+        self,
+        spec: HostRemoteControlSpec,
+        directions: tuple[RemoteControlState, ...],
+        explanation: str = "",
     ) -> RemoteControlState | None:
         """Ask which direction, where the policy offered more than one.
 
@@ -2353,7 +2355,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         the owner chose acted on nothing. A cancelled worker is no choice.
         """
         try:
-            return await self._ask(HostRemoteControlDirectionModal(directions, explanation)).wait()
+            return await self._ask(
+                HostRemoteControlDirectionModal(spec, directions, explanation)
+            ).wait()
         except WorkerCancelled:
             return None
         except WorkerFailed as failure:
@@ -2379,7 +2383,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except WorkerFailed as failure:
             raise failure.error from None
 
-    async def pair_host_remote_control(self, screen: DashboardScreen) -> None:
+    async def pair_host_remote_control(
+        self, profile_id: ProfileId, screen: DashboardScreen
+    ) -> None:
         """Mint one pairing code for one owner press and put it on screen once.
 
         **The code never leaves this method except onto the modal.** It is not announced (an
@@ -2396,12 +2402,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         message deliberately does not carry the provider's text -- a mint that failed after
         the relay produced a code would otherwise put it in a feedback line.
         """
-        control = self._services.backend.host_remote_control
+        control = self._services.backend.host_remote_controls.get(profile_id)
         if control is None or self.busy:
             return
+        title = control.spec.title
         self.set_busy(True)
         try:
-            async with screen.awaiting(f"Minting a {HOST_REMOTE_CONTROL_TITLE} pairing code…"):
+            async with screen.awaiting(f"Minting a {title} pairing code…"):
                 code = await control.pair(PairCommand(_idempotency_key()))
         except Exception as error:
             # The TYPE, never the exception. `_LOG.exception` attaches `exc_info`, and a
@@ -2416,7 +2423,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # live code, which this process then never rendered and cannot revoke. Telling
             # the owner nothing happened would be the one sentence they could act wrongly on.
             screen.announce(
-                f"No {HOST_REMOTE_CONTROL_TITLE} pairing code reached you. If one was minted "
+                f"No {title} pairing code reached you. If one was minted "
                 "before the failure it expires on its own; the machine's setting is unchanged."
             )
             return
@@ -2425,19 +2432,22 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # Through `_ask`, for the reason `ask_for_host_direction` gives: a bare
         # `push_screen_wait` drew the code and then raised out of the handler.
         try:
-            await self._ask(HostPairingCodeModal(code)).wait()
+            await self._ask(HostPairingCodeModal(code, title)).wait()
         except WorkerCancelled:
             return
         except WorkerFailed as failure:
             raise failure.error from None
 
     async def set_host_remote_control(
-        self, desired: RemoteControlState, screen: DashboardScreen | SettingsScreen
+        self,
+        profile_id: ProfileId,
+        desired: RemoteControlState,
+        screen: DashboardScreen | SettingsScreen,
     ) -> None:
-        """Flip **this machine's** host Remote Control once, for one owner press.
+        """Flip one agent's switch of **this machine** once, for one owner press.
 
         **Two positions are named and one reaches this**, and neither owns the command: the
-        Settings screen's Codex row presses it, and the dashboard's `h` key opens that row
+        Settings screen's row for that agent presses it, and the dashboard's `h` key opens that row
         rather than acting, since the row is where what each direction costs is drawn before
         the press (DEC-169). The annotation keeps naming both rather than being loosened to
         `ChoiceScreen`: what they have in common is not "being a screen" but declaring
@@ -2445,7 +2455,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         The sibling above re-reads a record and re-checks a policy against it. There is no
         record here — the subject is the host — so what stands in for that mitigation is the
-        re-read `confirm_codex_remote_control` makes immediately before acting, and the
+        re-read `press_host_remote_control` makes immediately before acting, and the
         service's own fail-closed contract underneath: a boundary that will not answer comes
         back as a *reading* rather than as a traceback, so a failed toggle still leaves the
         line saying something true.
@@ -2462,33 +2472,34 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         remember is a rule a later entry forgets, so it lives at the one place the command is
         issued.
         """
-        control = self._services.backend.host_remote_control
+        control = self._services.backend.host_remote_controls.get(profile_id)
         if control is None or self.busy:
             return
+        title = control.spec.title
         self.set_busy(True)
         try:
-            async with screen.awaiting(f"Setting {HOST_REMOTE_CONTROL_TITLE} to {desired.value}…"):
+            async with screen.awaiting(f"Setting {title} to {desired.value}…"):
                 status = await control.set_state(
                     HostRemoteControlCommand(desired, _idempotency_key())
                 )
         except CodexRemoteControlBusy:
             # A Codex session was still starting for the whole wait (BL-037). Nothing was run.
             screen.announce(
-                f"{HOST_REMOTE_CONTROL_TITLE} was not changed: a Codex session is still "
+                f"{title} was not changed: a Codex session is still "
                 "starting. Try again in a moment."
             )
             return
         except Exception as error:
             _LOG.exception("this host's Remote Control could not be changed")
             if isinstance(screen, SettingsScreen):
-                screen.mark_host_remote_control_unconfirmed()
-            screen.announce(f"{HOST_REMOTE_CONTROL_TITLE} could not be confirmed: {error}")
+                screen.mark_host_remote_control_unconfirmed(profile_id)
+            screen.announce(f"{title} could not be confirmed: {error}")
             return
         else:
             # Redrawn from the answer rather than from a re-read: `set_state` returns the
             # reading the daemon reports *after* the change, so asking again would be a second
             # round trip that could only disagree with the one just made.
-            screen.show_host_remote_control(status)
+            screen.show_host_remote_control(profile_id, status)
         finally:
             self.set_busy(False)
 

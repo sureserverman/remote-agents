@@ -17,6 +17,89 @@ class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
 
 
+_UNREADABLE = (OSError, ValueError, RecursionError)
+"""What reading and parsing a file can raise: out of `tomllib`, a number of too many digits is a
+plain `ValueError`, and a list too deep a `RecursionError`."""
+
+_LONGEST_NAMED = 4096
+"""The longest line whose key is looked for: the search takes the square of the length."""
+
+
+def _key_on_the_line(path: Path, error: Exception) -> str:
+    """Which of this schema's keys holds what is not TOML, or nothing.
+
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. Only a name
+    the schema has is repeated: whatever else is there was typed by somebody.
+    """
+    if isinstance(error, UnicodeDecodeError):
+        before = error.object[: error.start].decode("utf-8", "replace")
+        above, _, line = before.replace("\r\n", "\n").rpartition("\n")
+    else:
+        at = re.search(r"\(at (?:line (\d+), column (\d+)|end of document)\)$", str(error))
+        if at is None or not isinstance(error, tomllib.TOMLDecodeError):
+            return ""
+        try:
+            lines = path.read_text(encoding="utf-8").split("\n")
+        except (OSError, UnicodeDecodeError):
+            return ""
+        if at.group(1):
+            lines = lines[: int(at.group(1))]
+            lines[-1] = lines[-1][: int(at.group(2))]
+        above, line = "\n".join(lines[:-1]), lines[-1]
+    if len(line) > _LONGEST_NAMED:
+        return ""
+    # What is above does not end where the line starts: the line goes on with a longer value.
+    key = "" if _as_toml(above) is None else _key_stated_by(line)
+    return f", the line of {key}" if key else ""
+
+
+def _as_toml(text: str) -> dict[str, object] | None:
+    try:
+        return tomllib.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _key_stated_by(line: str) -> str:
+    """The key of the schema that a line, cut off at its fault, gives a value to.
+
+    TOML itself is asked what the start of the line states, so that quotes, escapes, dots and
+    comments count as they do there, and a name inside the value is never taken for the key. No
+    name of the schema holds one of the two signs, so the first sign decides.
+    """
+    found = ""
+    while sign := re.search("[=:]", line):
+        stated: object = _as_toml(f"{line[: sign.start()]}= 0")
+        while isinstance(stated, dict) and stated:
+            name, stated = next(iter(stated.items()))
+            if name not in _KEYS:
+                return found
+            found = name
+            if name not in _TOP_LEVEL_KEYS:
+                return found
+        value = line[sign.end() :].lstrip()
+        if stated != 0 or not value.startswith("{"):
+            return found
+        # A table on one line: its whole members are passed by, and the next one holds the fault.
+        line, start, depth = value[1:], 0, 1
+        for sign in _INLINE_SIGN.finditer(line):
+            depth += {"{": 1, "[": 1, "}": -1, "]": -1}.get(sign.group(), 0)
+            if depth == 0 or (depth == 1 and sign.group() == ","):
+                if _as_toml(f"x = {{{line[start : sign.start()]}}}") is None:
+                    break
+                if depth == 0:
+                    return found
+                start = sign.end()
+        line = line[start:]
+    return found
+
+
+_INLINE_SIGN = re.compile(
+    r"""\"{3}(?:\\.|[^\\])*?\"{3}|'{3}.*?'{3}|"(?:\\.|[^"\\])*"|'[^']*'|[][{},]"""
+)
+"""What parts a table on one line, and the strings, in which none of it does."""
+
+
 def _unreadable(path: Path, error: Exception) -> str:
     """Say why a configuration could not be read, naming the path only when there is one.
 
@@ -31,7 +114,7 @@ def _unreadable(path: Path, error: Exception) -> str:
     actionable -- a permission problem or a bad encoding needs to say which file.
     """
     if path.exists():
-        return f"cannot read configuration: {error}"
+        return f"cannot read configuration: {error}{_key_on_the_line(path, error)}"
     return "cannot read configuration: no such file (the path is not shown)"
 
 
@@ -134,6 +217,9 @@ DEFAULT_AUTO_ROLLOVER = False
 
 DEFAULT_RESUME_INTERRUPTED = True
 """On unless the owner switches it off: a restart that lost the tmux server resumes its sessions."""
+
+DEFAULT_START_CONNECTED = False
+"""Off until the owner says so: it opens every later session to the outside."""
 
 DEFAULT_WORKTREE_COPY: tuple[str, ...] = (
     "CLAUDE.md",
@@ -266,6 +352,14 @@ class AppConfig:
     `read_resume_interrupted` with `when_unsure=False`, so a half-edited file resumes nothing.
     """
 
+    agy_start_connected: bool = DEFAULT_START_CONNECTED
+    """Whether a new or resumed Antigravity session starts with its Remote Control on.
+
+    Optional and **off** when absent, in its own `[remote_control]` table. Written by the Settings
+    row on either surface through `write_config_key`. A launch reads it afresh through
+    `read_start_connected`, so a flip lands without a restart.
+    """
+
     worktree_copy: tuple[str, ...] = DEFAULT_WORKTREE_COPY
     """`[worktrees] copy`: the repo-relative files a new session worktree copies (BL-116)."""
 
@@ -306,8 +400,10 @@ class AppConfig:
         return self.worktree_copy if own is None else own
 
 
-_TOP_LEVEL_KEYS = {"paths", "limits", "rollover", "restart", "worktrees", "codex", "permissions"}
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"rollover", "restart", "worktrees", "codex", "permissions"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset(
+    {"rollover", "restart", "worktrees", "codex", "permissions", "remote_control"}
+)
+_TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
 _CODEX_KEYS = {"default_permissions"}
 _OPTIONAL_CODEX_KEYS = frozenset(_CODEX_KEYS)
 PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
@@ -401,7 +497,25 @@ _RESTART_KEYS = {"resume_interrupted"}
 _OPTIONAL_RESTART_KEYS = frozenset({"resume_interrupted"})
 """Every `[restart]` key is optional: a file without the table resumes by default (DEC-058)."""
 
+_REMOTE_CONTROL_KEYS = {"agy_start_connected"}
+_OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
+"""Every `[remote_control]` key is optional: a file without the table connects no session."""
+
 _WORKTREE_KEYS = {"copy", "projects"}
+
+_KEYS = frozenset().union(
+    _TOP_LEVEL_KEYS,
+    _PATH_KEYS,
+    _LIMIT_KEYS,
+    _CODEX_KEYS,
+    _ROLLOVER_KEYS,
+    _RESTART_KEYS,
+    _PERMISSION_KEYS,
+    _REMOTE_CONTROL_KEYS,
+    _WORKTREE_KEYS,
+)
+"""Every name this schema has, of a table or a key: what a message may repeat from the file."""
+
 _OPTIONAL_WORKTREE_KEYS = frozenset({"copy", "projects"})
 """Every `[worktrees]` key is optional: a file without the table copies the defaults."""
 
@@ -471,7 +585,7 @@ def describe_schema_drift(path: Path) -> dict[str, object]:
     }
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # `UnicodeDecodeError` is a `ValueError`, not an `OSError`, so it was escaping both
         # here and in `load_config` below -- a truncated or wrongly-encoded config produced a
         # decode traceback rather than a diagnosis, from the command whose whole job is to
@@ -553,6 +667,7 @@ def _schema_sections(
         ),
         ("rollover", _ROLLOVER_KEYS, _OPTIONAL_ROLLOVER_KEYS),
         ("restart", _RESTART_KEYS, _OPTIONAL_RESTART_KEYS),
+        ("remote_control", _REMOTE_CONTROL_KEYS, _OPTIONAL_REMOTE_CONTROL_KEYS),
         ("codex", _CODEX_KEYS, _OPTIONAL_CODEX_KEYS),
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
         ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
@@ -567,7 +682,7 @@ def load_config(path: Path) -> AppConfig:
     """Load and validate the complete non-secret TOML configuration."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # The same class as the handler in `describe_schema_drift` above, and the reason this
         # one matters independently: `serve`, `tui` and `add-project` all reach here, and a
         # non-UTF-8 config crashed each of them with a decode traceback instead of the
@@ -593,6 +708,10 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(rollover, _ROLLOVER_KEYS, "rollover", _OPTIONAL_ROLLOVER_KEYS)
     restart = _mapping(raw.get("restart", {}), "restart")
     _require_exact_keys(restart, _RESTART_KEYS, "restart", _OPTIONAL_RESTART_KEYS)
+    remote_control = _mapping(raw.get("remote_control", {}), "remote_control")
+    _require_exact_keys(
+        remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
+    )
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -660,6 +779,10 @@ def load_config(path: Path) -> AppConfig:
     resume_interrupted = _flag(
         restart.get("resume_interrupted", DEFAULT_RESUME_INTERRUPTED), "restart.resume_interrupted"
     )
+    agy_start_connected = _flag(
+        remote_control.get("agy_start_connected", DEFAULT_START_CONNECTED),
+        "remote_control.agy_start_connected",
+    )
     worktree_copy = (
         _copy_list(worktrees["copy"], "worktrees.copy")
         if "copy" in worktrees
@@ -684,6 +807,7 @@ def load_config(path: Path) -> AppConfig:
         resume_after_limit=resume_after_limit,
         auto_rollover=auto_rollover,
         resume_interrupted=resume_interrupted,
+        agy_start_connected=agy_start_connected,
         mark_at=mark_at,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
@@ -1085,7 +1209,7 @@ def require_readable(path: Path) -> None:
         tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
@@ -1102,7 +1226,7 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return default
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get(key) if isinstance(limits, dict) else None
@@ -1117,7 +1241,7 @@ def read_early_reset_notice(path: Path) -> str:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_EARLY_RESET_NOTICE
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get("early_reset_notice") if isinstance(limits, dict) else None
@@ -1139,7 +1263,7 @@ def read_resume_after_limit(path: Path, *, when_unsure: bool = DEFAULT_RESUME_AF
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     limits = raw.get("limits") if isinstance(raw, dict) else None
     if not isinstance(limits, dict):
@@ -1160,7 +1284,7 @@ def read_auto_rollover(path: Path) -> bool:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_AUTO_ROLLOVER
     rollover = raw.get("rollover") if isinstance(raw, dict) else None
     value = rollover.get("auto_rollover") if isinstance(rollover, dict) else None
@@ -1181,7 +1305,7 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     restart = raw.get("restart", {})
     if not isinstance(restart, dict):
@@ -1190,6 +1314,20 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
         return DEFAULT_RESUME_INTERRUPTED
     value = restart["resume_interrupted"]
     return value if isinstance(value, bool) else when_unsure
+
+
+def read_start_connected(path: Path, key: str) -> bool:
+    """One `[remote_control]` switch as the file states it right now; total, never raising.
+
+    Off for everything that is not a stated `true`: a session is opened to the outside on this
+    answer, so nothing that is in doubt may read as on.
+    """
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return DEFAULT_START_CONNECTED
+    section = raw.get("remote_control")
+    return isinstance(section, dict) and section.get(key) is True
 
 
 def _permission_preset(value: object, name: str = "codex.default_permissions") -> str:
@@ -1224,7 +1362,7 @@ def read_permission_default(path: Path, profile: str) -> str:
     had a preset. Codex's means `approve_for_me` (DEC-133)."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         raise ConfigError("cannot read launch permissions") from error
     table, key = permission_key(profile)
     if table != profile:
@@ -1304,10 +1442,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]` and `[restart]` are the tables it may add.** Every key in them is optional
-    (DEC-058), so a host written before one existed has no such table; the first flip appends
-    the table and the key at the end of the file. `[limits]` is required, so a file without it
-    is refused.
+    **`[rollover]`, `[restart]` and `[remote_control]` are tables it may add.** Every key in them
+    is optional (DEC-058), so a host written before one existed has no such table; the first flip
+    appends the table and the key at the end of the file. `[limits]` is required, so a file
+    without it is refused.
 
     Two shapes it declines by design. A commented-out `# key = ...` line is a comment and is
     left as it is; the active line is appended after it. A `[limits]` table holding a value
@@ -1334,6 +1472,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _RESTART_KEYS:
             raise ConfigError(f"restart.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"restart.{key}"))
+    elif table == "remote_control":
+        if key not in _REMOTE_CONTROL_KEYS:
+            raise ConfigError(f"remote_control.{key} is not a key this schema writes")
+        rendered = _toml_value(_flag(value, f"remote_control.{key}"))
     elif table != "limits" or key not in _LIMIT_KEYS:
         raise ConfigError(f"{table}.{key} is not a key this schema writes")
     elif key == "claude_limits_source":
@@ -1359,7 +1501,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         data = target.read_bytes()
         text = data.decode("utf-8")
         raw = tomllib.loads(text)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
         raise ConfigError(_unreadable(path, error)) from None
@@ -1380,7 +1522,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rewritten = _append_table(text, table, f"{key} = {rendered}")
     try:
         read_back = tomllib.loads(rewritten)[table][key]
-    except (tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+    except (ValueError, RecursionError, KeyError, TypeError) as error:
         raise ConfigError(f"refusing to write {table}.{key}: the result would not load") from error
     if read_back != value:
         raise ConfigError(f"refusing to write {table}.{key}: the result does not read back")
@@ -1435,7 +1577,7 @@ def _replace_limits_line(text: str, key: str, line: str) -> str:
 
 
 def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
-    """Swap or append one key line inside `[table]`, touching no other character.
+    """Swap one key's value, or append its line, inside `[table]`, touching no other character.
 
     Split on `\\n` alone rather than `str.splitlines`, which also breaks on form feeds and the
     Unicode separators -- legal inside a TOML string, and a line split there would be a byte
@@ -1449,6 +1591,12 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     if not lines[-1]:
         lines.pop()
     key_line = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    # What stands before the value and after it is the owner's: an indent, a comment. A value of
+    # another shape than one word or one plain string has its whole line replaced.
+    parts = re.compile(
+        rf"^(\s*{re.escape(key)}[ \t]*=[ \t]*)"
+        r"""(?:"[^"\\]*"|'[^']*'|[^\s"'#\[{]+)([ \t]*(?:#.*)?)$"""
+    )
 
     header = _LIMITS_HEADER if table == "limits" else _table_header(table)
     start = next((index for index, item in enumerate(lines) if header.match(item)), None)
@@ -1461,6 +1609,9 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     for index in range(start + 1, end):
         if key_line.match(lines[index]):
             ending = _LINE_END.search(lines[index])
+            kept = parts.match(_LINE_END.sub("", lines[index]))
+            if kept:
+                line = f"{kept.group(1)}{line.partition(' = ')[2]}{kept.group(2)}"
             lines[index] = line + (ending.group(0) if ending else "")
             return "".join(lines)
 
