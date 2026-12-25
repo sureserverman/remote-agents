@@ -34,7 +34,8 @@ still required before these become canonical.
     that ends that. This case was not seen on a real computer. On another system it is not looked for.
   - Pairing: there is none, so no button for it.
   - A second quick press does nothing. A console row takes no press for 2 seconds after its result,
-    after the list of directions was cancelled, or after a press that it dropped.
+    after the list of directions was cancelled, after a press that it dropped, or after it was drawn anew
+    with another press on it (a first reading that came late, or a refresh).
   - The state is not the one the console's row was drawn with, or the row had none yet: nothing is done,
     and the row is drawn again. The bot's button names its direction.
   - Another change is still running after 5 seconds, or 9 for off, or, for on, the lock file cannot be opened: nothing
@@ -82,7 +83,7 @@ still required before these become canonical.
   - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
     console changes nothing, draws the row again and asks for another press.
   - A second quick press does not undo the first. The console ignores presses for two seconds after a
-    result; on the bot one drawn button acts once, and the page drawn after it has a button of its own.
+    result, and after a refresh that turned the row over; on the bot one drawn button acts once, and the page drawn after it has a button of its own.
 - **Invariants:**
   - Off until the owner turns it on. Whatever cannot be read is off.
   - Two states. There is no "as Antigravity decides", because it has no such setting.

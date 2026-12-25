@@ -161,8 +161,10 @@ _LOG = logging.getLogger(__name__)
 
 #: How long a switch's result stands before its row takes another press. A second quick Enter waits
 #: behind the change and lands on the new row, which offers the way back. A press that is dropped
-#: starts the time again, so that a key held down acts once.
+#: starts the time again, so that a key held down acts once. So does a row that is drawn anew with
+#: another press on it, by a late reading or a refresh: a key may still be meant for the old row.
 HOST_SETTLE_SECONDS = 2.0
+_ONLY_JUST_NOW = "changed or was pressed only just now. Read the row and press again."
 
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
@@ -505,7 +507,11 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
-        self._default_drawn = {agent: row.value for agent, row in self._remote_defaults.items()}
+        for agent, row in self._remote_defaults.items():
+            warned = bool(backend.remote_control_defaults[agent].spec.cautions)
+            if warned and self._default_drawn.get(agent, row.value) is not row.value:
+                self._default_settled[agent] = time.monotonic()
+            self._default_drawn[agent] = row.value
         entries: tuple[tuple[str, str], ...] = (
             *(
                 (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
@@ -920,7 +926,7 @@ class SettingsScreen(ChoiceScreen):
         settled = self._default_settled.get(profile_id)
         if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
             self._default_settled[profile_id] = time.monotonic()
-            self.announce(f"{title} was pressed only just now. Read the row and press again.")
+            self.announce(f"{title} {_ONLY_JUST_NOW}")
             return
         drawn = self._default_drawn.get(profile_id)
         async with self.holding_the_guard():
@@ -985,6 +991,8 @@ class SettingsScreen(ChoiceScreen):
         directions = (
             host_remote_control_directions(reading) if reading is not None else tuple(cautions)
         )
+        if self._host_drawn.get(profile_id, directions) != directions:
+            self._host_settled[profile_id] = time.monotonic()
         self._host_drawn[profile_id] = directions
         meaning = []
         if reading is not None and spec.explanations:
@@ -1029,7 +1037,7 @@ class SettingsScreen(ChoiceScreen):
         settled = self._host_settled.get(profile_id)
         if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
             self._host_settled[profile_id] = time.monotonic()
-            self.announce(f"{spec.title} was pressed only just now. Read the row and press again.")
+            self.announce(f"{spec.title} {_ONLY_JUST_NOW}")
             return
         drawn = self._host_drawn.get(profile_id, ())
         async with self.holding_the_guard():

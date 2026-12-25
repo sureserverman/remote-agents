@@ -412,6 +412,24 @@ async def test_a_press_before_the_first_reading_acts_in_no_direction(now) -> Non
         assert _offers(_row(app)) == {OFF if now == "on" else ON}
 
 
+@pytest.mark.parametrize("now", ["on", "off"])
+async def test_a_press_as_the_first_reading_lands_acts_in_no_direction(now) -> None:
+    """The owner saw no reading when they pressed; the row was drawn before the key was handled."""
+    daemon = Daemon(now, "on")
+    daemon.slow = 1.5
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        daemon.slow = 0.0
+        started = time.monotonic()
+        while "unavailable" in _row(app) and time.monotonic() - started < 20:
+            await asyncio.sleep(0.01)
+        await _enter(app)
+        await pilot.pause(0.3)
+        assert daemon.asked == []
+        assert _offers(_row(app)) == {OFF if now == "on" else ON}
+
+
 async def test_the_bar_draws_a_slow_reading_when_it_lands() -> None:
     daemon = Daemon("on", "off")
     daemon.slow = 1.5

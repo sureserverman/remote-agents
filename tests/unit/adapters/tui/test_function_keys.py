@@ -23,7 +23,7 @@ from textual._xterm_parser import XTermParser
 from textual.binding import Binding
 from textual.events import Key
 from tui_feedback import announcements, status
-from tui_positions import position
+from tui_positions import position, press_until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -376,7 +376,7 @@ async def test_f9_posts_the_force_question_and_it_rests_on_abort() -> None:
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         asked = isinstance(app.screen, ForceConfirmModal)
