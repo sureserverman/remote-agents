@@ -10,6 +10,7 @@ import tomllib
 from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from functools import partial
+from itertools import islice
 from pathlib import Path
 
 
@@ -17,31 +18,15 @@ class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
 
 
-_TOML_PIECES = re.compile(
-    r"""
-      \"\"\"(?:\\.|[^\\])*?(?:\"\"\"|\\?\Z)     # a long string, or the start of one
-    | \'\'\'.*?(?:\'\'\'|\Z)
-    | "(?:\\[^\n]|[^"\\\n])*"?
-    | '[^'\n]*'?
-    | \#[^\n]*
-    | [A-Za-z0-9_-]+
-    | [=:\n]
-    """,
-    re.DOTALL | re.VERBOSE,
-)
-_TOML_ESCAPE = re.compile(r"\\(?:u|U0000)([0-9A-Fa-f]{4})")
-
-
 def _key_on_the_line(path: Path, error: Exception) -> str:
     """Which of this schema's keys holds what is not TOML, or nothing.
 
-    `key = on` breaks the file rather than the key, so no check of the key ever runs. The text up
-    to the fault is read piece by piece as TOML reads it, so that a name in a comment or in a
-    string is not taken for a key; the key is the last one its line then names. Only a name the
-    schema has is repeated: whatever else is there was typed by somebody.
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. Only a name
+    the schema has is repeated: whatever else is there was typed by somebody.
     """
     if isinstance(error, UnicodeDecodeError):
         before = error.object[: error.start].decode("utf-8", "replace")
+        above, _, line = before.rpartition("\n")
     else:
         at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
         if at is None or not isinstance(error, tomllib.TOMLDecodeError):
@@ -50,16 +35,54 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
             lines = path.read_text(encoding="utf-8").split("\n")[: int(at.group(1))]
         except (OSError, UnicodeDecodeError):
             return ""
-        before = "\n".join([*lines[:-1], lines[-1][: int(at.group(2))]])
-    key = word = ""
-    for piece in _TOML_PIECES.findall(before):
-        if "\n" in piece:
-            key = word = ""
-        elif piece == "=" or (piece == ":" and word in _KEYS):
-            key, word = word or key, ""
-        elif piece != ":":
-            word = _TOML_ESCAPE.sub(lambda found: chr(int(found[1], 16)), piece.strip("\"'"))
-    return f", the line of {key}" if key in _KEYS else ""
+        above, line = "\n".join(lines[:-1]), lines[-1][: int(at.group(2))]
+    # What is above does not end where the line starts: the line goes on with a longer value.
+    key = "" if _as_toml(above) is None else _key_stated_by(line)
+    return f", the line of {key}" if key else ""
+
+
+def _as_toml(text: str) -> dict[str, object] | None:
+    try:
+        return tomllib.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _key_stated_by(line: str) -> str:
+    """The key of the schema that a line, cut off at its fault, gives a value to.
+
+    TOML itself is asked what each start of the line states, so that quotes, escapes, dots and
+    comments count as they do there, and a name inside the value is never taken for the key.
+    """
+    found = ""
+    while True:
+        for sign in islice(re.finditer("[=:]", line), _TRIES):
+            stated: object = _as_toml(f"{line[: sign.start()]}= 0")
+            if stated is not None:
+                break
+        else:
+            return found
+        while isinstance(stated, dict) and stated:
+            name, stated = next(iter(stated.items()))
+            if name not in _KEYS:
+                return found
+            found = name
+            if name not in _TOP_LEVEL_KEYS:
+                return found
+        value = line[sign.end() :].lstrip()
+        if stated != 0 or not value.startswith("{"):
+            return found
+        # A table on one line: the keys before the last whole one are not where the fault is.
+        line = value[1:]
+        for end in islice(re.finditer("[,}]", value), _TRIES):
+            if _as_toml(f"x = {value[: end.start()]}}}") is not None:
+                if end.group() == "}":
+                    return found
+                line = value[end.end() :]
+
+
+_TRIES = 50
+"""How many signs of one line are tried: a line of the schema has a handful."""
 
 
 def _unreadable(path: Path, error: Exception) -> str:

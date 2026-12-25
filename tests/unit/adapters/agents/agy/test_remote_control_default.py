@@ -123,6 +123,11 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
         "agy_start_connected = 'on' # x = 1\nagy_start_connected = on",
         r'agy_start_connected = "cursor_limits_source = \q"',
         "agy_start_connected = 08:00",
+        "agy_start_connected = { enabled = on }",
+        "agy_start_connected = { cursor_limits_source = on }",
+        "agy_start_connected.enabled = on",
+        "remote_control = { hunter2 = 1, agy_start_connected = on }",
+        "remote_control = { hunter2 = [1, 2], agy_start_connected = { enabled = on } }",
         '"agy\\u005fstart_connected" = on',
         '"agy\\U0000005fstart_connected" = on',
     ],
@@ -178,6 +183,14 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
         ),
         (b'hunter2 = """\nagy_start_connected = caf\xe9"""', "invalid continuation byte"),
         (b"# agy_start_connected = false, caf\xe9", "invalid continuation byte"),
+        (
+            b"agy_start_connected = on, cursor_limits_source = caf\xe9",
+            ", the line of agy_start_connected",
+        ),
+        (b"agy_start_connected = on; note = caf\xe9", ", the line of agy_start_connected"),
+        (b"agy_start_connected = yes (default=caf\xe9)", ", the line of agy_start_connected"),
+        (b"note = { agy_start_connected = caf\xe9 }", "invalid continuation byte"),
+        (b"note = [\n  1, # agy_start_connected = caf\xe9\n]", "invalid continuation byte"),
     ],
     ids=[
         "bare",
@@ -189,6 +202,11 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
         "a literal string that ends in a backslash",
         "this key in another's long string",
         "commented out",
+        "another key after a comma",
+        "a note after a semicolon",
+        "a note in brackets",
+        "this key inside another's value",
+        "this key's name inside a list",
     ],
 )
 def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(tmp_path, line, ending) -> None:
