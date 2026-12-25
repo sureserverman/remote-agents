@@ -112,13 +112,32 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
     assert "agy_start_connected" in str(describe_schema_drift(path)["detail"])
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "remote_control.agy_start_connected = on",
+        "remote_control . 'agy_start_connected'=on",
+        '"agy_start_connected" = on',
+        "remote_control = { agy_start_connected = on }",
+        "agy_start_connected: true",
+        "agy_start_connected = 'on' # x = 1\nagy_start_connected = on",
+    ],
+)
+def test_the_key_is_named_however_it_is_spelled(tmp_path, line) -> None:
+    path = _file(tmp_path, "no table")
+    path.write_text(f"{line}\n{path.read_text()}")
+    with pytest.raises(ConfigError, match="the line of agy_start_connected$"):
+        load_config(path)
+
+
 def test_a_broken_line_that_is_no_key_of_ours_is_not_quoted(tmp_path) -> None:
     path = _file(tmp_path, "true")
-    path.write_text(path.read_text() + "hunter2 = secret\n")
+    path.write_text(path.read_text() + "hunter2 = secret # agy_start_connected = on\n")
     with pytest.raises(ConfigError) as refused:
         load_config(path)
     assert "line" in str(refused.value)
     assert "hunter2" not in str(refused.value) and "secret" not in str(refused.value)
+    assert "agy_start_connected" not in str(refused.value), "another key's fault"
 
 
 @pytest.mark.parametrize(

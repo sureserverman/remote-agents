@@ -18,20 +18,21 @@ class ConfigError(ValueError):
 
 
 def _key_on_the_line(path: Path, error: Exception) -> str:
-    """Which of this schema's keys stands on the line that is not TOML, or nothing.
+    """Which of this schema's keys holds what is not TOML, or nothing.
 
-    `key = on` breaks the file rather than the key, so no check of the key ever runs. Only a name
-    the schema has is repeated: whatever else is on the line was typed by somebody.
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. The key is
+    the last one named before the fault, so a dotted or a quoted one and an inline table's are
+    found too. Only a name the schema has is repeated: whatever else is there was typed by somebody.
     """
-    at = re.search(r"\(at line (\d+)", str(error))
+    at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
     if at is None or not isinstance(error, tomllib.TOMLDecodeError):
         return ""
     try:
         line = path.read_text(encoding="utf-8").split("\n")[int(at.group(1)) - 1]
     except (OSError, UnicodeDecodeError, IndexError):
         return ""
-    named = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
-    return f", the line of {named.group(1)}" if named and named.group(1) in _KEYS else ""
+    named = re.findall(r"""([A-Za-z0-9_-]+)["']?\s*[=:]""", line[: int(at.group(2))])
+    return f", the line of {named[-1]}" if named and named[-1] in _KEYS else ""
 
 
 def _unreadable(path: Path, error: Exception) -> str:
