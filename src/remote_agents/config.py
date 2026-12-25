@@ -17,30 +17,49 @@ class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
 
 
+_TOML_PIECES = re.compile(
+    r"""
+      \"\"\"(?:\\.|[^\\])*?(?:\"\"\"|\\?\Z)     # a long string, or the start of one
+    | \'\'\'.*?(?:\'\'\'|\Z)
+    | "(?:\\[^\n]|[^"\\\n])*"?
+    | '[^'\n]*'?
+    | \#[^\n]*
+    | [A-Za-z0-9_-]+
+    | [=:\n]
+    """,
+    re.DOTALL | re.VERBOSE,
+)
+_TOML_ESCAPE = re.compile(r"\\(?:u|U0000)([0-9A-Fa-f]{4})")
+
+
 def _key_on_the_line(path: Path, error: Exception) -> str:
     """Which of this schema's keys holds what is not TOML, or nothing.
 
-    `key = on` breaks the file rather than the key, so no check of the key ever runs. The key is
-    the last one named before the fault, so a dotted or a quoted one, one spelled with escapes and
-    an inline table's are found too, and the same goes for a byte that is not UTF-8. Only a name
-    the schema has is repeated: whatever else is there was typed by somebody.
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. The text up
+    to the fault is read piece by piece as TOML reads it, so that a name in a comment or in a
+    string is not taken for a key; the key is the last one its line then names. Only a name the
+    schema has is repeated: whatever else is there was typed by somebody.
     """
     if isinstance(error, UnicodeDecodeError):
-        before = error.object[: error.start].decode("utf-8", "replace").split("\n")[-1]
+        before = error.object[: error.start].decode("utf-8", "replace")
     else:
         at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
         if at is None or not isinstance(error, tomllib.TOMLDecodeError):
             return ""
         try:
-            line = path.read_text(encoding="utf-8").split("\n")[int(at.group(1)) - 1]
-        except (OSError, UnicodeDecodeError, IndexError):
+            lines = path.read_text(encoding="utf-8").split("\n")[: int(at.group(1))]
+        except (OSError, UnicodeDecodeError):
             return ""
-        before = line[: int(at.group(2))]
-    before = re.sub(
-        r"\\(?:u|U0000)([0-9A-Fa-f]{4})", lambda escape: chr(int(escape.group(1), 16)), before
-    )
-    named = re.findall(r"""([A-Za-z0-9_-]+)["']?\s*[=:]""", before)
-    return f", the line of {named[-1]}" if named and named[-1] in _KEYS else ""
+        before = "\n".join([*lines[:-1], lines[-1][: int(at.group(2))]])
+    key = word = ""
+    for piece in _TOML_PIECES.findall(before):
+        if "\n" in piece:
+            key = word = ""
+        elif piece == "=" or (piece == ":" and word in _KEYS):
+            key, word = word or key, ""
+        elif piece != ":":
+            word = _TOML_ESCAPE.sub(lambda found: chr(int(found[1], 16)), piece.strip("\"'"))
+    return f", the line of {key}" if key in _KEYS else ""
 
 
 def _unreadable(path: Path, error: Exception) -> str:

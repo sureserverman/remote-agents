@@ -499,7 +499,9 @@ async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
     assert ("settings.cursor_limits.set", "usage-api") in limits
     assert ("settings.opencode_limits.set", "usage-api") in limits
     assert not [action for action, _ in limits if action.endswith(".ask")], limits
-    assert ("settings.claude", "claude") in remote
+    # The same action since 0.96.0, now with the value it writes, as the limits rows have. The
+    # agent's name that v0.84.2 put there is still answered (the next test).
+    assert ("settings.claude", "provider_default") in remote
 
     turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     on = _minted(turned_on, await turned_on.settings.limits())

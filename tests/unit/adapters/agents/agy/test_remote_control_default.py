@@ -121,6 +121,8 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
         "remote_control = { agy_start_connected = on }",
         "agy_start_connected: true",
         "agy_start_connected = 'on' # x = 1\nagy_start_connected = on",
+        r'agy_start_connected = "cursor_limits_source = \q"',
+        "agy_start_connected = 08:00",
         '"agy\\u005fstart_connected" = on',
         '"agy\\U0000005fstart_connected" = on',
     ],
@@ -158,8 +160,36 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
         (b"agy_start_connected = \xff", ", the line of agy_start_connected"),
         (b'agy_start_connected = "hunter2 \xff"', ", the line of agy_start_connected"),
         (b"agy_start_connected = true\nhunter2 = \xff", "invalid start byte"),
+        (
+            b"agy_start_connected = on # cursor_limits_source = caf\xe9",
+            ", the line of agy_start_connected",
+        ),
+        (
+            b'cursor_limits_source = "off" # unlike agy_start_connected = true, caf\xe9',
+            ", the line of cursor_limits_source",
+        ),
+        (
+            b'agy_start_connected = "cursor_limits_source = caf\xe9"',
+            ", the line of agy_start_connected",
+        ),
+        (
+            b"agy_start_connected = 'on\\' # cursor_limits_source = \xe9",
+            ", the line of agy_start_connected",
+        ),
+        (b'hunter2 = """\nagy_start_connected = caf\xe9"""', "invalid continuation byte"),
+        (b"# agy_start_connected = false, caf\xe9", "invalid continuation byte"),
     ],
-    ids=["bare", "in a string", "another line"],
+    ids=[
+        "bare",
+        "in a string",
+        "another line",
+        "another key in the comment",
+        "this key in another's comment",
+        "another key in the string",
+        "a literal string that ends in a backslash",
+        "this key in another's long string",
+        "commented out",
+    ],
 )
 def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(tmp_path, line, ending) -> None:
     path = _file(tmp_path, "no table")
