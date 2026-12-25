@@ -163,6 +163,7 @@ _LOG = logging.getLogger(__name__)
 #: behind the change and lands on the new row, which offers the way back. A press that is dropped
 #: starts the time again, so that a key held down acts once. So does a row that is drawn anew with
 #: another press on it, by a late reading or a refresh: a key may still be meant for the old row.
+#: The rows that are walked with quick presses are held only after they turned over.
 HOST_SETTLE_SECONDS = 2.0
 _ONLY_JUST_NOW = "changed or was pressed only just now. Read the row and press again."
 _NOT_WHAT_IT_SHOWED = (

@@ -298,7 +298,7 @@ def _remote_default_action(setting: RemoteControlDefaultSetting) -> str:
 
 
 #: What a button that steps on from its value carried before 0.96.1: no value to compare.
-_NAMES_NO_VALUE = frozenset({"service", "claude"})
+_NAMES_NO_VALUE = "service"
 
 
 def _shown(value: object) -> str:
@@ -902,7 +902,7 @@ class SettingsScreens(ScreenActions):
         # and after writing so that the row shows what the two frontends now share.
         try:
             held = None if carried else await choice.read()
-            if shown not in {None, *_NAMES_NO_VALUE} and _shown(held) != shown:
+            if shown not in (None, _NAMES_NO_VALUE) and _shown(held) != shown:
                 screen = await draw(held)
                 notice = (
                     f"{escape(title)} is not what that button showed. Nothing was changed. "
@@ -927,13 +927,12 @@ class SettingsScreens(ScreenActions):
         return _reply_arguments(screen)
 
     def _limits_row_callback(self, setting: LimitsSourceSetting, chosen: str) -> str:
-        """What pressing a limits row carries: the write itself, one-shot, as the stored action
-        for that switch names it. No switch asks first (DEC-169)."""
+        """What pressing a limits row carries, one-shot, under the switch's stored action: the
+        value to write, or for an advance the value shown. No switch asks first (DEC-169)."""
         actions = _limits_row_actions(setting)
-        target = next_choice(setting.spec.cycle, chosen)
         if actions.advance is not None:
             return self._callback(actions.advance, _shown(chosen), mutation=True)
-        return self._callback(actions.set, target, mutation=True)
+        return self._callback(actions.set, next_choice(setting.spec.cycle, chosen), mutation=True)
 
     async def _limits_reply(
         self,
@@ -984,7 +983,7 @@ class SettingsScreens(ScreenActions):
                 spec.labels,
                 lambda value: next_choice(spec.cycle, value),
                 draw,
-                shown=entity_id,
+                shown=None if entity_id == actions.entity else entity_id,
             )
         return None
 
