@@ -463,6 +463,15 @@ it is not reported as off. `link broken` means the daemon answered and said its 
 to the relay is broken. `unreachable` means `codex` did not answer at all, which on a host
 without it installed is every path at once.
 
+## Antigravity Remote Control
+
+It comes in two kinds, and each has a row in Settings (DEC-198). One is a switch for this computer,
+which starts and stops Antigravity's own daemon by `agy remote-control start --session` and `agy
+remote-control stop`. The other is the start-connected default above, which connects one session by its
+launch argument. Neither needs the other. There is no pairing, and no switch in a session's pane. What each
+makes reachable, and how to turn both off by hand, is in the
+[runbook](operator-runbook.md#antigravity-remote-control).
+
 ## OpenCode 2 control and host pairing
 
 The full contracts are [OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through

@@ -136,8 +136,9 @@ re-registers the daemon and **restarts the running service** — and proves it, 
 exits non-zero; there is no restart to remember by hand. A service that was stopped is started,
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
 explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest. Before you go back below
-0.95.0, do what the [runbook](docs/operator-runbook.md) says under "Rolling back below 0.95.0": the
-older release refuses a config file that names Antigravity's switch, and does not know the new hooks.
+0.96.0 or 0.95.0, do what the [runbook](docs/operator-runbook.md) says under "Rolling back below" that
+version: the older release refuses a config file that holds Antigravity's settings, and one below 0.95.0
+does not know the new hooks.
 
 **Upgrading to 0.95.0 or later, run the `install-agent-hooks` line of every agent you use again**;
 the [runbook](docs/operator-runbook.md) says why.
@@ -899,6 +900,20 @@ toggle and the `Pair a phone` button. Both surfaces act on one press, and each s
 
 The two keys are deliberately hidden from the footer, like `d`: the bar is shared with every
 inherited binding, and these act on the host rather than on whatever row the cursor is on.
+
+#### Antigravity Remote Control
+
+Settings has two rows for it, both off until you turn them on:
+
+- **Antigravity Remote Control** makes this computer reachable from Antigravity's app and website, for
+  whoever is signed in to your Google account. It stays on after a restart, until you turn it off. Turning
+  it on can also resume old conversations that were cut off, which may run commands and use quota.
+- **Antigravity sessions start connected** makes each Antigravity session started or resumed from then on
+  reachable in the same way, until that session ends.
+
+There is no pairing code. Work started from Antigravity's app is not shown here. The
+[runbook](docs/operator-runbook.md#antigravity-remote-control) says how to turn both off by hand and how
+to check it.
 
 #### Keys on the sessions list
 
