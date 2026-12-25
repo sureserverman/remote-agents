@@ -244,7 +244,8 @@ async def test_one_that_is_down_and_set_to_start_again_is_not_off(tmp_path) -> N
     _unknown(await control.status(), "not running", "starts again")
     _unknown(await control.set_state(RemoteControlState.ACTIVE), "Nothing was started")
     assert START not in program.ran
-    link.unlink()  # as `stop` does
+    _unknown(await control.set_state(RemoteControlState.INACTIVE), "systemctl --user disable")
+    link.unlink()  # as a stop was measured to do beside a running daemon
     status = await control.set_state(RemoteControlState.INACTIVE)
     assert status.connection is HostConnection.DISABLED
     assert STOP in program.ran
@@ -402,8 +403,10 @@ async def test_a_press_cancelled_during_its_first_reading_starts_nothing(tmp_pat
 
 def test_the_longest_change_ends_within_the_services_stop_budget() -> None:
     """A thread cannot be cancelled: the service that is stopped waits for it, for 30 s at most."""
-    longest = 2 * remote_control._STATUS_SECONDS + remote_control._CHANGE_SECONDS
-    assert remote_control._TURN_SECONDS + longest < 25
+    status, change = remote_control._STATUS_SECONDS, remote_control._CHANGE_SECONDS
+    on = remote_control._TURN_SECONDS + status + change + status
+    off = remote_control._OFF_TURN_SECONDS + change + status
+    assert max(on, off) < 25
 
 
 async def test_off_waits_for_a_start_under_way_and_ends_it(tmp_path) -> None:
@@ -432,11 +435,24 @@ async def test_a_cancelled_press_still_keeps_the_next_one_out(tmp_path) -> None:
     assert program.ran.count(START) == 1
 
 
+async def test_off_waits_longer_for_its_turn_than_on(tmp_path, monkeypatch) -> None:
+    """The change before it may be a slow start, which off is there to end."""
+    monkeypatch.setattr(remote_control, "_TURN_SECONDS", 0.05)
+    program, lock = Program(on=True), tmp_path / "agy.lock"
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        control = _control(program, lock=lock)
+        turning_off = asyncio.create_task(control.set_state(RemoteControlState.INACTIVE))
+        await asyncio.sleep(0.3)
+    assert (await turning_off).connection is HostConnection.DISABLED
+
+
 @pytest.mark.parametrize("desired", [RemoteControlState.ACTIVE, RemoteControlState.INACTIVE])
 async def test_a_change_that_never_gets_its_turn_runs_nothing(
     tmp_path, monkeypatch, desired
 ) -> None:
     monkeypatch.setattr(remote_control, "_TURN_SECONDS", 0.05)
+    monkeypatch.setattr(remote_control, "_OFF_TURN_SECONDS", 0.05, raising=False)
     program, lock = Program(), tmp_path / "agy.lock"
     with lock.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)

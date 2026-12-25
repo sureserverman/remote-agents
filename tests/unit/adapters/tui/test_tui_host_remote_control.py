@@ -683,6 +683,19 @@ async def test_pairing_is_offered_only_where_there_is_a_link_to_pair_to() -> Non
             assert "pair" not in control.calls, connection
 
 
+async def test_pairing_waits_for_a_slow_reading_and_goes_by_it() -> None:
+    """The bot turned it off since the line was drawn: a code minted then pairs with nothing."""
+    control = FakeHostRemoteControl(HostConnection.CONNECTED)
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        control.connection = HostConnection.DISABLED
+        control.slow = 1.0
+        await app.screen.confirm_host_pair()
+        await pilot.pause()
+        assert "pair" not in control.calls
+
+
 async def test_pairing_shows_the_code_and_when_it_expires() -> None:
     control = FakeHostRemoteControl(HostConnection.CONNECTED)
     app = RemoteAgentsTui(_context(control))

@@ -24,8 +24,10 @@ this computer was opened. Once the start itself runs it is let through. The serv
 waits for the thread, so the time limits below add up to less than its stop budget.
 
 **Down and still set to start is unknown too.** `status` reads inactive for a daemon that died or
-was stopped by hand, while its unit is enabled and comes back at the next login. "Off" there would
-hide that, and only `stop` ends it. So the link that enables the unit is looked for.
+was stopped by hand while its unit is enabled, and it then comes back at the next login. So the link
+that enables the unit is looked for. This is read from the unit and was not seen to happen. Whether
+`stop` clears the link there was not measured either, so where it is still there the owner is told
+the command that does. systemd only: what another system would start again is not known here.
 
 **A change that was accepted and cannot be seen is unknown.** After a start, "off" is not believed
 either: the unit was just enabled and comes back by itself.
@@ -80,6 +82,8 @@ _CHANGE_SECONDS = 10.0
 
 #: How long a change waits for the one before it: two whole changes as they were measured.
 _TURN_SECONDS = 5.0
+#: Off waits longer: what it waits for may be a slow start, which it is there to end.
+_OFF_TURN_SECONDS = 9.0
 _TURN_POLL_SECONDS = 0.02
 
 _IN_THIS_PROCESS = threading.Lock()
@@ -155,7 +159,7 @@ class AgyRemoteControl:
     ) -> HostRemoteControlStatus:
         """Run `change` in its turn. `alone` refuses it where the lock file cannot be opened."""
         try:
-            with _alone(self._lock) as sure:
+            with _alone(self._lock, _TURN_SECONDS if alone else _OFF_TURN_SECONDS) as sure:
                 if alone and not sure:
                     return _unknown(f"The lock file could not be opened. {_NOTHING_STARTED}")
                 return change()
@@ -175,7 +179,7 @@ class AgyRemoteControl:
         connection = _STATES.get(first)
         if connection is None or len(out) > MAX_OUTPUT_BYTES:
             return _unknown("It answered something this version does not know.")
-        if connection is HostConnection.DISABLED and os.path.lexists(self._home / _ENABLED):
+        if connection is HostConnection.DISABLED and self._set_to_start():
             return _unknown("It is not running now, and starts again at the next login.")
         return HostRemoteControlStatus.observed(connection, server_name=_name(rest))
 
@@ -209,9 +213,17 @@ class AgyRemoteControl:
         if code != 0:
             return _unknown(f"`agy remote-control stop` failed. {_MAY_STILL_BE_ON}")
         after = self._status()
-        if after.connection is HostConnection.UNREACHABLE:
-            return _unknown(f"{after.reason} {_MAY_STILL_BE_ON}")
-        return after
+        if after.connection is not HostConnection.UNREACHABLE:
+            return after
+        if self._set_to_start():
+            return _unknown(
+                "It is still set to start at the next login. To end that, run "
+                f"`systemctl --user disable {_ENABLED.name}`."
+            )
+        return _unknown(f"{after.reason} {_MAY_STILL_BE_ON}")
+
+    def _set_to_start(self) -> bool:
+        return os.path.lexists(self._home / _ENABLED)
 
     def _ask(self, verb: str, seconds: float, *, late: str) -> tuple[int, bytes, bytes]:
         """One command's exit status and output, or `_Failed`, raised outside each `except` so
@@ -233,13 +245,13 @@ class AgyRemoteControl:
 
 
 @contextlib.contextmanager
-def _alone(path: Path | None) -> Iterator[bool]:
-    """Hold this process's lock and then the file's, or raise `_Failed` when one does not come free.
+def _alone(path: Path | None, patience: float) -> Iterator[bool]:
+    """Hold this process's lock and then the file's, or raise `_Failed` after `patience`.
 
     It gives False where there is a file to hold and it cannot be opened."""
-    deadline = time.monotonic() + _TURN_SECONDS
+    deadline = time.monotonic() + patience
     busy = "Another change is still running. Nothing was changed."
-    if not _IN_THIS_PROCESS.acquire(timeout=_TURN_SECONDS):
+    if not _IN_THIS_PROCESS.acquire(timeout=patience):
         raise _Failed(busy)
     try:
         descriptor = _opened(path)

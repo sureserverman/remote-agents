@@ -919,8 +919,9 @@ class SettingsScreen(ChoiceScreen):
 
         The toggle acts on one press, so the warning a confirmation used to carry is drawn
         here, under the row, before the press -- for the one direction the drawn reading
-        opens, or for both where it opens both. With no reading yet both are drawn: the press
-        re-reads before acting, and whichever way it then goes was warned of.
+        opens, or for both where it opens both. With no reading yet both are drawn, and a press
+        then reads and draws the row again without acting: nothing had been claimed, so it cannot
+        have meant what was read after it.
         """
         spec = self.services.backend.host_remote_controls[profile_id].spec
         cautions = spec.cautions
@@ -975,7 +976,6 @@ class SettingsScreen(ChoiceScreen):
             self.announce(f"{spec.title} has only just changed. Read the row and press again.")
             return
         drawn = self._host_drawn.get(profile_id, ())
-        was_read = self._host_statuses[profile_id].value is not None
         async with self.holding_the_guard():
             await self._read_every_row(patience=None)
             if not self.showing:
@@ -988,12 +988,11 @@ class SettingsScreen(ChoiceScreen):
             directions = host_remote_control_directions(status)
             if not directions:
                 return
-            # With no reading drawn, the row warned of both and either may follow.
-            if directions != drawn and (was_read or not set(directions) <= set(drawn)):
+            if directions != drawn:
                 self._host_settled[profile_id] = time.monotonic()
                 self.announce(
-                    f"{spec.title} had changed since this row was drawn. Nothing was done. "
-                    "Read the row and press again.",
+                    f"{spec.title} was read again, and is not what this row showed. "
+                    "Nothing was done. Read the row and press again.",
                     severity="warning",
                 )
                 return

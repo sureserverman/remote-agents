@@ -31,6 +31,7 @@ every one of them advertise an affordance it cannot perform.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -415,9 +416,12 @@ class FakeHostRemoteControl:
         #: How long the minted code has left. Settable, so a test can drive the expired arm.
         self.expires_in_minutes = 5
         self.fail_with: Exception | None = None
+        #: How long a reading takes.
+        self.slow = 0.0
 
     async def status(self):
         self.calls.append("status")
+        await asyncio.sleep(self.slow)
         return HostRemoteControlStatus.observed(self.connection, server_name=self.server_name)
 
     async def set_state(self, command):

@@ -15,11 +15,12 @@ from dataclasses import dataclass, replace
 from html import unescape
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
 from textual import events
 from textual.widgets import OptionList
+from tui_feedback import status as drawn_status
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -339,3 +340,63 @@ async def test_the_console_acts_only_in_a_direction_its_row_had_drawn(drawn, now
     seen = await _console(daemon, 1, before_press=turned)
     assert daemon.asked == []
     assert _offers(seen.after) == {OFF if now == "on" else ON}
+
+
+@pytest.mark.parametrize("now", ["on", "off"])
+async def test_a_press_before_the_first_reading_acts_in_no_direction(now) -> None:
+    """The row has claimed nothing yet, so the press cannot have meant what is read after it."""
+    daemon = Daemon(now, "on")
+    daemon.slow = 1.5
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        assert "unavailable" in _row(app)
+        await _enter(app)
+        started = time.monotonic()
+        while "unavailable" in _row(app) and time.monotonic() - started < 20:
+            await pilot.pause(0.05)
+        await pilot.pause(0.3)
+        assert daemon.asked == []
+        assert _offers(_row(app)) == {OFF if now == "on" else ON}
+
+
+async def test_the_bar_draws_a_slow_reading_when_it_lands() -> None:
+    daemon = Daemon("on", "off")
+    daemon.slow = 1.5
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+
+        def words() -> str:
+            return drawn_status(app)
+
+        assert "unavailable" in words()
+        started = time.monotonic()
+        while "unavailable" in words() and time.monotonic() - started < 20:
+            await pilot.pause(0.05)
+        assert "agy on" in words()
+
+
+async def test_the_sessions_list_reads_the_switches_at_once() -> None:
+    """Each reading runs its agent's program; one after another, the list would wait for the sum."""
+    both = asyncio.Barrier(2)
+
+    class Meeting(Daemon):
+        async def status(self) -> HostRemoteControlStatus:
+            async with asyncio.timeout(5):
+                await both.wait()
+            return await super().status()
+
+    def service(spec, state: str) -> HostRemoteControlService:  # noqa: ANN001
+        daemon = Meeting(state, state)
+        return HostRemoteControlService(replace(spec, control=daemon), _Store(), SessionLocks())
+
+    backend = replace(
+        _backend(Daemon("on", "on")),
+        host_remote_controls={
+            ProfileId("codex"): service(CODEX_HOST, "off"),
+            AGY: service(SPEC, "on"),
+        },
+    )
+    said = _plain(await build_private_bot(OWNER, CHAT, backend=backend)._host_remote_block())
+    assert f"{CODEX_HOST.title} · off" in said and f"{SPEC.title} · on" in said

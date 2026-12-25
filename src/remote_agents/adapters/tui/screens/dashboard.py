@@ -302,14 +302,16 @@ class HostReads:
         reads: Mapping[ProfileId, Callable[[], Coroutine[object, object, None]]],
         patience: float | None,
     ) -> None:
-        """Start each read, unless its last one still runs, and wait `patience` for them all."""
+        """Start each read, unless its last one still runs, and wait `patience` for these, None for
+        as long as they take."""
         for profile_id, read in reads.items():
             if profile_id not in self._running:
                 task = asyncio.create_task(read())
                 self._running[profile_id] = task
                 task.add_done_callback(partial(self._ended, profile_id))
-        if self._running:
-            _, late = await asyncio.wait(set(self._running.values()), timeout=patience)
+        asked = {self._running[profile_id] for profile_id in reads}
+        if asked:
+            _, late = await asyncio.wait(asked, timeout=patience)
             for task in late:
                 task.add_done_callback(lambda _task: self._landed())
 
@@ -624,13 +626,17 @@ class LimitsRegion:
         wrong, and a background read having a bad moment must never blank a line the owner is
         reading.
         """
-        await self._host_reads.run(
-            {
-                profile_id: partial(self._read_host_remote_control, profile_id, switch)
-                for profile_id, switch in self.services.backend.host_remote_controls.items()
-            },
-            HOST_READ_PATIENCE,
-        )
+        switches = self.services.backend.host_remote_controls
+        await self._read_host_remote_controls(switches, HOST_READ_PATIENCE)
+
+    async def _read_host_remote_controls(
+        self, switches: Mapping[ProfileId, HostRemoteControlService], patience: float | None
+    ) -> None:
+        reads = {
+            profile_id: partial(self._read_host_remote_control, profile_id, switch)
+            for profile_id, switch in switches.items()
+        }
+        await self._host_reads.run(reads, patience)
 
     async def _read_host_remote_control(
         self, profile_id: ProfileId, switch: HostRemoteControlService
@@ -1593,7 +1599,8 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if self.tui.busy or profile_id is None:
             return
         async with self.holding_the_guard():
-            await self._reload_host_remote_controls()
+            # Its own reading, and to its end: a code is not minted on what was drawn before.
+            await self._read_host_remote_controls({profile_id: switches[profile_id]}, None)
             if not self.showing:
                 return
             self._draw_limits()

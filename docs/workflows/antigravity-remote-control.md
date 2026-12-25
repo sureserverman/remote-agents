@@ -29,13 +29,14 @@ still required before these become canonical.
   - `agy` is missing, fails, is late, or answers in words that were not measured: unknown, with the reason.
     From an unknown state nothing is started.
   - A start or a stop that failed or did not answer in time is unknown, since it may have taken effect.
-  - It does not run and its unit is still set to start: unknown, since it comes back at the next login.
-    Off ends that.
+  - It does not run and its systemd unit is still set to start: unknown, since it would come back at the
+    next login. Off runs `stop`; if the unit is still set to start after it, the page names the command
+    that ends that. This case was not seen on a real computer. On another system it is not looked for.
   - Pairing: there is none, so no button for it.
   - A second quick press does nothing. A console row takes no press for 2 seconds after its result.
-  - The state had changed since the console's row was drawn, so that the press would do what the row did
-    not warn of: nothing is done, and the row is drawn again. The bot's button names its direction.
-  - Another change is still running after 5 seconds, or, for on, the lock file cannot be opened: nothing
+  - The state is not the one the console's row was drawn with, or the row had none yet: nothing is done,
+    and the row is drawn again. The bot's button names its direction.
+  - Another change is still running after 5 seconds, or 9 for off, or, for on, the lock file cannot be opened: nothing
     is changed.
 - **Invariants:**
   - Unknown is never shown as off.
