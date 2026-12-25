@@ -96,7 +96,7 @@ def _remote(agent: ProviderDescriptor) -> str | None:
         (agent.remote_control_default is not None, "per session, with a default in Settings"),
         (paired, "by pairing this computer"),
     )
-    named = " and ".join(words for declared, words in ways if declared)
+    named = ", and ".join(words for declared, words in ways if declared)
     return f"yes, {named}" if named else None
 
 

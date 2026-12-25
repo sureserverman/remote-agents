@@ -120,5 +120,5 @@ def test_the_cell_names_each_way_an_agent_can_be_reached(
         else None,
         "runtime": agents["opencode"].runtime if pairs else None,
     }
-    named = " and ".join(words for field, words in _WAYS.items() if declared[field] is not None)
+    named = ", and ".join(words for field, words in _WAYS.items() if declared[field] is not None)
     assert row.how(replace(agents["agy"], **declared)) == (f"yes, {named}" if named else None)
