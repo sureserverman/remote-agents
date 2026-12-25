@@ -239,6 +239,21 @@ async def test_a_write_that_did_not_land_is_told_as_what_the_file_holds(
     assert "is now" not in after and HOLDS_FOR not in after
 
 
+@pytest.mark.parametrize("stored", [ON, OFF])
+async def test_a_press_as_a_refresh_turns_the_row_over_changes_nothing(stored, tmp_path) -> None:
+    """The bot changed it and the console was refreshed: a press meant for the old row is as good
+    as a press the other way."""
+    path = _file(tmp_path, stored)
+    async with Console(path) as shown:
+        await shown.open()
+        other = OFF if stored is ON else ON
+        _file(tmp_path, other)
+        await shown.app.screen.refresh_contents()
+        after = await shown.press()
+        assert _stored(path) is other
+        assert f"{TITLE} · {other.value}" in after
+
+
 @both
 async def test_an_off_that_a_broken_file_refused_is_not_told_as_done(
     surface, tmp_path, monkeypatch
