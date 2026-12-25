@@ -102,6 +102,17 @@ async def test_a_write_that_cannot_land_changes_nothing_and_says_why(
     assert "agy_start_connected" in caplog.text
 
 
+async def test_an_off_that_could_not_be_written_is_not_taken_for_one(tmp_path) -> None:
+    """A file broken since still holds `true`. It reads off only until somebody repairs it."""
+    path = _file(tmp_path, "true")
+    path.write_text(path.read_text() + "broken = = 1\n")
+    before = path.read_text()
+    assert await _port(path).read() is OFF
+    with pytest.raises(ConfigError):
+        await _port(path).write(OFF)
+    assert path.read_text() == before
+
+
 @pytest.mark.parametrize("stored", ["true", "false"])
 async def test_a_file_that_cannot_be_written_still_reads(tmp_path, stored) -> None:
     path = _file(tmp_path, stored)

@@ -374,13 +374,19 @@ def remote_control_marks(
     """The declared Remote Control readings as the console bar draws them: `claude … · codex …`.
 
     One mark for each agent, the stored defaults first and then the switches of this computer. An
-    agent that declares both is marked by its switch, which says what is true now. The words are
+    agent that declares both is marked by its switch, unless its default is on: sessions that
+    start connected can be reached with the switch off, so "off" would be false. The words are
     the ones the pane's own lines end in -- `remote_control_default_word` and
     `_HOST_CONNECTION_WORDS` -- so the bar and the pane cannot disagree (DEC-084/DEC-085).
     """
     return (
         *(_default_mark(agent, value) for agent, value in defaults.items() if agent not in hosts),
-        *(_host_mark(agent, status) for agent, status in hosts.items()),
+        *(
+            _default_mark(agent, RemoteControlDefault.ON)
+            if defaults.get(agent) is RemoteControlDefault.ON
+            else _host_mark(agent, status)
+            for agent, status in hosts.items()
+        ),
     )
 
 

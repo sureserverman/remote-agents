@@ -8,6 +8,7 @@ holds the computer's name and a link that opens the session, so no assertion her
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 from pathlib import Path
 
@@ -59,6 +60,11 @@ def _argv(project: Path) -> list[str]:
 
 
 async def test_the_default_in_the_file_connects_a_session_or_does_not(tmp_path: Path) -> None:
+    if os.environ.get("REMOTE_AGENTS_LIVE_AGY_CONNECT") != "1":
+        pytest.skip(
+            "BLOCKED: REMOTE_AGENTS_LIVE_AGY_CONNECT is not enabled: it connects a session to the "
+            "signed-in account and spends a turn"
+        )
     (agy,) = [d for d in provider_descriptors() if d.profile_id == AGY]
     assert agy.remote_control_default is not None
     config = tmp_path / "config.toml"
@@ -75,12 +81,15 @@ async def test_the_default_in_the_file_connects_a_session_or_does_not(tmp_path: 
             project_paths={PROJECT: drill.project},
         )
 
+        async def rows_of(session_id) -> list[str]:
+            plain = await drill.gateway.capture(session_id)
+            return [row.strip().removeprefix("⎿").strip() for row in plain.splitlines()]
+
         async def ready(session_id, *words: str) -> bool:
             """Idle, with each of `words` on a row, within a minute."""
             for _ in range(300):
                 shown = await drill.gateway.capture(session_id, styled=True)
-                plain = await drill.gateway.capture(session_id)
-                rows = [row.strip().removeprefix("⎿").strip() for row in plain.splitlines()]
+                rows = await rows_of(session_id)
                 if classify(shown, agy) is PaneState.IDLE and all(word in rows for word in words):
                     return True
                 await asyncio.sleep(0.2)
@@ -126,6 +135,8 @@ async def test_the_default_in_the_file_connects_a_session_or_does_not(tmp_path: 
         assert await ready(resumed.record.session_id)
         argv = _argv(drill.project)
         assert "--conversation" in argv and FLAG not in argv
+        drawn = CONNECTED in await rows_of(resumed.record.session_id)
+        assert not drawn, "a conversation that was connected once came back connected"
         await stop(resumed.record.session_id)
 
         assert _daemon() == "inactive", "a connected session started the daemon"

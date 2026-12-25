@@ -152,6 +152,10 @@ and a few words that the first start adds. The journal holds the account's addre
 The folder's trust question comes first and was answered as in any launch. The pane then runs
 `/remote-control` by itself, which takes no turn. `settings.json` was the same afterwards.
 
+**The connection is the session's, not the conversation's** (1.6.4, 2026-12-25). A conversation that had been
+connected and had taken a turn was resumed 11 times without the flag. By Antigravity's own logs, none of
+the 11 started a connection; the launch with the flag logged one.
+
 ## Screens when connected
 
 The start adds one block above the box, and nothing below it changes (`remote_idle.txt`,

@@ -52,9 +52,9 @@ vocabulary is the one place in the project where a wrong word is acted on by not
 disconnected when the measured behaviour is that they come up connected.
 
 **The rows are deliberately not symmetrical in what a press costs, and each argues its own
-case where it is declared.** The Claude row writes
-a key into a file and the next `claude` start reads it: reversible, three presses back to where
-it began. No row asks a yes-or-no question (DEC-169). The Codex row changes a daemon this
+case where it is declared.** A stored default's row writes
+a key into a file that the agent's next start goes by: as many presses as it has states lead back
+to where it began. No row asks a yes-or-no question (DEC-169). The Codex row changes a daemon this
 machine is enrolled with, and asks only which direction, where the reading leaves more than
 one -- and that chooser is raised from `choose`, a screen handler on this screen's
 own message pump, never from a binding body (DEC-025 as DEC-068 extends it). An `await` on a
@@ -377,6 +377,9 @@ class SettingsScreen(ChoiceScreen):
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
         self._limits: dict[ProfileId, _Reading[str]] = {}
         self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
+        #: The value each stored default's row was last drawn with. A refresh reads them first and
+        #: draws last, so the reading itself can be newer than the row.
+        self._default_drawn: dict[ProfileId, RemoteControlDefault | None] = {}
         #: The directions each host row had its cautions drawn for.
         self._host_drawn: dict[ProfileId, tuple[RemoteControlState, ...]] = {}
         self._host_reads = HostReads(self._draw_settings_rows)
@@ -485,6 +488,7 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
+        self._default_drawn = {agent: row.value for agent, row in self._remote_defaults.items()}
         entries: tuple[tuple[str, str], ...] = (
             *(
                 (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
@@ -867,8 +871,9 @@ class SettingsScreen(ChoiceScreen):
 
         **No confirmation**, and that is a decision rather than an omission. A confirmation
         exists to stop an owner changing something they cannot put back; this writes one key
-        into a file, takes effect at the next `claude` start, and three presses return it to
-        where it began. Asking here would be the confirmation fatigue DEC-018 declined to buy.
+        into a file, takes effect at the agent's next start, and as many presses as it has states
+        return it to where it began. What a press opens is drawn under the row instead
+        (DEC-169). Asking here would be the confirmation fatigue DEC-018 declined to buy.
 
         **The row is redrawn from a fresh read rather than from the value written.** Writing
         `PROVIDER_DEFAULT` *removes* the key instead of storing a third value, and a failed
@@ -900,7 +905,7 @@ class SettingsScreen(ChoiceScreen):
             self._default_settled[profile_id] = time.monotonic()
             self.announce(f"{title} was pressed only just now. Read the row and press again.")
             return
-        drawn = reading.value
+        drawn = self._default_drawn.get(profile_id)
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {title}…"):

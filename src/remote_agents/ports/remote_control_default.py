@@ -28,7 +28,8 @@ in exactly one module per provider (ARCH-02).
 no value of its own for ours to disagree with, and the launch argument is what carries it.
 
 **Total, like every preference boundary in this project.** An implementation answers
-`PROVIDER_DEFAULT` for a file that is absent, empty, unreadable, malformed or carrying a value
+`PROVIDER_DEFAULT` -- `OFF` where the choice is kept in our `config.toml` -- for a file that is
+absent, empty, unreadable, malformed or carrying a value
 this version does not know, and never raises for reading one: a settings file the owner edited
 by hand may not be a reason a screen will not draw (DEC-053's rule, and
 `adapters/tui/preferences.py`'s). A failed *write* is likewise one log line and not an
@@ -52,7 +53,8 @@ class RemoteControlDefaultPort(Protocol):
     """
 
     async def read(self) -> RemoteControlDefault:
-        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails.
+        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails
+        (`OFF` where the choice is kept in our `config.toml`).
 
         Never raises. A surface calls this to draw a row, and a row has one branch for a
         reading and none for a traceback -- the same contract `HostRemoteControl.status`
@@ -64,7 +66,8 @@ class RemoteControlDefaultPort(Protocol):
         """Record the owner's choice where the provider will read it.
 
         `PROVIDER_DEFAULT` **removes** the stored value rather than writing a third one, so
-        the provider resolves its own default afresh. Never raises: a write that could not
-        land is a forgotten choice, which the next `read` will report honestly.
+        the provider resolves its own default afresh. A write that could not land is a
+        forgotten choice, which the next `read` will report honestly. It raises only where that
+        read would show the refused choice as made.
         """
         ...

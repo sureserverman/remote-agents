@@ -27,7 +27,12 @@ from remote_agents.adapters.tui.screens.dashboard import (
 )
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.domain.remote_control import (
+    HostConnection,
+    RemoteControlDefault,
+    RemoteControlState,
+)
+from remote_agents.ports.console import RemoteControlTone
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 OWNER, CHAT = 7, 11
@@ -260,6 +265,22 @@ async def test_the_bar_has_one_mark_for_each_declarer(declared) -> None:
     assert [(m.provider, m.word) for m in marks] == [(str(p), "off") for p in switches]
     unread = remote_control_marks(dict.fromkeys(switches), {})
     assert [m.word for m in unread] == ["unavailable"] * len(switches)
+
+
+@pytest.mark.parametrize("stored", RemoteControlDefault, ids=str)
+@pytest.mark.parametrize("connection", [None, *HostConnection], ids=str)
+async def test_the_bar_says_on_when_the_switch_or_the_default_opens_something(
+    connection, stored
+) -> None:
+    """An agent with both: sessions that start connected are reachable with its switch off."""
+    agent = ProfileId("agy")
+    status = None if connection is None else await FakeHostRemoteControl(connection).status()
+    (alone,) = remote_control_marks({agent: status}, {})
+    (mark,) = remote_control_marks({agent: status}, {agent: stored})
+    if stored is RemoteControlDefault.ON:
+        assert (mark.word, mark.tone) == ("on", RemoteControlTone.ON)
+    else:
+        assert mark == alone
 
 
 def test_a_declared_title_is_never_repeated() -> None:

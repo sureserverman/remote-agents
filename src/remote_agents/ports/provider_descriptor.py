@@ -763,21 +763,20 @@ class LimitsSourceSpec:
 class RemoteControlDefaultSpec:
     """A provider's stored Remote Control default, as its vertical declares it (ARCH-10).
 
-       The three-state setting a provider keeps in its own settings file (DEC-085): whether its
-       next session starts with Remote Control on, off, or as the provider decides. `port` builds
-       the port over that file; the file's path is the registry's to resolve
-       (`default_settings_path`), since a vertical asking the registry for its own path would be
-       an import cycle.
+    Whether its next session starts with Remote Control on (DEC-085). A provider with a setting of
+    its own for it names `port`, which builds the port over that file; the file's path is the
+    registry's to resolve (`default_settings_path`), since a vertical asking the registry for its
+    own path would be an import cycle.
 
-       A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
-       the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
-       in its order; without a setting of the provider's there is nothing to leave to it.
+    A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
+    the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
+    in its order; without a setting of the provider's there is nothing to leave to it.
 
     `cautions` says what each state a press can write opens or ends, drawn before the press
     (DEC-169), and `holds_for` which sessions it holds for, told with the result. `summary` is a
     sentence for the bot's page. An agent that declares none of them has its row alone.
-    The words a row shows for each state stay in
-       `application/remote_control_default.py` (DEC-091); the title is the vertical's.
+    The words a row shows for each state stay in `application/remote_control_default.py`
+    (DEC-091); the title is the vertical's.
     """
 
     title: str

@@ -977,7 +977,7 @@ class SessionService:
 
         **`is ON`, never `== ON`, and never a truthiness test.** `RemoteControlDefault` is a
         `StrEnum`, so `== "on"` is true for a bare string and every member is truthy -- which
-        would make `PROVIDER_DEFAULT` pass the flag. That third state is not an *off*; it is
+        would make `PROVIDER_DEFAULT` pass the flag. Claude's third state is not an *off*; it is
         "whatever Claude decides", and the flag overrides the file rather than deferring to it
         (`docs/acceptance-2026-09-11-surface-refresh.md` section 8 part C), so only an explicit
         `ON` may produce a `True` here. This stage has already paid for one `==` where `is` was

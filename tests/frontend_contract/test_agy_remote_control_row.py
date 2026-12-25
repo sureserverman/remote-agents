@@ -8,11 +8,13 @@ row through a surface's own path, over a program that answers as the real one wa
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from html import unescape
+from types import SimpleNamespace
 
 import pytest
 from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
@@ -297,11 +299,19 @@ async def test_a_second_enter_on_the_console_never_undoes_the_first(before, gap)
     assert len(daemon.asked) == 1, daemon.asked
 
 
+def _hold_the_clock(monkeypatch) -> None:
+    """A clock that moves a little each time the screen reads it, so that a busy computer cannot
+    stretch the gap between two presses. The presses together last longer than the window."""
+    ticks = itertools.count(step=0.04)
+    monkeypatch.setattr(settings_screen, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
+
+
 async def test_an_enter_held_down_on_an_unknown_row_asks_nothing_and_harms_nothing(
     monkeypatch,
 ) -> None:
     """It opens the list, which rests on Cancel, and closes it. Then it is dropped."""
-    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
+    _hold_the_clock(monkeypatch)
     daemon = Daemon("unknown", "unknown")
     app = _app(daemon)
     opened: list[object] = []
@@ -326,7 +336,7 @@ async def test_an_enter_held_down_on_an_unknown_row_asks_nothing_and_harms_nothi
 
 
 async def test_an_enter_that_is_held_down_acts_once(monkeypatch) -> None:
-    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
+    _hold_the_clock(monkeypatch)
     daemon = Daemon("on", "off")
     app = _app(daemon)
     async with app.run_test(size=(120, 60)) as pilot:

@@ -280,7 +280,11 @@ class ConfigRemoteControlDefault:
         return RemoteControlDefault.ON if stored else RemoteControlDefault.OFF
 
     async def write(self, value: RemoteControlDefault) -> None:
-        """Record the choice, or log why it could not be recorded."""
+        """Record the choice, or log why it could not be recorded.
+
+        A refusal that the read-back would show as done is raised: a file that no longer parses
+        reads off, and still holds the `true` that counts again once it is repaired.
+        """
         if value not in (RemoteControlDefault.ON, RemoteControlDefault.OFF):
             raise ValueError(f"{self._TABLE}.{self._key} is on or off, not {value!r}")
         try:
@@ -295,5 +299,7 @@ class ConfigRemoteControlDefault:
             _LOG.warning(
                 "%s.%s could not be written to %s: %s", self._TABLE, self._key, self._path, error
             )
+            if await self.read() is value:
+                raise
         except Exception:
             _LOG.debug("%s.%s could not be written", self._TABLE, self._key, exc_info=True)

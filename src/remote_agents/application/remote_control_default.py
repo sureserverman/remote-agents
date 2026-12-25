@@ -1,4 +1,4 @@
-"""The three-state Remote Control default: what each state is called, and what a press does.
+"""The stored Remote Control default: what each state is called, and what a press does.
 
 The third member of a family whose other two are `session_actions.remote_control_directions`
 (one pane) and `host_remote_control.host_remote_control_directions` (this machine's daemon).
@@ -6,7 +6,8 @@ Siblings, not generalisations -- and this one is the least like the other two, b
 subject is a stored intention rather than a thing that can be observed. That difference shows
 up in the shape of the policy: the other two answer *which directions are worth offering for
 this reading*, and can offer two when a reading is ambiguous. This one cannot be ambiguous --
-the file says exactly one of three things -- so its policy is a **cycle** instead of a
+the file says exactly one of the states its agent declares, three for Claude and two for
+Antigravity -- so its policy is a **cycle** instead of a
 direction set, and one press always advances by one.
 
 **Why a cycle rather than three buttons.** The owner asked for one control -- *"toggle it

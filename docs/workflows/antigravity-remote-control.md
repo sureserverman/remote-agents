@@ -69,15 +69,22 @@ still required before these become canonical.
   Antigravity's app or website until it ends. It needs no daemon and does not change the switch of
   WF-AGY-001 or Antigravity's own settings.
 - **Refusals:**
-  - `config.toml` cannot be written: nothing changes, and the answer says what it still is.
+  - `config.toml` cannot be written: nothing changes, and the answer says what it still is. Where the file
+    is broken as well, the answer says only that the change could not be confirmed: it reads as off, and
+    what it held counts again once it is repaired.
   - The file holds something else than `true` or `false`: the service and the console do not start, and
     name the key. A file broken while they run reads as off.
   - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
     console changes nothing, draws the row again and asks for another press.
-  - A second quick press does not undo the first.
+  - A second quick press does not undo the first. The console ignores presses for two seconds after a
+    result; on the bot one drawn button acts once, and the page drawn after it has a button of its own.
 - **Invariants:**
   - Off until the owner turns it on. Whatever cannot be read is off.
   - Two states. There is no "as Antigravity decides", because it has no such setting.
+  - The console's bar marks Antigravity on while this is on, also with the switch of WF-AGY-001 off.
+  - A connected session's pane shows a link that opens it. Whatever shows the pane shows the link, and
+    Inspect in the bot sends it to the chat.
+  - A conversation that was connected and is resumed with this off does not connect again.
   - No running session changes, on or off. One that was started connected stays reachable until it ends.
   - Claude's row keeps its three states and its own file.
 - **See also:** DEC-085, DEC-088, DEC-169; `docs/acceptance-agy-remote-control.md` § Launch connected.

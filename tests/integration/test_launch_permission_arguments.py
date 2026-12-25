@@ -338,6 +338,8 @@ async def test_claude_s_launch_and_resume_stay_as_they_were(rig) -> None:
 
 
 async def test_grok_is_never_connected(rig) -> None:
+    """Whatever the file says: it declares no default, so nothing is asked for it."""
+    assert GROK not in {d.profile_id for d in DESCRIPTORS if d.remote_control_default is not None}
     rig.config.write_text("[limits]\n" + CONNECTED["on"])
     fresh = await rig.service.launch(LaunchCommand(PROJECT, GROK, "launch"))
     assert rig.argv(fresh) == ["/fixture/agent"]

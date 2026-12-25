@@ -121,7 +121,7 @@ class Bot:
         """Two taps on one drawn button: the second lands before the page is drawn again."""
         token, message = self.token, self.message
         await self.tap(token, message)
-        await self.tap(token, message)
+        assert "already run" in await self.tap(token, message)
 
 
 class Console:
@@ -235,6 +235,34 @@ async def test_a_write_that_did_not_land_is_told_as_what_the_file_holds(
 
 
 @both
+async def test_an_off_that_a_broken_file_refused_is_not_told_as_done(surface, tmp_path) -> None:
+    """The file still holds `true`, so every session connects again once it is repaired."""
+    path = _file(tmp_path, ON)
+    async with surface(path) as shown:
+        await shown.open()
+        path.write_text(path.read_text() + "broken = = 1\n")
+        after = await shown.press()
+    assert "agy_start_connected = true" in path.read_text()
+    assert f"{TITLE} is now" not in after
+
+
+async def test_a_press_before_the_redraw_acts_on_the_drawn_row(tmp_path) -> None:
+    """A refresh reads the defaults first and draws last; Enter can land between the two."""
+    path = _file(tmp_path, ON)
+    async with Console(path) as shown:
+        await shown.open()
+        _file(tmp_path, OFF)
+        screen = shown.app.screen
+        draw, screen._draw_settings_rows = screen._draw_settings_rows, lambda: None
+        await screen._read_every_row()
+        screen._draw_settings_rows = draw
+        assert f"{TITLE} · on" in shown._row()[1]
+        after = await shown.press()
+    assert _stored(path) is OFF, "a press drawn as off opened every session to come"
+    assert "Nothing was changed" in after
+
+
+@both
 @pytest.mark.parametrize(("stored", "written"), [(ON, OFF), (OFF, ON)], ids=["on", "off"])
 async def test_a_second_quick_press_does_not_undo_the_first(
     surface, stored, written, tmp_path
@@ -276,5 +304,5 @@ async def test_a_press_meant_as_claude_s_off_does_not_hand_the_choice_back(
 
 def test_the_words_before_on_name_who_gets_in_and_for_how_long() -> None:
     assert "Google account" in CAUTIONS[ON] and "until it ends" in CAUTIONS[ON]
-    assert "quota" not in CAUTIONS[OFF] and "stay" in CAUTIONS[OFF]
+    assert "stay reachable" in CAUTIONS[OFF]
     assert "now on" in HOLDS_FOR and "running" in HOLDS_FOR
