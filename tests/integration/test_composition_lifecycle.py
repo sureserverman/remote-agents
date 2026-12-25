@@ -936,6 +936,9 @@ def test_compose_backend_shares_one_codex_lock_between_launches_and_toggles(
         assert shared is not None
         assert all(guard is shared for guard in guards.values())
         assert shared._path == paths.codex_launch_lock_path
+        # The bot and the console are two processes, and this file is all that keeps them apart.
+        antigravity = backend.host_remote_controls[ProfileId("agy")].spec.control
+        assert antigravity._lock == paths.agy_remote_control_lock_path
     finally:
         connection.close()
 

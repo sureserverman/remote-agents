@@ -144,7 +144,11 @@ from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.domain.remote_control import HostRemoteControlStatus, RemoteControlDefault
+from remote_agents.domain.remote_control import (
+    HostRemoteControlStatus,
+    RemoteControlDefault,
+    RemoteControlState,
+)
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
 
 _LOG = logging.getLogger(__name__)
@@ -361,6 +365,8 @@ class SettingsScreen(ChoiceScreen):
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
         self._limits: dict[ProfileId, _Reading[str]] = {}
         self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
+        #: The directions each host row had its cautions drawn for.
+        self._host_drawn: dict[ProfileId, tuple[RemoteControlState, ...]] = {}
         self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
         self._resume = _Reading[bool](_resume_line)
@@ -911,6 +917,7 @@ class SettingsScreen(ChoiceScreen):
             if reading is not None
             else tuple(cautions)
         )
+        self._host_drawn[profile_id] = directions
         meaning = []
         if reading is not None and spec.explanations:
             if reading.server_name:
@@ -938,7 +945,10 @@ class SettingsScreen(ChoiceScreen):
         that takes the guard itself.
 
         **The direction comes from the fresh read, not from the drawn row**, which may be as
-        old as the last time this screen was opened. Where the policy opens *two* directions --
+        old as the last time this screen was opened. One that the row had not drawn is not acted
+        on: a press meant as "off" would open this computer, unwarned, where the other surface
+        had turned it off since. The row is drawn again and the press is the owner's to repeat.
+        Where the policy opens *two* directions --
         ERRORED and UNREACHABLE, the two readings that mean "we do not know" -- this asks which
         rather than guessing, and announces the reading and its remedy first, because an owner
         pressing a button that cannot explain itself is the failure this whole line exists to
@@ -948,6 +958,7 @@ class SettingsScreen(ChoiceScreen):
         if control is None or self.tui.busy:
             return
         spec = control.spec
+        drawn = self._host_drawn.get(profile_id, ())
         async with self.holding_the_guard():
             await self._read_every_row()
             if not self.showing:
@@ -959,6 +970,13 @@ class SettingsScreen(ChoiceScreen):
             status = self._host_statuses[profile_id].value
             directions = host_remote_control_directions(status, spec)
             if not directions:
+                return
+            if not set(directions) <= set(drawn):
+                self.announce(
+                    f"{spec.title} had changed since this row was drawn. Nothing was done. "
+                    "Read the row and press again.",
+                    severity="warning",
+                )
                 return
             chosen = directions[0]
             if len(directions) > 1:

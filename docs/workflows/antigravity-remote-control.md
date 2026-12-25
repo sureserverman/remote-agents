@@ -16,7 +16,8 @@ still required before these become canonical.
   3. One press acts; nothing is asked after it. On reads the state again, and runs
      `agy remote-control start --session` only if it is off. Off runs `agy remote-control stop`,
      whatever the state is.
-  4. The state is read again, and the page says which it is and what that means.
+  4. After a command that was accepted, the state is read again. The page says which it is and what that
+     means. A command that failed or was late is not read after: its result is unknown, with the reason.
 - **Postconditions:** The page shows the state that was read after the press, never the one asked for.
 - **Side effects:** On adds and enables a unit of the user's own systemd, `antigravity-cli-daemon.service`;
   off removes it. While it is on, that daemon can resume conversations that were cut off in the middle of
@@ -28,6 +29,10 @@ still required before these become canonical.
   - A start or a stop that did not answer in time is unknown, since it may have taken effect.
   - Pairing: there is none, so no button for it.
   - A second press of the same button does nothing.
+  - The state had changed since the console's row was drawn, so that the press would do what the row did
+    not warn of: nothing is done, and the row is drawn again. The bot's button names its direction.
+  - Another change is still running after 5 seconds, or, for on, the lock file cannot be opened: nothing
+    is changed.
 - **Invariants:**
   - Unknown is never shown as off.
   - The warning before "on" and the result both say that old work can go on, that it uses quota, and that

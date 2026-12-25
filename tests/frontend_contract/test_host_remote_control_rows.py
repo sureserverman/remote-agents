@@ -8,7 +8,6 @@ and offer pairing for the one that pairs. Nobody declaring one leaves no row and
 from __future__ import annotations
 
 import re
-from dataclasses import replace
 from html import unescape
 
 import pytest
@@ -271,4 +270,3 @@ def test_a_declared_title_is_never_repeated() -> None:
     titles = [spec.title for spec in declared]
     assert titles and len(set(titles)) == len(titles)
     assert sum(spec.pairs for spec in declared) <= 1
-    assert replace(declared[0], title="x").title == "x"

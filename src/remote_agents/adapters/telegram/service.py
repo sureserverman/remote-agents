@@ -2211,12 +2211,17 @@ class PrivateBotBoundary:
         all, and no provider change may cost the owner that list.
         """
         block = ""
-        for switch in self.backend.host_remote_controls.values():
-            try:
-                status = await switch.status()
-            except Exception:
-                _LOG.debug("host remote control read failed", exc_info=True)
+        switches = tuple(self.backend.host_remote_controls.values())
+        # At once: each reading may run its agent's program, and the list waits for them all.
+        readings = await asyncio.gather(
+            *(switch.status() for switch in switches), return_exceptions=True
+        )
+        for switch, status in zip(switches, readings, strict=True):
+            if isinstance(status, Exception):
+                _LOG.debug("host remote control read failed", exc_info=status)
                 continue
+            if isinstance(status, BaseException):
+                raise status
             reading = self.settings._host_reading(status)
             block += f"\n\n<code>{escape(switch.spec.title)} · {reading}</code>"
         return block

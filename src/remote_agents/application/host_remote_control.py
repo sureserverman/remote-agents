@@ -175,7 +175,8 @@ class HostRemoteControlService:
     drain counter, not a mutex -- it increments, clears an event, and yields, so two callers
     inside it run concurrently by design. `SessionService`'s mutations get their exclusion
     from `for_session(...)` beside it, and a host action has no session to key on. So this
-    service owns one lock, because it has exactly one subject: the machine.
+    service owns one lock, because it has exactly one subject: one agent's daemon on this
+    machine. There is one service for each agent that declares such a switch.
 
     Stated precisely, since the neighbouring guarantee is easy to assume: this lock
     serialises *host toggles against each other*. Toggles against launches are the
@@ -224,8 +225,8 @@ class HostRemoteControlService:
 
         Codex's adapter keeps one `codex app-server proxy` child alive from the first
         `status()` onward. That is one helper process per service, not one per call -- the
-        composition builds exactly one of these -- so this is orderly shutdown rather than a
-        leak being plugged. Tolerant of a port that has no `aclose`, because the protocol
+        composition builds one of these for each agent that declares a switch -- so this is
+        orderly shutdown rather than a leak being plugged. Tolerant of a port that has no `aclose`, because the protocol
         does not require one: a provider whose boundary opens nothing has nothing to close.
         """
         close = getattr(self._control, "aclose", None)

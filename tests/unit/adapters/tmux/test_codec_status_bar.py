@@ -256,6 +256,8 @@ def test_status_nothing_published_draws_no_remote_control_claim(console) -> None
 # --- the right end always fits (found by the Task 2.4 live drill) --------------------------------
 
 _RC_LONG_FULL = "Remote Control  claude Claude's default · codex unreachable"
+#: Three agents declare one since Antigravity's.
+_RC_THREE_FULL = "Remote Control  claude on · codex off · agy unknown"
 
 
 def _whole_right_ends(full: bool, typing: bool, words: str) -> set[str]:
@@ -269,7 +271,7 @@ def _whole_right_ends(full: bool, typing: bool, words: str) -> set[str]:
 
 
 @pytest.mark.parametrize("width", [84, 100, 130, 160, 161, 165, 170, 185, 200, 215, 240])
-@pytest.mark.parametrize("words", [_RC_ON_FULL, _RC_LONG_FULL])
+@pytest.mark.parametrize("words", [_RC_ON_FULL, _RC_LONG_FULL, _RC_THREE_FULL])
 @pytest.mark.parametrize("typing", [False, True])
 def test_status_right_end_is_whole_or_absent_at_every_width(console, width, words, typing) -> None:
     """At any width the right end is one whole candidate, never a fragment clipped at its left.

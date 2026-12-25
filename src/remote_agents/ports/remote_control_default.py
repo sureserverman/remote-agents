@@ -4,8 +4,8 @@ A third Remote Control port, and the three are not alternatives to each other --
 different subject and none can answer for another:
 
 - `ports/terminal.py` owns Claude's **pane** toggle: one live session, read by capturing it.
-- `ports/host_remote_control.py` owns Codex's **daemon** enrollment: this machine's link to
-  OpenAI's relay, read over a socket.
+- `ports/host_remote_control.py` owns an agent's **daemon** that opens this whole machine:
+  Codex's link to OpenAI's relay, and Antigravity's daemon.
 - this port owns a provider's **stored default**: what the owner has asked for next time,
   read from a file the provider itself reads at startup.
 

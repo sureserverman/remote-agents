@@ -16,8 +16,12 @@ the state is, because an owner who turns this off means it, and with no daemon i
 **One change at a time on this computer.** The bot and the console are two processes. Two presses of
 on would both read off and both start. An off beside an on would read off just before the start
 lands. So a change holds a lock file from its first command to its last reading. It is taken on the
-thread that runs the commands, because a cancelled press does not stop that thread. With no lock
-file the lock of this process is still held.
+thread that runs the commands, because a cancelled press does not stop that thread. Where the file
+cannot be opened, on is refused and off still runs.
+
+**A cancelled on starts nothing more.** The surface that asked is gone, so nobody would say that
+this computer was opened. Once the start itself runs it is let through. The service that is stopped waits
+for the thread, so the time limits below add up to less than its stop budget.
 
 **A change that was accepted and cannot be seen is unknown.** After a start, "off" is not believed
 either: the unit was just enabled and comes back by itself.
@@ -67,11 +71,11 @@ _COMMANDS = MappingProxyType(
 )
 
 #: Measured at 0.3 s for `status`, 1.3 s for a start and 1.0 s for a stop.
-_STATUS_SECONDS = 5.0
-_CHANGE_SECONDS = 20.0
+_STATUS_SECONDS = 3.0
+_CHANGE_SECONDS = 10.0
 
-#: Longer than the longest change: a start or a stop and the two readings around it.
-_TURN_SECONDS = 35.0
+#: How long a change waits for the one before it: two whole changes as they were measured.
+_TURN_SECONDS = 5.0
 _TURN_POLL_SECONDS = 0.02
 
 _IN_THIS_PROCESS = threading.Lock()
@@ -120,9 +124,16 @@ class AgyRemoteControl:
 
     async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         if desired is RemoteControlState.ACTIVE:
-            return await asyncio.to_thread(self._in_turn, self._turn_on)
+            gone = threading.Event()
+            try:
+                return await asyncio.to_thread(
+                    self._in_turn, lambda: self._turn_on(gone), alone=True
+                )
+            except asyncio.CancelledError:
+                gone.set()
+                raise
         if desired is RemoteControlState.INACTIVE:
-            return await asyncio.to_thread(self._in_turn, self._turn_off)
+            return await asyncio.to_thread(self._in_turn, self._turn_off, alone=False)
         raise ValueError(f"{desired!r} is not a direction to set")
 
     async def pair(self) -> PairingCode:
@@ -132,9 +143,14 @@ class AgyRemoteControl:
         found = resolve_profile_executable("agy", self._home)
         return str(found) if found is not None else None
 
-    def _in_turn(self, change: Callable[[], HostRemoteControlStatus]) -> HostRemoteControlStatus:
+    def _in_turn(
+        self, change: Callable[[], HostRemoteControlStatus], *, alone: bool
+    ) -> HostRemoteControlStatus:
+        """Run `change` in its turn. `alone` refuses it where the lock file cannot be opened."""
         try:
-            with _alone(self._lock):
+            with _alone(self._lock) as sure:
+                if alone and not sure:
+                    return _unknown(f"The lock file could not be opened. {_NOTHING_STARTED}")
                 return change()
         except _Failed as failed:
             return _unknown(str(failed))
@@ -154,12 +170,16 @@ class AgyRemoteControl:
             return _unknown("It answered something this version does not know.")
         return HostRemoteControlStatus.observed(connection, server_name=_name(rest))
 
-    def _turn_on(self) -> HostRemoteControlStatus:
+    def _turn_on(self, gone: threading.Event) -> HostRemoteControlStatus:
+        if gone.is_set():
+            return _unknown(_NOTHING_STARTED)
         before = self._status()
         if before.connection is HostConnection.CONNECTED:
             return before
         if before.connection is not HostConnection.DISABLED:
             return _unknown(f"{before.reason} {_NOTHING_STARTED}")
+        if gone.is_set():
+            return _unknown(_NOTHING_STARTED)
         code, out, err = self._ask(
             "start", _CHANGE_SECONDS, late="It did not answer in time and may have started."
         )
@@ -204,8 +224,10 @@ class AgyRemoteControl:
 
 
 @contextlib.contextmanager
-def _alone(path: Path | None) -> Iterator[None]:
-    """Hold this process's lock and then the file's, or raise `_Failed` when neither comes free."""
+def _alone(path: Path | None) -> Iterator[bool]:
+    """Hold this process's lock and then the file's, or raise `_Failed` when one does not come free.
+
+    It gives False where there is a file to hold and it cannot be opened."""
     deadline = time.monotonic() + _TURN_SECONDS
     busy = "Another change is still running. Nothing was changed."
     if not _IN_THIS_PROCESS.acquire(timeout=_TURN_SECONDS):
@@ -217,7 +239,7 @@ def _alone(path: Path | None) -> Iterator[None]:
                 if time.monotonic() >= deadline:
                     raise _Failed(busy)
                 time.sleep(_TURN_POLL_SECONDS)
-            yield
+            yield path is None or descriptor is not None
         finally:
             if descriptor is not None:
                 os.close(descriptor)
@@ -273,7 +295,7 @@ def host_remote_control(
     return HostRemoteControlSpec(
         control=AgyRemoteControl(home=home, lock=lock),
         title="Antigravity Remote Control",
-        summary="Antigravity opens this whole computer to your Google account.",
+        summary="Antigravity's, while on, opens this whole computer to your Google account.",
         cautions=MappingProxyType(
             {
                 RemoteControlState.ACTIVE: (

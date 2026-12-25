@@ -347,8 +347,8 @@ to provider-catalogued conversations started in a new managed tmux pane.
 **It is a property of this machine, not of a pane.** Claude's Remote Control is a fixed action
 on one live owned pane. Codex's is a machine-wide setting on the shared `codex app-server`
 daemon: turning it on enrols this host with OpenAI's relay so a paired phone can drive the
-agent sessions running here. There is one reading and one toggle for the whole computer, and
-both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
+agent sessions running here. Codex has one reading and one toggle for the whole computer
+(Antigravity has another, of its own), and both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
 fact about any session.
 
 **Which command each direction runs, and the one that is never run.** Turning it *on* picks

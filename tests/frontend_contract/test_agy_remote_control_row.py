@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from html import unescape
 
@@ -136,7 +137,9 @@ async def _bot(daemon: Daemon, presses: int) -> Seen:
     return Seen(before, after)
 
 
-async def _console(daemon: Daemon, presses: int) -> Seen:
+async def _console(
+    daemon: Daemon, presses: int, before_press: Callable[[], None] = lambda: None
+) -> Seen:
     app = RemoteAgentsTui(
         TuiContext(backend=_backend(daemon), profiles=(), attach_argv=lambda _: ())
     )
@@ -153,6 +156,7 @@ async def _console(daemon: Daemon, presses: int) -> Seen:
             return _plain(next(str(o.prompt) for o in options if SPEC.title in str(o.prompt)))
 
         before = row()
+        before_press()
         # What Enter on the highlighted row does, as often as the owner pressed it.
         for _ in range(presses):
             screen.query_one("#choices", OptionList).action_select()
@@ -234,3 +238,17 @@ async def test_a_repeat_of_the_press_is_dropped(surface, use, before) -> None:
     daemon = Daemon(before, "off" if before == "on" else "on")
     await use(daemon, 2)
     assert len(daemon.asked) == 1, (surface, daemon.asked)
+
+
+@pytest.mark.parametrize(("drawn", "now"), [("on", "off"), ("off", "on")])
+async def test_the_console_acts_only_in_a_direction_its_row_had_drawn(drawn, now) -> None:
+    """The bot turned it between the drawing and the press. A press meant as "off" would turn it
+    on, with no warning drawn before it. The bot's own button names its direction."""
+    daemon = Daemon(drawn, "on")
+
+    def turned() -> None:
+        daemon.now = now
+
+    seen = await _console(daemon, 1, before_press=turned)
+    assert daemon.asked == []
+    assert _offers(seen.after) == {OFF if now == "on" else ON}

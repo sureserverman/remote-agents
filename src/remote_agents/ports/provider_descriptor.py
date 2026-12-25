@@ -18,8 +18,8 @@ the provider name the hook-install surface in `adapters.agents.registry` accepts
 vertical's `hooks.py` holds the configuration value), `activity` the `HookLicence` the
 same `hooks.py` declares — what its hook may record, which turn it marks, how it is observed
 and which kinds it reports, wired by every vertical since BL-050 — and `remote_control` the
-host-level Remote Control object, wired only by Codex because only Codex has a toggle
-whose subject is the machine rather than a pane.
+host-level Remote Control's spec, wired by each vertical whose toggle has the machine as its
+subject rather than a pane: Codex and Antigravity.
 
 Identity and capabilities are not the whole record: `reserved_keys` is a third kind of field,
 a declared set whose *empty* value is an answer rather than an absence. Its own docstring and

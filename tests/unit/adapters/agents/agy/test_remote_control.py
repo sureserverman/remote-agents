@@ -319,14 +319,53 @@ async def test_two_presses_of_on_start_once(tmp_path, monkeypatch, where) -> Non
     assert {r.connection for r in readings} == {HostConnection.CONNECTED}
 
 
-async def test_two_presses_start_once_where_no_lock_file_can_be_made(tmp_path) -> None:
-    program = Program(slow=0.05)
+async def test_with_no_lock_file_only_off_runs(tmp_path) -> None:
+    """The other process could then start it too, so on is refused; off is always safe."""
+    program = Program(on=True)
     (tmp_path / "file").write_text("")
-    lock = tmp_path / "file" / "agy.lock"
-    await asyncio.gather(
-        *(_control(program, lock=lock).set_state(RemoteControlState.ACTIVE) for _ in range(2))
+    control = _control(program, lock=tmp_path / "file" / "agy.lock")
+    _unknown(await control.set_state(RemoteControlState.ACTIVE), "Nothing was started")
+    assert program.ran == []
+    status = await control.set_state(RemoteControlState.INACTIVE)
+    assert status.connection is HostConnection.DISABLED
+
+
+@pytest.mark.parametrize(
+    ("desired", "ran"),
+    [(RemoteControlState.ACTIVE, []), (RemoteControlState.INACTIVE, [STOP, STATUS])],
+)
+async def test_a_press_cancelled_while_it_waits_starts_nothing_and_still_stops(
+    tmp_path, desired, ran
+) -> None:
+    """The bot or the console that asked is gone, so nobody would say that it went on."""
+    program, lock = Program(), tmp_path / "agy.lock"
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        waiting = asyncio.create_task(_control(program, lock=lock).set_state(desired))
+        await asyncio.sleep(0.1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    await asyncio.sleep(0.2)
+    assert program.ran == ran
+
+
+async def test_a_press_cancelled_during_its_first_reading_starts_nothing(tmp_path) -> None:
+    program = Program(slow=0.1)
+    pressing = asyncio.create_task(
+        _control(program, lock=tmp_path / "agy.lock").set_state(RemoteControlState.ACTIVE)
     )
-    assert program.ran.count(START) == 1
+    while not program.ran:
+        await asyncio.sleep(0.005)
+    pressing.cancel()
+    await asyncio.sleep(0.3)
+    assert program.ran == [STATUS]
+
+
+def test_the_longest_change_ends_within_the_services_stop_budget() -> None:
+    """A thread cannot be cancelled: the service that is stopped waits for it, for 30 s at most."""
+    longest = 2 * remote_control._STATUS_SECONDS + remote_control._CHANGE_SECONDS
+    assert remote_control._TURN_SECONDS + longest < 25
 
 
 async def test_off_waits_for_a_start_under_way_and_ends_it(tmp_path) -> None:
@@ -347,7 +386,7 @@ async def test_a_cancelled_press_still_keeps_the_next_one_out(tmp_path) -> None:
     program = Program(slow=0.05)
     control = _control(program, lock=tmp_path / "agy.lock")
     first = asyncio.create_task(control.set_state(RemoteControlState.ACTIVE))
-    while not program.ran:
+    while START not in program.ran:
         await asyncio.sleep(0.005)
     first.cancel()
     status = await control.set_state(RemoteControlState.ACTIVE)
