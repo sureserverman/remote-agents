@@ -66,6 +66,7 @@ from tui_feedback import announcements, status
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import settings as settings_screen
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
 )
@@ -784,6 +785,96 @@ async def test_a_write_that_raises_tells_the_owner_and_keeps_the_surface() -> No
 # Found by title and reached by walking the cursor, never by index. A later task inserts the
 # Claude limits-source row *between* the provider rows and these two, and a test that pressed
 # "down down enter" would then act on a different row while staying green.
+
+
+class _Stored:
+    """A switch both surfaces write: `now` is what the file holds."""
+
+    def __init__(self, now: object) -> None:
+        self.now = now
+        self.writes: list[object] = []
+
+    async def read(self) -> object:
+        return self.now
+
+    async def write(self, value: object) -> None:
+        self.writes.append(value)
+        self.now = value
+
+
+#: Each switch of the page that steps on from what is stored, with two of its values.
+_STEPPED = pytest.mark.parametrize(
+    ("port_name", "title", "shown", "since"),
+    [
+        ("claude_limits_source", "Claude limits source", "status-line", "usage-api"),
+        ("cursor_limits_source", "Grok limits", "off", "usage-api"),
+        ("opencode_limits_source", "OpenCode limits", "off", "usage-api"),
+        ("agy_limits_source", "Antigravity limits", "off", "usage-command"),
+        ("resume_after_limit", "Resume after a limit lifts", False, True),
+        ("early_reset_notice", "Early limits reset notice", "off", "1h"),
+        ("auto_rollover", "Roll over to a fresh session on handoff", False, True),
+        ("resume_interrupted", "Resume after restart", False, True),
+    ],
+)
+
+
+@_STEPPED
+async def test_a_press_on_a_row_that_is_out_of_date_changes_nothing(
+    port_name, title, shown, since, monkeypatch
+) -> None:
+    """The bot turned it on and the console still says "off": a press meant as "on" would turn it
+    off again. It draws the row anew instead, and a quick second press is not taken either."""
+    port = _Stored(shown)
+    context = _context()
+    app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
+    async with app.run_test() as pilot:
+        await _open_settings(app, pilot)
+        before = _row(app, title)
+        port.now = since
+        await _press_row(app, pilot, title)
+        assert port.writes == []
+        drawn = _row(app, title)
+        assert drawn != before
+        assert any("Nothing was changed" in said for said in announcements(app))
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert port.writes == []
+
+        monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.0)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(port.writes) == 1 and port.writes != [since]
+        assert _row(app, title) != drawn
+
+
+@_STEPPED
+async def test_a_press_as_a_refresh_turns_a_row_over_changes_nothing(
+    port_name, title, shown, since
+) -> None:
+    port = _Stored(shown)
+    context = _context()
+    app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
+    async with app.run_test() as pilot:
+        await _open_settings(app, pilot)
+        port.now = since
+        await app.screen.refresh_contents()
+        await _press_row(app, pilot, title)
+        assert port.writes == []
+
+
+@_STEPPED
+async def test_presses_that_follow_each_other_are_all_taken(port_name, title, shown, since) -> None:
+    """The hold is for a row that changed under the owner, not for one they are walking."""
+    port = _Stored(shown)
+    context = _context()
+    app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
+    async with app.run_test() as pilot:
+        await _open_settings(app, pilot)
+        await app.screen.refresh_contents()
+        await _press_row(app, pilot, title)
+        await _press_row(app, pilot, title)
+        assert len(port.writes) == 2
 
 
 async def _press_row(app: RemoteAgentsTui, pilot, title: str) -> None:

@@ -165,6 +165,10 @@ _LOG = logging.getLogger(__name__)
 #: another press on it, by a late reading or a refresh: a key may still be meant for the old row.
 HOST_SETTLE_SECONDS = 2.0
 _ONLY_JUST_NOW = "changed or was pressed only just now. Read the row and press again."
+_NOT_WHAT_IT_SHOWED = (
+    "was read again, and is not what this row showed. "
+    "Nothing was changed. Read the row and press again."
+)
 
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
 #: position it happened to be drawn at. A row found by index is a row that acts on the wrong
@@ -296,6 +300,10 @@ class _Reading[T]:
     format_line: Callable[[T | None], str]
     value: T | None = None
     stale: bool = False
+    #: What the row last showed, for a press that steps on from it.
+    drawn: T | None = None
+    #: When the value was last found to be another than the row showed, by `time.monotonic`.
+    turned_over: float | None = None
 
     async def read(self, reader: Callable[[], Awaitable[T]]) -> T:
         try:
@@ -316,6 +324,13 @@ class _Reading[T]:
             await self.read(reader)
         except Exception:
             _LOG.exception("Could not refresh %s", self.line())
+        if self.drawn is not None and self.value != self.drawn:
+            self.turned_over = time.monotonic()
+
+    def draw(self) -> str:
+        """The line, remembered as what the owner sees."""
+        self.drawn = self.value
+        return self.line()
 
     def line(self) -> str:
         line = self.format_line(self.value)
@@ -538,14 +553,14 @@ class SettingsScreen(ChoiceScreen):
                 for profile_id in (presets.unoffered if presets is not None else ())
             ),
             *(
-                (limits_row(setting), self._limits[setting.profile_id].line())
+                (limits_row(setting), self._limits[setting.profile_id].draw())
                 for setting in backend.limits_sources.values()
                 if setting.profile_id in self._limits
             ),
-            (_RESUME_ROW, self._resume.line()),
-            (_EARLY_RESET_ROW, self._early_reset.line()),
-            (_ROLLOVER_ROW, self._rollover.line()),
-            (_RESTART_RESUME_ROW, self._restart_resume.line()),
+            (_RESUME_ROW, self._resume.draw()),
+            (_EARLY_RESET_ROW, self._early_reset.draw()),
+            (_ROLLOVER_ROW, self._rollover.draw()),
+            (_RESTART_RESUME_ROW, self._restart_resume.draw()),
             (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
             (
                 _ORDER_ROW,
@@ -655,6 +670,27 @@ class SettingsScreen(ChoiceScreen):
             )
         )
 
+    def _out_of_date[T](self, reading: _Reading[T], title: str) -> bool:
+        """Whether a press was made on a row that showed another value than is stored.
+
+        The bot writes the same settings, and this page is not a live view. A press steps on from
+        what is stored, so on such a row it would do another thing than the owner meant: "on"
+        would turn off what the bot had just turned on. The row is drawn again and the press is
+        the owner's to repeat, after `HOST_SETTLE_SECONDS`, so that a quick second one is not
+        taken for that. Presses on a row that nobody else changed are not held.
+        """
+        now, turned_over = time.monotonic(), reading.turned_over
+        moved = reading.value != reading.drawn
+        if not moved and (turned_over is None or now - turned_over >= HOST_SETTLE_SECONDS):
+            return False
+        reading.turned_over = now
+        self._draw_settings_rows()
+        if moved:
+            self.announce(f"{title} {_NOT_WHAT_IT_SHOWED}", severity="warning")
+        else:
+            self.announce(f"{title} {_ONLY_JUST_NOW}")
+        return True
+
     async def advance_declared_limits(self, profile_id: ProfileId) -> None:
         """One press on a limits row: read, write the next value, read back, say what it now
         is. One handler for every switch a vertical declares (ARCH-10).
@@ -678,7 +714,10 @@ class SettingsScreen(ChoiceScreen):
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {spec.title}…"):
-                    intended = next_choice(spec.cycle, await reading.read(port.read))
+                    held = await reading.read(port.read)
+                    if self._out_of_date(reading, spec.title):
+                        return
+                    intended = next_choice(spec.cycle, held)
                     await port.write(intended)
                     verified = await reading.read(port.read)
             except Exception as error:
@@ -704,8 +743,8 @@ class SettingsScreen(ChoiceScreen):
     async def flip_resume(self) -> None:
         """One press: read, flip, write, read back, say what it now is.
 
-        `advance_declared_limits`'s shape for a switch that asks nothing: the press flips from a
-        fresh read rather than from the drawn value (the bot writes the same file), and a refused
+        `advance_declared_limits`'s shape for a switch that asks nothing: a press on a row that is
+        out of date changes nothing (`_out_of_date`; the bot writes the same file), and a refused
         write is detected by the read-back, because the port cannot raise to say it declined.
         """
         port = self.services.backend.resume_after_limit
@@ -714,7 +753,10 @@ class SettingsScreen(ChoiceScreen):
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {RESUME_TITLE}…"):
-                    intended = not await self._resume.read(port.read)
+                    held = await self._resume.read(port.read)
+                    if self._out_of_date(self._resume, RESUME_TITLE):
+                        return
+                    intended = not held
                     await port.write(intended)
                     verified = await self._resume.read(port.read)
             except Exception as error:
@@ -743,7 +785,10 @@ class SettingsScreen(ChoiceScreen):
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {ROLLOVER_TITLE}…"):
-                    intended = not await self._rollover.read(port.read)
+                    held = await self._rollover.read(port.read)
+                    if self._out_of_date(self._rollover, ROLLOVER_TITLE):
+                        return
+                    intended = not held
                     await port.write(intended)
                     verified = await self._rollover.read(port.read)
             except Exception as error:
@@ -772,7 +817,10 @@ class SettingsScreen(ChoiceScreen):
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {EARLY_RESET_TITLE}…"):
-                    intended = next_early_reset_notice(await self._early_reset.read(port.read))
+                    held = await self._early_reset.read(port.read)
+                    if self._out_of_date(self._early_reset, EARLY_RESET_TITLE):
+                        return
+                    intended = next_early_reset_notice(held)
                     await port.write(intended)
                     verified = await self._early_reset.read(port.read)
             except Exception as error:
@@ -801,7 +849,10 @@ class SettingsScreen(ChoiceScreen):
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {RESTART_RESUME_TITLE}…"):
-                    intended = not await self._restart_resume.read(port.read)
+                    held = await self._restart_resume.read(port.read)
+                    if self._out_of_date(self._restart_resume, RESTART_RESUME_TITLE):
+                        return
+                    intended = not held
                     await port.write(intended)
                     verified = await self._restart_resume.read(port.read)
             except Exception as error:
@@ -936,8 +987,7 @@ class SettingsScreen(ChoiceScreen):
                     if held is not drawn:
                         self._draw_settings_rows()
                         self.announce(
-                            f"{title} was read again, and is not what this row showed. "
-                            "Nothing was changed. Read the row and press again.",
+                            f"{title} {_NOT_WHAT_IT_SHOWED}",
                             severity="warning",
                         )
                         return
