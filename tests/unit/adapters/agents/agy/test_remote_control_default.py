@@ -133,6 +133,13 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
             + "agy_start_connected = on }",
             id="after 99 others in one line",
         ),
+        pytest.param(
+            "remote_control = { x = { b = ']}, \"' }, agy_start_connected = { "
+            + "".join(f"n{at} = 1, " for at in range(99))
+            + "z = on } }",
+            id="holding 99 others in one line",
+        ),
+        "remote_control = { agy_start_connected = on, cursor_limits_source = 1 }",
         "remote_control = { hunter2 = [1, 2], agy_start_connected = { enabled = on } }",
         '"agy\\u005fstart_connected" = on',
         '"agy\\U0000005fstart_connected" = on',

@@ -10,7 +10,6 @@ import tomllib
 from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from functools import partial
-from itertools import islice
 from pathlib import Path
 
 
@@ -51,17 +50,13 @@ def _as_toml(text: str) -> dict[str, object] | None:
 def _key_stated_by(line: str) -> str:
     """The key of the schema that a line, cut off at its fault, gives a value to.
 
-    TOML itself is asked what each start of the line states, so that quotes, escapes, dots and
-    comments count as they do there, and a name inside the value is never taken for the key.
+    TOML itself is asked what the start of the line states, so that quotes, escapes, dots and
+    comments count as they do there, and a name inside the value is never taken for the key. No
+    name of the schema holds one of the two signs, so the first sign decides.
     """
     found = ""
-    while True:
-        for sign in islice(re.finditer("[=:]", line), _TRIES):
-            stated: object = _as_toml(f"{line[: sign.start()]}= 0")
-            if stated is not None:
-                break
-        else:
-            return found
+    while sign := re.search("[=:]", line):
+        stated: object = _as_toml(f"{line[: sign.start()]}= 0")
         while isinstance(stated, dict) and stated:
             name, stated = next(iter(stated.items()))
             if name not in _KEYS:
@@ -72,18 +67,24 @@ def _key_stated_by(line: str) -> str:
         value = line[sign.end() :].lstrip()
         if stated != 0 or not value.startswith("{"):
             return found
-        # A table on one line: the keys before the last whole one are not where the fault is.
-        line = value[1:]
-        for end in list(re.finditer("[,}]", value))[: -_TRIES - 1 : -1]:
-            if _as_toml(f"x = {value[: end.start()]}}}") is not None:
-                if end.group() == "}":
+        # A table on one line: its whole members are passed by, and the next one holds the fault.
+        line, start, depth = value[1:], 0, 1
+        for sign in _INLINE_SIGN.finditer(line):
+            depth += {"{": 1, "[": 1, "}": -1, "]": -1}.get(sign.group(), 0)
+            if depth == 0 or (depth == 1 and sign.group() == ","):
+                if _as_toml(f"x = {{{line[start : sign.start()]}}}") is None:
+                    break
+                if depth == 0:
                     return found
-                line = value[end.end() :]
-                break
+                start = sign.end()
+        line = line[start:]
+    return found
 
 
-_TRIES = 50
-"""How many signs of one line are tried: a line of the schema has a handful."""
+_INLINE_SIGN = re.compile(
+    r"""\"{3}(?:\\.|[^\\])*?\"{3}|'{3}.*?'{3}|"(?:\\.|[^"\\])*"|'[^']*'|[][{},]"""
+)
+"""What parts a table on one line, and the strings, in which none of it does."""
 
 
 def _unreadable(path: Path, error: Exception) -> str:
