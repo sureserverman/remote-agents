@@ -70,9 +70,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from difflib import unified_diff
 from pathlib import Path
 
 import pytest
@@ -250,18 +252,26 @@ async def settle(app, pilot, *, tries: int = 20) -> None:
     The early return is the screen that legitimately never highlights: a list with no rows.
     (PROJECTS used to be a second one, its keyboard resting in the filter; since the redesign
     it rests on the rows with the cursor drawn, like every other list.)
+
+    **Then the picture has to stand still.** The key bar is drawn after the rows, and one `pause()`
+    does not promise it: it ends when the process used no CPU for a moment, which is also how a
+    process looks that was given none. Cutting that wait short gives the failure CI had at 0.96.0.
     """
     from textual.widgets import OptionList
 
     for _ in range(tries):
         await pilot.pause()
         choices = app.screen.query_one("#choices", OptionList)
-        if not choices.options:
+        if not choices.options or choices.highlighted is not None or not choices.has_focus:
+            break
+    last, unchanged = app.export_screenshot(), 0
+    for _ in range(tries):
+        await pilot.pause()
+        now = app.export_screenshot()
+        unchanged = unchanged + 1 if now == last else 0
+        if unchanged == 2:
             return
-        if choices.highlighted is not None:
-            return
-        if not choices.has_focus:
-            return
+        last = now
 
 
 def _stamped() -> datetime:
@@ -802,10 +812,17 @@ def _assert_snapshot(app: RemoteAgentsTui, name: str) -> None:
             f"no baseline for {name!r}. Generate it with "
             f"REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the SVG before committing."
         )
-    if normalize(path.read_text(encoding="utf-8")) != svg:
+    baseline = normalize(path.read_text(encoding="utf-8"))
+    if baseline != svg:
+        # Without the generated ids, which are another number for any change at all.
+        was, now = (
+            re.sub(r"terminal-\d+", "terminal", text).splitlines() for text in (baseline, svg)
+        )
+        changed = list(unified_diff(was, now, "baseline", "now", lineterm="", n=0))
         raise AssertionError(
             f"{name} no longer renders as its baseline. If the change is intended, "
-            f"regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff."
+            f"regenerate with REMOTE_AGENTS_SNAPSHOT_UPDATE=1 and review the diff.\n"
+            + "\n".join(line[:300] for line in changed[:20])
         )
 
 
@@ -1519,3 +1536,14 @@ def test_no_committed_baseline_shows_the_empty_sentence_instead_of_the_grid() ->
         f"{offenders} still photograph the limits pane collapsed to a sentence. Every agent "
         "the host offers keeps a row; the sentence is reached only by a host offering none."
     )
+
+
+async def test_a_pause_that_ends_too_early_does_not_change_the_picture(monkeypatch) -> None:
+    """To Textual a process that is given no CPU looks idle, and `pause()` ends at once."""
+
+    async def at_once(*_args, **_options) -> None:
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr("textual.pilot.wait_for_idle", at_once)
+    (case,) = [state for state in _STATES if state.name == "SESSION_DETAIL_MISSING"]
+    await test_every_named_state_matches_its_baseline(case)
