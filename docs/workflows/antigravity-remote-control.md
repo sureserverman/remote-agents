@@ -69,11 +69,13 @@ still required before these become canonical.
   Antigravity's app or website until it ends. It needs no daemon and does not change the switch of
   WF-AGY-001 or Antigravity's own settings.
 - **Refusals:**
-  - `config.toml` cannot be written: nothing changes, and the answer says what it still is. Where the file
-    is broken as well, the answer says only that the change could not be confirmed: it reads as off, and
+  - `config.toml` cannot be written, or spells the key in a way that Settings does not rewrite (a dotted
+    key, an inline table): nothing changes, and the answer says what it still is and which key to change by
+    hand. Where the file is broken as well, the answer says only that the change could not be confirmed: it reads as off, and
     what it held counts again once it is repaired.
   - The file holds something else than `true` or `false`: the service and the console do not start, and
-    name the key. A file broken while they run reads as off.
+    name the key. In those that already run, the row reads off and no session starts connected. A file that
+    is no longer TOML reads as off too, and no session starts at all until it is repaired.
   - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
     console changes nothing, draws the row again and asks for another press.
   - A second quick press does not undo the first. The console ignores presses for two seconds after a
@@ -81,7 +83,8 @@ still required before these become canonical.
 - **Invariants:**
   - Off until the owner turns it on. Whatever cannot be read is off.
   - Two states. There is no "as Antigravity decides", because it has no such setting.
-  - The console's bar marks Antigravity on while this is on, also with the switch of WF-AGY-001 off.
+  - The console's bar marks Antigravity on for this too, also with the switch of WF-AGY-001 off. It reads
+    both once a minute, so it can be that much behind a press.
   - A connected session's pane shows a link that opens it. Whatever shows the pane shows the link, and
     Inspect in the bot sends it to the chat.
   - A conversation that was connected and is resumed with this off does not connect again.

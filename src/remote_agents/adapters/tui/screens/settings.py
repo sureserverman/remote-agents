@@ -72,9 +72,10 @@ is immediate and only the memory of it can fail.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from functools import partial
 
@@ -136,6 +137,7 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
     next_remote_control_default,
+    remote_control_default_by_hand,
     remote_control_default_line,
     remote_control_default_press,
     remote_control_default_word,
@@ -407,8 +409,23 @@ class SettingsScreen(ChoiceScreen):
 
     async def refresh_contents(self) -> None:
         """`ctrl+r`: re-read every row and redraw, leaving the cursor where it is."""
+        if not self.tui.busy:
+            self._drop_the_last_answer()
         await self._read_every_row()
         self._draw_settings_rows()
+
+    def _drop_the_last_answer(self) -> None:
+        """What an earlier press did is not to stand over rows that may say otherwise by now."""
+        if self.showing:
+            self.set_status(SETTINGS_INSTRUCTION)
+
+    @contextlib.asynccontextmanager
+    async def holding_the_guard(self) -> AsyncIterator[None]:
+        """Every press that does something comes through here. One that was refused is told in a
+        toast, which passes, and the answer to the press before it would be left standing."""
+        self._drop_the_last_answer()
+        async with super().holding_the_guard():
+            yield
 
     async def on_reveal(self) -> None:
         await self.refresh_contents()
@@ -944,7 +961,10 @@ class SettingsScreen(ChoiceScreen):
             if verified is intended:
                 self.set_status(f"{title} is now {word}. {spec.holds_for}".rstrip())
             else:
-                self.announce(f"{title} could not be changed; it is still {word}.")
+                by_hand = remote_control_default_by_hand(spec)
+                self.announce(
+                    f"{title} could not be changed; it is still {word}. {by_hand}".rstrip()
+                )
 
     def _host_row_line(self, profile_id: ProfileId) -> str:
         """One switch of this computer: its reading, then what the press it offers costs (DEC-169).

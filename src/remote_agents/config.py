@@ -17,6 +17,23 @@ class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
 
 
+def _key_on_the_line(path: Path, error: Exception) -> str:
+    """Which of this schema's keys stands on the line that is not TOML, or nothing.
+
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. Only a name
+    the schema has is repeated: whatever else is on the line was typed by somebody.
+    """
+    at = re.search(r"\(at line (\d+)", str(error))
+    if at is None or not isinstance(error, tomllib.TOMLDecodeError):
+        return ""
+    try:
+        line = path.read_text(encoding="utf-8").split("\n")[int(at.group(1)) - 1]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return ""
+    named = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
+    return f", the line of {named.group(1)}" if named and named.group(1) in _KEYS else ""
+
+
 def _unreadable(path: Path, error: Exception) -> str:
     """Say why a configuration could not be read, naming the path only when there is one.
 
@@ -31,7 +48,7 @@ def _unreadable(path: Path, error: Exception) -> str:
     actionable -- a permission problem or a bad encoding needs to say which file.
     """
     if path.exists():
-        return f"cannot read configuration: {error}"
+        return f"cannot read configuration: {error}{_key_on_the_line(path, error)}"
     return "cannot read configuration: no such file (the path is not shown)"
 
 
@@ -419,6 +436,20 @@ _OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
 """Every `[remote_control]` key is optional: a file without the table connects no session."""
 
 _WORKTREE_KEYS = {"copy", "projects"}
+
+_KEYS = frozenset().union(
+    _TOP_LEVEL_KEYS,
+    _PATH_KEYS,
+    _LIMIT_KEYS,
+    _CODEX_KEYS,
+    _ROLLOVER_KEYS,
+    _RESTART_KEYS,
+    _PERMISSION_KEYS,
+    _REMOTE_CONTROL_KEYS,
+    _WORKTREE_KEYS,
+)
+"""Every name this schema has, of a table or a key: what a message may repeat from the file."""
+
 _OPTIONAL_WORKTREE_KEYS = frozenset({"copy", "projects"})
 """Every `[worktrees]` key is optional: a file without the table copies the defaults."""
 
@@ -1480,7 +1511,7 @@ def _replace_limits_line(text: str, key: str, line: str) -> str:
 
 
 def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
-    """Swap or append one key line inside `[table]`, touching no other character.
+    """Swap one key's value, or append its line, inside `[table]`, touching no other character.
 
     Split on `\\n` alone rather than `str.splitlines`, which also breaks on form feeds and the
     Unicode separators -- legal inside a TOML string, and a line split there would be a byte
@@ -1494,6 +1525,12 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     if not lines[-1]:
         lines.pop()
     key_line = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    # What stands before the value and after it is the owner's: an indent, a comment. A value of
+    # another shape than one word or one plain string has its whole line replaced.
+    parts = re.compile(
+        rf"^(\s*{re.escape(key)}[ \t]*=[ \t]*)"
+        r"""(?:"[^"\\]*"|'[^']*'|[^\s"'#\[{]+)([ \t]*(?:#.*)?)$"""
+    )
 
     header = _LIMITS_HEADER if table == "limits" else _table_header(table)
     start = next((index for index, item in enumerate(lines) if header.match(item)), None)
@@ -1506,6 +1543,9 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     for index in range(start + 1, end):
         if key_line.match(lines[index]):
             ending = _LINE_END.search(lines[index])
+            kept = parts.match(_LINE_END.sub("", lines[index]))
+            if kept:
+                line = f"{kept.group(1)}{line.partition(' = ')[2]}{kept.group(2)}"
             lines[index] = line + (ending.group(0) if ending else "")
             return "".join(lines)
 

@@ -175,6 +175,10 @@ class Console:
         await self.pilot.pause()
         return self._row()[1] + "\n" + "\n".join(self.said)
 
+    def standing(self) -> str:
+        """The line over the rows, which stays until something else is written there."""
+        return self.app.screen._status_text()
+
     async def press_twice(self) -> None:
         await self.press()
         await self.press()
@@ -231,6 +235,7 @@ async def test_a_write_that_did_not_land_is_told_as_what_the_file_holds(
         after = await shown.press()
     assert _stored(path) is stored
     assert f"{TITLE} could not be changed; it is still {stored.value}." in after
+    assert "remote_control.agy_start_connected" in after, "the way that is left"
     assert "is now" not in after and HOLDS_FOR not in after
 
 
@@ -244,6 +249,33 @@ async def test_an_off_that_a_broken_file_refused_is_not_told_as_done(surface, tm
         after = await shown.press()
     assert "agy_start_connected = true" in path.read_text()
     assert f"{TITLE} is now" not in after
+
+
+@pytest.mark.parametrize("then", ["a press", "a refresh"])
+async def test_an_earlier_answer_never_stands_over_a_row_that_says_otherwise(
+    then, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(console, "HOST_SETTLE_SECONDS", 0.0)
+    path = _file(tmp_path, ON)
+    async with Console(path) as shown:
+        await shown.open()
+        await shown.press()
+        assert f"{TITLE} is now off" in shown.standing()
+        _file(tmp_path, ON)
+        if then == "a press":
+            await shown.press()
+        else:
+            await shown.app.screen.refresh_contents()
+        assert f"{TITLE} · on" in shown._row()[1]
+        assert "is now" not in shown.standing()
+
+
+async def test_a_second_quick_press_leaves_the_answer_to_the_first(tmp_path) -> None:
+    path = _file(tmp_path, OFF)
+    async with Console(path) as shown:
+        await shown.open()
+        await shown.press_twice()
+        assert f"{TITLE} is now on. {HOLDS_FOR}" in shown.standing()
 
 
 async def test_a_press_before_the_redraw_acts_on_the_drawn_row(tmp_path) -> None:

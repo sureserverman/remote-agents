@@ -56,6 +56,7 @@ from remote_agents.application.provider_settings import (
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
     next_remote_control_default,
+    remote_control_default_by_hand,
     remote_control_default_press,
 )
 from remote_agents.application.restart_resume_setting import (
@@ -858,10 +859,12 @@ class SettingsScreens(ScreenActions):
         *,
         carried: bool = False,
         holds_for: str = "",
+        by_hand: str = "",
     ) -> dict[str, object]:
         """Claim the press, write, read back and redraw. `carried` is a press whose button
         names its value: it writes that value without reading first, as those rows always did.
-        `holds_for` is said over the page with the value that landed.
+        `holds_for` is said over the page with the value that landed, and `by_hand` with one
+        that did not.
         """
         if choice is None:
             return _reply_arguments(self.root(f"{title} is unavailable."))
@@ -884,8 +887,8 @@ class SettingsScreens(ScreenActions):
         if landed != intended:
             notice = (
                 f"{escape(title)} could not be changed; it is still "
-                f"<code>{escape(labels.get(landed, str(landed)))}</code>."
-            )
+                f"<code>{escape(labels.get(landed, str(landed)))}</code>. {escape(by_hand)}"
+            ).rstrip()
             screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         return _reply_arguments(screen)
 
@@ -1045,6 +1048,7 @@ class SettingsScreens(ScreenActions):
                     lambda value: self.remote({profile_id: value}),
                     carried=named is not None,
                     holds_for=spec.holds_for,
+                    by_hand=remote_control_default_by_hand(spec),
                 )
         for setting in self.backend.limits_sources.values():
             reply = await self._limits_reply(setting, action, entity_id, token, message_id)

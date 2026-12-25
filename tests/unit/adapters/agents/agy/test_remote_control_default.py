@@ -102,6 +102,56 @@ async def test_a_write_that_cannot_land_changes_nothing_and_says_why(
     assert "agy_start_connected" in caplog.text
 
 
+@pytest.mark.parametrize("typed", ["on", "off", "True", "yes"])
+def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> None:
+    """`on` is what the row shows, so it is what a person types. It breaks the file, not the key."""
+    path = _file(tmp_path, "true")
+    path.write_text(path.read_text().replace("connected = true", f"connected = {typed}"))
+    with pytest.raises(ConfigError, match="agy_start_connected"):
+        load_config(path)
+    assert "agy_start_connected" in str(describe_schema_drift(path)["detail"])
+
+
+def test_a_broken_line_that_is_no_key_of_ours_is_not_quoted(tmp_path) -> None:
+    path = _file(tmp_path, "true")
+    path.write_text(path.read_text() + "hunter2 = secret\n")
+    with pytest.raises(ConfigError) as refused:
+        load_config(path)
+    assert "line" in str(refused.value)
+    assert "hunter2" not in str(refused.value) and "secret" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "agy_start_connected = {} # keep this off, please",
+        "  agy_start_connected={}",
+        "\tagy_start_connected  =  {}\t# why",
+    ],
+)
+@pytest.mark.parametrize("ending", ["\n", "\r\n", ""], ids=["lf", "crlf", "none"])
+async def test_a_write_keeps_the_rest_of_the_key_s_own_line(tmp_path, line, ending) -> None:
+    path = _file(tmp_path, "no table")
+    head = path.read_text() + "[remote_control]\n"
+    path.write_bytes((head + line.format("false") + ending).encode())
+    await _port(path).write(ON)
+    assert path.read_bytes() == (head + line.format("true") + ending).encode()
+
+
+@pytest.mark.parametrize("spelled", ["dotted", "inline"])
+async def test_a_spelling_the_writer_does_not_know_is_refused_whole(tmp_path, spelled) -> None:
+    path = _file(tmp_path, "no table")
+    stated = {
+        "dotted": "remote_control.agy_start_connected = true\n",
+        "inline": "remote_control = { agy_start_connected = true }\n",
+    }[spelled]
+    path.write_text(stated + path.read_text())
+    before = path.read_text()
+    await _port(path).write(OFF)
+    assert path.read_text() == before
+    assert await _port(path).read() is ON, "the row goes on saying that it is on"
+
+
 async def test_an_off_that_could_not_be_written_is_not_taken_for_one(tmp_path) -> None:
     """A file broken since still holds `true`. It reads off only until somebody repairs it."""
     path = _file(tmp_path, "true")

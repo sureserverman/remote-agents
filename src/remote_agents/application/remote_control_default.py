@@ -98,6 +98,16 @@ def remote_control_default_press(
     return f"A press sets: {REMOTE_CONTROL_DEFAULT_LABELS[target]}. {spec.cautions[target]}"
 
 
+def remote_control_default_by_hand(spec: RemoteControlDefaultSpec) -> str:
+    """The way that is left when a press could not be written: the key in the operator's file.
+
+    Empty where the choice is in the agent's own file, whose key is its vertical's to know.
+    """
+    if spec.config_key is None:
+        return ""
+    return f"It is remote_control.{spec.config_key} in config.toml, which you can change by hand."
+
+
 #: What a capability nobody wired reads as -- a host that wired no toggle at all, or a
 #: composition with no Claude provider. A declared absence is a reading (DEC-009/DEC-061), so
 #: the line is drawn and says this rather than being left out -- a missing line is
