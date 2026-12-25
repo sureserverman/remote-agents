@@ -127,14 +127,21 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
         "agy_start_connected = { cursor_limits_source = on }",
         "agy_start_connected.enabled = on",
         "remote_control = { hunter2 = 1, agy_start_connected = on }",
+        pytest.param(
+            "remote_control = { "
+            + "".join(f"n{at} = 1, " for at in range(99))
+            + "agy_start_connected = on }",
+            id="after 99 others in one line",
+        ),
         "remote_control = { hunter2 = [1, 2], agy_start_connected = { enabled = on } }",
         '"agy\\u005fstart_connected" = on',
         '"agy\\U0000005fstart_connected" = on',
     ],
 )
-def test_the_key_is_named_however_it_is_spelled(tmp_path, line) -> None:
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_the_key_is_named_however_it_is_spelled(tmp_path, line, newline) -> None:
     path = _file(tmp_path, "no table")
-    path.write_text(f"{line}\n{path.read_text()}")
+    path.write_text(f"# first\n{line}\n{path.read_text()}", newline=newline)
     with pytest.raises(ConfigError, match="the line of agy_start_connected$"):
         load_config(path)
 
@@ -209,9 +216,13 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
         "this key's name inside a list",
     ],
 )
-def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(tmp_path, line, ending) -> None:
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(
+    tmp_path, line, ending, newline
+) -> None:
     path = _file(tmp_path, "no table")
-    path.write_bytes(path.read_bytes() + b"[remote_control]\n" + line + b"\n")
+    whole = path.read_bytes() + b"[remote_control]\n" + line + b"\n"
+    path.write_bytes(whole.replace(b"\n", newline))
     with pytest.raises(ConfigError) as refused:
         load_config(path)
     assert str(refused.value).endswith(ending)

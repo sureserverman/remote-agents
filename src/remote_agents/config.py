@@ -26,7 +26,7 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
     """
     if isinstance(error, UnicodeDecodeError):
         before = error.object[: error.start].decode("utf-8", "replace")
-        above, _, line = before.rpartition("\n")
+        above, _, line = before.replace("\r\n", "\n").rpartition("\n")
     else:
         at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
         if at is None or not isinstance(error, tomllib.TOMLDecodeError):
@@ -74,11 +74,12 @@ def _key_stated_by(line: str) -> str:
             return found
         # A table on one line: the keys before the last whole one are not where the fault is.
         line = value[1:]
-        for end in islice(re.finditer("[,}]", value), _TRIES):
+        for end in list(re.finditer("[,}]", value))[: -_TRIES - 1 : -1]:
             if _as_toml(f"x = {value[: end.start()]}}}") is not None:
                 if end.group() == "}":
                     return found
                 line = value[end.end() :]
+                break
 
 
 _TRIES = 50
