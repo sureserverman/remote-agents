@@ -4,8 +4,9 @@
 `config.toml` (`limits.early_reset_notice`), read afresh and written through the one config
 writer (DEC-088). One of `off`, `1h`, `6h`; `1h` by default.
 
-**Total on both verbs.** `read` answers the default for a file that is absent or malformed,
-and never raises. A failed `write` is one log line, and the read-back is what reports it.
+**A total read.** It answers the default for a file that is absent or malformed, and never
+raises. A failed `write` is one log line, and the read-back is what reports it, but over a file
+that cannot be read, where it raises.
 """
 
 from __future__ import annotations
@@ -21,5 +22,8 @@ class EarlyResetSettingPort(Protocol):
         ...
 
     async def write(self, value: str) -> None:
-        """Record the owner's choice. Never raises; the read-back reports a refused write."""
+        """Record the owner's choice. The read-back reports a refused write.
+
+        It raises only where the file cannot be read: the read-back would then state the default
+        for what the file holds."""
         ...

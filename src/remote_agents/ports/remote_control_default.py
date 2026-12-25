@@ -68,6 +68,7 @@ class RemoteControlDefaultPort(Protocol):
         `PROVIDER_DEFAULT` **removes** the stored value rather than writing a third one, so
         the provider resolves its own default afresh. A write that could not land is a
         forgotten choice, which the next `read` will report honestly. It raises only where that
-        read would show the refused choice as made.
+        read would tell it wrong: the refused choice shown as made, or a default for what a
+        file that cannot be read holds.
         """
         ...

@@ -241,15 +241,23 @@ async def test_the_rollover_switch_defaults_off_and_round_trips_through_the_conf
     assert await setting.read() is False, "a hand-edit underneath is read on the next call"
 
 
-async def test_a_refused_rollover_write_is_not_an_exception(tmp_path: Path) -> None:
-    from remote_agents.composition.limits_source import ConfigRolloverSetting
+@pytest.mark.parametrize(
+    ("setting_for", "asked", "default"),
+    [("ConfigRolloverSetting", True, False), ("ConfigEarlyResetSetting", "off", "1h")],
+)
+async def test_a_write_over_a_broken_file_is_not_told_by_the_default(
+    tmp_path: Path, setting_for, asked, default
+) -> None:
+    """The read answers the default there, and a surface would say "it is still" that."""
+    from remote_agents.composition import limits_source
 
     path = _config(tmp_path, "this is not toml [[[\n")
-    setting = ConfigRolloverSetting(path)
+    setting = getattr(limits_source, setting_for)(path)
 
-    await setting.write(True)
+    with pytest.raises(ConfigError, match="cannot read config.toml"):
+        await setting.write(asked)
 
-    assert await setting.read() is False
+    assert await setting.read() == default
     assert path.read_text(encoding="utf-8") == "this is not toml [[[\n"
 
 

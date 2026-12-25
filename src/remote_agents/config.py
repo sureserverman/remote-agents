@@ -17,6 +17,14 @@ class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
 
 
+_UNREADABLE = (OSError, ValueError, RecursionError)
+"""What reading and parsing a file can raise: out of `tomllib`, a number of too many digits is a
+plain `ValueError`, and a list too deep a `RecursionError`."""
+
+_LONGEST_NAMED = 4096
+"""The longest line whose key is looked for: the search takes the square of the length."""
+
+
 def _key_on_the_line(path: Path, error: Exception) -> str:
     """Which of this schema's keys holds what is not TOML, or nothing.
 
@@ -27,14 +35,19 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
         before = error.object[: error.start].decode("utf-8", "replace")
         above, _, line = before.replace("\r\n", "\n").rpartition("\n")
     else:
-        at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
+        at = re.search(r"\(at (?:line (\d+), column (\d+)|end of document)\)$", str(error))
         if at is None or not isinstance(error, tomllib.TOMLDecodeError):
             return ""
         try:
-            lines = path.read_text(encoding="utf-8").split("\n")[: int(at.group(1))]
+            lines = path.read_text(encoding="utf-8").split("\n")
         except (OSError, UnicodeDecodeError):
             return ""
-        above, line = "\n".join(lines[:-1]), lines[-1][: int(at.group(2))]
+        if at.group(1):
+            lines = lines[: int(at.group(1))]
+            lines[-1] = lines[-1][: int(at.group(2))]
+        above, line = "\n".join(lines[:-1]), lines[-1]
+    if len(line) > _LONGEST_NAMED:
+        return ""
     # What is above does not end where the line starts: the line goes on with a longer value.
     key = "" if _as_toml(above) is None else _key_stated_by(line)
     return f", the line of {key}" if key else ""
@@ -572,7 +585,7 @@ def describe_schema_drift(path: Path) -> dict[str, object]:
     }
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # `UnicodeDecodeError` is a `ValueError`, not an `OSError`, so it was escaping both
         # here and in `load_config` below -- a truncated or wrongly-encoded config produced a
         # decode traceback rather than a diagnosis, from the command whose whole job is to
@@ -669,7 +682,7 @@ def load_config(path: Path) -> AppConfig:
     """Load and validate the complete non-secret TOML configuration."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # The same class as the handler in `describe_schema_drift` above, and the reason this
         # one matters independently: `serve`, `tui` and `add-project` all reach here, and a
         # non-UTF-8 config crashed each of them with a decode traceback instead of the
@@ -1196,7 +1209,7 @@ def require_readable(path: Path) -> None:
         tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
@@ -1213,7 +1226,7 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return default
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get(key) if isinstance(limits, dict) else None
@@ -1228,7 +1241,7 @@ def read_early_reset_notice(path: Path) -> str:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_EARLY_RESET_NOTICE
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get("early_reset_notice") if isinstance(limits, dict) else None
@@ -1250,7 +1263,7 @@ def read_resume_after_limit(path: Path, *, when_unsure: bool = DEFAULT_RESUME_AF
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     limits = raw.get("limits") if isinstance(raw, dict) else None
     if not isinstance(limits, dict):
@@ -1271,7 +1284,7 @@ def read_auto_rollover(path: Path) -> bool:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_AUTO_ROLLOVER
     rollover = raw.get("rollover") if isinstance(raw, dict) else None
     value = rollover.get("auto_rollover") if isinstance(rollover, dict) else None
@@ -1292,7 +1305,7 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     restart = raw.get("restart", {})
     if not isinstance(restart, dict):
@@ -1311,7 +1324,7 @@ def read_start_connected(path: Path, key: str) -> bool:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_START_CONNECTED
     section = raw.get("remote_control")
     return isinstance(section, dict) and section.get(key) is True
@@ -1349,7 +1362,7 @@ def read_permission_default(path: Path, profile: str) -> str:
     had a preset. Codex's means `approve_for_me` (DEC-133)."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         raise ConfigError("cannot read launch permissions") from error
     table, key = permission_key(profile)
     if table != profile:
@@ -1488,7 +1501,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         data = target.read_bytes()
         text = data.decode("utf-8")
         raw = tomllib.loads(text)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
         raise ConfigError(_unreadable(path, error)) from None
@@ -1509,7 +1522,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rewritten = _append_table(text, table, f"{key} = {rendered}")
     try:
         read_back = tomllib.loads(rewritten)[table][key]
-    except (tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+    except (ValueError, RecursionError, KeyError, TypeError) as error:
         raise ConfigError(f"refusing to write {table}.{key}: the result would not load") from error
     if read_back != value:
         raise ConfigError(f"refusing to write {table}.{key}: the result does not read back")

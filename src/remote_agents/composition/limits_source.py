@@ -15,8 +15,9 @@ So the rule it observes is DEC-015's, not a workaround of it: composition is whe
 and an adapter are allowed to meet, and the `composition` package is an enumerated member of
 the closed set that may do it.
 
-**A write never raises, which is the port's contract and not a courtesy.** A read of a file that
-cannot be read does, and the row says so, where it would otherwise state a default nobody chose.
+**A refused write is a log line, which is the port's contract and not a courtesy.** A read of a file
+that cannot be read raises, and the row says so, where it would otherwise state a default nobody
+chose. Where the read answers that default all the same, the write raises (`_raise_if_unreadable`).
 `write_limits_key` refuses in more shapes than any other writer in this project -- a file that
 does not parse, a missing `[limits]` table, a value outside the closed set, a file changed since
 it was read, a `[limits]` value whose continuation lines cannot be re-scanned -- and every one of
@@ -83,6 +84,12 @@ def _stated[**P, T](
     """What the file says, or `ConfigError` where it cannot be read: no default is stated for it."""
     require_readable(path)
     return read(path, *args, **kwargs)
+
+
+async def _raise_if_unreadable(path: Path) -> None:
+    """After a refused write, for a choice whose read answers its default over a broken file: read
+    back, that default would be told as what the file holds, which counts again once repaired."""
+    await asyncio.to_thread(require_readable, path)
 
 
 def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
@@ -192,13 +199,14 @@ class ConfigEarlyResetSetting:
         return await asyncio.to_thread(read_early_reset_notice, self._path)
 
     async def write(self, value: str) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
+        """Record the choice, or log why not. Raises only where the file cannot be read."""
         try:
             await asyncio.to_thread(write_limits_key, self._path, self._KEY, value)
         except ConfigError as error:
             _LOG.warning(
                 "the early-reset notice choice could not be written to %s: %s", self._path, error
             )
+            await _raise_if_unreadable(self._path)
         except Exception:
             _LOG.debug("the early-reset notice choice could not be written", exc_info=True)
 
@@ -222,11 +230,12 @@ class ConfigRolloverSetting:
         return await asyncio.to_thread(read_auto_rollover, self._path)
 
     async def write(self, value: bool) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
+        """Record the choice, or log why not. Raises only where the file cannot be read."""
         try:
             await asyncio.to_thread(write_config_key, self._path, self._TABLE, self._KEY, value)
         except ConfigError as error:
             _LOG.warning("the rollover switch could not be written to %s: %s", self._path, error)
+            await _raise_if_unreadable(self._path)
         except Exception:
             _LOG.debug("the rollover switch could not be written", exc_info=True)
 
@@ -282,8 +291,8 @@ class ConfigRemoteControlDefault:
     async def write(self, value: RemoteControlDefault) -> None:
         """Record the choice, or log why it could not be recorded.
 
-        A refusal that the read-back would show as done is raised: a file that no longer parses
-        reads off, and still holds the `true` that counts again once it is repaired.
+        A refusal is raised where the read-back would tell it wrong: over a file that cannot be
+        read, and where a refused file reads as the value that was asked for.
         """
         if value not in (RemoteControlDefault.ON, RemoteControlDefault.OFF):
             raise ValueError(f"{self._TABLE}.{self._key} is on or off, not {value!r}")
@@ -299,6 +308,7 @@ class ConfigRemoteControlDefault:
             _LOG.warning(
                 "%s.%s could not be written to %s: %s", self._TABLE, self._key, self._path, error
             )
+            await _raise_if_unreadable(self._path)
             if await self.read() is value:
                 raise
         except Exception:

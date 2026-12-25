@@ -7,6 +7,7 @@ Antigravity has no setting of its own for this. The stage's rule: on only where 
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,12 @@ async def test_a_write_that_cannot_land_changes_nothing_and_says_why(
     if stored == "read only":
         path.chmod(0o400)
     with caplog.at_level(logging.WARNING):
-        await _port(path).write(ON)
+        if stored == "not TOML":
+            # What it held counts again once it is repaired, so no answer may say "still off".
+            with pytest.raises(ConfigError):
+                await _port(path).write(ON)
+        else:
+            await _port(path).write(ON)
     assert (path.read_text() if path.exists() else None) == before
     assert await _port(path).read() is OFF
     assert "agy_start_connected" in caplog.text
@@ -234,6 +240,47 @@ def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(
         load_config(path)
     assert str(refused.value).endswith(ending)
     assert "hunter2" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1" * 5000, "[" * 20000],
+    ids=["a number too long to read", "a list too deep to read"],
+)
+async def test_what_the_parser_gives_up_on_is_refused_like_any_broken_file(tmp_path, value) -> None:
+    path = _file(tmp_path, "true")
+    path.write_text(path.read_text().replace("connected = true", f"connected = {value}"))
+    with pytest.raises(ConfigError) as refused:
+        load_config(path)
+    assert value[:50] not in str(refused.value)
+    assert describe_schema_drift(path)["readable"] is False
+    assert await _port(path).read() is OFF
+
+
+@pytest.mark.parametrize("value", ['"on', "", "[1"])
+def test_a_last_line_without_its_end_names_the_key(tmp_path, value) -> None:
+    path = _file(tmp_path, "true")
+    path.write_text(path.read_text().replace("connected = true\n", f"connected = {value}"))
+    with pytest.raises(ConfigError, match="the line of agy_start_connected$"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b'limits = { x = "' + b'\\"' * 200_000,
+        b"limits = { " * 40_000 + b"\xff",
+        b"[" * 400_000 + b"\xff",
+    ],
+    ids=["a string never closed", "tables in tables", "lists in lists"],
+)
+def test_a_long_broken_line_is_refused_at_once(tmp_path, line) -> None:
+    path = _file(tmp_path, "no table")
+    path.write_bytes(path.read_bytes() + line + b"\n")
+    began = time.monotonic()
+    with pytest.raises(ConfigError):
+        load_config(path)
+    assert time.monotonic() - began < 5
 
 
 def test_a_broken_line_that_is_no_key_of_ours_is_not_quoted(tmp_path) -> None:

@@ -240,15 +240,39 @@ async def test_a_write_that_did_not_land_is_told_as_what_the_file_holds(
 
 
 @both
-async def test_an_off_that_a_broken_file_refused_is_not_told_as_done(surface, tmp_path) -> None:
+async def test_an_off_that_a_broken_file_refused_is_not_told_as_done(
+    surface, tmp_path, monkeypatch
+) -> None:
     """The file still holds `true`, so every session connects again once it is repaired."""
+    monkeypatch.setattr(console, "HOST_SETTLE_SECONDS", 0.0)
     path = _file(tmp_path, ON)
     async with surface(path) as shown:
         await shown.open()
         path.write_text(path.read_text() + "broken = = 1\n")
         after = await shown.press()
+        again = await shown.press() if isinstance(shown, Console) else after
     assert "agy_start_connected = true" in path.read_text()
-    assert f"{TITLE} is now" not in after
+    for said in (after, again):
+        assert f"{TITLE} is now" not in said
+        assert "still off" not in said
+    if surface is Console:
+        assert "Nothing was changed" in after
+        assert f"{TITLE} could not be confirmed" in again
+    else:
+        assert f"{TITLE} could not be changed or verified" in after
+
+
+@pytest.mark.parametrize("surface", [Bot, Console])
+async def test_a_press_over_a_broken_file_never_says_what_it_holds(surface, tmp_path) -> None:
+    """The row reads off, and the file holds a `true` that counts again once it is repaired."""
+    path = _file(tmp_path, ON)
+    path.write_text(path.read_text() + "broken line here\n")
+    async with surface(path) as shown:
+        assert f"{TITLE} · off" in await shown.open() or surface is Bot
+        after = await shown.press()
+    assert "agy_start_connected = true" in path.read_text()
+    assert "still off" not in after and f"{TITLE} is now" not in after
+    assert re.search("could not be (confirmed|changed or verified)", after)
 
 
 @pytest.mark.parametrize("then", ["a press", "a refresh"])
