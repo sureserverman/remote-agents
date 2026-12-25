@@ -157,7 +157,8 @@ from remote_agents.ports.host_pairing import PairingLink, PairingReading
 _LOG = logging.getLogger(__name__)
 
 #: How long a switch's result stands before its row takes another press. A second quick Enter waits
-#: behind the change and lands on the new row, which offers the way back.
+#: behind the change and lands on the new row, which offers the way back. A press that is dropped
+#: starts the time again, so that a key held down acts once.
 HOST_SETTLE_SECONDS = 2.0
 
 #: Stable ids for the rows, so `choose` routes on what the row *is* rather than on the
@@ -973,6 +974,7 @@ class SettingsScreen(ChoiceScreen):
         spec = control.spec
         settled = self._host_settled.get(profile_id)
         if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self._host_settled[profile_id] = time.monotonic()
             self.announce(f"{spec.title} has only just changed. Read the row and press again.")
             return
         drawn = self._host_drawn.get(profile_id, ())

@@ -297,6 +297,19 @@ async def test_a_second_enter_on_the_console_never_undoes_the_first(before, gap)
     assert len(daemon.asked) == 1, daemon.asked
 
 
+async def test_an_enter_that_is_held_down_acts_once(monkeypatch) -> None:
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.5)
+    daemon = Daemon("on", "off")
+    app = _app(daemon)
+    async with app.run_test(size=(120, 60)) as pilot:
+        await _open(app, pilot)
+        for _ in range(30):
+            await _enter(app)
+            await asyncio.sleep(0.05)
+        await pilot.pause()
+    assert daemon.asked == [RemoteControlState.INACTIVE]
+
+
 async def test_the_console_takes_the_way_back_once_the_result_has_stood(monkeypatch) -> None:
     monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0.1)
     daemon = Daemon("off", "on")

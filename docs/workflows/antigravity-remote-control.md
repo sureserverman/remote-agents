@@ -33,7 +33,8 @@ still required before these become canonical.
     next login. Off runs `stop`; if the unit is still set to start after it, the page names the command
     that ends that. This case was not seen on a real computer. On another system it is not looked for.
   - Pairing: there is none, so no button for it.
-  - A second quick press does nothing. A console row takes no press for 2 seconds after its result.
+  - A second quick press does nothing. A console row takes no press for 2 seconds after its result, or
+    after a press that it dropped.
   - The state is not the one the console's row was drawn with, or the row had none yet: nothing is done,
     and the row is drawn again. The bot's button names its direction.
   - Another change is still running after 5 seconds, or 9 for off, or, for on, the lock file cannot be opened: nothing
