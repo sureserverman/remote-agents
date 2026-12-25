@@ -90,12 +90,14 @@ def _limits(agent: ProviderDescriptor) -> str | None:
 
 
 def _remote(agent: ProviderDescriptor) -> str | None:
-    if agent.remote_control is not None:
-        return "yes, one switch for this computer"
-    if agent.remote_control_default is not None:
-        return "yes, per session, with a default in Settings"
     paired = agent.runtime is not None and agent.runtime.host_pairing is not None
-    return "yes, by pairing this computer" if paired else None
+    ways = (
+        (agent.remote_control is not None, "one switch for this computer"),
+        (agent.remote_control_default is not None, "per session, with a default in Settings"),
+        (paired, "by pairing this computer"),
+    )
+    named = " and ".join(words for declared, words in ways if declared)
+    return f"yes, {named}" if named else None
 
 
 def _turns(agent: ProviderDescriptor) -> str:
@@ -166,7 +168,6 @@ _ALL = ("claude", "codex", "opencode", "cursor-agent", "pi", "agy")
 _MODES = ("claude", "codex", "opencode", "cursor-agent", "agy")
 #: The agents whose command has only ever named one program.
 _ONE_PROGRAM = ("claude", "codex", "opencode", "pi", "agy")
-#: What Antigravity's vertical does not declare yet. A row leaves with the task that wires it.
 #: (row, agents) -> the decision or open backlog entry that explains the "no", and its reason.
 GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Checked before a restart resumes it that its conversation still exists", _ONE_PROGRAM): (

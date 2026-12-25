@@ -26,7 +26,7 @@ reasons are below the table.
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |
 | Roll a plan over to a fresh session | yes | yes | yes | yes | **no** (BL-183) | **no** (BL-186) |
 | Roll over with a note | yes | yes | yes | yes | **no** (BL-183) | **no** (BL-186) |
-| Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | **no** (BL-173) | **no** (DEC-193) | yes, one switch for this computer |
+| Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | **no** (BL-173) | **no** (DEC-193) | yes, one switch for this computer and per session, with a default in Settings |
 | Where its turns run | in its pane | in its shared daemon | on its server | in its pane | in its pane | in its pane |
 | A new version's screens are checked | yes | yes | yes | yes | yes | **no** (DEC-196) |
 | The program in its pane is verified before keys | **no** (DEC-177) | **no** (DEC-177) | **no** (DEC-177) | yes | **no** (DEC-177) | **no** (DEC-177) |

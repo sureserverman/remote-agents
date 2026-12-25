@@ -96,3 +96,29 @@ def test_every_named_entry_exists() -> None:
         headings |= set(re.findall(r"^## ((?:DEC|BL)-\d{3}) ", text, re.MULTILINE))
     named = {reference for reference, _reason in _RENDERER["GAPS"].values()}
     assert named - headings == set()
+
+
+_WAYS = {
+    "remote_control": "one switch for this computer",
+    "remote_control_default": "per session, with a default in Settings",
+    "runtime": "by pairing this computer",
+}
+
+
+@pytest.mark.parametrize("pairs", [True, False])
+@pytest.mark.parametrize("starts_connected", [True, False])
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_cell_names_each_way_an_agent_can_be_reached(
+    switch: bool, starts_connected: bool, pairs: bool
+) -> None:
+    agents = {str(agent.profile_id): agent for agent in provider_descriptors()}
+    (row,) = [r for r in _RENDERER["ROWS"] if r.title == "Reach it from its maker's own app"]
+    declared = {
+        "remote_control": agents["agy"].remote_control if switch else None,
+        "remote_control_default": agents["agy"].remote_control_default
+        if starts_connected
+        else None,
+        "runtime": agents["opencode"].runtime if pairs else None,
+    }
+    named = " and ".join(words for field, words in _WAYS.items() if declared[field] is not None)
+    assert row.how(replace(agents["agy"], **declared)) == (f"yes, {named}" if named else None)
