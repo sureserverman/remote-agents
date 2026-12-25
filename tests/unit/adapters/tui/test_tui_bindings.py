@@ -13,7 +13,7 @@ from stop_results import a_clean_stop, a_stop_that_did_not_take
 from textual.widgets import Input, OptionList
 from tui_feedback import announcements, status
 from tui_filter import settle_filter
-from tui_positions import position
+from tui_positions import position, press_until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -961,7 +961,7 @@ async def test_f9_asks_for_force_from_the_receiving_pane_and_escape_dismisses_it
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         assert isinstance(app.screen, ForceConfirmModal), "force did not ask before killing"
@@ -1113,7 +1113,7 @@ async def test_f9_on_a_session_detail_asks_about_that_detail_s_own_session() -> 
         await app.push_screen(SessionDetailScreen(str(subject.session_id)))
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         asked = position(app)
@@ -1208,7 +1208,7 @@ async def test_an_aborted_force_stop_leaves_the_projects_filter_exactly_as_the_o
         await settle_filter(pilot)
         typed = app.screen.query_one("#filter", Input).value
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
         asked = isinstance(app.screen, ForceConfirmModal)
 

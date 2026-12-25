@@ -11,7 +11,7 @@ from backends import SessionUseCaseDouble, backend_for
 from textual.widgets import OptionList
 from tui_feedback import announcements, breadcrumb
 from tui_feedback import status as _status
-from tui_positions import position
+from tui_positions import position, until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -255,6 +255,7 @@ async def test_a_detail_opened_with_force_shows_the_same_confirmation_as_the_row
 
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id), opening_action="force")
+        await until_asked(app)
         await pilot.pause()
         assert position(app) == "FORCE_MODAL", (
             "an opening force did not reach the confirmation the row reaches"
@@ -282,6 +283,7 @@ async def test_aborting_an_opened_confirmation_leaves_a_refreshed_detail() -> No
 
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id), opening_action="force")
+        await until_asked(app)
         await pilot.pause()
         assert position(app) == "FORCE_MODAL"
 
@@ -316,6 +318,7 @@ async def test_the_opening_action_does_not_fire_again_on_a_back_path() -> None:
 
     async with app.run_test() as pilot:
         await app.show_detail(str(record.session_id), opening_action="force")
+        await until_asked(app)
         await pilot.pause()
         assert position(app) == "FORCE_MODAL"
         await pilot.press("escape")

@@ -20,7 +20,7 @@ from backends import SessionUseCaseDouble, backend_for
 from stop_results import a_clean_stop, a_verified_force_stop
 from textual.widgets import OptionList
 from tui_feedback import status as _status
-from tui_positions import position
+from tui_positions import position, press_until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -854,7 +854,9 @@ async def test_the_force_key_on_the_list_leaves_the_surface_answering() -> None:
     async with app.run_test(size=(120, 30)) as pilot:
         await _sessions_list(app, pilot)
         try:
-            await asyncio.wait_for(pilot.press("f"), timeout=5)
+            async with asyncio.timeout(5):
+                await press_until_asked(app, "f")
+                await pilot.pause()  # The whole app answers, not only the question is drawn.
         except TimeoutError:
             await _pop_any_modal(app)
             raise AssertionError(
