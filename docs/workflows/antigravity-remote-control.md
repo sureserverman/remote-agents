@@ -74,7 +74,8 @@ still required before these become canonical.
     hand. Where the file is broken as well, the answer says only that the change could not be confirmed: it reads as off, and
     what it held counts again once it is repaired.
   - The file holds something else than `true` or `false`: the service and the console do not start, and
-    name the key. In those that already run, the row reads off and no session starts connected. A file that
+    they and `doctor` name the key. Where the value breaks the file over several lines, they say only where
+    the file breaks. In those that already run, the row reads off and no session starts connected. A file that
     is no longer TOML reads as off too, and no session starts at all until it is repaired.
   - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
     console changes nothing, draws the row again and asks for another press.

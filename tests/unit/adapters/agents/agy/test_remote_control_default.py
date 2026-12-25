@@ -130,6 +130,26 @@ def test_the_key_is_named_however_it_is_spelled(tmp_path, line) -> None:
         load_config(path)
 
 
+@pytest.mark.parametrize(
+    ("value", "where"),
+    [
+        ("[\n  hunter2,\n]", r"\(at line \d+, column \d+\)$"),
+        ('"""\nhunter2\n', r"\(at end of document\)$"),
+    ],
+    ids=["list", "string never closed"],
+)
+async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
+    tmp_path, value, where
+) -> None:
+    """The fault is then on a line without the key, so the place is all that is said (OD-48)."""
+    path = _file(tmp_path, "no table")
+    path.write_text(f"{path.read_text()}[remote_control]\nagy_start_connected = {value}")
+    with pytest.raises(ConfigError, match=where) as refused:
+        load_config(path)
+    assert "hunter2" not in str(refused.value)
+    assert await _port(path).read() is OFF
+
+
 def test_a_broken_line_that_is_no_key_of_ours_is_not_quoted(tmp_path) -> None:
     path = _file(tmp_path, "true")
     path.write_text(path.read_text() + "hunter2 = secret # agy_start_connected = on\n")
