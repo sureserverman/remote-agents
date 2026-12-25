@@ -1264,7 +1264,8 @@ def remote_control_defaults(
     module resolves the file it lives in, because a vertical asking the registry for its own
     path is a cycle -- the registry is the only module allowed to import the vertical
     (`test_a_provider_lives_in_one_package`). The composition root asks for the capability and
-    never learns which package implements it.
+    never learns which package implements it. A default kept in `config.toml` is not here: the
+    root builds it, for an adapter may not import `remote_agents.config`.
     """
     return {
         descriptor.profile_id: descriptor.remote_control_default.port(
@@ -1272,6 +1273,7 @@ def remote_control_defaults(
         )
         for descriptor in descriptors
         if descriptor.remote_control_default is not None
+        and descriptor.remote_control_default.port is not None
     }
 
 

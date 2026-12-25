@@ -978,7 +978,7 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
         assert set(governed) == declaring, (
             "the root must take the governed set from the descriptors rather than naming a profile"
         )
-        assert {str(profile) for profile in governed} == {"claude"}
+        assert {str(profile) for profile in governed} == {"claude", "agy"}
         assert (
             governed[ProfileId("claude")]
             is backend.remote_control_defaults[ProfileId("claude")].port
@@ -2323,6 +2323,7 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
     from remote_agents.bootstrap import local_context
     from remote_agents.config import load_config
     from remote_agents.domain.models import ProfileId
+    from remote_agents.domain.remote_control import RemoteControlDefault
     from remote_agents.production import ProductionPaths
 
     monkeypatch.delenv("TMUX", raising=False)
@@ -2355,7 +2356,11 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
         await setting.port.write(spec.default)
         assert await setting.port.read() == spec.default
 
-    assert list(backend.remote_control_defaults) == [ProfileId("claude")]
+    assert list(backend.remote_control_defaults) == [ProfileId("claude"), ProfileId("agy")]
+    agy_default = backend.remote_control_defaults[ProfileId("agy")]
+    assert backend.sessions._remote_control_defaults[ProfileId("agy")] is agy_default.port
+    await agy_default.port.write(RemoteControlDefault.ON)
+    assert load_config(config.path).agy_start_connected is True, "it wrote another file"
     claude_default = backend.remote_control_defaults[ProfileId("claude")]
     assert claude_default.title == "Claude Remote Control"
     assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (

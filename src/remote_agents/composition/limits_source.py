@@ -48,12 +48,14 @@ from remote_agents.config import (
     read_permission_default,
     read_resume_after_limit,
     read_resume_interrupted,
+    read_start_connected,
     require_readable,
     write_config_key,
     write_limits_key,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 _LOG = logging.getLogger(__name__)
@@ -257,3 +259,41 @@ class ConfigRestartResumeSetting:
             )
         except Exception:
             _LOG.debug("the restart-resume switch could not be written", exc_info=True)
+
+
+class ConfigRemoteControlDefault:
+    """`ports.remote_control_default.RemoteControlDefaultPort` over the operator's `config.toml`.
+
+    For an agent with no setting of its own to keep it in (`RemoteControlDefaultSpec.config_key`).
+    The launch and the Settings rows read the one instance. A file that cannot be read is off for
+    both, and that is what the row should say: no session starts connected while it is so.
+    """
+
+    _TABLE = "remote_control"
+
+    def __init__(self, path: Path, key: str) -> None:
+        self._path = path
+        self._key = key
+
+    async def read(self) -> RemoteControlDefault:
+        stored = await asyncio.to_thread(read_start_connected, self._path, self._key)
+        return RemoteControlDefault.ON if stored else RemoteControlDefault.OFF
+
+    async def write(self, value: RemoteControlDefault) -> None:
+        """Record the choice, or log why it could not be recorded."""
+        if value not in (RemoteControlDefault.ON, RemoteControlDefault.OFF):
+            raise ValueError(f"{self._TABLE}.{self._key} is on or off, not {value!r}")
+        try:
+            await asyncio.to_thread(
+                write_config_key,
+                self._path,
+                self._TABLE,
+                self._key,
+                value is RemoteControlDefault.ON,
+            )
+        except ConfigError as error:
+            _LOG.warning(
+                "%s.%s could not be written to %s: %s", self._TABLE, self._key, self._path, error
+            )
+        except Exception:
+            _LOG.debug("%s.%s could not be written", self._TABLE, self._key, exc_info=True)

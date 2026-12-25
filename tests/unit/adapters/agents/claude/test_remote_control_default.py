@@ -423,12 +423,14 @@ async def test_clearing_a_key_in_a_file_that_does_not_exist_creates_nothing(tmp_
     assert not path.exists(), f"the file was created holding {path.read_bytes()!r}"
 
 
-def test_only_claude_declares_a_remote_control_default() -> None:
-    """ARCH-10: the row is declared by the vertical that has the setting, and only Claude does."""
+def test_only_claude_keeps_its_default_in_a_file_of_its_own() -> None:
+    """ARCH-10: the row is declared by the vertical, over the provider's own file where it has the
+    setting. Only Claude has; Antigravity's is a key of `config.toml`."""
     from remote_agents.adapters.agents.registry import provider_descriptors
 
     declared = {str(d.profile_id): d.remote_control_default for d in provider_descriptors()}
-    assert {name for name, spec in declared.items() if spec is not None} == {"claude"}
+    kept = {name: spec.config_key for name, spec in declared.items() if spec is not None}
+    assert kept == {"claude": None, "agy": "agy_start_connected"}
     from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_TITLE
 
     assert declared["claude"].title == REMOTE_CONTROL_DEFAULT_TITLE == "Claude Remote Control"

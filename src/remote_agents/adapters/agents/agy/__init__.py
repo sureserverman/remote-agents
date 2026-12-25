@@ -11,6 +11,7 @@ from remote_agents.adapters.agents.agy.conversations import AgyConversationCatal
 from remote_agents.adapters.agents.agy.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.agy.limits_source import LIMITS_SOURCE, AgyLimitsSource
 from remote_agents.adapters.agents.agy.remote_control import host_remote_control
+from remote_agents.adapters.agents.agy.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.agy.screens import (
     AGY_COMPOSER,
     AGY_INTERRUPT,
@@ -77,6 +78,7 @@ def descriptor(
         usage=AgyLimitsSource(limits_switch, AgyUsageReader(home=home)),
         limits_source=LIMITS_SOURCE,
         remote_control=host_remote_control(home=home, lock=remote_control_lock),
+        remote_control_default=REMOTE_CONTROL_DEFAULT,
         reserved_keys=_RESERVED_KEYS,
         turn_interrupt=AGY_INTERRUPT,
         ask_answers=lambda context: AgyAskAnswers(

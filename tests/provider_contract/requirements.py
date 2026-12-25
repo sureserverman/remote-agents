@@ -254,7 +254,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "action_required_title": (SUPPORTED, "`⚑ 1 needs you` while a card waits; 1.6.3"),
         "screen_check": (UNSUPPORTED, "a new home stops at terms only the owner can accept"),
         "limits_source": (SUPPORTED, "`agy_limits_source`, off until the owner turns it on"),
-        "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
+        "remote_control_default": (SUPPORTED, "agy_start_connected in config.toml"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },
 }

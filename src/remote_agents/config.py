@@ -135,6 +135,9 @@ DEFAULT_AUTO_ROLLOVER = False
 DEFAULT_RESUME_INTERRUPTED = True
 """On unless the owner switches it off: a restart that lost the tmux server resumes its sessions."""
 
+DEFAULT_START_CONNECTED = False
+"""Off until the owner says so: it opens every later session to the outside."""
+
 DEFAULT_WORKTREE_COPY: tuple[str, ...] = (
     "CLAUDE.md",
     "AGENTS.md",
@@ -266,6 +269,14 @@ class AppConfig:
     `read_resume_interrupted` with `when_unsure=False`, so a half-edited file resumes nothing.
     """
 
+    agy_start_connected: bool = DEFAULT_START_CONNECTED
+    """Whether a new or resumed Antigravity session starts with its Remote Control on.
+
+    Optional and **off** when absent, in its own `[remote_control]` table. Written by the Settings
+    row on either surface through `write_config_key`. A launch reads it afresh through
+    `read_start_connected`, so a flip lands without a restart.
+    """
+
     worktree_copy: tuple[str, ...] = DEFAULT_WORKTREE_COPY
     """`[worktrees] copy`: the repo-relative files a new session worktree copies (BL-116)."""
 
@@ -306,8 +317,10 @@ class AppConfig:
         return self.worktree_copy if own is None else own
 
 
-_TOP_LEVEL_KEYS = {"paths", "limits", "rollover", "restart", "worktrees", "codex", "permissions"}
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"rollover", "restart", "worktrees", "codex", "permissions"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset(
+    {"rollover", "restart", "worktrees", "codex", "permissions", "remote_control"}
+)
+_TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
 _CODEX_KEYS = {"default_permissions"}
 _OPTIONAL_CODEX_KEYS = frozenset(_CODEX_KEYS)
 PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
@@ -400,6 +413,10 @@ MARK_AT_BOUNDS = (50, 99)
 _RESTART_KEYS = {"resume_interrupted"}
 _OPTIONAL_RESTART_KEYS = frozenset({"resume_interrupted"})
 """Every `[restart]` key is optional: a file without the table resumes by default (DEC-058)."""
+
+_REMOTE_CONTROL_KEYS = {"agy_start_connected"}
+_OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
+"""Every `[remote_control]` key is optional: a file without the table connects no session."""
 
 _WORKTREE_KEYS = {"copy", "projects"}
 _OPTIONAL_WORKTREE_KEYS = frozenset({"copy", "projects"})
@@ -553,6 +570,7 @@ def _schema_sections(
         ),
         ("rollover", _ROLLOVER_KEYS, _OPTIONAL_ROLLOVER_KEYS),
         ("restart", _RESTART_KEYS, _OPTIONAL_RESTART_KEYS),
+        ("remote_control", _REMOTE_CONTROL_KEYS, _OPTIONAL_REMOTE_CONTROL_KEYS),
         ("codex", _CODEX_KEYS, _OPTIONAL_CODEX_KEYS),
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
         ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
@@ -593,6 +611,10 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(rollover, _ROLLOVER_KEYS, "rollover", _OPTIONAL_ROLLOVER_KEYS)
     restart = _mapping(raw.get("restart", {}), "restart")
     _require_exact_keys(restart, _RESTART_KEYS, "restart", _OPTIONAL_RESTART_KEYS)
+    remote_control = _mapping(raw.get("remote_control", {}), "remote_control")
+    _require_exact_keys(
+        remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
+    )
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -660,6 +682,10 @@ def load_config(path: Path) -> AppConfig:
     resume_interrupted = _flag(
         restart.get("resume_interrupted", DEFAULT_RESUME_INTERRUPTED), "restart.resume_interrupted"
     )
+    agy_start_connected = _flag(
+        remote_control.get("agy_start_connected", DEFAULT_START_CONNECTED),
+        "remote_control.agy_start_connected",
+    )
     worktree_copy = (
         _copy_list(worktrees["copy"], "worktrees.copy")
         if "copy" in worktrees
@@ -684,6 +710,7 @@ def load_config(path: Path) -> AppConfig:
         resume_after_limit=resume_after_limit,
         auto_rollover=auto_rollover,
         resume_interrupted=resume_interrupted,
+        agy_start_connected=agy_start_connected,
         mark_at=mark_at,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
@@ -1192,6 +1219,20 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     return value if isinstance(value, bool) else when_unsure
 
 
+def read_start_connected(path: Path, key: str) -> bool:
+    """One `[remote_control]` switch as the file states it right now; total, never raising.
+
+    Off for everything that is not a stated `true`: a session is opened to the outside on this
+    answer, so nothing that is in doubt may read as on.
+    """
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return DEFAULT_START_CONNECTED
+    section = raw.get("remote_control")
+    return isinstance(section, dict) and section.get(key) is True
+
+
 def _permission_preset(value: object, name: str = "codex.default_permissions") -> str:
     if not isinstance(value, str) or value not in PERMISSION_PRESETS:
         raise ConfigError(f"{name} must name a supported permission preset")
@@ -1304,10 +1345,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]` and `[restart]` are the tables it may add.** Every key in them is optional
-    (DEC-058), so a host written before one existed has no such table; the first flip appends
-    the table and the key at the end of the file. `[limits]` is required, so a file without it
-    is refused.
+    **`[rollover]`, `[restart]` and `[remote_control]` are tables it may add.** Every key in them
+    is optional (DEC-058), so a host written before one existed has no such table; the first flip
+    appends the table and the key at the end of the file. `[limits]` is required, so a file
+    without it is refused.
 
     Two shapes it declines by design. A commented-out `# key = ...` line is a comment and is
     left as it is; the active line is appended after it. A `[limits]` table holding a value
@@ -1334,6 +1375,10 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _RESTART_KEYS:
             raise ConfigError(f"restart.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"restart.{key}"))
+    elif table == "remote_control":
+        if key not in _REMOTE_CONTROL_KEYS:
+            raise ConfigError(f"remote_control.{key} is not a key this schema writes")
+        rendered = _toml_value(_flag(value, f"remote_control.{key}"))
     elif table != "limits" or key not in _LIMIT_KEYS:
         raise ConfigError(f"{table}.{key} is not a key this schema writes")
     elif key == "claude_limits_source":

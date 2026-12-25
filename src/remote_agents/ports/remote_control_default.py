@@ -24,6 +24,9 @@ that would implement a local copy's *off* instead overrides the file
 provider looks. Which file that is, and how the key is spelled, is adapter knowledge and lives
 in exactly one module per provider (ARCH-02).
 
+**A provider with no such setting keeps the choice in our `config.toml`** (Antigravity): there is
+no value of its own for ours to disagree with, and the launch argument is what carries it.
+
 **Total, like every preference boundary in this project.** An implementation answers
 `PROVIDER_DEFAULT` for a file that is absent, empty, unreadable, malformed or carrying a value
 this version does not know, and never raises for reading one: a settings file the owner edited

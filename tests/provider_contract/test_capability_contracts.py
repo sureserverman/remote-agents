@@ -284,13 +284,25 @@ def test_limits_source_contract(descriptor) -> None:
 
 async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:
     """A provider declaring a stored Remote Control default gives its row a title and a port
-    factory; the port built over a settings file that does not exist yet answers a state
+    factory, or the key of `config.toml` that keeps it where the provider has no setting; the
+    port built over a settings file that does not exist yet answers a state
     rather than raising (DEC-085). A throwaway path, so the host's own file is never read."""
     from remote_agents.domain.remote_control import RemoteControlDefault
 
     spec = drive_or_skip(descriptor, "remote_control_default")
     assert spec.title.strip(), f"{descriptor.profile_id}'s default has no title"
-    port = spec.port(tmp_path / "absent" / "settings.json")
+    if spec.port is None:
+        # Kept in this project's own file: the key is one its schema writes and reads back.
+        from remote_agents.composition.limits_source import ConfigRemoteControlDefault
+
+        port = ConfigRemoteControlDefault(tmp_path / "absent" / "config.toml", spec.config_key)
+        stored = tmp_path / "config.toml"
+        stored.write_text("[limits]\n")
+        for state in spec.states:
+            await ConfigRemoteControlDefault(stored, spec.config_key).write(state)
+            assert await ConfigRemoteControlDefault(stored, spec.config_key).read() is state
+    else:
+        port = spec.port(tmp_path / "absent" / "settings.json")
     assert isinstance(await port.read(), RemoteControlDefault)
     assert not (tmp_path / "absent").exists(), "a read created the settings file"
 

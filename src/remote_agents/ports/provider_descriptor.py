@@ -38,6 +38,7 @@ from typing import Literal
 
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -762,16 +763,33 @@ class LimitsSourceSpec:
 class RemoteControlDefaultSpec:
     """A provider's stored Remote Control default, as its vertical declares it (ARCH-10).
 
-    The three-state setting a provider keeps in its own settings file (DEC-085): whether its
-    next session starts with Remote Control on, off, or as the provider decides. `port` builds
-    the port over that file; the file's path is the registry's to resolve
-    (`default_settings_path`), since a vertical asking the registry for its own path would be
-    an import cycle. The words a row shows for each state stay in
-    `application/remote_control_default.py` (DEC-091); the title is the vertical's.
+       The three-state setting a provider keeps in its own settings file (DEC-085): whether its
+       next session starts with Remote Control on, off, or as the provider decides. `port` builds
+       the port over that file; the file's path is the registry's to resolve
+       (`default_settings_path`), since a vertical asking the registry for its own path would be
+       an import cycle.
+
+       A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
+       the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
+       in its order; without a setting of the provider's there is nothing to leave to it.
+    The words a row shows for each state stay in
+       `application/remote_control_default.py` (DEC-091); the title is the vertical's.
     """
 
     title: str
-    port: Callable[[Path], RemoteControlDefaultPort]
+    port: Callable[[Path], RemoteControlDefaultPort] | None = None
+    config_key: str | None = None
+    states: tuple[RemoteControlDefault, ...] = (
+        RemoteControlDefault.ON,
+        RemoteControlDefault.OFF,
+        RemoteControlDefault.PROVIDER_DEFAULT,
+    )
+
+    def __post_init__(self) -> None:
+        if (self.port is None) == (self.config_key is None):
+            raise ValueError("a stored default lives in the provider's file or in config.toml")
+        if self.config_key is not None and RemoteControlDefault.PROVIDER_DEFAULT in self.states:
+            raise ValueError("config.toml holds on or off: there is no setting to leave it to")
 
 
 @dataclass(frozen=True, slots=True)

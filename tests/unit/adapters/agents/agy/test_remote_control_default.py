@@ -1,0 +1,118 @@
+"""Whether a new Antigravity session starts connected, kept in this project's `config.toml`.
+
+Antigravity has no setting of its own for this. The stage's rule: on only where the file states
+`true`; whatever cannot be read is off, because no session starts connected then.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import pytest
+
+from remote_agents.adapters.agents.agy.remote_control_default import REMOTE_CONTROL_DEFAULT
+from remote_agents.composition.limits_source import ConfigRemoteControlDefault
+from remote_agents.config import ConfigError, describe_schema_drift, load_config
+from remote_agents.domain.remote_control import RemoteControlDefault
+
+ON, OFF = RemoteControlDefault.ON, RemoteControlDefault.OFF
+NAME = "remote_control.agy_start_connected"
+
+STORED = {
+    "true": "\n[remote_control]\nagy_start_connected = true\n",
+    "false": "\n[remote_control]\nagy_start_connected = false\n",
+    "no table": "",
+    "no key": "\n[remote_control]\n",
+    "a word": '\n[remote_control]\nagy_start_connected = "yes"\n',
+    "a number": "\n[remote_control]\nagy_start_connected = 1\n",
+}
+
+
+def _file(tmp_path: Path, stored: str) -> Path:
+    path = tmp_path / "config.toml"
+    if stored == "no file":
+        return path
+    if stored == "not TOML":
+        path.write_text("[remote_control\nagy_start_connected = true\n")
+        return path
+    path.write_text(
+        f'# the owner\'s own words\n[paths]\ndev_root = "{tmp_path}"\n'
+        f'registry_path = "{tmp_path}/r.yaml"\ndatabase_path = "{tmp_path}/s.sqlite3"\n\n'
+        "[limits]\nmax_label_length = 40\nproject_page_size = 10\nactivity_poll_seconds = 30\n"
+        + STORED[stored]
+    )
+    return path
+
+
+def _port(path: Path) -> ConfigRemoteControlDefault:
+    assert REMOTE_CONTROL_DEFAULT.config_key is not None
+    return ConfigRemoteControlDefault(path, REMOTE_CONTROL_DEFAULT.config_key)
+
+
+@pytest.mark.parametrize(
+    ("stored", "loaded"), [("true", True), ("false", False), ("no table", False), ("no key", False)]
+)
+def test_a_stated_word_loads_and_an_absent_one_is_off(tmp_path, stored, loaded) -> None:
+    path = _file(tmp_path, stored)
+    assert load_config(path).agy_start_connected is loaded
+    assert describe_schema_drift(path)["readable"]
+
+
+@pytest.mark.parametrize("stored", ["a word", "a number", "no file", "not TOML"])
+def test_what_is_neither_is_refused_at_load(tmp_path, stored) -> None:
+    path = _file(tmp_path, stored)
+    with pytest.raises(ConfigError) as refused:
+        load_config(path)
+    if stored.startswith("a "):
+        assert NAME in str(refused.value) and "yes" not in str(refused.value)
+        # What `doctor` prints of the file.
+        assert any(NAME in line for line in describe_schema_drift(path)["invalid"])
+
+
+@pytest.mark.parametrize("stored", [*STORED, "no file", "not TOML"])
+async def test_only_a_stated_true_reads_on(tmp_path, stored) -> None:
+    assert await _port(_file(tmp_path, stored)).read() is (ON if stored == "true" else OFF)
+
+
+@pytest.mark.parametrize("wanted", [ON, OFF])
+@pytest.mark.parametrize("stored", STORED)
+async def test_a_write_reads_back_and_keeps_every_other_line(tmp_path, stored, wanted) -> None:
+    path = _file(tmp_path, stored)
+    before = path.read_text().removesuffix(STORED[stored])
+    await _port(path).write(wanted)
+    assert await _port(path).read() is wanted
+    assert load_config(path).agy_start_connected is (wanted is ON)
+    word = "true" if wanted is ON else "false"
+    assert path.read_text() == f"{before}\n[remote_control]\nagy_start_connected = {word}\n"
+
+
+@pytest.mark.parametrize("stored", ["no file", "not TOML", "read only"])
+async def test_a_write_that_cannot_land_changes_nothing_and_says_why(
+    tmp_path, stored, caplog
+) -> None:
+    path = _file(tmp_path, "false" if stored == "read only" else stored)
+    before = path.read_text() if path.exists() else None
+    if stored == "read only":
+        path.chmod(0o400)
+    with caplog.at_level(logging.WARNING):
+        await _port(path).write(ON)
+    assert (path.read_text() if path.exists() else None) == before
+    assert await _port(path).read() is OFF
+    assert "agy_start_connected" in caplog.text
+
+
+@pytest.mark.parametrize("stored", ["true", "false"])
+async def test_a_file_that_cannot_be_written_still_reads(tmp_path, stored) -> None:
+    path = _file(tmp_path, stored)
+    path.chmod(0o400)
+    assert load_config(path).agy_start_connected is (stored == "true")
+    assert await _port(path).read() is (ON if stored == "true" else OFF)
+
+
+async def test_there_is_no_third_state_to_store(tmp_path) -> None:
+    path = _file(tmp_path, "true")
+    assert REMOTE_CONTROL_DEFAULT.states == (ON, OFF)
+    with pytest.raises(ValueError):
+        await _port(path).write(RemoteControlDefault.PROVIDER_DEFAULT)
+    assert await _port(path).read() is ON

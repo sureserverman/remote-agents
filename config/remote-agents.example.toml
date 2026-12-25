@@ -59,3 +59,9 @@ auto_rollover = false
 # "context 83% - roll over?" on both surfaces. Only a mark: nothing is typed and nothing is sent.
 # Each value is an integer from 50 to 99; a profile left out is never marked. Not a Settings row.
 # mark_at = { claude = 80, codex = 85 }
+
+[remote_control]
+# Whether a new or resumed Antigravity session starts with its own Remote Control on. Then whoever
+# is signed in to your Google account can use that session from Antigravity's app or website for as
+# long as it runs. Off by default. Settings on either surface writes this key.
+agy_start_connected = false

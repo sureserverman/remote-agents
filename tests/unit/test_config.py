@@ -1603,6 +1603,7 @@ def _save_setting_in_child(path, table, key, value, ready, release, outcome, att
         ("limits", "resume_after_limit", False),
         ("rollover", "auto_rollover", True),
         ("restart", "resume_interrupted", False),
+        ("remote_control", "agy_start_connected", True),
         ("codex", "default_permissions", "ask"),
     ],
 )

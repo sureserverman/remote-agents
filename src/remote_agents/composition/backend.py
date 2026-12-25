@@ -92,6 +92,7 @@ from remote_agents.composition.limits_source import (
     ConfigChoiceSetting,
     ConfigEarlyResetSetting,
     ConfigPermissionSetting,
+    ConfigRemoteControlDefault,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
@@ -663,7 +664,15 @@ def compose_backend(
     # `SessionService.launch` reads it to decide the argv. A second instance would be a second
     # reader of the same file, which is harmless today and is exactly the shape that lets a
     # cached read drift from a written one tomorrow.
-    stored_defaults = remote_control_defaults(descriptors, paths.home)
+    providers_own = remote_control_defaults(descriptors, paths.home)
+    stored_defaults = {
+        descriptor.profile_id: providers_own.get(descriptor.profile_id)
+        or ConfigRemoteControlDefault(
+            config.path or paths.config_path, descriptor.remote_control_default.config_key
+        )
+        for descriptor in descriptors
+        if descriptor.remote_control_default is not None
+    }
     # One guard for the machine's one daemon, held by the launches of whichever provider owns
     # host Remote Control and by that provider's toggles (BL-037). Which provider's launches
     # attach to a daemon its toggle restarts is the descriptor's to say, not a name here.
