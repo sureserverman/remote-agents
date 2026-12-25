@@ -21,17 +21,25 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
     """Which of this schema's keys holds what is not TOML, or nothing.
 
     `key = on` breaks the file rather than the key, so no check of the key ever runs. The key is
-    the last one named before the fault, so a dotted or a quoted one and an inline table's are
-    found too. Only a name the schema has is repeated: whatever else is there was typed by somebody.
+    the last one named before the fault, so a dotted or a quoted one, one spelled with escapes and
+    an inline table's are found too, and the same goes for a byte that is not UTF-8. Only a name
+    the schema has is repeated: whatever else is there was typed by somebody.
     """
-    at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
-    if at is None or not isinstance(error, tomllib.TOMLDecodeError):
-        return ""
-    try:
-        line = path.read_text(encoding="utf-8").split("\n")[int(at.group(1)) - 1]
-    except (OSError, UnicodeDecodeError, IndexError):
-        return ""
-    named = re.findall(r"""([A-Za-z0-9_-]+)["']?\s*[=:]""", line[: int(at.group(2))])
+    if isinstance(error, UnicodeDecodeError):
+        before = error.object[: error.start].decode("utf-8", "replace").split("\n")[-1]
+    else:
+        at = re.search(r"\(at line (\d+), column (\d+)\)", str(error))
+        if at is None or not isinstance(error, tomllib.TOMLDecodeError):
+            return ""
+        try:
+            line = path.read_text(encoding="utf-8").split("\n")[int(at.group(1)) - 1]
+        except (OSError, UnicodeDecodeError, IndexError):
+            return ""
+        before = line[: int(at.group(2))]
+    before = re.sub(
+        r"\\(?:u|U0000)([0-9A-Fa-f]{4})", lambda escape: chr(int(escape.group(1), 16)), before
+    )
+    named = re.findall(r"""([A-Za-z0-9_-]+)["']?\s*[=:]""", before)
     return f", the line of {named[-1]}" if named and named[-1] in _KEYS else ""
 
 

@@ -121,6 +121,8 @@ def test_a_word_that_is_not_toml_is_refused_naming_the_key(tmp_path, typed) -> N
         "remote_control = { agy_start_connected = on }",
         "agy_start_connected: true",
         "agy_start_connected = 'on' # x = 1\nagy_start_connected = on",
+        '"agy\\u005fstart_connected" = on',
+        '"agy\\U0000005fstart_connected" = on',
     ],
 )
 def test_the_key_is_named_however_it_is_spelled(tmp_path, line) -> None:
@@ -148,6 +150,24 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
         load_config(path)
     assert "hunter2" not in str(refused.value)
     assert await _port(path).read() is OFF
+
+
+@pytest.mark.parametrize(
+    ("line", "ending"),
+    [
+        (b"agy_start_connected = \xff", ", the line of agy_start_connected"),
+        (b'agy_start_connected = "hunter2 \xff"', ", the line of agy_start_connected"),
+        (b"agy_start_connected = true\nhunter2 = \xff", "invalid start byte"),
+    ],
+    ids=["bare", "in a string", "another line"],
+)
+def test_a_byte_that_is_no_text_names_the_key_of_its_own_line(tmp_path, line, ending) -> None:
+    path = _file(tmp_path, "no table")
+    path.write_bytes(path.read_bytes() + b"[remote_control]\n" + line + b"\n")
+    with pytest.raises(ConfigError) as refused:
+        load_config(path)
+    assert str(refused.value).endswith(ending)
+    assert "hunter2" not in str(refused.value)
 
 
 def test_a_broken_line_that_is_no_key_of_ours_is_not_quoted(tmp_path) -> None:
