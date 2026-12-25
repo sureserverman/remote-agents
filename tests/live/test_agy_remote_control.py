@@ -1,11 +1,11 @@
 """Opt-in: the real daemon goes on and off through the service both surfaces press.
 
-It runs no turn of its own. But a start opens this computer to the owner's account, and resumes each
-conversation that a drill left in the middle of a turn, which may run commands and spends quota
-(`docs/acceptance-agy-remote-control.md` § Start). So it has an opt-in of its own, which a run of all
-live tests does not set, and the limit is read before and after. Nothing the program prints is shown
-when an assertion fails: its answer names the owner's account and holds a link that opens this
-computer.
+It runs no turn of its own. But a start opens this computer to the owner's account, and resumes
+each conversation that a drill left in the middle of a turn, which may run commands and spends
+quota (`docs/acceptance-agy-remote-control.md` § Start). So it has an opt-in of its own, which a
+run of all live tests does not set, and the limit is read before and after. Nothing the program
+prints is shown when an assertion fails: its answer names the owner's account and holds a link that
+opens this computer.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ async def test_the_switch_turns_the_real_daemon_on_and_off(tmp_path: Path) -> No
     if os.environ.get("REMOTE_AGENTS_LIVE_AGY_DAEMON") != "1":
         pytest.skip(
             "BLOCKED: REMOTE_AGENTS_LIVE_AGY_DAEMON is not enabled: it opens this computer "
-            "for seconds, and a start resumes conversations that were cut off, which spends the limit"
+            "for seconds, and a start resumes conversations that were cut off, which spends quota"
         )
     # The production lock, so that the bot and the console wait for this one.
     lock = ProductionPaths.for_home(Path.home()).agy_remote_control_lock_path

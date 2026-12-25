@@ -20,8 +20,8 @@ thread that runs the commands, because a cancelled press does not stop that thre
 cannot be opened, on is refused and off still runs.
 
 **A cancelled on starts nothing more.** The surface that asked is gone, so nobody would say that
-this computer was opened. Once the start itself runs it is let through. The service that is stopped waits
-for the thread, so the time limits below add up to less than its stop budget.
+this computer was opened. Once the start itself runs it is let through. The service that is stopped
+waits for the thread, so the time limits below add up to less than its stop budget.
 
 **A change that was accepted and cannot be seen is unknown.** After a start, "off" is not believed
 either: the unit was just enabled and comes back by itself.
