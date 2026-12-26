@@ -159,7 +159,7 @@ async def test_a_row_written_before_the_migration_reads_as_unverified(tmp_path) 
 
 
 async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> None:
-    """Rollback: the build before this one knows 29 migrations and never names the table."""
+    """Rollback: the build before this one knows 29 migrations and never names `exact`."""
     path = tmp_path / "sessions.sqlite3"
     connection = open_database(path)
     session_id = SessionId.new()
@@ -176,6 +176,16 @@ async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> No
 
     assert row == (str(session_id), "cursor-agent", SessionState.RUNNING.value)
     assert current_version(rolled_back) == 30, "the older build leaves the newer schema alone"
+    # Its own insert names no `exact` column and still lands, reading back as no claim.
+    rolled_back.execute(
+        "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+        " VALUES (?, 'completed', NULL, 'reported', '2026-12-26T09:00:00+00:00')",
+        (str(session_id),),
+    )
+    rolled_back.commit()
+    assert rolled_back.execute(
+        "SELECT exact FROM agent_activity WHERE session_id = ?", (str(session_id),)
+    ).fetchall() == [(None,)]
 
 
 async def test_a_value_this_build_does_not_know_reads_as_unverified(tmp_path) -> None:

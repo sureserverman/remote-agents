@@ -345,5 +345,6 @@ class AgentActivity:
 
     `True` when the payload thread is bound to the session or is its resume source, `False` when
     the folder-and-time fallback placed it there, and `None` for an agent not filed by thread or
-    a record written before the flag was kept -- which reads as not exact.
+    a record written before the flag was kept -- no claim: it reads as not exact, and as a
+    finished turn that counts as before.
     """

@@ -571,6 +571,7 @@ class SuccessorRig(NoteRig):
     launched_state: SessionState = SessionState.RUNNING
     turns: dict[SessionId, list[datetime]] = field(default_factory=dict)
     spent: dict[SessionId, datetime] = field(default_factory=dict)
+    ready: object | None = None
 
     async def limit_reset(self, profile_id: ProfileId, session_id: SessionId | None):
         until = self.spent.get(session_id) if session_id is not None else None
@@ -610,6 +611,7 @@ class SuccessorRig(NoteRig):
             notes=FileHandoffNotes(),
             finished_turn=self.finished_turn,
             limit_reset=self.limit_reset,
+            ready=self.ready,
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
             working_folder=self.working_folder,
@@ -727,11 +729,41 @@ async def test_no_finished_turn_within_the_patience_fails_and_keeps_the_predeces
     assert not rig.note_folder(asked).exists()
 
 
-async def test_a_codex_successor_that_never_binds_times_out_with_its_predecessor_running(
+async def test_a_codex_successor_whose_thread_never_binds_fails_binding_failed(
+    tmp_path: Path,
+) -> None:
+    """Production's readiness gate refuses to type an unbound successor, keeping the old one."""
+    from remote_agents.application.permission_apply import Readiness
+    from remote_agents.application.rollover import BINDING_FAILED
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+
+    async def never_bound(session_id: SessionId, profile_id: ProfileId) -> Readiness:
+        return Readiness(bound=False)
+
+    rig.ready = never_bound
+    asked = await rig.to_handoff_ready()
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == BINDING_FAILED
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+    assert rig.stops == []
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))], (
+        "the successor was never typed the note"
+    )
+    assert not rig.note_folder(asked).exists()
+
+
+async def test_a_codex_successor_whose_only_finished_turn_is_not_exact_times_out(
     tmp_path: Path,
 ) -> None:
     """BL-169: a late turn of the predecessor filed under the successor by the folder
-    fallback is not the successor's own, so it cannot adopt the note rollover."""
+    fallback is not the successor's own, so with no exact turn it cannot adopt and times out."""
     from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
     from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 

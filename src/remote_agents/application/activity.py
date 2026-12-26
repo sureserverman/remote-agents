@@ -328,7 +328,8 @@ def _activity(record: dict) -> AgentActivity | _NoMeaning | None:
 
 
 def _exact_mark(value: object) -> bool | None:
-    """Accept only the boolean a thread-filed hook wrote; anything else is no claim."""
+    """Accept only the boolean a thread-filed hook wrote; anything else is no claim (not exact,
+    and a finished turn that counts as before)."""
     return value if isinstance(value, bool) else None
 
 

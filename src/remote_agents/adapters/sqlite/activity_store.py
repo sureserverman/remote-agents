@@ -271,7 +271,7 @@ def _instant(value: str) -> datetime:
 
 
 def _exact_flag(value: object) -> bool | None:
-    """NULL is not a claim either way: no stored value, no exact turn."""
+    """NULL is no claim: not exact, and a finished turn that counts as before (BL-169)."""
     return None if value is None else bool(value)
 
 
