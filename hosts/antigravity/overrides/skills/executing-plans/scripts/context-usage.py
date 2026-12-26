@@ -35,6 +35,7 @@ import sys
 STORE = "plan-context.json"
 SCHEMA = "antigravity-plan-context.v1"
 MAX_STORE_BYTES = 64 * 1024
+MAX_STATE_BYTES = 8 * 1024 * 1024
 STORE_MAX_AGE_S = 2 * 60
 STORE_FUTURE_S = 60
 MAX_SESSIONS = 8
@@ -234,13 +235,22 @@ def add_greens(greens, found, tokens, base, compacted):
     return out, bool(new)
 
 
+def _read_state_json(path):
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_STATE_BYTES + 1)
+        if len(raw) > MAX_STATE_BYTES:
+            return None
+        return json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def run_state(root):
     """The current run state at root when it is owned by this exact worktree/branch and
     carries a successful transition receipt for its run id; else None."""
-    try:
-        with open(os.path.join(root, ".claude", "plan-progress.json"), encoding="utf-8") as fh:
-            state = json.load(fh)
-    except (OSError, ValueError):
+    state = _read_state_json(os.path.join(root, ".claude", "plan-progress.json"))
+    if state is None:
         return None
     if not isinstance(state, dict):
         return None
@@ -429,8 +439,8 @@ def state_plan(cwd):
     if root is None:
         return None
     try:
-        with open(os.path.join(root, ".claude", "plan-progress.json"), encoding="utf-8") as fh:
-            plan = json.load(fh).get("plan")
+        doc = _read_state_json(os.path.join(root, ".claude", "plan-progress.json"))
+        plan = doc.get("plan") if isinstance(doc, dict) else None
     except (OSError, ValueError, AttributeError):
         return None
     if not isinstance(plan, str) or not plan:

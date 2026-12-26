@@ -407,9 +407,22 @@ def main():
         rc, doc, _ = cu(r)
         check("a sample from a conversation with no observed state transition is unknown",
               doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        repo_cmd = f"--repo {shlex.quote(str(r))}"
         neg = [
             ("subagent", dict(root_conv="parent-9")),
             ("grep mention", dict(command="grep plan-state.py transition docs/plan.md")),
+            ("echo mention with python token",
+             dict(command=f"echo python3 plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("grep mention with python token",
+             dict(command=f"grep python3 plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1 file")),
+            ("heredoc body text",
+             dict(command=f"cat <<'EOF'\npython3 plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1\nEOF")),
+            ("invalid extra argument",
+             dict(command=f"python3 plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1 --bogus 1")),
             ("non-transition command", dict(command="python3 plan-state.py show")),
             ("stale expected revision", dict(expected=3)),
             ("unknown operation id", dict(op_id="missing")),
@@ -430,6 +443,15 @@ def main():
         bind_session(big, cwd=t)
         check("a >64 KiB state binds (explicit --repo parsed from the command, not cwd)",
               (big / ".claude" / "plan-session-bindings.json").is_file())
+        # A heredoc that feeds stdin to the real transition command still binds.
+        h = t / "valid-heredoc"
+        make_repo(h, bind=False)
+        hcmd = (f"python3 plan-state.py transition --repo {shlex.quote(str(h))} "
+                "--expected-revision 2 --operation-id op1 <<'EOF'\n"
+                '{"phase": "task"}\nEOF')
+        bind_session(h, command=hcmd)
+        check("a real transition with a stdin heredoc binds",
+              (h / ".claude" / "plan-session-bindings.json").is_file())
         check("session bindings need the state-bound transition hook", bind_session(r))
         check("the observed transition writes the binding file", bind_file.is_file())
         rc, doc, _ = cu(r)

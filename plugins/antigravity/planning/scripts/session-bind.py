@@ -20,6 +20,7 @@ nothing; the hook prints nothing and always exits 0.
 import datetime
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -43,26 +44,33 @@ def _parse_flags(args):
     out = {"repo": None, "expected": None, "op_id": None}
     flags = (("repo", "--repo"), ("expected", "--expected-revision"),
              ("op_id", "--operation-id"))
+    seen = set()
     i = 0
     while i < len(args):
         arg = args[i]
         matched = False
         for key, flag in flags:
             if arg == flag:
-                if i + 1 >= len(args):
+                if i + 1 >= len(args) or key in seen:
                     return None
                 out[key] = args[i + 1]
+                seen.add(key)
                 i += 2
                 matched = True
                 break
             if arg.startswith(flag + "="):
+                if key in seen:
+                    return None
                 out[key] = arg[len(flag) + 1:]
+                seen.add(key)
                 i += 1
                 matched = True
                 break
         if not matched:
-            i += 1
-    if not isinstance(out["op_id"], str) or not out["op_id"]:
+            return None  # an argument plan-state.py would reject
+    if not isinstance(out["op_id"], str) or not out["op_id"] or "\x00" in out["op_id"]:
+        return None
+    if out["expected"] is None:
         return None
     try:
         out["expected"] = int(out["expected"])
@@ -73,12 +81,61 @@ def _parse_flags(args):
     return out
 
 
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^']+)'|\"([^\"]+)\"|\\?([A-Za-z_][A-Za-z0-9_]*))")
+WRAPPERS = {"env", "exec", "command", "nohup", "time"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+PY_FLAGS_WITH_VALUE = {"-W", "-X", "-Q"}
+
+
+def _strip_heredocs(cmd):
+    """Drop heredoc bodies (not operators) so text inside a document is not a command."""
+    lines = cmd.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        markers = list(HEREDOC.finditer(line))
+        cleaned = line
+        for match in reversed(markers):
+            cleaned = cleaned[:match.start()] + cleaned[match.end():]
+        out.append(cleaned)
+        i += 1
+        for match in markers:
+            strip_tabs = bool(match.group(1))
+            delim = match.group(2) or match.group(3) or match.group(4)
+            while i < len(lines):
+                candidate = lines[i].lstrip("\t") if strip_tabs else lines[i]
+                i += 1
+                if candidate == delim:
+                    break
+    return "\n".join(out)
+
+
+def _command_index(segment):
+    i = 0
+    while i < len(segment):
+        token = segment[i]
+        if ASSIGNMENT.match(token):
+            i += 1
+            continue
+        base = os.path.basename(token)
+        if base in WRAPPERS:
+            i += 1
+            if base == "env":
+                while i < len(segment) and (
+                        segment[i].startswith("-") or ASSIGNMENT.match(segment[i])):
+                    i += 1
+            continue
+        break
+    return i
+
+
 def parse_transition(cmd):
     """Flags of the last real `python ... plan-state.py transition ...` in a shell command."""
     if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64 * 1024:
         return None
+    text = _strip_heredocs(cmd).replace("\n", " ; ")
     try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
@@ -97,17 +154,23 @@ def parse_transition(cmd):
         segments.append(current)
     found = None
     for segment in segments:
-        for i, token in enumerate(segment):
-            if os.path.basename(token) != "plan-state.py":
-                continue
-            if i + 1 >= len(segment) or segment[i + 1] != "transition":
-                continue
-            if not any(_is_python(t) for t in segment[:i]):
-                continue
-            found = _parse_flags(segment[i + 2:])
-            break
+        i = _command_index(segment)
+        if i >= len(segment) or not _is_python(segment[i]):
+            continue
+        j = i + 1
+        while j < len(segment) and segment[j].startswith("-"):
+            flag = segment[j]
+            j += 1
+            if flag in PY_FLAGS_WITH_VALUE and j < len(segment):
+                j += 1
+        if j >= len(segment) or os.path.basename(segment[j]) != "plan-state.py":
+            continue
+        if j + 1 >= len(segment) or segment[j + 1] != "transition":
+            continue
+        found = _parse_flags(segment[j + 2:])
+        if found is None:
+            return None
     return found
-
 
 def _read_state(root):
     state = sb.read_json(str(root), ".claude/plan-progress.json", STATE_LIMIT)
@@ -241,12 +304,11 @@ def main():
         "project_root": root_real, "branch": branch,
         "updated": now,
     }
-    keep = sorted(bindings, key=lambda k: str((bindings[k] or {}).get("updated")),
-                  reverse=True)[:32]
+    keep = [conv] + [k for k in sorted(
+        (k for k in bindings if k != conv),
+        key=lambda k: str((bindings[k] or {}).get("updated")), reverse=True)][:31]
     doc = {"schema": sb.BINDING_SCHEMA,
-           "bindings": {k: bindings[k] for k in keep if conv in keep}}
-    if conv not in doc["bindings"]:
-        doc["bindings"][conv] = bindings[conv]
+           "bindings": {k: bindings[k] for k in keep}}
     sb.write_json(root, sb.BINDINGS, doc, BINDING_LIMIT)
     return 0
 

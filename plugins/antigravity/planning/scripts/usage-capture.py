@@ -36,6 +36,7 @@ from pathlib import Path
 STORE = "plan-context.json"
 SCHEMA = "antigravity-plan-context.v1"
 MAX_STORE_BYTES = 64 * 1024
+MAX_STATE_BYTES = 8 * 1024 * 1024
 MAX_SESSIONS = 8
 MAX_GREENS = 64
 MAX_SCAN = 200
@@ -216,16 +217,25 @@ def _displayed_root(cwd):
         return None
 
 
+def _read_state_file(path):
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_STATE_BYTES + 1)
+        if len(raw) > MAX_STATE_BYTES:
+            return None
+        state = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
 def _state_at(cwd):
     """(root, state) from the displayed run's worktree, else nearest ancestor state."""
     pinned = _displayed_root(cwd)
     if pinned is not None:
-        try:
-            state = json.loads((Path(pinned) / ".claude" / "plan-progress.json").read_text(encoding="utf-8"))
-            if isinstance(state, dict):
-                return pinned, state
-        except (OSError, ValueError):
-            pass
+        state = _read_state_file(Path(pinned) / ".claude" / "plan-progress.json")
+        if state is not None:
+            return pinned, state
     try:
         p = Path(cwd).resolve()
     except (OSError, ValueError):
@@ -233,11 +243,8 @@ def _state_at(cwd):
     for d in (p, *p.parents):
         f = d / ".claude" / "plan-progress.json"
         if f.is_file():
-            try:
-                state = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return None, None
-            if not isinstance(state, dict):
+            state = _read_state_file(f)
+            if state is None:
                 return None, None
             return str(d), state
     return None, None
