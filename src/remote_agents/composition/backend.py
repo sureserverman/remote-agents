@@ -14,6 +14,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
@@ -870,7 +871,10 @@ def compose_backend(
         shared_server=partial(_shares_server, runtime.servers),
         limits=read_limits,
         account_limits=account_limits_reader(
-            config.path or paths.config_path, descriptors, read_limits
+            config.path or paths.config_path,
+            descriptors,
+            read_limits,
+            EnteredKeyFile(paths.account_keys_path),
         ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),

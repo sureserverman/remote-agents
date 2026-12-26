@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 
 from remote_agents.adapters.accounts import registry
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.composition.limits_source import (
     ConfigChoiceSetting,
@@ -65,13 +66,18 @@ def account_limits_reader(
     path: Path,
     agents: Iterable[ProviderDescriptor],
     read_agents: Callable[[], Awaitable[tuple[AgentLimits, ...]]],
+    keys: EnteredKeyFile,
 ) -> Callable[[], Awaitable[tuple[AccountLimits, ...]]]:
     """Every account's reading: the agents' plans as `read_agents` answers them, then each
     provider account's, all asked at once."""
-    sources = tuple(agent.key_store for agent in agents if agent.key_store is not None)
+    stores = tuple(agent.key_store for agent in agents if agent.key_store is not None)
     switch_for = limits_switch_from_config(path, _TABLE)
     asks = tuple(
-        _reading(account, switch_for(account.switch), account.reader(sources).limits)
+        _reading(
+            account,
+            switch_for(account.switch),
+            account.reader((*stores, keys.source(account.id))).limits,
+        )
         for account in registry.account_descriptors()
     )
 
