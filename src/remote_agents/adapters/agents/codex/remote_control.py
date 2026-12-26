@@ -703,6 +703,7 @@ def host_remote_control() -> HostRemoteControlSpec:
     return HostRemoteControlSpec(
         control=CodexRemoteControl(),
         title="Codex Remote Control",
+        row="Codex · this computer",
         summary="Codex controls enrollment for the whole machine.",
         cautions=MappingProxyType(
             {

@@ -43,14 +43,19 @@ UNKNOWN = ProfileId("example-agent")
 
 SPEC = LimitsSourceSpec(
     title="Example agent limits",
+    row="Example agent",
     labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
+    short={"off": "off", "on": "example account"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
 )
 
 REMOTE_TITLE = "Example agent Remote Control"
-REMOTE_SPEC = RemoteControlDefaultSpec(REMOTE_TITLE, port=lambda _path: _StoredDefault())
+REMOTE_ROW = "Example agent · new sessions"
+REMOTE_SPEC = RemoteControlDefaultSpec(
+    REMOTE_TITLE, REMOTE_ROW, port=lambda _path: _StoredDefault()
+)
 
 
 class _Switch:

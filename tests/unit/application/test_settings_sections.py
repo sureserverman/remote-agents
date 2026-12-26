@@ -8,13 +8,27 @@ from dataclasses import replace
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from rich.cells import cell_len
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
-from remote_agents.application.settings_sections import (
-    SettingKind,
-    settings_sections,
+from remote_agents.application.early_reset_setting import EARLY_RESET_LABELS, EARLY_RESET_ROW
+from remote_agents.application.host_remote_control import (
+    OPENCODE_PAIRING_ROW,
+    opencode_pairing_word,
 )
+from remote_agents.application.permission_presets import PermissionSettings, permission_word
+from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_LABELS
+from remote_agents.application.restart_resume_setting import (
+    RESTART_RESUME_LABELS,
+    RESTART_RESUME_ROW,
+)
+from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_ROW
+from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_ROW
+from remote_agents.application.settings_sections import SettingKind, settings_sections
+from remote_agents.domain.models import ProfileId
+from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.host_pairing import PairingReading, PairingState, RemoteRouteState
 
 OWNER, CHAT = 7, 11
 
@@ -105,3 +119,84 @@ def test_the_bot_says_which_sections_have_nothing_wired() -> None:
     for title in _ONE_EACH:
         assert f"{title} is unavailable." in text
     assert "This terminal" not in text
+
+
+# --- The words of a row: a title and a value that fit one line ---------------------------------
+
+ROW_CELLS, VALUE_CELLS = 30, 24
+
+
+def _declared_remote_rows() -> list[str]:
+    descriptors = provider_descriptors()
+    return [
+        spec.row
+        for descriptor in descriptors
+        for spec in (descriptor.remote_control_default, descriptor.remote_control)
+        if spec is not None
+    ]
+
+
+def test_each_declared_remote_control_row_says_what_it_is_about() -> None:
+    assert sorted(_declared_remote_rows()) == [
+        "Antigravity · new sessions",
+        "Antigravity · this computer",
+        "Claude · new sessions",
+        "Codex · this computer",
+    ]
+
+
+def test_every_row_title_fits_and_none_is_used_twice() -> None:
+    titles = [
+        *_declared_remote_rows(),
+        OPENCODE_PAIRING_ROW,
+        RESUME_ROW,
+        RESTART_RESUME_ROW,
+        ROLLOVER_ROW,
+        EARLY_RESET_ROW,
+    ]
+    assert OPENCODE_PAIRING_ROW == "OpenCode · this computer"
+    assert len(set(titles)) == len(titles)
+    for title in titles:
+        assert 0 < cell_len(title) <= ROW_CELLS, title
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        REMOTE_CONTROL_DEFAULT_LABELS,
+        RESUME_LABELS,
+        RESTART_RESUME_LABELS,
+        ROLLOVER_LABELS,
+        EARLY_RESET_LABELS,
+        {preset: permission_word(preset) for preset in PermissionPreset},
+    ],
+    ids=["session default", "resume", "restart", "rollover", "early reset", "permissions"],
+)
+def test_every_value_has_a_word_of_its_own_that_fits(words) -> None:
+    assert len(set(words.values())) == len(words)
+    for word in words.values():
+        assert 0 < cell_len(word) <= VALUE_CELLS, word
+
+
+@pytest.mark.parametrize("state", PairingState, ids=str)
+def test_every_pairing_reading_fits(state) -> None:
+    said = {
+        route: opencode_pairing_word(PairingReading(state, False, route=route))
+        for route in RemoteRouteState
+    }
+    for route, word in said.items():
+        assert 0 < cell_len(word) <= VALUE_CELLS, (route, word)
+    if state in {PairingState.SERVING, PairingState.STOPPED}:
+        assert len(set(said.values())) == len(said), "whether a route is open is on the row"
+
+
+def test_an_agent_that_takes_no_preset_reads_none() -> None:
+    settings = PermissionSettings(
+        object(),  # type: ignore[arg-type]
+        profiles={ProfileId("example"): (PermissionPreset.ASK,)},
+        names={ProfileId("example"): "Example", ProfileId("other"): "Other"},
+    )
+    assert settings.row(ProfileId("example")) == "Example"
+    assert settings.row(ProfileId("other")) == "Other"
+    assert settings.word(ProfileId("example"), PermissionPreset.ASK) == "Ask me"
+    assert settings.word(ProfileId("other"), None) == "none"

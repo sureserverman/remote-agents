@@ -42,10 +42,12 @@ USAGE_API = "usage-api"
 #: carries the consequence.
 LIMITS_SOURCE = LimitsSourceSpec(
     title="Claude limits source",
+    row="Claude",
     labels={
         "status-line": "status line",
         USAGE_API: "usage API (reads your Claude credential, calls Anthropic)",
     },
+    short={"status-line": "status line", USAGE_API: "usage API"},
     cycle=("status-line", USAGE_API),
     config_key="claude_limits_source",
     default="status-line",

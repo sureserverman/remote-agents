@@ -9,6 +9,8 @@ from __future__ import annotations
 
 #: What the switch is called on both surfaces.
 RESTART_RESUME_TITLE = "Resume after restart"
+#: The same title where the row has one line of at most 30 cells.
+RESTART_RESUME_ROW = RESTART_RESUME_TITLE
 
 #: What each state is called. On is the default.
 RESTART_RESUME_LABELS: dict[bool, str] = {True: "on", False: "off"}

@@ -430,7 +430,9 @@ async def _session_tui(row: Row) -> Pressed:
 _EXAMPLE = ProfileId("example-agent")
 _SPEC = LimitsSourceSpec(
     title="Example agent limits",
+    row="Example agent",
     labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
+    short={"off": "off", "on": "example account"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",

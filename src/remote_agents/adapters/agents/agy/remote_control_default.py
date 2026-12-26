@@ -16,6 +16,7 @@ from remote_agents.ports.provider_descriptor import RemoteControlDefaultSpec
 
 REMOTE_CONTROL_DEFAULT = RemoteControlDefaultSpec(
     title="Antigravity sessions start connected",
+    row="Antigravity · new sessions",
     config_key="agy_start_connected",
     states=(RemoteControlDefault.ON, RemoteControlDefault.OFF),
     cautions=MappingProxyType(

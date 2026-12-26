@@ -22,7 +22,9 @@ from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteCont
 
 _SPEC = LimitsSourceSpec(
     title="Example limits",
+    row="Example",
     labels={"off": "off", "on": "on (reads a login, calls out)"},
+    short={"off": "off", "on": "on"},
     cycle=("off", "on"),
     config_key="example_limits_source",
     default="off",
@@ -56,6 +58,7 @@ def test_the_settings_are_frozen_records_carrying_the_profile_and_the_port() -> 
     limits = LimitsSourceSetting(ProfileId("example"), _SPEC, port)  # type: ignore[arg-type]
     spec = RemoteControlDefaultSpec(
         "Example RC",
+        "Example · new sessions",
         config_key="example",
         states=(RemoteControlDefault.ON, RemoteControlDefault.OFF),
     )

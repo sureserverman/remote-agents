@@ -745,6 +745,10 @@ class LimitsSourceSpec:
     and asks nothing (DEC-169), so a value that reads a login or calls out says both in its
     label: the label is the only place the owner learns it before the press.
 
+    `row` and `short` are the same row where it has one line: a title of at most 30 cells and,
+    for each value, a word of at most 24. A click acts at once, so where more than one source
+    can be chosen the short word names the source and is never a bare "on".
+
     `report` is the sentence `doctor` gives for each value, under `config_key` (BL-164): a
     value that reads a login or calls out names the file and the host, so the cost of the
     setting is legible from the report that shows it. A value it does not name is reported
@@ -752,7 +756,9 @@ class LimitsSourceSpec:
     """
 
     title: str
+    row: str
     labels: Mapping[str, str]
+    short: Mapping[str, str]
     cycle: tuple[str, ...]
     config_key: str
     default: str
@@ -776,10 +782,12 @@ class RemoteControlDefaultSpec:
     (DEC-169), and `holds_for` which sessions it holds for, told with the result. `summary` is a
     sentence for the bot's page. An agent that declares none of them has its row alone.
     The words a row shows for each state stay in `application/remote_control_default.py`
-    (DEC-091); the title is the vertical's.
+    (DEC-091); the title is the vertical's, and so is `row`, the title of at most 30 cells for a
+    list whose heading already says Remote Control.
     """
 
     title: str
+    row: str
     port: Callable[[Path], RemoteControlDefaultPort] | None = None
     config_key: str | None = None
     states: tuple[RemoteControlDefault, ...] = (

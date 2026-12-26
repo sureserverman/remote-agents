@@ -43,6 +43,7 @@ def _spec(title: str, *, pairs: bool) -> HostRemoteControlSpec:
     return HostRemoteControlSpec(
         control=object(),  # type: ignore[arg-type]
         title=title,
+        row=title.replace(" Remote Control", " · this computer"),
         summary=f"{title} is a switch for this computer.",
         cautions={
             RemoteControlState.ACTIVE: f"{title} on costs this.",

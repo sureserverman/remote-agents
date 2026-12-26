@@ -13,6 +13,7 @@ spellings the operator's file accepts is configuration knowledge (DEC-088).
 from __future__ import annotations
 
 import pytest
+from rich.cells import cell_len
 
 from remote_agents.application.provider_settings import next_choice
 
@@ -27,6 +28,9 @@ _V0842 = {
             "status-line": "status line",
             "usage-api": "usage API (reads your Claude credential, calls Anthropic)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Claude",
+        "short": {"status-line": "status line", "usage-api": "usage API"},
         "cycle": ("status-line", "usage-api"),
         "config": ("claude_limits_source", "status-line"),
     },
@@ -38,6 +42,9 @@ _V0842 = {
             "off": "off",
             "usage-api": "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Grok",
+        "short": {"off": "off", "usage-api": "on"},
         "cycle": ("off", "usage-api"),
         "config": ("cursor_limits_source", "off"),
     },
@@ -51,6 +58,9 @@ _V0842 = {
             # Added in 0.86.0 (DEC-170, BL-168): OpenCode's third value.
             "ollama-cloud": "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "OpenCode",
+        "short": {"off": "off", "usage-api": "OpenCode service", "ollama-cloud": "Ollama Cloud"},
         "cycle": ("off", "usage-api", "ollama-cloud"),
         "config": ("opencode_limits_source", "off"),
     },
@@ -61,6 +71,9 @@ _V0842 = {
             "off": "off",
             "usage-command": "on (reads `agy usage`, which calls Google with your login)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Antigravity",
+        "short": {"off": "off", "usage-command": "usage command"},
         "cycle": ("off", "usage-command"),
         "config": ("agy_limits_source", "off"),
     },
@@ -91,6 +104,27 @@ def test_each_vertical_declares_the_words_v0842_showed(profile: str) -> None:
     assert dict(spec.labels) == was["labels"]
     assert spec.cycle == was["cycle"]
     assert (spec.config_key, spec.default) == was["config"]
+    assert (spec.row, dict(spec.short)) == (was["row"], was["short"])
+
+
+@pytest.mark.parametrize("profile", list(_V0842))
+def test_a_row_and_each_of_its_words_fit_one_line(profile: str) -> None:
+    """30 cells for the title and 24 for the value: the two columns of the console's list."""
+    spec = _declared()[profile]
+    assert 0 < cell_len(spec.row) <= 30
+    assert set(spec.short) == set(spec.cycle)
+    for value, word in spec.short.items():
+        assert 0 < cell_len(word) <= 24, (value, word)
+    assert len(set(spec.short.values())) == len(spec.short), "two values read the same"
+
+
+@pytest.mark.parametrize("profile", list(_V0842))
+def test_a_switch_with_more_than_one_source_names_the_source(profile: str) -> None:
+    """A click acts at once, so "on" is enough only where there is one thing to turn on."""
+    spec = _declared()[profile]
+    sources = [value for value in spec.cycle if value != "off"]
+    if len(sources) > 1:
+        assert not {spec.short[value] for value in sources} & {"on", "off"}, dict(spec.short)
 
 
 def test_each_declared_config_key_and_default_is_the_config_s() -> None:

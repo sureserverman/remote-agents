@@ -993,6 +993,8 @@ def _use_refusal(action: PairingAction, use: ServiceUse | None) -> PairingFailur
 # ------------------------------------------------- OpenCode host pairing shared policy/words
 
 OPENCODE_PAIRING_TITLE = "OpenCode Remote Control"
+#: The same title where the row has one line of at most 30 cells.
+OPENCODE_PAIRING_ROW = "OpenCode · this computer"
 
 OPENCODE_PAIRING_STATUS_LABELS: dict[PairingState, str] = {
     PairingState.SERVING: "running",
@@ -1009,6 +1011,23 @@ OPENCODE_PAIRING_ROUTE_LABELS: dict[RemoteRouteState, str] = {
     RemoteRouteState.CONFIGURED: "remote route configured",
     RemoteRouteState.BROKEN: "remote route broken",
     RemoteRouteState.UNREADABLE: "route unreadable",
+}
+
+_OPENCODE_PAIRING_STATUS_WORDS: dict[PairingState, str] = {
+    PairingState.SERVING: "running",
+    PairingState.STOPPED: "stopped",
+    PairingState.DISABLED: "disabled in OpenCode",
+    PairingState.ABSENT: "not installed",
+    PairingState.FOREIGN_LISTENER: "port in use",
+    PairingState.BROKEN_ROUTE: "remote route broken",
+    PairingState.UNREADABLE: "unreadable",
+}
+
+_OPENCODE_PAIRING_ROUTE_WORDS: dict[RemoteRouteState, str] = {
+    RemoteRouteState.NONE: "local only",
+    RemoteRouteState.CONFIGURED: "remote route",
+    RemoteRouteState.BROKEN: "broken route",
+    RemoteRouteState.UNREADABLE: "unknown route",
 }
 
 OPENCODE_PAIRING_STATE_NOTES: dict[PairingState, str] = {
@@ -1159,6 +1178,18 @@ def opencode_pairing_line(reading: PairingReading | None) -> str:
         f"{OPENCODE_PAIRING_TITLE} · {OPENCODE_PAIRING_STATUS_LABELS[reading.state]}"
         f" · {OPENCODE_PAIRING_ROUTE_LABELS[reading.route]}"
     )
+
+
+def opencode_pairing_word(reading: PairingReading) -> str:
+    """The reading in at most 24 cells, where the row has one line.
+
+    The route is said beside a service that is there to be reached; every other state is a word
+    alone. `opencode_pairing_line` says both in full.
+    """
+    word = _OPENCODE_PAIRING_STATUS_WORDS[reading.state]
+    if reading.state not in {PairingState.SERVING, PairingState.STOPPED}:
+        return word
+    return f"{word} · {_OPENCODE_PAIRING_ROUTE_WORDS[reading.route]}"
 
 
 def opencode_pairing_actions(reading: PairingReading | None) -> tuple[PairingAction, ...]:

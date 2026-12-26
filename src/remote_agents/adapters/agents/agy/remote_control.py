@@ -316,6 +316,7 @@ def host_remote_control(
     return HostRemoteControlSpec(
         control=AgyRemoteControl(home=home, lock=lock),
         title="Antigravity Remote Control",
+        row="Antigravity · this computer",
         summary="Antigravity's, while on, opens this whole computer to your Google account.",
         cautions=MappingProxyType(
             {

@@ -22,6 +22,7 @@ from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 #: while unqualified; or the Ollama key OpenCode stores and ollama.com (DEC-170).
 LIMITS_SOURCE = LimitsSourceSpec(
     title="OpenCode limits",
+    row="OpenCode",
     labels={
         "off": "off",
         USAGE_API: (
@@ -29,6 +30,7 @@ LIMITS_SOURCE = LimitsSourceSpec(
         ),
         OLLAMA_CLOUD: "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
     },
+    short={"off": "off", USAGE_API: "OpenCode service", OLLAMA_CLOUD: "Ollama Cloud"},
     cycle=("off", USAGE_API, OLLAMA_CLOUD),
     config_key="opencode_limits_source",
     default="off",

@@ -74,7 +74,8 @@ class HostRemoteControl(Protocol):
 class HostRemoteControlSpec:
     """A provider's per-computer Remote Control, as its vertical declares it (DEC-167).
 
-    Both surfaces draw one row from each, in registry order, in the vertical's words.
+    Both surfaces draw one row from each, in registry order, in the vertical's words. `row` is
+    the title of at most 30 cells for a list whose heading already says Remote Control.
 
     `cautions` says what each direction does, and is drawn before the press, which acts at once
     (DEC-169). `summary` is the sentence of the row's group. `explanations` says what a reading
@@ -86,6 +87,7 @@ class HostRemoteControlSpec:
 
     control: HostRemoteControl
     title: str
+    row: str
     summary: str
     cautions: Mapping[RemoteControlState, str]
     explanations: Mapping[HostConnection, str] = field(default_factory=dict)

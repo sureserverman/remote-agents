@@ -55,10 +55,12 @@ USAGE_API = "usage-api"
 #: server it calls, and the Grok step once that login is unusable (DEC-160).
 LIMITS_SOURCE = LimitsSourceSpec(
     title="Grok limits",
+    row="Grok",
     labels={
         "off": "off",
         USAGE_API: "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
     },
+    short={"off": "off", USAGE_API: "on"},
     cycle=("off", USAGE_API),
     config_key="cursor_limits_source",
     default="off",
