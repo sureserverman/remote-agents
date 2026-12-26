@@ -17,7 +17,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 | `design-sync` | reading a design handoff from the host's design tool, not only a local pack | native | equivalent | equivalent | equivalent | equivalent | absent |
 | `context-usage` | a measured context-usage reading decides when a run hands off | native | equivalent | equivalent | equivalent | equivalent | absent |
 | `run-card` | after a compaction the run gets its place and its calls back | native | equivalent | equivalent | absent | equivalent | absent |
-| `commands` | slash commands the plugin ships (statusline install) | native | equivalent | absent | native | equivalent | equivalent |
+| `commands` | slash commands the plugin ships (statusline install) | native | equivalent | absent | native | equivalent | absent |
 
 ## Notes
 
@@ -86,4 +86,4 @@ Each feature's status per host: `native` (the host does it as the identity host 
 - **codex / `commands`** (absent): no slash commands: Codex invokes skills by name, and the one command installs a status line Codex does not have
 - **grok / `commands`** (native): a plugin command is listed among the skills (statusline); not invoked by the probe
 - **opencode / `commands`** (equivalent): the plugin's setup registers backlog, decisions and project-maturity through ctx.command.transform, each a prompt that hands off to its skill; the server's command list held all three (probe, 2.5.1); no statusline command, since the bar is the package's TUI slot and needs no setup step
-- **pi / `commands`** (equivalent): probe: test-build.py — the extension entry registers /planning-diagnose and fails loudly on an incompatible Pi extension API; Stage 3 adds the plan view and utility routes (provisional)
+- **pi / `commands`** (absent): lost until Stage 3 adds the plan view and utility routes; only /planning-diagnose ships in this build, and an incompatible extension API fails loudly at load

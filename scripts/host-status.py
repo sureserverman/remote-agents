@@ -20,11 +20,12 @@ the same code reads a throwaway home and a real one:
             `agent-plugin.json` of the package it names
   antigravity `agy plugin list --json` enabled entries, each by the `agent-plugin.json` of
             its installed path, else `<name>@local`; disabled entries do not load
-  pi        `settings.json` `packages` entries (agent dir from PI_CODING_AGENT_DIR or
-            ~/.pi/agent), local paths resolved relative to that settings file, each by
-            the `agent-plugin.json` of its package path, else `<package.json name>@local`;
-            `autoload: false` or empty per-resource filters do not load, and no
-            extension code is executed
+  pi        trusted project `.pi/settings.json` and agent-directory `settings.json`
+            `packages` entries (agent dir from PI_CODING_AGENT_DIR or ~/.pi/agent),
+            local paths resolved relative to the settings file that names them, deduped
+            by resolved path, each by the `agent-plugin.json` of its package path, else
+            `<package.json name>@local`; explicit empty per-resource filters disable a
+            package, `autoload: false` alone does not, and no extension code is executed
 
 Claude Code and Codex record the marketplace a plugin came from, and Grok does for a
 marketplace install. OpenCode and a local Grok install do not, and a name plus a
@@ -325,30 +326,30 @@ def pi():
     agent_dir = agent_dir.resolve() if agent_dir.exists() else agent_dir
     cfg = agent_dir / "settings.json"
     global_doc, global_packages = _pi_read_settings(cfg) if cfg.is_file() else ({}, [])
-    sources = [(agent_dir, global_packages)]
+    sources = [(agent_dir, global_packages, cfg)]
     project_dir = Path.cwd().resolve()
     project_settings = project_dir / ".pi" / "settings.json"
     if project_settings.is_file() and _pi_project_trusted(agent_dir, project_dir, global_doc):
         _pdoc, project_packages = _pi_read_settings(project_settings)
         # Project local paths resolve from the project .pi directory.
-        sources.append((project_dir / ".pi", project_packages))
+        sources.append((project_dir / ".pi", project_packages, project_settings))
 
     by_path = {}
-    for base_dir, packages in sources:
+    for base_dir, packages, settings_file in sources:
         for entry in packages:
             if isinstance(entry, str):
                 source, opts = entry, {}
             elif isinstance(entry, dict) and isinstance(entry.get("source"), str):
                 source, opts = entry["source"], dict(entry)
             else:
-                raise Unreadable(f"{cfg}: a packages entry is neither a source string nor an object")
+                raise Unreadable(f"{settings_file}: a packages entry is neither a source string nor an object")
             pkg = _pi_package_path(source, base_dir, agent_dir)
             if pkg is None:
                 continue
             if pkg.is_file():
                 continue  # a local extension file, not a package identity
             if not pkg.is_dir() or not os.access(pkg, os.R_OK | os.X_OK):
-                raise Unreadable(f"{cfg}: package path is unreadable: {pkg}")
+                raise Unreadable(f"{settings_file}: package path is unreadable: {pkg}")
             key = pkg.resolve()
             if key in by_path:
                 by_path[key].update(opts)

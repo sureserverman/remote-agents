@@ -13,6 +13,8 @@ Guarantees before the loader tests mean anything:
   - a missing helper, a wrong manifest version, an inherited model/effort pin, a
     missing extension entry and a missing role are caught by the built-output check;
   - `check-agent-pins.py` sweeps Pi's built agents clean;
+  - ask_owner's tool behavior is exercised directly: non-interactive persistence,
+    0600 mode, select/input answers, cancellation/error refusal and empty question;
   - `npm pack --dry-run` lists the publishable files, and a tarball packed to a temp
     directory and extracted elsewhere loads in Pi (when the binary is installed) with
     its diagnostic command and a skill.
@@ -190,6 +192,108 @@ def build(args, root=None, cwd=None):
     return subprocess.run(cmd + args, cwd=cwd or REPO, capture_output=True, text=True)
 
 
+def ask_owner_behavior_checks():
+    """Exercise the built ask_owner tool in Node with fake extension contexts."""
+    node = shutil.which("node")
+    pi = shutil.which("pi")
+    if not node or not pi:
+        print("SKIP  node or pi unavailable — ask_owner behavior not exercised")
+        return
+    pkg = None
+    cur = Path(pi).resolve()
+    for d in [cur, *cur.parents]:
+        manifest = d / "package.json"
+        if manifest.is_file():
+            try:
+                if json.loads(manifest.read_text(encoding="utf-8")).get("name") == \
+                        "@earendil-works/pi-coding-agent":
+                    pkg = d
+                    break
+            except ValueError:
+                pass
+    typebox = pkg / "node_modules" / "typebox" if pkg else None
+    if typebox is None or not typebox.is_dir():
+        print("SKIP  installed typebox unavailable — ask_owner behavior not exercised")
+        return
+    with tempfile.TemporaryDirectory() as t:
+        tmp = Path(t)
+        (tmp / "node_modules").mkdir()
+        os.symlink(typebox.resolve(), tmp / "node_modules" / "typebox")
+        shutil.copy(OUT / "src" / "index.ts", tmp / "index.ts")
+        project = tmp / "project"
+        project.mkdir()
+        script = r"""
+import fs from "node:fs";
+import path from "node:path";
+import factory from "./index.ts";
+const commands = {}, tools = {};
+factory({
+  on() {}, registerCommand(n, d) { commands[n] = d; },
+  registerTool(d) { tools[d.name] = d; },
+  getAllTools() { return [{ name: "ask_owner" }]; },
+});
+if (!commands["planning-diagnose"] || !tools["ask_owner"]) throw new Error("registration missing");
+const out = {};
+const project = process.argv[2];
+const ask = tools["ask_owner"];
+out.empty = await ask.execute("1", { question: "  " }, null, null, { hasUI: false, cwd: project });
+out.nonInteractive = await ask.execute("2", { question: "Which color?", options: ["red", "blue"] },
+  null, null, { hasUI: false, cwd: project });
+const pfile = path.join(project, ".claude", "pending-question.json");
+out.persistedFile = JSON.parse(fs.readFileSync(pfile, "utf-8"));
+out.persistedMode = fs.statSync(pfile).mode & 0o777;
+out.selected = await ask.execute("3", { question: "Which color?", options: ["red", "blue"] },
+  null, null, { hasUI: true, ui: { select: async () => "blue", input: async () => "unused" } });
+out.cancelled = await ask.execute("4", { question: "Which color?", options: ["red", "blue"] },
+  null, null, { hasUI: true, ui: { select: async () => undefined, input: async () => "unused" } });
+out.thrown = await ask.execute("5", { question: "Type one" }, null, null,
+  { hasUI: true, ui: { input: async () => { throw new Error("boom"); } } });
+out.typed = await ask.execute("6", { question: "Type one" }, null, null,
+  { hasUI: true, ui: { input: async () => "typed" } });
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run([node, "--input-type=module", "-", str(project)],
+                           input=script, capture_output=True, text=True, timeout=60,
+                           cwd=tmp)
+        ok_run = r.returncode == 0
+        data = {}
+        if ok_run:
+            try:
+                data = json.loads(r.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                ok_run = False
+        check("ask_owner loads in Node with fake extension API", ok_run,
+              (r.stderr or r.stdout)[-500:])
+        if not ok_run:
+            return
+        d = data
+        check("ask_owner rejects an empty question",
+              d.get("empty", {}).get("details", {}).get("error") == "empty question")
+        ni = d.get("nonInteractive", {}).get("details", {})
+        check("ask_owner persists a pending question outside interactive UI",
+              ni.get("persisted") is True and ni.get("answered") is False
+              and d.get("persistedFile", {}).get("question") == "Which color?"
+              and d.get("persistedFile", {}).get("options") == ["red", "blue"]
+              and d.get("persistedFile", {}).get("status") == "pending"
+              and d.get("persistedMode") == 0o600,
+              f"{ni}, file={d.get('persistedFile')}, mode={d.get('persistedMode')}")
+        sel = d.get("selected", {})
+        check("ask_owner returns an owner-selected answer from select",
+              sel.get("details", {}).get("answered") is True
+              and sel.get("details", {}).get("answer") == "blue", repr(sel))
+        for key, label in (("cancelled", "select cancel"), ("thrown", "input error")):
+            cur = d.get(key, {})
+            text = " ".join(c.get("text", "") for c in cur.get("content", []))
+            check(f"ask_owner refuses {label} as consent",
+                  cur.get("details", {}).get("answered") is False
+                  and cur.get("details", {}).get("cancelled") is True
+                  and "not consent" in text, repr(cur))
+        typed = d.get("typed", {})
+        check("ask_owner returns a typed answer from input",
+              typed.get("details", {}).get("answered") is True
+              and typed.get("details", {}).get("answer") == "typed", repr(typed))
+
+
 def npm_pack_checks():
     npm = shutil.which("npm")
     if not npm:
@@ -361,6 +465,7 @@ def main():
     check("check-agent-pins names the Pi build in its population",
           "Pi" in r.stdout, r.stdout[:300])
 
+    ask_owner_behavior_checks()
     npm_pack_checks()
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")

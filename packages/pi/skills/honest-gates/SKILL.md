@@ -12,7 +12,9 @@ description: >-
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
 > ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
 > the answer; in non-interactive mode persist the pending question and stop safely.
-> A timeout or cancellation is never consent.# Honest Gates
+> A timeout or cancellation is never consent.
+
+# Honest Gates
 
 A gate is a claim that something was verified. This skill exists because the
 cheapest way to make a gate "pass" is to lie about it — stub the task, skip the

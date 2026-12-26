@@ -29,12 +29,10 @@ allowed to change functionality to fit the design.
 - **This skill owns the judgment:** input detection, pack normalization, app +
   behavior inventory, the design→app fidelity map, the reconciliation report and its
   sign-off gate, platform-aware delegation, and the fidelity verify loop.
-- **It delegates the code:** precise reproduction of a normalized spec slice goes to the
-  `design-handoff-reproducer` subagent. Platform idiom rides with it, from one of
-  two places: the stack's design or UI skill, when one is installed, to brief it with;
-  otherwise the reproducer's own standard-components-first judgment. Say which case you
-  are in when you brief it — do not imply a skill that isn't there. Routing
-  is the shared table at
+- **This Stage 1 build has no dispatch adapter yet:** the `design-handoff-reproducer`
+  role ships as data in `<planning-plugin>/agents/`. Until a later adapter lands, do
+  the reproduction inline in the parent session using that role file as guidance;
+  routing is the shared table at
   [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md).
 
 ## Reference map
@@ -48,7 +46,7 @@ allowed to change functionality to fit the design.
   running app (and the pack's reference renders) with Playwright and capture deterministic
   screenshots for browser-renderable stacks (Phases 6–7).
 - [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md)
-  — which subagent and stack skill a stack routes to (Phase 6).
+  — which role and stack skill a stack routes to (Phase 6).
 - `scripts/validate-handoff-pack.py` — the deterministic local-pack linter (Phase 1).
 
 ---
@@ -97,7 +95,7 @@ Ground the redesign in the real app before changing anything.
 
 1. **Stack detection.** Identify framework/platform (web, Android, GTK/GNOME, macOS,
    Windows) and the UI layer — this picks the routing row, and with it the stack skill the
-   reproducer loads in Phase 6 if that row names one.
+   role applies in Phase 6 if that row names one.
 2. **Screen & component inventory.** Map the app's screens, navigation, and reusable
    components so the fidelity map has real targets.
 3. **Behavior contracts.** If `docs/workflows/` exists, read every spec whose scope the
@@ -138,32 +136,30 @@ When driven by `executing-plans`, the plan's redesign task should already carry 
 `Changes/Removes WF-*` declarations (see `planning-projects`); reconcile the report
 against them and surface any undeclared destructive change as a stop condition.
 
-## Phase 6 — Implement (delegate by stack)
+## Phase 6 — Implement
 
 Apply the design in code, standard-components-first within each platform.
 
-1. **Find the stack skill.** The subagent this skill dispatches is always
+1. **Find the stack skill.** The role this workflow follows is always
    `design-handoff-reproducer` (the *Reproduce a Claude Design handoff pack* row
    of [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md)).
    The stack skill is the table's generic stack rule: the stack's design or UI skill, if
    one is installed. Find it by reading the descriptions of the skills the session lists
    and picking the one that matches the target stack's UI work. When none matches, the
-   reproducer works standard-components-first from its own judgment, and the brief says
-   so instead of naming a skill that is not there.
+   reproducer works standard-components-first from its own judgment, and say so instead of naming a skill that is not there.
 2. **Tokens first.** Realize the pack's tokens as the project's theme tokens (not
    one-off hardcoded values) so every component inherits them.
-3. **Per component/screen**, dispatch `design-handoff-reproducer` with the
-   normalized spec slice (the component/screen + its referenced tokens + asset refs),
-   the target stack, and the exact file paths. It reproduces the slice precisely and
-   self-checks against the fidelity rubric before returning. On **browser-renderable
-   stacks** it renders the slice with Playwright and compares it to the mock/spec **as it
-   builds** — following the mocks is a tight render loop, not a final gate. Where step 1
-   found a stack skill, brief it with that so standard-component idiom and spec fidelity
-   land together; where it found none, say so and let the reproducer apply its own.
-   Every brief this skill writes, the Phase 7 evaluator's too, also says: wait on a background job
-   by its own completion (`../executing-plans/references/task-execution.md` § Waiting on background work),
-   and an agent returns only after its own background work has finished or been stopped,
-   and says which.
+3. **Per component/screen**, in this build reproduce the slice inline in the parent
+   session using the `design-handoff-reproducer` role data in `<planning-plugin>/agents/`
+   with the normalized spec slice (the component/screen + its referenced tokens + asset
+   refs), the target stack, and the exact file paths. Self-check against the fidelity
+   rubric before returning. On **browser-renderable stacks** render the slice with
+   Playwright and compare it to the mock/spec **as it builds** — following the mocks is a
+   tight render loop, not a final gate. Where step 1 found a stack skill, apply that
+   standard-component idiom; where it found none, say so and apply standard-components-first
+   judgment. Wait on any background job by its own completion
+   (`../executing-plans/references/task-execution.md` § Waiting on background work).
+
 4. **Assets.** Copy/convert referenced assets into the stack's asset pipeline.
 5. **Verify it builds** with the project's build/check command before grading. Outside a
    plan, a step's commit is verified by the suites of what it touched,
@@ -193,9 +189,7 @@ never saw the implementation.
    - **Only when no render path exists at all:** fall back to the final code/state, and
      say so explicitly.
 2. **Grade** against [references/fidelity-rubric.md](references/fidelity-rubric.md): four
-   weighted dimensions, pass threshold 85. The evaluator is a fresh agent briefed ONLY
-   with the normalized pack, the rubric, and the captures — never this session's
-   transcript.
+   weighted dimensions, pass threshold 85. This Stage 1 build has no evaluator dispatch adapter: state that independent evaluation is unavailable rather than grading your own reproduction. Once the adapter lands, the evaluator is a fresh agent briefed ONLY with the normalized pack, the rubric, and the captures — never this session's transcript.
 3. **Iterate** on a below-threshold verdict: apply the fix list (smallest change to the
    lowest-scoring dimension first), re-capture, re-grade. **Max 3 iterations**, then
    present scores + remaining fix list to the user instead of looping.
@@ -243,16 +237,19 @@ exists — say so explicitly rather than skipping silently.
 
 Keep input detection, normalization, the inventory, the fidelity map, the
 reconciliation report, and its sign-off in this session — that's where the judgment
-lives. Delegate through the package's role agents (`design-handoff-reproducer`):
+lives. This Stage 1 build has no dispatch adapter yet: do the reproduction inline
+in the parent session using the `design-handoff-reproducer` role data in
+`<planning-plugin>/agents/`. A later build's adapter will delegate:
 
 - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
   browser stacks it renders each slice with Playwright and follows the mock as it builds.
 - **Platform best-practice** → an installed skill for the target stack where the session
-  has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
+  has one; elsewhere the reproducer's own standard-components-first judgment. The package
   ships no per-surface UI agent, so there is none to brief.
-- **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
-  rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
-  never the implementation diff or this transcript.
+- **Fidelity grading** → when the adapter lands, a fresh evaluator briefed ONLY with the
+  normalized pack, the rubric, and the **Playwright captures** (implementation ± the
+  pack's reference render) — never the implementation diff or this transcript. Until
+  then state that independent evaluation is unavailable; never self-grade as if it ran.
 
 ## Integration
 
@@ -268,8 +265,7 @@ lives. Delegate through the package's role agents (`design-handoff-reproducer`):
   reconciles against those declarations.
 - **workflow-spec** — the gate for behavior changes (`Changes`/`Removes` declarations,
   close-out audit).
-- **executing-plans** — its `stack-routing.md` picks the reproducer
-  subagent and the stack skill it loads.
+- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a later dispatch adapter will load.
 - **DesignSync tool** — the live input path (read-only here).
 - **Playwright** — the render/capture path for browser-renderable stacks (Phases 6–7),
   via a Playwright MCP server, if one is installed, or a headless `npx playwright`

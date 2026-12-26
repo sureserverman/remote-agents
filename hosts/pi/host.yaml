@@ -53,7 +53,7 @@ rewrites:
       > A timeout or cancellation is never consent.'
   - glob: skills/executing-plans/SKILL.md
     pattern: 'the Stop hook reads the snapshot, not prose'
-    replace: 'the recorded run state reads the snapshot, not prose'
+    replace: 'plan-state.py records it in the snapshot, not prose'
   - glob: '**/*.md'
     pattern: 'the host''s question tool'
     replace: 'the `ask_owner` tool'
@@ -67,16 +67,71 @@ rewrites:
 
       Keep input detection, normalization, the inventory, the fidelity map, the
       reconciliation report, and its sign-off in this session — that's where the judgment
-      lives. Delegate through the package's role agents (`design-handoff-reproducer`):
+      lives. This Stage 1 build has no dispatch adapter yet: do the reproduction inline
+      in the parent session using the `design-handoff-reproducer` role data in
+      `<planning-plugin>/agents/`. A later build's adapter will delegate:
 
       - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
         browser stacks it renders each slice with Playwright and follows the mock as it builds.
       - **Platform best-practice** → an installed skill for the target stack where the session
-        has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
+        has one; elsewhere the reproducer's own standard-components-first judgment. The package
         ships no per-surface UI agent, so there is none to brief.
-      - **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
-        rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
-        never the implementation diff or this transcript.
+      - **Fidelity grading** → when the adapter lands, a fresh evaluator briefed ONLY with the
+        normalized pack, the rubric, and the **Playwright captures** (implementation ± the
+        pack's reference render) — never the implementation diff or this transcript. Until
+        then state that independent evaluation is unavailable; never self-grade as if it ran.
+
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## What the skill owns vs delegates[\s\S]*?(?=\n## Reference map)'
+    replace: |
+      ## What the skill owns vs delegates
+
+      - **This skill owns the judgment:** input detection, pack normalization, app +
+        behavior inventory, the design→app fidelity map, the reconciliation report and its
+        sign-off gate, platform-aware delegation, and the fidelity verify loop.
+      - **This Stage 1 build has no dispatch adapter yet:** the `design-handoff-reproducer`
+        role ships as data in `<planning-plugin>/agents/`. Until a later adapter lands, do
+        the reproduction inline in the parent session using that role file as guidance;
+        routing is the shared table at
+        [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md).
+
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'The subagent this skill dispatches is always'
+    replace: 'The role this workflow follows is always'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '— which subagent and stack skill a stack routes to'
+    replace: '— which role and stack skill a stack routes to'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'reproducer loads in Phase 6'
+    replace: 'role applies in Phase 6'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '3\. \*\*Per component/screen\*\*, dispatch `design-handoff-reproducer` with the[\s\S]*?(?=\n4\. \*\*Assets\.\*\*)'
+    replace: |
+      3. **Per component/screen**, in this build reproduce the slice inline in the parent
+         session using the `design-handoff-reproducer` role data in `<planning-plugin>/agents/`
+         with the normalized spec slice (the component/screen + its referenced tokens + asset
+         refs), the target stack, and the exact file paths. Self-check against the fidelity
+         rubric before returning. On **browser-renderable stacks** render the slice with
+         Playwright and compare it to the mock/spec **as it builds** — following the mocks is a
+         tight render loop, not a final gate. Where step 1 found a stack skill, apply that
+         standard-component idiom; where it found none, say so and apply standard-components-first
+         judgment. Wait on any background job by its own completion
+         (`../executing-plans/references/task-execution.md` § Waiting on background work).
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'the brief says\s+so instead of naming a skill that is not there\.'
+    replace: 'say so instead of naming a skill that is not there.'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Phase 6 — Implement \(delegate by stack\)'
+    replace: '## Phase 6 — Implement'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'The evaluator is a fresh agent briefed ONLY\s+with the normalized pack, the rubric, and the captures — never this session''s\s+transcript\.'
+    replace: 'This Stage 1 build has no evaluator dispatch adapter: state that independent evaluation is unavailable rather than grading your own reproduction. Once the adapter lands, the evaluator is a fresh agent briefed ONLY with the normalized pack, the rubric, and the captures — never this session''s transcript.'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '- \*\*executing-plans\*\* — its `stack-routing\.md` picks the reproducer\s+subagent and the stack skill it loads\.'
+    replace: '- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a later dispatch adapter will load.'
+  - glob: skills/honest-gates/SKILL.md
+    pattern: 'consent\.(# Honest Gates)'
+    replace: "consent.\n\n\\1"
 
   - glob: skills/applying-design-handoff/references/playwright-capture.md
     pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
@@ -140,5 +195,5 @@ features:
     status: absent
     note: 'lost until the Stage 2 compaction recovery adapter is built; no session_compact or context hook ships yet'
   - id: commands
-    status: equivalent
-    note: 'probe: test-build.py — the extension entry registers /planning-diagnose and fails loudly on an incompatible Pi extension API; Stage 3 adds the plan view and utility routes (provisional)'
+    status: absent
+    note: 'lost until Stage 3 adds the plan view and utility routes; only /planning-diagnose ships in this build, and an incompatible extension API fails loudly at load'

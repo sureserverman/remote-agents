@@ -227,12 +227,23 @@ def main():
     for s in SKILLS:
         core = (REPO / "core" / "skills" / s / "SKILL.md").read_text()
         got = headings((OUT / "skills" / s / "SKILL.md").read_text())
-        want = {h.replace(" (Claude Code only)", "") for h in headings(core)}
+        want = {h.replace(" (Claude Code only)", "").replace(" (delegate by stack)", "") for h in headings(core)}
         lost = sorted(want - got)
         if lost:
             missing_headings.append(f"{s}: {lost}")
     check("every core H2/H3 heading survives in the built skills",
           not missing_headings, "; ".join(missing_headings[:4]))
+    h1_problems = []
+    for s in SKILLS:
+        core = (REPO / "core" / "skills" / s / "SKILL.md").read_text()
+        got = (OUT / "skills" / s / "SKILL.md").read_text()
+        core_h1 = [l.strip() for l in core.splitlines() if l.startswith("# ")]
+        got_lines = got.splitlines()
+        for h in core_h1:
+            if h not in got_lines:
+                h1_problems.append(f"{s}: {h}")
+    check("every core H1 heading survives as its own line in the built skills",
+          not h1_problems, repr(h1_problems))
 
     all_text = norm(" ".join(p.read_text() for p in sorted(OUT.rglob("*.md"))
                              if p.name != "README.md"))

@@ -46,13 +46,13 @@ def fake_bin(root, name, out_file):
     os.chmod(path, 0o755)
 
 
-def run(root, *args):
+def run(root, *args, cwd=None):
     env = {"PATH": os.path.join(root, "bin") + os.pathsep + "/usr/bin:/bin",
            "HOME": os.path.join(root, "home"),
            "CLAUDE_CONFIG_DIR": os.path.join(root, "home", ".claude"),
            "CODEX_HOME": os.path.join(root, "home", ".codex")}
     r = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True,
-                       env=env, timeout=60)
+                       env=env, timeout=60, cwd=cwd)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -305,6 +305,109 @@ with tempfile.TemporaryDirectory() as root:
         rc, out = run(empty, "--host", "pi", "--expect", OURS)
         check(rc == 1 and "missing" in out,
               "pi: a missing install is reported missing (exit 1)", out)
+
+# Pi host-status: project trust, dedupe, autoload semantics, npm validation,
+# local extension files, passive identity and malformed/ unreadable inputs.
+def pi_package(root, rel, ident=None, name="planning"):
+    base = os.path.join(root, rel)
+    if ident:
+        write(os.path.join(base, "agent-plugin.json"), json.dumps({"id": ident}))
+    write(os.path.join(base, "package.json"),
+          json.dumps({"name": name, "version": "1.0.0", "pi": {"skills": ["./skills"]}}))
+    write(os.path.join(base, "skills", "executing-plans", "SKILL.md"),
+          "---\nname: executing-plans\ndescription: test\n---\n")
+    return base
+
+
+with tempfile.TemporaryDirectory() as root:
+    home = os.path.join(root, "home")
+    agent = os.path.join(home, ".pi", "agent")
+    os.makedirs(agent)
+    pkg = pi_package(root, "pkgs/planning", OURS)
+    rel = os.path.relpath(pkg, agent)
+    cfg = os.path.join(agent, "settings.json")
+    write(cfg, json.dumps({"packages": [rel]}))
+
+    # same resolved path listed twice is one package, not a duplicate
+    write(cfg, json.dumps({"packages": [rel, rel]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 0 and OURS in out and "loads 2 copies" not in out,
+          "pi: the same resolved local path listed twice is one loaded package", out)
+
+    # autoload false alone is not a disable switch; empty filters are
+    write(cfg, json.dumps({"packages": [{"source": rel, "autoload": False}]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 0 and OURS in out,
+          "pi: autoload false alone is still a loaded entry, not a disable switch", out)
+    write(cfg, json.dumps({"packages": [{"source": rel, "skills": [], "extensions": []}]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 1 and "missing" in out,
+          "pi: explicit empty per-resource filters disable the package", out)
+
+    # trusted project settings load relative to .pi; untrusted settings are ignored
+    project = os.path.join(root, "project")
+    pi_package(project, "pkgproj", OURS)
+    write(os.path.join(project, ".pi", "settings.json"),
+          json.dumps({"packages": ["../pkgproj"]}))
+    write(cfg, json.dumps({"packages": []}))
+    write(os.path.join(agent, "trust.json"), json.dumps({os.path.realpath(project): True}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS, cwd=project)
+    check(rc == 0 and OURS in out,
+          "pi: a trusted project settings package resolves relative to .pi and loads", out)
+    write(os.path.join(agent, "trust.json"), json.dumps({os.path.realpath(project): False}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS, cwd=project)
+    check(rc == 1 and "missing" in out,
+          "pi: an explicitly untrusted project settings package is not loaded", out)
+    os.remove(os.path.join(agent, "trust.json"))
+    write(cfg, json.dumps({"defaultProjectTrust": "never", "packages": []}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS, cwd=project)
+    check(rc == 1 and "missing" in out,
+          "pi: an untrusted project with defaultProjectTrust never is not loaded", out)
+
+    # passive status never executes extension code
+    write(cfg, json.dumps({"packages": [rel]}))
+    marker = os.path.join(root, "extension-ran")
+    write(os.path.join(pkg, "src", "index.ts"),
+          "import fs from 'node:fs';\n"
+          f"fs.writeFileSync({marker!r}, 'yes');\n")
+    manifest = json.loads(open(os.path.join(pkg, "package.json")).read())
+    manifest["pi"]["extensions"] = ["./src/index.ts"]
+    write(os.path.join(pkg, "package.json"), json.dumps(manifest))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 0 and OURS in out and not os.path.exists(marker),
+          "pi: host-status reads settings and identity without executing extension code", out)
+
+    # local extension file is skipped; path-escaping npm source is refused
+    ext_file = os.path.join(root, "local-extension.ts")
+    write(ext_file, "export default function () {}\n")
+    write(cfg, json.dumps({"packages": [ext_file, rel]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 0 and OURS in out,
+          "pi: a local extension file in packages is skipped, not an unreadable package", out)
+    write(cfg, json.dumps({"packages": ["npm:../evil"]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "invalid npm" in out and "Traceback" not in out,
+          "pi: an npm source that escapes the npm package directory is refused (exit 2)", out)
+
+    # malformed settings / unreadable package path are exit 2, never a pass
+    write(cfg, "{not json")
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out,
+          "pi: malformed settings JSON is exit 2, never a pass", out)
+    write(cfg, json.dumps({"packages": "not-a-list"}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out,
+          "pi: packages that is not a list is exit 2, never a pass", out)
+    write(cfg, json.dumps({"packages": ["../missing-package"]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out and "unreadable" in out,
+          "pi: an unreadable package path is exit 2, never a pass", out)
+
+with tempfile.TemporaryDirectory() as root:
+    os.makedirs(os.path.join(root, "home"))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 1 and "missing" in out,
+          "pi: a missing install is reported missing (exit 1)", out)
 
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s)")

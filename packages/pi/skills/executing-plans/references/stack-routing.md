@@ -24,10 +24,10 @@ and search noise.
 `Dispatch: YES` tasks are the only tasks this table routes. A `Dispatch: NO` task runs
 inline.
 
-Pi has no native subagent types: the package extension exposes the shipped roles in
-`<planning-plugin>/agents/` through its dispatch adapter when it is enabled. When the
-adapter is unavailable, a `Dispatch: YES` task runs inline in the parent session, which
-is an ordinary outcome.
+Pi has no native subagent types. This Stage 1 build has no dispatch adapter yet: the
+role files in `<planning-plugin>/agents/` are data, and a `Dispatch: YES` task runs
+inline in the parent session. A later build's extension will expose those roles through
+its dispatch adapter; until then, inline execution is the ordinary outcome.
 
 ---
 

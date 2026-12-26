@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Validate references/stack-routing.md against what this plugin ships.
+"""Validate references/stack-routing.md against what this package ships.
 
 Every cell of every table in the file is scanned, header rows included. In a
 column whose header names an agent or a skill, each backticked name must resolve
 to one of:
-  - an agent this plugin ships (<plugin root>/agents/*.md), dispatched by its bare
-    Pi role name,
-  - a skill this plugin ships (<plugin root>/skills/*/SKILL.md).
+  - a role this package ships (<package root>/agents/*.md), named bare,
+  - a skill this package ships (<package root>/skills/*/SKILL.md).
 
 Pi has no built-in subagent types beyond the shipped roles; its table names the
 package's bare agent and skill roles.
@@ -19,9 +18,9 @@ package. The table names no other package's agent or skill: a stack row says to
 prefer an installed role whose description matches the stack, otherwise run the task
 inline in the parent session, so the route works for a user who installs only this package.
 
-The plugin root is this script's own plugin (`../../..`): `core/` in the source
-tree, the installed plugin directory everywhere else. A wider root (a marketplace of
-several plugins) would make every neighbour "shipped here" and so hide exactly the
+The package root is this script's own package (`../../..`): `core/` in the source
+tree, the installed package directory everywhere else. A wider root (a marketplace of
+several packages) would make every neighbour "shipped here" and so hide exactly the
 outside names this check exists to find.
 
 Exit 0 = clean, 1 = drift found. No third-party deps; stdlib only.
@@ -31,7 +30,6 @@ import os
 import re
 import sys
 
-BUILTINS = set()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "..", "references", "stack-routing.md")
@@ -45,7 +43,7 @@ ID = re.compile(r"(?<![\w.:/<-])([A-Za-z0-9][\w-]*):([A-Za-z0-9][\w-]*)(?![\w:>-
 
 
 def collect_shipped(root=None):
-    """Return (agents: name->plugin, skills: set[name]) this plugin ships."""
+    """Return (agents: name->package, skills: set[name]) this package ships."""
     root = root or PLUGIN_ROOT
     agents, skills = {}, set()
     agents_dir = os.path.join(root, "agents")
@@ -115,7 +113,7 @@ def classify_any(name, agents, skills):
         return "FAIL", (f"'{name}' names another package; route the stack to a shipped "
                         "role or run the task inline in the parent session")
     if agents.get(bare) == PLUGIN or bare in skills:
-        return "OK", "agent or skill shipped by this plugin"
+        return "OK", "agent or skill shipped by this package"
     return "FAIL", f"'{name}' is in this package's namespace and no such agent or skill ships here"
 
 
@@ -126,18 +124,18 @@ def classify(name, agents, skills, want_skill):
             return "FAIL", (f"'{name}' names another plugin; route the stack to an installed "
                             "agent or the plugin's bare roles")
         if want_skill:
-            return ("OK", "skill shipped by this plugin") if bare in skills else \
+            return ("OK", "skill shipped by this package") if bare in skills else \
                 ("FAIL", f"'{name}' is in this package's namespace and no such skill ships here")
         if agents.get(bare) == PLUGIN:
-            return "OK", "plugin agent (namespaced)"
+            return "OK", "package role (namespaced)"
         return "FAIL", f"'{name}' is in this package's namespace and no such agent ships here"
     if want_skill:
         if name in skills:
-            return "OK", "skill shipped by this plugin"
-        return "FAIL", "skill not shipped by this plugin"
+            return "OK", "skill shipped by this package"
+        return "FAIL", "skill not shipped by this package"
     if name in agents:
-        return "OK", "plugin agent (bare name on Pi)"
-    return "FAIL", "bare agent name is not shipped by this plugin"
+        return "OK", "package role (bare name on Pi)"
+    return "FAIL", "bare role name is not shipped by this package"
 
 
 def main():
@@ -146,7 +144,7 @@ def main():
     agents, skills = collect_shipped()
     if not agents or not skills:
         print(f"FAIL: found {len(agents)} agent(s) and {len(skills)} skill(s) under "
-              f"{PLUGIN_ROOT} — not this plugin's tree, so nothing can be validated")
+              f"{PLUGIN_ROOT} — not this package's tree, so nothing can be validated")
         return 1
 
     results = []
@@ -188,8 +186,8 @@ def main():
         return 1
     print(f"\n{total} unique references checked — {fails} FAIL, {warns} WARN")
     if fails:
-        print("\nFix each FAIL by naming an agent or skill this package ships,")
-        print("or the rule: an installed agent whose description matches the stack.")
+        print("\nFix each FAIL by naming a role or skill this package ships,")
+        print("or the inline parent-session route.")
     return 1 if fails else 0
 
 

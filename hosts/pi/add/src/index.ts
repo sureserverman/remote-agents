@@ -1,17 +1,19 @@
 /**
  * pi-staged-planning — the package's one Pi extension entry.
  *
- * The extension factory registers one diagnostic command and, later stages add, the
- * dispatch, usage and lifecycle adapters through the same Pi extension API. Helpers
- * are resolved relative to this installed module (packageRoot()), never against the
- * project working directory. The factory fails visibly when the Pi extension API is
- * incompatible instead of loading a partial toolset.
+ * The extension factory registers the ask_owner tool and the planning-diagnose
+ * command; later stages add the dispatch, usage and lifecycle adapters through the same
+ * Pi extension API. Helpers are resolved relative to this installed module
+ * (packageRoot()), never against the project working directory. The factory fails
+ * visibly when the Pi extension API is incompatible instead of loading a partial
+ * toolset.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -89,10 +91,10 @@ export default function (pi: ExtensionAPI): void {
       const file = join(dir, "pending-question.json");
       try {
         mkdirSync(dir, { recursive: true });
-        const tmp = `${file}.${process.pid}.tmp`;
+        const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
         writeFileSync(tmp, `${JSON.stringify({
           question, options, asked_at: new Date().toISOString(), status: "pending",
-        }, null, 2)}\n`, { mode: 0o600 });
+        }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
         renameSync(tmp, file);
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
