@@ -23,6 +23,23 @@ The plugin is enabled by default; `agy plugin disable planning` turns it off and
 `agy plugin enable planning` turns it back on. Remove it with
 `agy plugin uninstall planning`.
 
+## Quick start: shortest tested path
+
+1. Install: `agy plugin install <clone>/plugins/antigravity/planning`.
+2. Check the loaded plugin and version: `agy plugin list --json`.
+3. Ask for a plan with `/planning-projects`, then run it with
+   `/executing-plans <plan file>`.
+4. Watch progress: `python3 <planning-plugin>/scripts/statusline-install.py --install`
+   (or inspect once with `python3 <planning-plugin>/scripts/plan-view.py --json`).
+5. Remove: `agy plugin uninstall planning`.
+
+To upgrade, update the clone and repeat step 1; `agy plugin list --json` reports the
+version actually loaded. Pin the tested host CLI version, agy 1.6.4, when reproducing a
+result. `agy plugin disable planning` removes the plugin's active behavior without
+deleting project records, and `agy plugin uninstall planning` removes the installed
+package while preserving unrelated settings. Live provider, statusLine and connector
+behavior remain provisional until a signed-in run observes them.
+
 ## Skills
 
 Each skill is invoked by its bare slash name or discovered from its description:
@@ -128,12 +145,23 @@ as pending review/trust by Antigravity; approve it only for the package you inst
   boundary (transcript line or non-boolean locator) in the bound top-level session;
   bare boolean flags or token dips never trigger it. Manual `run-card.py` and the
   handoff-envelope scripts work without a supervisor.
-- **Local design packs:** `python3 <planning-plugin>/scripts/design-intake.py --source
-  <local-pack> --dest <new-pack>` validates the pack read-only, refuses symlinks,
-  missing declared assets, denied access and mismatched snapshots, copies files
-  read-only and records snapshot metadata. `--probe-connector` scans the installed `agy --help` CLI surface and reports
-  that no design connector command is exposed in agy 1.6.4; generic MCP support is
-  not a design connector and Claude Design access is not claimed.
-- **Roadmap/live status:** offline tests cover the adapters; live signed-in provider,
-  statusLine/UI and connector behavior remain provisional/blocked until exercised in an
-  authorized scratch profile.
+- **Local design packs and connector inspection:** the shared synthetic fixture is at
+  `docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
+  destination with `python3 <planning-plugin>/scripts/design-intake.py --source
+  docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
+  validates the pack read-only, refuses symlinks, missing declared assets, denied access
+  and mismatched snapshots, copies files read-only and records snapshot metadata with
+  `connector: null`. Inspect what connector the installed host exposes with
+  `python3 <planning-plugin>/scripts/design-intake.py --probe-connector --json`; report
+  the returned observation without assuming a connector exists. In agy 1.6.4 the probe
+  scans the installed `agy --help` CLI surface and reports no design connector command;
+  generic MCP support is not a design connector and Claude Design access is not claimed.
+- **IDE distinction:** the same package targets the CLI and the standalone IDE, but the
+  isolated install exercises the CLI loader; opening it in an IDE window and approving
+  its native prompts is a separate compatibility observation.
+- **Roadmap/live status and 5.x compatibility:** offline tests cover the adapters; live
+  signed-in provider, statusLine/UI and connector behavior remain provisional/blocked
+  until exercised in an authorized scratch profile. The core skill, record, progress and
+  handoff formats stay compatible with 5.x hosts; plans from earlier formats are
+  inspected and migrated with the `migrating-plans` skill, with a snapshot kept before
+  any write.

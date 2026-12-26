@@ -23,6 +23,26 @@ Personal packages are written to `~/.pi/agent/settings.json`. To install into on
 project's `.pi/settings.json`, add `--local` and trust the project when Pi asks (or pass
 `--approve`). Remove the package with `pi remove <clone>/packages/pi`.
 
+## Quick start: shortest tested path
+
+1. Install: `pi install <clone>/packages/pi` (or
+   `pi install <clone>/packages/pi --local --approve` for one project).
+2. Check what loaded: `pi list`; `/planning-diagnose` reports the version and helper
+   reachability.
+3. Ask for a plan with the `planning-projects` skill, then run it with the
+   `executing-plans` skill.
+4. Watch progress in the widget above the editor; open `/plan-view` for the overlay or
+   plain-text view.
+5. Remove: `pi remove <clone>/packages/pi`, or remove the entry from `.pi/settings.json`
+   for project scope.
+
+To upgrade, update the clone and reinstall or repoint the package; `/planning-diagnose`
+reports the version actually loaded. Pin the tested host CLI version, Pi 1.11.0, when
+reproducing a result; later releases are unverified. Disabling continuation is the
+default (opt in with `$PI_PLAN_CONTINUE=1`); removing a project package leaves global
+settings and unrelated project settings untouched. Live provider, TUI visual and
+connector behavior remain provisional until a signed-in run observes them.
+
 ## Skills
 
 Pi discovers every skill in the package manifest. Each skill is invoked explicitly with
@@ -152,15 +172,26 @@ instead of loading a partial toolset.
   branch changes and shutdown clear or suppress stale markers. Manual
   `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
   and the unchanged supervisor handoff protocol work without a supervisor.
-- **Local design packs:** `python3 <planning-plugin>/scripts/design-intake.py --source
-  <local-pack> --dest <new-pack>` validates a local handoff pack read-only, refuses
-  symlinks, missing declared assets, denied access and mismatched snapshots before
-  leaving anything at the destination, copies files read-only in the same pack format
-  and records `handoff-import.json` snapshot metadata. `--probe-connector` scans the
-  installed Pi CLI help and configured `mcp.json` server names, reports configured
+- **Local design packs and connector inspection:** the shared synthetic fixture is at
+  `docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
+  destination with `python3 <planning-plugin>/scripts/design-intake.py --source
+  docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
+  validates a local handoff pack read-only, refuses symlinks, missing declared assets,
+  denied access and mismatched snapshots before leaving anything at the destination,
+  copies files read-only in the same pack format and records `handoff-import.json`
+  snapshot metadata with `connector: null`. Inspect what connector the installed host
+  exposes with `python3 <planning-plugin>/scripts/design-intake.py --probe-connector --json`;
+  report the returned observation without assuming a connector exists. The probe scans
+  the installed Pi CLI help and configured `mcp.json` server names, reports configured
   design-named MCP candidates without treating them as an exercised connector, and does
   not fabricate a runtime tool inventory (`--help` does not enumerate tools;
-  `/planning-diagnose` reports this package's tools). Generic MCP support is not a design connector and Claude Design access is not claimed.
+  `/planning-diagnose` reports this package's tools). Generic MCP support is not a design
+  connector and Claude Design access is not claimed.
+- **Headless and interface distinction:** interactive TUI mode mounts the widget and the
+  keyboard-navigable `/plan-view` overlay; RPC, print and JSON modes receive plain text
+  with no terminal escapes or widget. Compatibility with 5.x core plan, record, progress
+  and handoff formats is retained; plans from earlier formats use `migrating-plans`,
+  which snapshots before writing and verifies after.
 
 ## Limits
 

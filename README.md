@@ -71,11 +71,41 @@ and still exits 0, until `opencode.json` allows that folder:
 { "permission": { "external_directory": { "/absolute/path/to/records-home/**": "allow" } } }
 ```
 
+### Antigravity
+
+```bash
+agy plugin install <clone>/plugins/antigravity/planning
+```
+
+Tested on agy 1.6.4. Check what loaded with `agy plugin list --json`. The plugin is
+enabled by default; `agy plugin disable planning` / `agy plugin enable planning` toggles
+it and `agy plugin uninstall planning` removes it. Approve pending hook review only for
+the installed `planning` package. The same built package is the Antigravity IDE target;
+the CLI install and the IDE loader are separate surfaces. See
+[docs/configuration.md](docs/configuration.md) for the opt-in status line, continuation
+and coexistence details.
+
+### Pi
+
+```bash
+pi install <clone>/packages/pi
+```
+
+Tested on Pi 1.11.0; later releases are unverified. `pi list` shows the loaded package,
+and `pi remove <clone>/packages/pi` removes it. For one project, use
+`pi install <clone>/packages/pi --local --approve`; project-local packages load only
+after trust. Skills are invoked as `/skill:<name>`, and `/planning-diagnose` reports the
+loaded version and helper reachability.
+
 ## Use
 
 Start with `/planning:brainstorming` or just ask for a plan ("plan this", "break this
 down"). Run a saved plan with `/planning:executing-plans <plan file>`. The skills hand
-off to each other; `core/README.md` describes each one in full.
+off to each other; `core/README.md` describes each one in full. The captured user
+workflows and host-specific guide differences are in
+[docs/workflows/README.md](docs/workflows/README.md) and
+[docs/configuration.md](docs/configuration.md); per-host feature status is in
+[docs/host-matrix.md](docs/host-matrix.md).
 
 ## Repository layout
 
