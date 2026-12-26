@@ -154,6 +154,40 @@ async def test_nothing_is_moved_from_the_services_own_group() -> None:
     assert calls.argv == []
 
 
+async def test_a_detached_process_in_an_unmanaged_origin_stays() -> None:
+    calls = _Calls()
+    state = {"processes": (_server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once()
+    calls.argv.clear()
+
+    state["processes"] = (
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    await containment.run_once()
+
+    assert calls.argv == []
+
+
+async def test_a_managed_root_outside_a_tmux_spawn_scope_does_not_widen_the_sweep() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(cgroup=_OWN), _server(_OWN, started=1000))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(cgroup=_OWN),
+        _server(_SCOPE, started=1000),
+        _detached(200, _OWN, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+
+
 async def test_a_drill_server_in_a_private_home_is_never_touched() -> None:
     calls = _Calls()
     processes = (_server(home="/tmp/drill/home"),)
@@ -269,6 +303,70 @@ async def test_a_start_that_raised_is_reported_as_refused_with_its_error(caplog)
     with caplog.at_level("WARNING"):
         await containment.run_once()
     assert attempts == 2, "a refused start was never asked for again"
+
+
+async def test_a_start_that_timed_out_is_reported_as_refused(caplog) -> None:
+    attempts = 0
+    now = {"t": 0.0}
+
+    async def timed_out(argv) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError("busctl timed out")
+
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: (_server(),), run=timed_out, clock=lambda: now["t"]
+    )
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1
+    assert any(
+        "refused" in record.message and "timed out" in record.message for record in caplog.records
+    )
+    assert not any("did not land" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+    assert attempts == 1
+    assert not any("did not land" in record.message for record in caplog.records)
+
+
+async def test_a_straggler_attach_that_timed_out_is_backed_off(caplog) -> None:
+    now = {"t": 0.0}
+    attempts = 0
+
+    async def run(argv) -> None:
+        nonlocal attempts
+        if "AttachProcessesToUnit" in argv:
+            attempts += 1
+            raise TimeoutError("busctl timed out")
+
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=run, clock=lambda: now["t"]
+    )
+    await containment.run_once(managed_roots=(90,))
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _child(104, 101),
+    )
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert any("timed out" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 25.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert not any("timed out" in record.message for record in caplog.records)
 
 
 async def test_a_failing_straggler_attach_is_reported_once_and_retried_later(caplog) -> None:

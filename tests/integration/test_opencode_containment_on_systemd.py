@@ -161,13 +161,23 @@ async def test_a_detached_child_of_a_stand_in_server_lands_in_the_scope(tmp_path
         server_pid = _wait_pid(pids / "server")
         detached_pid = _wait_pid(pids / "detached")
         target = unit_name(server_pid)
-        facts = {p.pid: p for p in read_processes()}
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            facts = {p.pid: p for p in read_processes()}
+            if (
+                detached_pid in facts
+                and detached_pid != server_pid
+                and Path(f"/proc/{facts[detached_pid].ppid}/comm").read_text().strip() == "systemd"
+            ):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("the detached child was never reparented to systemd")
         root, server, detached = facts[root_pid], facts[server_pid], facts[detached_pid]
         pane_scope = f"/{unit}.scope"
         assert root.cgroup.endswith(pane_scope) and server.cgroup.endswith(pane_scope)
         assert detached.cgroup == server.cgroup
         assert detached.ppid != server.pid
-        assert Path(f"/proc/{detached.ppid}/comm").read_text().strip() == "systemd"
         assert root.started < server.started < detached.started
 
         def relabelled():

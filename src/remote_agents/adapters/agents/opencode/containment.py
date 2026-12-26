@@ -36,12 +36,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from remote_agents.domain.models import ProfileId
+
 _LOG = logging.getLogger(__name__)
+
+PROFILE_ID = ProfileId("opencode")
+_PANE_SCOPE = re.compile(r"/tmux-spawn-[^/]+\.scope$")
 
 #: The cap. The host has 30 GB, of which the desktop, browsers and VMs hold about 15.
 MEMORY_MAX_BYTES = 12 * 1024**3
@@ -232,12 +238,14 @@ class SharedServerContainment:
         run: Runner = _run_busctl,
         clock: Callable[[], float] = time.monotonic,
         own_group: str | None = None,
+        profile_id: ProfileId = PROFILE_ID,
     ) -> None:
         self._home = home
         self._memory_max = memory_max
         self._processes = processes
         self._run = run
         self._own_group = _current_cgroup() if own_group is None else own_group
+        self.profile_id = profile_id
         #: The cgroup each adopted server came from, so a straggler forked there during the
         #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
         self._origins: dict[int, str] = {}
@@ -257,7 +265,9 @@ class SharedServerContainment:
         # Off the event loop: the scan reads three files per process of this user.
         processes = await asyncio.to_thread(self._processes)
         managed_pids = set(managed_roots)
-        managed_scopes = {p.cgroup for p in processes if p.pid in managed_pids}
+        managed_scopes = {
+            p.cgroup for p in processes if p.pid in managed_pids and _PANE_SCOPE.search(p.cgroup)
+        }
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
             family = descendants(processes, server.pid)
@@ -291,7 +301,7 @@ class SharedServerContainment:
                 self._refused.pop(server.pid, None)
                 try:
                     await self._run(start_scope_argv(unit, pids, self._memory_max))
-                except RuntimeError as error:
+                except (RuntimeError, OSError) as error:
                     # `StartTransientUnit` queues a job and answers before the move lands, so
                     # a pass can meet a scope it already asked for. Moving in is still right.
                     if "already exists" not in str(error):
@@ -304,7 +314,7 @@ class SharedServerContainment:
                         continue
                     try:
                         await self._run(attach_argv(unit, pids))
-                    except RuntimeError as attach_error:
+                    except (RuntimeError, OSError) as attach_error:
                         self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
                         _LOG.warning(
                             "moving stragglers into %s for OpenCode's shared server %d was "
@@ -342,7 +352,7 @@ class SharedServerContainment:
                     continue
                 try:
                     await self._run(attach_argv(unit, stragglers))
-                except RuntimeError as error:
+                except (RuntimeError, OSError) as error:
                     self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
                     _LOG.warning(
                         "moving stragglers into %s for OpenCode's shared server %d was refused: %s",

@@ -299,7 +299,10 @@ class PromptDelivery:
 
 
 class TerminalPort(Protocol):
-    async def managed_process_roots(self) -> tuple[int, ...]: ...
+    async def managed_process_roots(self, profile_id: ProfileId | None = None) -> tuple[int, ...]:
+        """Root PIDs of live managed panes, optionally narrowed to one profile."""
+        ...
+
     # When the terminal's server started, or None when none runs. Observations answer a
     # missing server with no panes; the resume-after-restart pass needs to know whether a
     # session's pane was lost with its server.
