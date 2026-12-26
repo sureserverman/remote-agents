@@ -246,6 +246,11 @@ class SharedServerContainment:
         self._asked: dict[int, float] = {}
         #: Servers whose current attempt has already been reported as not landed.
         self._warned: set[int] = set()
+        #: The error text of a start that was refused, per server, so a later pass does not
+        #: report the same refusal as a move that never landed.
+        self._refused: dict[int, str] = {}
+        #: When a failed straggler attach may be tried again, per server.
+        self._attach_refused: dict[int, float] = {}
         self._clock = clock
 
     async def run_once(self, managed_roots: Collection[int] = ()) -> None:
@@ -262,7 +267,7 @@ class SharedServerContainment:
                     waited = self._clock() - asked
                     if waited < _MOVE_GRACE_SECONDS:
                         continue  # the queued job may still be landing
-                    if server.pid not in self._warned:
+                    if server.pid not in self._warned and server.pid not in self._refused:
                         # Once per attempt. The origin is kept: a move that lands late still
                         # needs it to recognise stragglers.
                         self._warned.add(server.pid)
@@ -283,14 +288,32 @@ class SharedServerContainment:
                 self._origins[server.pid] = origin
                 self._asked[server.pid] = self._clock()
                 self._warned.discard(server.pid)
+                self._refused.pop(server.pid, None)
                 try:
                     await self._run(start_scope_argv(unit, pids, self._memory_max))
                 except RuntimeError as error:
                     # `StartTransientUnit` queues a job and answers before the move lands, so
                     # a pass can meet a scope it already asked for. Moving in is still right.
                     if "already exists" not in str(error):
-                        raise
-                    await self._run(attach_argv(unit, pids))
+                        self._refused[server.pid] = str(error)
+                        _LOG.warning(
+                            "OpenCode's shared server %d move was refused: %s",
+                            server.pid,
+                            error,
+                        )
+                        continue
+                    try:
+                        await self._run(attach_argv(unit, pids))
+                    except RuntimeError as attach_error:
+                        self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
+                        _LOG.warning(
+                            "moving stragglers into %s for OpenCode's shared server %d was "
+                            "refused: %s",
+                            unit,
+                            server.pid,
+                            attach_error,
+                        )
+                        continue
                 _LOG.info(
                     "asked to move OpenCode's shared server %d and %d command(s) from %s into %s",
                     server.pid,
@@ -300,6 +323,7 @@ class SharedServerContainment:
                 )
                 continue
             self._warned.discard(server.pid)
+            self._refused.pop(server.pid, None)
             origin = self._origins.get(server.pid)
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
             if origin is not None and origin in managed_scopes and origin != self._own_group:
@@ -313,11 +337,31 @@ class SharedServerContainment:
                     and p.started > server.started
                 )
             if stragglers:
-                await self._run(attach_argv(unit, stragglers))
+                retry_at = self._attach_refused.get(server.pid)
+                if retry_at is not None and self._clock() < retry_at:
+                    continue
+                try:
+                    await self._run(attach_argv(unit, stragglers))
+                except RuntimeError as error:
+                    self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
+                    _LOG.warning(
+                        "moving stragglers into %s for OpenCode's shared server %d was refused: %s",
+                        unit,
+                        server.pid,
+                        error,
+                    )
+                    continue
+                self._attach_refused.pop(server.pid, None)
                 _LOG.info("moved %d straggler(s) into %s", len(stragglers), unit)
+            else:
+                self._attach_refused.pop(server.pid, None)
         live = {p.pid for p in processes}
         for pid in [pid for pid in self._origins if pid not in live]:
             del self._origins[pid]
         for pid in [pid for pid in self._asked if pid not in live]:
             del self._asked[pid]
+        for pid in [pid for pid in self._refused if pid not in live]:
+            del self._refused[pid]
+        for pid in [pid for pid in self._attach_refused if pid not in live]:
+            del self._attach_refused[pid]
         self._warned &= live

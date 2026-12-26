@@ -231,3 +231,83 @@ async def test_a_call_that_raises_waits_out_the_backoff() -> None:
             pass
 
     assert len(attempts) == 1, "a failing call was retried every pass"
+
+
+async def test_a_start_that_raised_is_reported_as_refused_with_its_error(caplog) -> None:
+    attempts = 0
+    now = {"t": 0.0}
+
+    async def broken(argv) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError("Failed to connect to bus")
+
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: (_server(),), run=broken, clock=lambda: now["t"]
+    )
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1
+    assert any(
+        "refused" in record.message and "Failed to connect to bus" in record.message
+        for record in caplog.records
+    )
+    assert not any("did not land" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1, "a refused start was retried inside its backoff"
+    assert not any("did not land" in record.message for record in caplog.records), (
+        "a refused start was later reported as a move that did not land"
+    )
+
+    now["t"] = 400.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+    assert attempts == 2, "a refused start was never asked for again"
+
+
+async def test_a_failing_straggler_attach_is_reported_once_and_retried_later(caplog) -> None:
+    now = {"t": 0.0}
+    attempts = 0
+
+    async def run(argv) -> None:
+        nonlocal attempts
+        if "AttachProcessesToUnit" in argv:
+            attempts += 1
+            raise RuntimeError("Failed to attach: no such process")
+
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=run, clock=lambda: now["t"]
+    )
+    await containment.run_once(managed_roots=(90,))
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _child(104, 101),
+    )
+
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert sum("Failed to attach" in record.message for record in caplog.records) == 1
+
+    caplog.clear()
+    now["t"] = 25.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1, "a failed straggler attach was retried before the retry time"
+    assert not any("Failed to attach" in record.message for record in caplog.records)
+
+    now["t"] = 321.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 2, "a failed straggler attach was never retried"
+    assert sum("Failed to attach" in record.message for record in caplog.records) == 1
