@@ -47,6 +47,7 @@ from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.limit_account import RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
@@ -1065,6 +1066,10 @@ class ProviderDescriptor:
     marks_unreported: bool = False
     """Whether a running session's row says `activity not reported` while none of this project's
     hooks are in the agent's settings. A flag like `note_rollover`: `False` is an answer."""
+
+    limits_layout: RowLayout | None = RowLayout.WINDOWS
+    """How the row of this agent's own plan is laid out, or None for an agent that publishes no
+    account limits (Pi): it is no account and has no row."""
 
     @property
     def interrupts(self) -> bool:

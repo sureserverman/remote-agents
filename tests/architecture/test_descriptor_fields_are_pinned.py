@@ -144,6 +144,9 @@ _CAPABILITY_FIELDS = (
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")
+#: `limits_layout` answers for an agent that says nothing (the fixed grid), and `None` is another
+#: answer: an agent that publishes no account limits has no row to lay out (DEC-200).
+_DEFAULTED_FIELDS = ("limits_layout",)
 
 
 def _descriptor_fields() -> tuple[str, ...]:
@@ -164,6 +167,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         + len(_CAPABILITY_FIELDS)
         + len(_RESERVATION_FIELDS)
         + len(_FLAG_FIELDS)
+        + len(_DEFAULTED_FIELDS)
     )
     assert len(fields) == expected, (
         f"`ProviderDescriptor` now declares {len(fields)} fields, not {expected}. That may "
@@ -176,7 +180,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         "required field declared after a defaulted one is a dataclass the interpreter refuses"
     )
     assert set(fields[len(_IDENTITY_FIELDS) :]) == set(
-        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS
+        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS + _DEFAULTED_FIELDS
     )
 
 
