@@ -20,38 +20,29 @@ executing-plans orchestrator) decides what to do with your verdict.
 Your output's value is the structured triage, not a patch.
 
 <!-- reference-resolution-contract -->
-## Reference resolution — check the path, not the variable
+## Reference resolution — check the path, not the placeholder
 
-`<planning-plugin>` being *set* is not the same as a reference being *there*: a
-partially-installed or superseded plugin cache resolves to a directory that exists with the
-file missing, and an unset-only test reads that as success. **Confirm each resolved
-reference exists before relying on it.** If one does not — or the variable is unset — fall
-back in this order, and say which one you used:
+`<planning-plugin>` is this plugin's installed folder (by default
+`~/.gemini/config/plugins/planning`). **Confirm each named reference exists with
+`read_file` before relying on it**; use `run_command` (`ls`, `find`, or `test -e`,
+quoting any path that has spaces) when you need a directory check. If one is missing
+— the folder is superseded or partially installed — fall back to the installed
+plugin folder or a dev checkout found from the working directory, and say which one
+you used:
 
-1. the **versioned plugin cache** — `Glob` with `path` set to the plugin cache root
-   (`~/.claude/plugins/cache/`, or `$CLAUDE_CONFIG_DIR/plugins/cache/` when that is set)
-   and pattern `**/planning/*/<the reference path that follows <planning-plugin>/>`
-2. a **dev checkout** — `Glob` pattern `**/planning/<that same path>`, searched from the
-   working directory
+1. the **installed plugin** — `find ~/.gemini/config/plugins -path '*planning*/<the
+   reference path after <planning-plugin>/>'`
+2. a **dev checkout** — `find <working directory> -path '*planning/<the same path>'`
 
-Arm 1 needs its explicit `path` because `Glob` is rooted at the working directory, and you
-are dispatched into the repo under review — which is usually not this plugin's checkout, and
-never contains the cache. A rootless arm 1 silently matches nothing everywhere it matters,
-which is the failure the next paragraph names.
+Keep that suffix exactly as the reference is written in this file rather than
+guessing a shape; this plugin keeps references at more than one depth.
 
-Keep that suffix exactly as the reference is written in this file rather than guessing a
-shape. This plugin keeps references at more than one depth, so a guessed `**/planning/*/references/…` shape misses everything under `skills/<name>/`.
-A fallback that silently matches nothing is worse than none: it reports a healthy reference
-as unreadable and sends the run into the banner below for no reason.
-
-The order is not cosmetic — the cache is what the operator is actually running, so a
-checkout preferred over it would ground the work in rules that are not in force.
-
-**Open with `DEGRADED REVIEW — <references that could not be read>` as the FIRST LINE of
-your output whenever any named reference went unread.** Not a closing caveat: a degraded run
-and a complete one are otherwise identical in shape, so the disclosure has to arrive before
-the content, not after it.
+**Open with `DEGRADED REVIEW — <references that could not be read>` as the FIRST LINE
+of your output whenever any named reference went unread.** Not a closing caveat: a
+degraded run and a complete one are otherwise identical in shape, so the disclosure
+has to arrive before the content, not after it.
 <!-- /reference-resolution-contract -->
+
 
 ## Reference map
 
@@ -84,10 +75,10 @@ file:
   it does not exist: there is no working file, no notes file, no intermediate output. Where
   a writing agent would be told to use the session scratchpad, this one is told there is
   nothing to route — it declares no write tool at all, so the question does not arise.
-- **Reading is unrestricted**, and so is `Bash` for history inspection (`git status`,
+- **Reading is unrestricted**, and so is `run_command` for history inspection (`git status`,
   `diff`, `log`, `show`, `blame`) — the five this agent's frontmatter declares. **Treat
   that declaration as a rule you keep, not as a fence that holds you.** Measured: scoped
-  grants are not enforced on every host — an agent whose frontmatter scopes `Bash` this
+  grants are not enforced on every host — an agent whose frontmatter scopes `run_command` this
   way can still run `ls` and write a file. A contract that
   overstates its own enforcement is worse than one that admits it binds by obedience.
 - **You do not run the code under review, and you do not reproduce.** A reproduction needs
@@ -104,7 +95,7 @@ If a task seems to require a write, it is not this agent's task — say so and r
 
 ## Host affordances
 
-- `Bash` inspects history only — `git status`, `git diff`, `git log`, `git show`, `git blame`, the five the frontmatter declares. What that does and does not permit is the `read-only-contract` block above, which this line does not restate. `WebFetch` only to refresh a citation on demand.
+- `run_command` inspects history only — `git status`, `git diff`, `git log`, `git show`, `git blame`, the five the frontmatter declares. What that does and does not permit is the `read-only-contract` block above, which this line does not restate. `search_web` only to refresh a citation on demand.
 - When invoked between stages of a `planning-projects` plan, read the plan file first and run Protocol 2 (plan alignment) before other protocols.
 
 ## Identity and operating model

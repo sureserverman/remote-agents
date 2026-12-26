@@ -6,7 +6,11 @@ description: Use when the user wants a plan for a project of any size. Triggers 
 > On Antigravity, `<planning-plugin>` is this plugin's installed folder: the folder
 > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
 > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
-> quoted.
+> quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+> persist the pending question and stop safely. A timeout or cancellation is never
+> consent.
+
+
 # Project Planner
 
 Create detailed, staged project plans grounded in real technical research. Every task gets a test. Every test gets a Red-Green loop. Nothing moves forward until the current task is green.
@@ -33,232 +37,30 @@ The trunk carries the authoring decisions. These load when their condition is me
 | `references/test-scope-tiers.md` | declaring the plan's test-scope commands |
 | `references/owner-decisions.md` | the draft exists — the questions execution would stop for, and how answers are recorded |
 | `references/dry-run.md` | the draft exists, before it is presented — what the planner runs now and records as `**Dry run**` |
+| `references/planning-phases.md` | Phase -1 through Phase 0 — clarification, format triage, Light guidance, research and its scans |
+| `references/gate-and-dispatch.md` | Phase 4 and Phase 5 — what a stage gate checks and how dispatch is marked |
 
 ---
 
 ## Phase -1 — Clarification
 
-Before researching or planning anything, make sure you understand what the user actually wants.
-Read the repo first.
-Then ask only what would change the plan and the repo cannot answer: scope, target environment, constraints, success criteria.
-State an inferred answer as an assumption, and do not ask it.
-Batch the questions in the host's question tool, each multiple choice with the recommended option first.
-The option marked Recommended is the smallest one that meets the request as the owner wrote it.
-An option that adds scope says what it adds, in tasks or stages, and carries the mark only when the request asks for it.
-Stop once you know enough not to build the wrong thing.
-If the prompt is specific enough to plan against, skip straight to Phase -0.5.
-The questions execution would stop for wait for § Ask execution's questions now.
-
-### Ask execution's questions now
-
-Execution stops to ask the owner at named points: the branch, a destructive command, a
-secret, the merge. Most of those answers are known before Stage 1, so ask them here, not
-mid-run. **Once the draft exists and before it is presented**, sweep it against the catalog
-in `references/owner-decisions.md`: every point the draft reaches is a question. Ask them
-in **one batched round** — up to four per prompt, each multiple choice with the recommended
-option first — and a follow-up round only for what the answers raise. Record each answer in
-the plan's `## Owner decisions` as `OD-N`: the owner's words quoted and dated, naming the
-case it covers. A declined question is recorded `ask at execution`; a plan that reaches no
-point records `none`. An entry covers only the case it names; execution still stops on
-anything else (`../executing-plans/SKILL.md` § Stop conditions).
-
----
+Read `references/planning-phases.md` § Phase -1 — Clarification, and ask execution's
+questions from `references/planning-phases.md` § Ask execution's questions now before
+the draft exists.
 
 ## Phase -0.5 — Format triage
 
-Once the request is clear enough to size, pick the **format** before you plan.
-
-| Format | Trigger | What you produce |
-|--------|---------|------------------|
-| **Direct** | ≤ ~2 tasks, one session, no staging value | **No plan file.** Recommend direct execution with a test and a commit, then stop — do not run Phases 0–5. |
-| **Light** | Single stage, 2–5 tasks, one session, one stack, low risk | A Light plan per `references/light-plan-format.md` (`*-light-plan.md`) |
-| **Standard** | Everything between Light and Master | The full staged plan (Phases 0–5) |
-| **Master** | > ~6 stages / ~25 tasks, or ≥2 independently shippable workstreams | A master plan + sub-plans (Phase 2.5, `references/master-plan-format.md`) |
-
-**Size each request, not the batch.** A prompt often carries several independent asks, and
-the ladder applies to **each item on its own**: the tweaks are not larger for having arrived
-in the same sentence as something that is. So triage may return a **split verdict** — some
-items executed Direct, the remainder planned at whatever format the *remainder alone* warrants
-(`Format: Split — items 1, 4, 5 Direct; items 2, 3 Light`). Escalation to Master requires the
-**plannable remainder** to cross Phase 2.5's thresholds by itself, never the raw item count.
-**Split only where the items are genuinely independent:** items sharing a file, a migration,
-or a behavior contract are one item for triage purposes however separately they were phrased.
-
-**How to triage:**
-
-- **Direct is the off-ramp.** If the job is a couple of tested edits in one sitting, say so
-  and execute it directly — the skill is allowed to decline to plan. Still write a test and
-  commit, and still do a quick backlog-title check before you start (the one Phase 0 step
-  Direct keeps — silently redoing a tracked item is the same planning bug at any size).
-- **Light** is real-but-small work: one coherent stage, no fan-out, no cross-session handoff
-  (`references/light-plan-format.md`).
-- **Standard** is the default staged plan authored by Phases 0–5 of this skill.
-- **Master** is the existing decomposition path; **Phase 2.5 is the sole authority on the
-  Standard→Master decision** — this table only points at it, it does not restate the rule.
-
-**Record the call.** State the chosen format and the trigger that selected it in one line at
-the top of the plan you produce (`Format: Light — single stage, 4 tasks, one session`). A
-Standard or Master plan may omit the line (they are the unmarked default); a Light plan should
-carry it. **A split verdict always carries the line** — it names which items left the plan
-entirely, and that is the half a reader cannot reconstruct from the plan file.
-
-**When in doubt, round up — per item, never per batch.** A *single job* on the Light/Standard
-or Standard/Master boundary takes the heavier format; a batch does not, because rounding up
-there charges every small item for the largest item's container. The user can always override
-in either direction.
-
-Why each boundary sits where it does, and a worked example of the per-item rule: `references/format-triage.md`.
-
----
+Read `references/planning-phases.md` § Phase -0.5 — Format triage before sizing the request.
 
 ## Light plans
 
-If Phase -0.5 selected **Light**, do not run the full Phase 0–5 apparatus. Author a
-single-stage plan per `references/light-plan-format.md` — the authoritative spec — through
-this compressed path. The deltas from the Standard flow:
-
-- **Research is proportionate, not a mandated section.** A 1–3 sentence **Context** line
-  replaces the Research Summary. **The backlog scan still runs** — a Light plan that silently
-  duplicates an open backlog item is the same planning bug at any size;
-  fold in matches with `Closes BL-NNN`. Likewise, if `docs/workflows/` exists and the change
-  touches a documented flow, still declare `Changes/Removes WF-NNN` on the task — behavior
-  contracts don't get a size exemption.
-- **Preflight collapses into the gate.** There is no Preflight section; "baseline tests pass"
-  lives as a bullet inside the single `### Stage 1 Gate`.
-- **No Risk / Rollback / Blocks / Dispatch fields.** Keep `Depends on` only where a task
-  genuinely consumes a prior task's output.
-- **Output location is unchanged.** Same records-home resolution as any plan
-  (§ Output location). Filename ends in `-light-plan.md` (and its first heading is
-  `# Light Plan:` — either one lets `executing-plans` detect the format).
-- **Use the Light checklist**, not the full one (§ Checklist — Light plans).
-
-If while authoring you find the job needs a second stage or a 6th task, stop treating it as
-Light: re-issue it as a Standard plan (the upgrade rule in `references/light-plan-format.md`).
-Don't stretch the Light format past its bounds.
-
----
+Read `references/planning-phases.md` § Light plans when Phase -0.5 selects Light.
 
 ## Phase 0 — Research
 
-Before writing a single task, gather the technical facts. Plans built on assumptions fall apart mid-build when the API doesn't work the way you imagined or the library dropped that feature two versions ago.
-
-### Online sources
-
-Use WebSearch / WebFetch to pull documentation for every technology in scope: API formats, SDK
-methods and config schemas; version-specific behavior — don't assume, check, since a method
-that exists in v3 may not exist in v2; known limitations, gotchas, deprecations and breaking
-changes; community patterns.
-
-If the project uses a library or framework, use context7 MCP to fetch current documentation rather than relying on training data that may be months old.
-
-### Linked notes
-
-If the project has linked notes (a notes folder or tool it already uses), search them for prior
-decisions on this topic (ADRs, design docs), architecture notes that constrain the approach, and
-related past work — what was tried, what worked, what didn't.
-
-Check the project's existing plans for prior design decisions: `<records home>/plans/` (§ Output location; by default `<repo>/docs/plans/`).
-
-### Decisions scan
-
-Call the `decisions` skill's `relevant` operation — it digests the project's register and any further register the configured records resolver lists, in one step.
-
-- A task that would contradict an accepted decision is a planning bug. Either the plan supersedes the decision deliberately — say so on the task with a `Supersedes` citation, and the executor records the supersede at close-out — or the task is re-scoped.
-- A plan that *creates* a binding constraint should add a task to record it (`decisions add`), so the next plan inherits the reason rather than rediscovering it.
-- **Superseded entries in the digest are still informative.** They record an approach already tried and abandoned; re-proposing it is the failure they exist to prevent.
-
-**On a brand-new project** there is no `decisions.md` yet — that is expected, not a reason to skip the scan. Any register the records resolver lists still binds the project. Record the state in the plan (`project register: absent — new project`) and carry the listed registers forward.
-
-**Write the findings into the plan.** The scan's output goes in a `## Decisions in force` section directly below the Research Summary — a constraint discovered at planning time that isn't recorded there is a constraint the executor will never see. Use non-checkbox bullets (a raw `- [ ]` outside Preflight/Gate blocks becomes a false backlog candidate in backlog unify). Record what was consulted, so a reader can tell **"nothing binds this scope"** from **"nobody looked"**. When nothing applies, say so explicitly; the literal form of that section, and why these entries beat a plan's own summary, are in `references/research-scans.md`.
-
-### Backlog scan
-
-Call the `backlog` skill (`read` or `list`) and check the backlog (`<records home>/backlog.md`) for open entries that touch the new plan's scope — same component, same tags, or named in `Source`. For each match:
-
-- If the new plan naturally subsumes the item, fold it in and reference the ID on the relevant task (`Closes BL-NNN`) so `executing-plans` can remove it on Close-out.
-- If not, leave it deferred and note in the Research Summary why it stays out.
-
-A new plan that silently duplicates an open backlog item is a planning bug — the scan is how you catch it.
-
-### Workflow-spec scan
-
-If `docs/workflows/` exists, read the files whose scope touches the plan. They are the project's behavior contracts and dictate what the plan must preserve, change, or extend:
-
-- A task that intentionally alters a documented behavior must declare it on the task line: `Changes WF-AUTH-003 — passwordless replaces bcrypt branch`.
-- A task that removes a documented behavior must declare it: `Removes WF-AUTH-007`.
-- A task that adds a new user-visible flow must add a corresponding capture/extend step to the plan so the spec doesn't fall behind code.
-
-Plans that touch the codebase without referencing any in-scope WF-ID either (a) genuinely don't change documented behavior, or (b) are missing a declaration. Be explicit about which.
-
-**Redesign-from-handoff plans** (via `applying-design-handoff`) make behavior changes *the
-rule, not the exception*: the design wins, but every behavior change is still declared on its
-task, each new design screen adds a capture step, and the stage carries a
-**reconciliation/sign-off task** that gets the user's explicit approval before any destructive
-behavior change is applied (`references/research-scans.md`).
-
-### Architecture doc scan
-
-If the `architecting-projects` skill produced an architecture doc for this topic
-(`<records home>/plans/YYYY-MM-DD-<topic>-architecture.md`), it is the authoritative structure the plan builds — read it before
-writing any task:
-
-- **Structure-creating tasks MUST cite the ARCH-ID they implement** on the task line
-  (`Creates ARCH-01 tree`, `Implements ARCH-03 RemoteStore boundary`). A task that
-  invents structure not present in the doc is either missing a citation or
-  contradicting an approved decision — resolve which before presenting the plan.
-- **Emit the conformance gate:** the plan's final stage gate includes the check
-  `- [ ] **(judgment)** Built structure conforms to the architecture doc (ARCH-NN tree
-  matches, ARCH-NN boundaries respected — list the IDs actually in scope)`. The marker is
-  required, not optional — it marks a reading the **executor** performs.
-- **Decomposed projects (Phase 2.5):** each *sub-plan* that creates structure carries its own
-  ARCH-ID citations and its own conformance check in its own final stage gate
-  (`references/research-scans.md`).
-- The plan must not silently deviate from the doc. A deviation discovered during
-  planning goes back to the user (the architecture was explicitly approved); the doc
-  is then revised — ARCH-IDs are stable, revisions append rather than renumber.
-
-No architecture doc for a plan with obvious structural surface? State it explicitly in
-the Research Summary ("no architecture doc — structure decided inline") rather than
-leaving the reader to wonder whether one was consulted.
-
-### Citing decisions on tasks
-
-Decisions use the **same citation mechanism as `ARCH-NN`** — deliberately, so
-`executing-plans` needs no special handling for either:
-
-- **A task constrained by a decision cites it:** `Honors DEC-NNN` on the task line. This
-  is what carries the constraint from the register to the person (or agent) implementing
-  the task, who may never read the register itself.
-- **A task that deliberately overrides one cites it with a reason:**
-  `Supersedes DEC-NNN — the library dropped streaming in 4.0`. The citation is what
-  makes the override *auditable* rather than silent, and it is the executor's instruction
-  to record the supersede at close-out.
-- **Emit the conformance gate:** the plan's final stage gate carries
-  `- [ ] **(judgment)** No change contradicts a decision in force (DEC-NNN — list
-  the IDs actually in scope); any Supersedes citation has been recorded via decisions
-  supersede`. The marker is **required**, not optional — and, like the architecture
-  conformance line, read by the executor.
-- **A citation restates the constraint** in the entry's own words. A decision
-  sourced from an audit never brings the report body into the plan.
-
-An uncited change that contradicts an accepted decision is a **gate failure** in
-`executing-plans`, not an advisory — silently violating a recorded decision is the exact
-failure the register exists to prevent.
-
-### Project context
-
-Read the codebase before planning against it:
-
-- Existing patterns, conventions, file structure — the plan should fit, not fight
-- Dependencies already in use — don't introduce a second HTTP client when one is already there
-- Test patterns already established — match the existing test framework and style
-- CI/CD pipeline — understand what runs on push so you can write tests that work in CI
-
-### Research summary
-
-Compile findings into a **Research Summary** at the top of the plan document. Every task below should trace back to something learned here. If a task can't be grounded in research, that's a signal you need to research more before planning it.
-
----
+Read `references/planning-phases.md` § Phase 0 — Research before writing a task; it carries
+online sources, linked notes, the decisions, backlog, workflow-spec and architecture scans,
+decision citations, project context and the Research Summary.
 
 ## Phase 1 — Preflight
 
@@ -280,7 +82,7 @@ Verify each of these and report the result:
 If any preflight check fails, stop. Fix it or flag it to the user before proceeding.
 
 Do not plan what execution's Preflight already does: it bootstraps a missing git repo itself
-(`../executing-plans/SKILL.md` § Git bootstrap), so no task runs `git init`.
+(`../executing-plans/references/stage-execution.md` § Git bootstrap (hard prerequisite for commit-per-task)), so no task runs `git init`.
 
 ---
 
@@ -488,77 +290,14 @@ each claim in it would go red if that claim were false; a task that prepares som
 later tasks tests that it did (`references/task-fields.md` § `Test:`).
 ## Phase 4 — Stage Gates
 
-After all tasks in a stage pass their individual tests, run a stage-level integration check before proceeding to the next stage. Individual tests prove each piece works. Stage gates prove the pieces work together.
-
-### What a stage gate checks
-
-- **Integration**: The tasks in this stage interact correctly (e.g., the API endpoint serves data from the database schema that was just created)
-- **Regressions**: Scoped to the gate's position in the plan. Intermediate gates check at **stage-scope** — cheap host-side checks in full, any expensive suite restricted to the modules the stage touched, never `clean`. The final gate (and close-out) runs **plan-scope** — one full clean pass — except on a master's last sub-plan, whose final gate stays at stage-scope: the master close-out runs that pass after the bumps. A cheap full suite (well under ~5 min) skips the tiering. Scope policy: `references/test-scope-tiers.md`.
-- **Goal verification**: The stage's stated goal is actually met end-to-end, not just task-by-task
-- **Early integration premise** — at the first driveable stage, author one bounded
-  smoke case against the actual available artifact and configured route. Record
-  requirement origin, evidence claim and remaining authorized work in that stage's
-  fields (template). Label fixture/synthetic scope explicitly; a missing requested
-  service blocks its live claim. Continue other runnable authorized work, and use a
-  structured wait only when the next actual operation depends on it. This early
-  smoke does not replace the whole-artifact `(goal)` check or final live validation.
-- **Live artifact over static checks** — **once per plan**, at the final gate of the last stage shipping user-visible behaviour, and only what this session can drive (adb, a probed VM, an endpoint). Unit tests pass on stubbed features; only live interaction catches them. A check needing a person the session cannot reach — a fluent reviewer, an accessibility tester, the owner's phone — is not a gate check but a close-out `ACTION NEEDED:` item; one found in a gate is a `person-check`. Why once: 167 VM calls, one master.
-
-### Every fact has one owner
-
-**A fact a task's `Test:` proves is not re-proved at the gate.** Write each gate check to
-verify something no task test already decides — integration between the stage's tasks, the
-stage's goal end-to-end, regressions. Two exceptions, and they are the useful cases:
-
-- **A strictly wider set**, provided the widening is *nameable*: "the task proved the route
-  is gone from the router; the gate sweeps the whole source tree for the vocabulary". The
-  gate owns the *class*, the task owns its *instance*.
-- **A different mechanism proving a different claim.** A test asserting the code behaves
-  and a sweep asserting no stale prose survives are two facts, not one fact twice.
-
-**A `(judgment)` line may never restate a fact an executable check in the same plan already
-decides.** The marker routes to an evaluator dispatch — the most expensive check in the
-plan. Reserve it for what genuinely needs a reader.
-
-A worked example of one fact verified four times: `references/gate-authoring.md`.
-
-### Write a set-valued check as the sweep that proves it
-
-**A gate check over a set is an executable sweep, not a spot check**. A check that
-names one artifact where the goal is a property of many cannot fail on the siblings that make
-the defect class — they survive the gate.
-So a check whose goal quantifies over a set is written as the command that sweeps it:
-`! grep -rl '<the stale claim>' <scope>` rather than "file X no longer says Y". A sweep for
-a forbidden call matches the bare name, so an import cannot hide the call
-(`references/set-valued-checks.md` § The fifth error).
-
-A check that genuinely needs a reader carries the **(judgment)** marker and routes to the
-gate's evaluator — the sanctioned escape hatch, not a loophole. **Most gates carry none:**
-each buys an agent. Write one only where a reader decides what no command can.
-
-Verify before presenting: `python3 scripts/validate-gate-checks.py <plan>` (in this skill's
-directory). **A newly authored plan may not be presented while it reports INSTANCE-SHAPED.**
-
-Worked examples, the predicate-vs-instance test, and the validator's classification rules:
-`references/set-valued-checks.md`.
-
-### When a stage gate fails
-
-`executing-plans` owns the procedure (`../executing-plans/references/gate-failure-procedure.md`):
-one fix round, then the work is cut back or the owner is asked.
-
----
+Read `references/gate-and-dispatch.md` § Phase 4 — Stage Gates before running a stage gate;
+it carries what a gate checks, one fact per owner, set-valued sweeps and gate failure.
 
 ## Phase 5 — Dispatch
 
-Mark a task `Dispatch: YES` when its `Depends on` are satisfiable independently and it
-shares no file with a sibling: `YES` says the task is safe to hand off, and the executor
-decides whether it is. The dispatch procedure belongs to
-`../executing-plans/references/dispatch.md` and `executing-plans` Step 3.2; what the *plan*
-owes them is accurate `Depends on` / `Blocks` / `Dispatch` fields and a file-conflict-free set.
-`python3 scripts/validate-dispatch.py <plan>` checks exactly that before presenting: it fails a
-YES task that depends on a same-stage sibling, two YES siblings sharing a `Scope` path, a YES
-task with no `Scope`, a stage-dependency cycle, and a master's YES sub-plan that reads a sibling.
+Read `references/gate-and-dispatch.md` § Phase 5 — Dispatch before marking a task
+`Dispatch: YES`.
+
 ## Checklist — Before Presenting the Plan
 
 **Light plans use § Checklist — Light plans instead of this one.** This full checklist

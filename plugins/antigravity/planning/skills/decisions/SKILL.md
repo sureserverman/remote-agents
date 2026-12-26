@@ -6,7 +6,9 @@ description: Use to record, read, or look up the architectural decisions that bi
 > On Antigravity, `<planning-plugin>` is this plugin's installed folder: the folder
 > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
 > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
-> quoted.
+> quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+> persist the pending question and stop safely. A timeout or cancellation is never
+> consent.
 # Decisions
 
 The decisions register answers *why the architecture is the way it is*: long after

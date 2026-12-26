@@ -164,15 +164,10 @@ sidecar the planning mod rewrites while a plan is in `preflight`, `task` or `gat
 **sub-plan** currently executing.
 
 **One-time user setup** (only if asked to wire it, and only where the band is not
-available): run `/statusline install`.
-That command is the invocation — do not hand a user a relative `../scripts/…` path, which
-resolves only when the shell's cwd happens to be this file's own directory and fails
-everywhere else. The command runs
-`python3 "<planning-plugin>/skills/executing-plans/scripts/statusline-install.py"`,
-which writes the single `statusLine` entry in `~/.claude/settings.json` pointing at the
-shipped `statusline-chain.sh`; that script runs the user's existing statusline first and
-appends this renderer's output on the next line when non-empty, both from the same stdin
-JSON. `--status` reports what is wired; `--remove` takes it back out.
+available): Antigravity reads its own `statusLine` command in
+`~/.gemini/antigravity-cli/settings.json`. The plugin's status-line adapter (wired in
+Stage 3) writes the option there, keeping any existing command by chaining it; a
+manual `statusLine` edit changes only the user's own settings.
 
 **What "existing statusline" covers.** The installer preserves a displaced entry as the
 chain's base only when it is a plain `bash <script>` invocation, which it records as a

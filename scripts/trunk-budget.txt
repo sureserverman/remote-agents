@@ -18,3 +18,5 @@ hosts/codex/overrides/skills/applying-design-handoff/SKILL.md 17534
 hosts/codex/overrides/skills/architecting-projects/SKILL.md 13536
 hosts/opencode/overrides/skills/applying-design-handoff/SKILL.md 17294
 hosts/opencode/overrides/skills/architecting-projects/SKILL.md 13500
+hosts/antigravity/overrides/skills/executing-plans/SKILL.md 19585
+hosts/antigravity/overrides/skills/planning-projects/SKILL.md 20066

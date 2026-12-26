@@ -6,7 +6,9 @@ description: Use before any non-trivial creative or implementation work — new 
 > On Antigravity, `<planning-plugin>` is this plugin's installed folder: the folder
 > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
 > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
-> quoted.
+> quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+> persist the pending question and stop safely. A timeout or cancellation is never
+> consent.
 # Brainstorming Ideas Into Designs
 
 Turn an idea into a design the user approves. The design document is the input of the next skill: `architecting-projects` when the design has a structural surface, otherwise `planning-projects`.

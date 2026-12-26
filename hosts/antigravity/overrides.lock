@@ -1,2 +1,6 @@
 README.md:
   base_sha256: 9e953bdacb3113b5f0fc6b21ba8bad8857857db9ecb3c35f923947d1c5e65e34
+skills/executing-plans/SKILL.md:
+  base_sha256: 3a3432a043d3359e0ad89e67861907c4010198965d69bd62bd993b28e93c3fb8
+skills/planning-projects/SKILL.md:
+  base_sha256: b818d7a51093b53ab77953308779b7ccb31b312104cedcb4b2fe69f7ab61f5a0

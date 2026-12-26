@@ -22,7 +22,7 @@ python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
 
 **The window.** `--window N` wins. Next comes the live window: on Claude Code 2.1.288+ the
 planning mod has `.claude/plan-context.json` written beside the state file at the end of each
-main-loop turn, and just before a main-loop Bash call that runs this script, while the
+main-loop turn, and just before a main-loop run_command call that runs this script, while the
 pinned plan is in `preflight`, `task` or `gate` and not stale
 (`../../../hooks/mod/context.ts`, through `context-usage.py --write-sidecar`, which never
 follows a link the repo planted). Gitignore it with the state file.
@@ -51,12 +51,12 @@ where the limit came from; the first of these that answers wins:
 what it cannot see (the `--autocompact` flag, managed settings).
 
 **When.** Once per stage gate and once per sub-plan gate, **after** the
-gate commit, **in a separate Bash call**. The turn that is running is not in the transcript
+gate commit, **in a separate run_command call**. The turn that is running is not in the transcript
 until its tool returns, so a `context-usage.py` chained onto the `Stage N green` commit does
 not see that commit and reports the previous stage's cost. At a master plan's sub-plan
 close-out, add `--sub-plan-boundary`.
 
-**What it reads for per-stage cost.** A stage boundary is the turn whose Bash call runs a
+**What it reads for per-stage cost.** A stage boundary is the turn whose run_command call runs a
 real `git commit` whose *subject* is `Stage N green`. A compaction (`isCompactSummary` row)
 resets the baseline, so no cost spans one. `last_stage_cost` is the most recent stage's cost.
 
@@ -129,11 +129,9 @@ build registers the hook the card arrives by itself; on any host this prints it:
 python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py
 ```
 
-- **Claude Code:** the card arrives by itself. Its build registers `hooks/run-card.sh` on
-  `SessionStart` with the matcher `compact`, which runs after an automatic and a manual
-  compaction. The hook looks through the worktrees of the repo the session is in for the run
-  the session drives, else for a run in its own folder. For a run in another repo, run
-  `run-card.py --root <repo root>`.
+- **Antigravity:** print the card with the command above; after a verified compaction
+  boundary the plugin's recovery adapter reads the same card on the next request once
+  (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`.
 
 After a sub-plan's `finish` it says what its master is still owed. It prints nothing when no run is in flight and none is owed that, when the run's state has not moved for 12 hours,
 which reads as abandoned, or when the state file predates run ownership.
