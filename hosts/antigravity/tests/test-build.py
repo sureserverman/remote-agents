@@ -126,7 +126,8 @@ def check_built_output(out, version):
         "skills/executing-plans/scripts/handoff-envelope.py",
         "skills/executing-plans/scripts/run-card.py",
         "references/handoff-protocol.md", "references/review-catalogs.md",
-        "scripts/dispatch.py", "scripts/usage-capture.py",
+        "scripts/dispatch.py", "scripts/usage-capture.py", "scripts/plan-continue.py", "scripts/run-card-hook.py",
+        "scripts/session_binding.py",
     ]
     for rel in required_helpers:
         if not (out / rel).is_file():

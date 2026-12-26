@@ -43,7 +43,7 @@ rewrites:
   replace: the tokens at which this host compacts this session
 - glob: skills/executing-plans/references/session-handoff.md
   pattern: '- \*\*Claude Code:\*\* the card arrives by itself\.[\s\S]*?`run-card\.py --root <repo root>`\.'
-  replace: "- **Antigravity:** print the card with the command above; after a verified compaction\n  boundary the plugin's recovery adapter reads the same card on the next request once\n  (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`."
+  replace: '- **Antigravity:** `hooks.json` registers a `PreInvocation` adapter (`./scripts/run-card-hook.py`) that injects this card once on the first request after a reliable compaction/summary boundary in the bound top-level session, then records the boundary in `.claude/plan-recovery.json`; a foreign, held or ambiguous session gets none. Without a boundary signal or a supervisor, print it with `run-card.py --root <repo root>`; the card and resume work without any supervisor.'
 - glob: skills/*/SKILL.md
   pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
   replace: '\1
@@ -89,7 +89,7 @@ features:
   note: planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)
 - id: stop-continue
   status: equivalent
-  note: Antigravity Stop hooks answer decision continue with continuationActive and terminationReason; hooks are wired and bounded in Stage 2 (provisional)
+  note: root hooks.json registers the native Stop adapter ./scripts/plan-continue.py; opt-in ANTIGRAVITY_PLAN_CONTINUE=1 maps core's classifier block to decision continue only for NO_TOOL_CALL early stops of a top-level session bound to the exact run/worktree; cancellations, limits, errors, pending approvals, blocked/held/finished runs, stale/malformed input and the phase/stage/task cap allow; durable 0600 counter with event replay dedup
 - id: handoff-envelope
   status: native
   note: core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host
@@ -110,7 +110,7 @@ features:
   note: scripts/usage-capture.py records a bounded atomic private statusLine sample (conversationId==rootConversationId, project/worktree, branch, run_id, revision bound to a successful transition receipt, exact integer tokens/window, model, freshness); context-usage.py returns unknown for null, stale, foreign, disabled or wrong-model inputs and keeps core's 80/90 thresholds, limit_source, stage projection, close-out priority and owner rollover
 - id: run-card
   status: equivalent
-  note: planned PreInvocation injectSteps once after a verified compaction boundary; wired and exercised in Stage 2 (provisional)
+  note: root hooks.json registers a PreInvocation adapter ./scripts/run-card-hook.py; it injects core run-card.py once on the first request after a reliable compaction/summary boundary in a top-level session bound to the exact run/worktree, records the boundary in .claude/plan-recovery.json (0600), suppresses foreign/held/ambiguous/stale sessions, ignores startup/token dips and fails open; manual run-card.py fallback needs no supervisor
 - id: commands
   status: equivalent
   note: skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)

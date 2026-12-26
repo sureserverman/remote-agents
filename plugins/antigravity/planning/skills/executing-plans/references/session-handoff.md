@@ -127,9 +127,7 @@ build registers the hook the card arrives by itself; on any host this prints it:
 python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py
 ```
 
-- **Antigravity:** print the card with the command above; after a verified compaction
-  boundary the plugin's recovery adapter reads the same card on the next request once
-  (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`.
+- **Antigravity:** `hooks.json` registers a `PreInvocation` adapter (`./scripts/run-card-hook.py`) that injects this card once on the first request after a reliable compaction/summary boundary in the bound top-level session, then records the boundary in `.claude/plan-recovery.json`; a foreign, held or ambiguous session gets none. Without a boundary signal or a supervisor, print it with `run-card.py --root <repo root>`; the card and resume work without any supervisor.
 
 After a sub-plan's `finish` it says what its master is still owed. It prints nothing when no run is in flight and none is owed that, when the run's state has not moved for 12 hours,
 which reads as abandoned, or when the state file predates run ownership.

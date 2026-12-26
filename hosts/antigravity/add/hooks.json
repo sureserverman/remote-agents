@@ -1,0 +1,20 @@
+{
+  "plan-continue": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/plan-continue.py",
+        "timeout": 10
+      }
+    ]
+  },
+  "run-card": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/run-card-hook.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
