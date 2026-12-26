@@ -4,7 +4,7 @@ Antigravity registers plugin lifecycle hooks in the plugin root's `hooks.json` (
 `hooks/hooks.json`). The optional continuation hook runs on the native `Stop` event and
 answers `{"decision": "continue", "reason": "..."}` when an owned run still has work; any
 other answer lets the turn end. The decision logic is the shared classifier
-`../hooks/plan_continue_classify.py` (run with the current hook payload).
+`../../../hooks/plan_continue_classify.py` (run with the current hook payload).
 
 Rules the Antigravity adapter keeps:
 

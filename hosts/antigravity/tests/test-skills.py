@@ -92,6 +92,11 @@ def resolve_targets(rel, text):
         # the file's own directory; accept either existing location.
         cands = [raw, os.path.normpath(str(base / raw))]
         out.add(next((c for c in cands if (OUT / c).exists()), raw))
+    for m in re.finditer(r"`((?:\.\./)+[A-Za-z0-9_./-]+\.(?:py|sh|md))`", text):
+        raw = os.path.normpath(str(base / m.group(1)))
+        if not raw.startswith(".."):
+            out.add(raw if raw.split("/")[0] in ("skills", "lib", "hooks", "references")
+                    else raw)
     return {r for r in out if r and r.split("/")[0] in ("skills", "lib", "hooks", "references")}
 
 
@@ -175,8 +180,8 @@ def main():
         rel = p.relative_to(OUT).as_posix()
         text = p.read_text()
         for target in sorted(resolve_targets(rel, text)):
-            if target in EXAMPLE_LINKS.get(rel, set()):
-                continue
+            if target in EXAMPLE_LINKS.get(rel, set()) or "/tests/" in f"/{target}":
+                continue  # tests are intentionally left out of generated host builds
             if not (OUT / target).exists():
                 missing.append(f"{rel}: {target}")
     check("every shipped script and reference target exists", not missing,
