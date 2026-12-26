@@ -101,6 +101,7 @@ def started(spool: Path) -> Path:
 def test_the_measured_lifecycle_completes_each_parent_turn_once_in_its_own_pane(spool):
     rows = [r for r in json.loads(_FIXTURE.read_text())["events"] if r["source"] == "grok"]
     for row in rows:
+        extra = {"subagentType": "general", "agent_type": "general"} if row["subagent"] else {}
         _fire(
             spool,
             row["pane_managed_as"],
@@ -109,6 +110,7 @@ def test_the_measured_lifecycle_completes_each_parent_turn_once_in_its_own_pane(
                 row["session"],
                 reason=None if row["reason"] == "absent" else row["reason"],
                 turn=row["turn"] if row["prompt_id"] else None,
+                **extra,
             ),
             terminal=99 if row["session"].endswith("-child") else None,
         )
@@ -313,15 +315,18 @@ def test_slash_new_moves_the_pane_to_its_new_conversation(started):
 
 
 def test_the_next_conversation_takes_the_session_and_a_nested_grok_does_not(started):
-    """After an interrupted turn, `/clear`/`/new` changes the conversation on the same terminal."""
+    """After an interrupted turn, `/new` moves the conversation on the same terminal."""
     from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 
     spool = started
     _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"), terminal=1)
     # No Stop: the old conversation still holds the marker.
-    _fire(spool, "A", _payload("UserPromptSubmit", "A-new", turn="t2"), terminal=1)
+    _fire(spool, "A", _payload("SessionStart", "A-new", source="new"), terminal=1)
     markers = FileTurnMarkers(spool)
     marks = FileConversationMarks(spool)
+    assert markers.owner(_id("pane-A")) is None, "the stale marker was ended by /new"
+    assert marks.latest(_id("pane-A")) == _id("A-new"), "a restart right after /new resumes it"
+    _fire(spool, "A", _payload("UserPromptSubmit", "A-new", turn="t2"), terminal=1)
     assert markers.owner(_id("pane-A")) == _id("A-new")
     assert marks.latest(_id("pane-A")) == _id("A-new")
 
@@ -329,6 +334,22 @@ def test_the_next_conversation_takes_the_session_and_a_nested_grok_does_not(star
     _fire(spool, "A", _payload("UserPromptSubmit", "nested", turn="n1"), terminal=2)
     assert markers.owner(_id("pane-A")) == _id("A-new")
     assert marks.latest(_id("pane-A")) == _id("A-new")
+
+
+def test_a_helper_subagent_in_the_pane_is_ignored(started):
+    """Grok's helper subagent shares the pane's terminal session but is marked in its payload."""
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"), terminal=1)
+    marker = _payload(
+        "UserPromptSubmit", "A-helper", turn="h1", subagentType="general", agent_type="general"
+    )
+    _fire(spool, "A", marker, terminal=1)
+    assert FileTurnMarkers(spool).owner(_id("pane-A")) == _id("A")
+    assert FileConversationMarks(spool).latest(_id("pane-A")) == _id("A")
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
+    assert _completions(spool) == Counter({"A": 1})
 
 
 def _measured_stop(session: str, turn: str, answer: str) -> bytes:

@@ -439,6 +439,21 @@ def spool_agent_event(
             aside = aside and found.noted_aside(document, turns.owner(session_id))
             _note_ask(activity_directory, session_id, document, entry, now(), aside=aside)
             return 0
+        # A fresh conversation announced while an earlier turn's marker still stands: Claude's
+        # `/clear` SessionStart (`source: clear`) ends that stale marker and records the new
+        # conversation before any prompt is typed (BL-190).
+        if (
+            found is not None
+            and found.fresh_conversation is not None
+            and found.fresh_conversation(fields)
+        ):
+            try:
+                conversation = safe_session_id(fields.get("session_id"))
+                if conversation is not None:
+                    turns.end(session_id)
+                    FileConversationMarks(activity_directory).record(session_id, conversation)
+            except Exception:
+                pass
         # The agent's word that it came up, and nothing it said (DEC-135).
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
@@ -461,6 +476,12 @@ def spool_agent_event(
                     if held is None:
                         held = turns.started_at(session_id) is not None
                         holder = turns.owner(session_id)
+                    if held and found.keeps_its_terminal:
+                        ran_in_of = getattr(turns, "ran_in", None)
+                        ran_in = None if ran_in_of is None else ran_in_of(session_id)
+                        if ran_in is not None and ran_in == terminal():
+                            turns.end(session_id)
+                            held = False
                     if not held or holder == conversation:
                         FileConversationMarks(activity_directory).record(session_id, conversation)
             except Exception:

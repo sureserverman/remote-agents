@@ -10,7 +10,9 @@ when it comes from the owner, or when no owner is recorded. For an agent whose l
 `keeps_its_terminal`, the number of the terminal session its hook ran in stands beside the id, and
 its next conversation takes the marker over. The service's end, on a screen that
 shows the turn over, is unconditional. The drain globs `*.json` at the top of the
-spool, so this subdirectory is never read as a record.
+spool, so this subdirectory is never read as a record. Antigravity and Grok are the two
+measured licenses that set it (docs/acceptance-agy-hooks.md,
+docs/acceptance-hook-terminal-sessions.md).
 
 The hook side inherits the spool's rules, for the spool's reasons (see `activity_spool`'s
 docstring): the name comes from the environment, so it is accepted only as a session id; the
@@ -144,6 +146,20 @@ class FileTurnMarkers:
             return None
         try:
             return _marked(descriptor)[0]
+        finally:
+            os.close(descriptor)
+
+    def ran_in(self, session_id: str) -> int | None:
+        """The terminal session recorded beside the marker's owner, or None."""
+        name = safe_session_id(session_id)
+        if name is None or not self._is_real_directory():
+            return None
+        try:
+            descriptor = os.open(self._directory / name, _READ)
+        except OSError:
+            return None
+        try:
+            return _marked(descriptor)[1]
         finally:
             os.close(descriptor)
 

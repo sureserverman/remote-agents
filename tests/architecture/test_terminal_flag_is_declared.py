@@ -14,14 +14,21 @@ _AGY_RECORD = _ROOT / "docs" / "acceptance-agy-hooks.md"
 
 def _verdicts() -> dict[str, bool]:
     sections = re.split(r"^## ", _RECORD.read_text(encoding="utf-8"), flags=re.MULTILINE)[1:]
+    headings = {
+        "claude": "Claude Code",
+        "codex": "Codex ",
+        "grok": "Grok Build",
+    }
     found: dict[str, bool] = {}
     for section in sections:
         title = section.splitlines()[0]
+        provider = next((name for name, start in headings.items() if title.startswith(start)), None)
+        assert provider is not None, title
         verdicts = [line for line in section.splitlines() if line.startswith("Verdict: ")]
         assert len(verdicts) == 1, (title, verdicts)
-        for provider in ("claude", "codex", "grok"):
-            if provider in title.lower():
-                found[provider] = verdicts[0].startswith("Verdict: keeps its terminal")
+        verdict = verdicts[0].split(" —", 1)[0]
+        assert verdict in ("Verdict: keeps its terminal", "Verdict: does not"), verdict
+        found[provider] = verdict == "Verdict: keeps its terminal"
     return found
 
 

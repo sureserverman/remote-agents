@@ -48,6 +48,16 @@ def _finished_turn(document: Mapping[str, object]) -> bool:
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
 
 
+def _of_a_subagent(fields: Mapping[str, object]) -> bool:
+    """A helper subagent runs its hooks in the pane's terminal session too (measured
+    2026-12-26, docs/acceptance-hook-terminal-sessions.md); its prompt is not a new pane
+    conversation. It is marked in its own payload and never moves the pane's marker or mark."""
+    return any(
+        fields.get(key)
+        for key in ("subagentType", "subagent_type", "agent_type", "agent_id", "subagentId")
+    )
+
+
 #: Grok's own spelling of each event it is installed for, as `hookEventName` carries it.
 _EVENTS_BY_CAMEL = MappingProxyType(
     {
@@ -115,8 +125,10 @@ HOOK_LICENCE = HookLicence(
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
     # Measured 2026-12-26 (docs/acceptance-hook-terminal-sessions.md): the pane's hooks share
-    # its terminal session across `/new`; a command-started Grok has another.
+    # its terminal session across `/new`; a command-started Grok has another. A helper
+    # subagent shares it too and is dropped by `_of_a_subagent` instead.
     keeps_its_terminal=True,
+    foreign=_of_a_subagent,
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason", "notificationType"),
 )

@@ -513,6 +513,13 @@ class HookLicence:
     Claude's alone. The spool answers it with the session's started mark and records nothing.
     """
 
+    fresh_conversation: Callable[[Mapping[str, object]], bool] | None = None
+    """The event predicated here starts a new conversation on the pane even while an earlier
+    turn's marker still stands (Claude's `SessionStart` with `source: clear`). The stale marker
+    ends and the new conversation is recorded; a nested `claude -p` has `source: startup`.
+    None for every provider without such an event.
+    """
+
     paused: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming an admitted event that only paused the agent, or None for none.
 
