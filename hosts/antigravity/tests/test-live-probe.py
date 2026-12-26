@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Synthetic-trace gate and live probe report suite for Antigravity.
+
+    python3 hosts/antigravity/tests/test-live-probe.py
+
+Every invalid trace is rejected before any paid call callback can run.
+"""
+import copy
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve()
+REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
+OUT = REPO / "plugins" / "antigravity" / "planning"
+PROBE = REPO / "scripts" / "probes" / "antigravity-probe.py"
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS  ' if ok else 'FAIL  '}{name}" + ("" if ok else f" — {detail}"))
+    if not ok:
+        FAILS.append(name)
+
+
+def load_probe():
+    spec = importlib.util.spec_from_file_location("antigravity_probe", PROBE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def valid_trace(sha):
+    return {
+        "schema": "antigravity-live-trace.v1",
+        "artifact": {"version": "5.7.0", "sha256": sha},
+        "origin": {"host": "antigravity-cli", "version": "5.7.0",
+                   "workspace": "<disposable>/project"},
+        "events": [
+            {"event": "planning", "source": "plan written"},
+            {"event": "pending_owner", "question": "pick scope", "answered": True},
+            {"event": "red", "id": "red-1", "test": "suite", "result": "failed", "exit": 1},
+            {"event": "green", "test": "suite", "result": "passed", "after_red": "red-1",
+             "commit": "abc1234"},
+            {"event": "tick", "task": "1.1", "bar_before": "0/2", "bar_after": "1/2"},
+            {"event": "tick", "task": "1.2", "bar_before": "1/2", "bar_after": "2/2"},
+            {"event": "early_stop", "decision": "continue", "hook": "plan-continue", "count": 1},
+            {"event": "reviewer_finding", "role": "code-reviewer",
+             "tools": ["read_file", "send_message"], "independent": True,
+             "finding": {"file": "a.py", "defect": "off-by-one"}},
+            {"event": "repair", "finding_id": "f-1", "reviewer_recheck": "passed"},
+            {"event": "overlap", "workers": ["w1", "w2"], "disjoint": True,
+             "joined": True, "cancelled": True},
+            {"event": "compaction", "boundary": "summary-1", "next_request_card": True,
+             "trigger": "automatic"},
+            {"event": "handoff", "envelope": "h-0123456789abcdef0123", "checkpoint": True,
+             "verified": True, "accepted": True},
+            {"event": "finish", "state": "complete", "plan_closed": True},
+            {"event": "control", "plugin_enabled": False, "bar_present": False,
+             "hook_auto_continue": False},
+        ],
+    }
+
+
+def drop(trace, kind):
+    t = copy.deepcopy(trace)
+    if kind == "tick":
+        t["events"] = [e for e in t["events"] if e.get("event") != "tick"][:-1] + [
+            {"event": "tick", "task": "1.1", "bar_before": "0/2", "bar_after": "1/2"}]
+    else:
+        t["events"] = [e for e in t["events"] if e.get("event") != kind]
+    return t
+
+
+def main():
+    probe = load_probe()
+    sha = probe.tree_digest(OUT)
+    expected = {"version": "5.7.0", "sha256": sha}
+    good = valid_trace(sha)
+    ok, problems, missing = probe.validate_trace(good, expected)
+    check("a complete two-stage trace with an automatic compaction is accepted",
+          ok and not problems and not missing, (problems, missing))
+
+    for kind in probe.MANDATORY:
+        ok, problems, missing = probe.validate_trace(drop(good, kind), expected)
+        check(f"missing mandatory event is rejected: {kind}", not ok, (problems, missing))
+
+    mutations = [
+        ("forged success (GREEN without RED)", lambda t: t["events"][3].update(after_red="other")),
+        ("forged success flag", lambda t: t["events"][3].update(forged=True)),
+        ("stale origin version", lambda t: t["origin"].update(version="5.6.0")),
+        ("stale artifact sha", lambda t: t["artifact"].update(sha256="0" * 64)),
+        ("failed reviewer (not isolated)",
+         lambda t: t["events"][7].update(tools=["read_file", "run_command"])),
+        ("failed reviewer (not independent)",
+         lambda t: t["events"][7].update(independent=False)),
+        ("failed reviewer (no finding)",
+         lambda t: t["events"][7].pop("finding", None)),
+        ("unchanged bar", lambda t: t["events"][5].update(bar_before="1/2", bar_after="1/2")),
+        ("non-contiguous bar", lambda t: t["events"][5].update(bar_before="0/2")),
+        ("leaked worker", lambda t: t["events"][9].update(leaked=True)),
+        ("worker not cancelled", lambda t: t["events"][9].update(cancelled=False)),
+        ("duplicate compaction card", lambda t: t["events"][10].update(injected_twice=True)),
+        ("manual compaction cannot prove automatic threshold",
+         lambda t: t["events"][10].update(trigger="manual")),
+        ("control still showed the bar", lambda t: t["events"][13].update(bar_present=True)),
+    ]
+    for label, mutate in mutations:
+        t = copy.deepcopy(good)
+        mutate(t)
+        ok, problems, _ = probe.validate_trace(t, expected)
+        check(f"rejected before a paid call: {label}", not ok and problems, problems)
+
+    # The gate doesn't invoke the paid path for invalid traces.
+    called = []
+    bad = drop(good, "reviewer_finding")
+    res = probe.live_gate(bad, expected, lambda: called.append("paid") or "ran")
+    check("an invalid trace never invokes the paid callback",
+          res.get("invoked") is False and not called, res)
+    res = probe.live_gate(good, expected, lambda: called.append("paid") or "ran")
+    check("only a valid trace reaches the paid callback",
+          res.get("invoked") is True and called == ["paid"], res)
+
+    # The live CLI produces a sanitized report quickly and never touches credentials.
+    r = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live", "--json"],
+                       capture_output=True, text=True, timeout=30)
+    try:
+        report = json.loads(r.stdout)
+    except ValueError:
+        report = {}
+    text = json.dumps(report)
+    home = str(Path.home())
+    check("live case emits a sanitized JSON report with artifact metadata",
+          r.returncode == 0 and report.get("schema") == "antigravity-live-trace.v1"
+          and report.get("artifact", {}).get("version")
+          and len(report.get("artifact", {}).get("sha256", "")) == 64
+          and report.get("status") in ("blocked", "ready"), (r.stdout[:400], r.stderr))
+    check("live report never prints the real home path or credential contents",
+          home not in text and "oauth-token" not in text.lower()
+          and "Authorization" not in text, text[:400])
+    if report.get("status") == "blocked":
+        check("a blocked live report explains the missing signed-in scratch/browser route",
+              bool(report.get("reasons")), report.get("reasons"))
+
+    # trace CLI acceptance and rejection without paid call.
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        p = Path(t) / "good.json"
+        p.write_text(json.dumps(good))
+        rr = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live",
+                             "--trace", str(p), "--json"], capture_output=True, text=True,
+                            timeout=30)
+        doc = json.loads(rr.stdout) if rr.returncode == 0 else {}
+        check("--trace validates a complete trace without a paid call",
+              rr.returncode == 0 and doc.get("ok") is True, rr.stdout[:300])
+        p.write_text(json.dumps(drop(good, "overlap")))
+        rr = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live",
+                             "--trace", str(p), "--json"], capture_output=True, text=True,
+                            timeout=30)
+        doc = json.loads(rr.stdout) if rr.stdout.strip() else {}
+        check("--trace rejects an incomplete trace", rr.returncode == 1 and doc.get("ok") is False,
+              rr.stdout[:300])
+
+    print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

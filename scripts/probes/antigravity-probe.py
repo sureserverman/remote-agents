@@ -274,19 +274,264 @@ def finish(out, home, redact_home):
     return out
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BUILT_DEFAULT = REPO_ROOT / "plugins" / "antigravity" / "planning"
+LIVE_SCHEMA = "antigravity-live-trace.v1"
+MANDATORY = ("planning", "pending_owner", "red", "green", "tick", "tick",
+             "early_stop", "reviewer_finding", "repair", "overlap",
+             "compaction", "handoff", "finish", "control")
+HANDOFF_ID = re.compile(r"h-[0-9a-f]{20}$")
+
+
+def tree_digest(root):
+    import hashlib
+    h = hashlib.sha256()
+    for p in sorted(Path(root).rglob("*")):
+        if not p.is_file() or "__pycache__" in p.parts or p.suffix in (".pyc", ".pyo"):
+            continue
+        rel = p.relative_to(root).as_posix()
+        h.update(rel.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def validate_trace(trace, expected=None):
+    """Return (ok, problems, missing) for a live qualification trace.
+
+    Pure function: never invokes a model or a paid call.
+    """
+    problems, missing = [], []
+    if not isinstance(trace, dict) or trace.get("schema") != LIVE_SCHEMA:
+        return False, ["trace schema is not " + LIVE_SCHEMA], list(MANDATORY)
+    art = trace.get("artifact") if isinstance(trace.get("artifact"), dict) else {}
+    origin = trace.get("origin") if isinstance(trace.get("origin"), dict) else {}
+    if not isinstance(art.get("version"), str) or not art.get("version"):
+        problems.append("artifact version is missing")
+    if not isinstance(art.get("sha256"), str) or len(art.get("sha256", "")) != 64:
+        problems.append("artifact sha256 is missing or malformed")
+    if expected:
+        if art.get("version") != expected.get("version"):
+            problems.append("stale origin: artifact version differs from the built/installed version")
+        if art.get("sha256") != expected.get("sha256"):
+            problems.append("stale origin: artifact sha256 differs from the built artifact")
+        if origin.get("version") not in (None, expected.get("version")):
+            problems.append("stale origin: trace origin version differs")
+    if origin.get("host") != "antigravity-cli":
+        problems.append("origin host is not antigravity-cli")
+    if not isinstance(origin.get("workspace"), str) or not origin.get("workspace"):
+        problems.append("origin workspace is missing")
+    events = trace.get("events")
+    if not isinstance(events, list) or not events:
+        return False, problems + ["events list is missing or empty"], list(MANDATORY)
+    by_kind = {}
+    for e in events:
+        if isinstance(e, dict) and isinstance(e.get("event"), str):
+            by_kind.setdefault(e["event"], []).append(e)
+    for name in MANDATORY:
+        if name == "tick" and len(by_kind.get("tick", [])) >= 2:
+            continue
+        if name not in by_kind:
+            missing.append(name)
+    if missing:
+        problems.append("missing mandatory event(s): " + ", ".join(sorted(set(missing))))
+
+    def one(name):
+        rows = by_kind.get(name) or []
+        return rows[0] if rows and isinstance(rows[0], dict) else {}
+
+    if by_kind.get("planning"):
+        p = one("planning")
+        if not (p.get("source") or p.get("plan")):
+            problems.append("planning has no plan/source evidence")
+        if p.get("forged") is True:
+            problems.append("planning event is forged")
+    if by_kind.get("pending_owner"):
+        p = one("pending_owner")
+        if p.get("answered") is not True or not p.get("question"):
+            problems.append("pending owner question was not answered and recorded")
+    red = one("red")
+    green = one("green")
+    if by_kind.get("red"):
+        if red.get("result") != "failed" or red.get("exit") in (0, None) or not red.get("id"):
+            problems.append("RED event needs a failed run with nonzero exit and an id")
+        if red.get("forged") is True:
+            problems.append("RED event is forged")
+    if by_kind.get("green"):
+        if green.get("result") != "passed" or green.get("after_red") != red.get("id"):
+            problems.append("forged success: GREEN is not a passing rerun of the RED test")
+        if not green.get("commit") or green.get("forged") is True:
+            problems.append("forged success: GREEN lacks commit evidence")
+    ticks = [e for e in by_kind.get("tick", []) if isinstance(e, dict)]
+    if len(ticks) >= 2:
+        seen_before, seen_after = set(), set()
+        for t in ticks[:2]:
+            before, after = t.get("bar_before"), t.get("bar_after")
+            if not isinstance(before, str) or not isinstance(after, str) or before == after:
+                problems.append("unchanged bar: a tick did not change the progress row")
+            if before and after:
+                seen_before.add(before)
+                seen_after.add(after)
+        if not ({t.get("task") for t in ticks[:2]} >= {"1.1", "1.2"}):
+            problems.append("separate task ticks 1.1 and 1.2 were not both observed")
+        if ticks[0].get("bar_after") != ticks[1].get("bar_before"):
+            problems.append("progress rows are not contiguous across separate ticks")
+    if by_kind.get("early_stop"):
+        e = one("early_stop")
+        if e.get("decision") != "continue" or e.get("hook") != "plan-continue" or e.get("count") != 1:
+            problems.append("early stop did not produce exactly one bounded continuation")
+    if by_kind.get("reviewer_finding"):
+        r = one("reviewer_finding")
+        if r.get("role") != "code-reviewer" or r.get("tools") != ["read_file", "send_message"]:
+            problems.append("failed reviewer: review was not isolated to read_file+send_message")
+        if r.get("independent") is not True or r.get("failed_reviewer") is True:
+            problems.append("failed reviewer: reviewer was not fresh/independent or failed")
+        f = r.get("finding")
+        if not isinstance(f, dict) or not (f.get("file") and f.get("defect")):
+            problems.append("failed reviewer: no seeded-reviewer finding recorded")
+    if by_kind.get("repair"):
+        rp = one("repair")
+        if not rp.get("finding_id") or rp.get("reviewer_recheck") != "passed":
+            problems.append("reviewer repair was not rechecked against the finding")
+    if by_kind.get("overlap"):
+        o = one("overlap")
+        workers = o.get("workers")
+        if not isinstance(workers, list) or len(set(workers)) < 2:
+            problems.append("leaked worker: overlap did not record two distinct workers")
+        if o.get("disjoint") is not True or o.get("joined") is not True or o.get("cancelled") is not True:
+            problems.append("leaked worker: workers were not disjoint, joined and cancelled")
+        if o.get("leaked") is True or o.get("contains_parent_secret") is True:
+            problems.append("leaked worker: worker saw parent secret or survived cleanup")
+    if by_kind.get("compaction"):
+        c = one("compaction")
+        if not c.get("boundary") or c.get("next_request_card") is not True:
+            problems.append("compaction did not deliver the card before the next request")
+        if c.get("injected_twice") is True or c.get("trigger") != "automatic":
+            problems.append("compaction boundary was duplicated or manual/fixture only")
+    if by_kind.get("handoff"):
+        h = one("handoff")
+        if not isinstance(h.get("envelope"), str) or not HANDOFF_ID.match(h.get("envelope", "")):
+            problems.append("handoff envelope id is missing or malformed")
+        if h.get("checkpoint") is not True or h.get("verified") is not True or h.get("accepted") is not True:
+            problems.append("handoff was not checkpointed, verified and accepted once")
+    if by_kind.get("finish"):
+        f = one("finish")
+        if f.get("state") != "complete" or f.get("plan_closed") is not True:
+            problems.append("finish did not end a closed plan in the complete state")
+    if by_kind.get("control"):
+        c = one("control")
+        if c.get("plugin_enabled") is not False or c.get("bar_present") is not False:
+            problems.append("extension-disabled control still showed the plugin bar")
+        if c.get("hook_auto_continue") is not False:
+            problems.append("extension-disabled control still auto-continued")
+    return (not problems), problems, sorted(set(missing))
+
+
+def live_gate(trace, expected, invoke):
+    """Validate before any paid call; invoke only after a clean trace."""
+    ok, problems, missing = validate_trace(trace, expected)
+    if not ok:
+        return {"ok": False, "invoked": False, "problems": problems, "missing": missing}
+    result = invoke()
+    return {"ok": True, "invoked": True, "problems": [], "missing": [], "result": result}
+
+
+def probe_live(bin_path, timeout, source, redact_home):
+    """Bounded live qualification report.
+
+    Runs the synthetic trace gate and checks preconditions. A real paid run is only
+    attempted when ANTIGRAVITY_LIVE_HOME names a separate already signed-in scratch
+    profile (never the user's real home and never copied credentials) plus
+    ANTIGRAVITY_LIVE_ALLOW=1; otherwise it reports the exact blocked precondition.
+    """
+    built = Path(source) if source else BUILT_DEFAULT
+    if not built.is_dir() or not (built / "plugin.json").is_file():
+        raise ProbeError(f"wrong source: {built} is not a directory with plugin.json")
+    try:
+        shown_path = "<repo>/" + str(built.resolve().relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        shown_path = "<home>/" + str(built.resolve().relative_to(Path.home().resolve())) \
+            if str(built.resolve()).startswith(str(Path.home().resolve()) + "/") else "<plugin>"
+    out = {"case": "live", "schema": LIVE_SCHEMA, "artifact": {
+        "path": shown_path,
+        "version": json.loads((built / "plugin.json").read_text()).get("version"),
+        "sha256": tree_digest(built)}, "checks": {}, "status": "blocked", "reasons": []}
+    try:
+        version = run(bin_path, ["--version"], Path(tempfile.mkdtemp(prefix="agy-live-")), timeout).strip()
+        out["checks"]["bin"] = {"version": version, "ok": True}
+    except ProbeError as e:
+        out["checks"]["bin"] = {"ok": False, "error": str(e)}
+        out["reasons"].append("agy binary unavailable")
+        return finish(out, str(Path.home()), redact_home)
+    out["checks"]["tmux"] = {"available": bool(shutil.which("tmux"))}
+    if not shutil.which("tmux"):
+        out["reasons"].append("tmux is unavailable for the interactive capture")
+    real_home = Path.home().resolve()
+    live_home = os.environ.get("ANTIGRAVITY_LIVE_HOME")
+    allowed = os.environ.get("ANTIGRAVITY_LIVE_ALLOW") == "1"
+    if not live_home or not allowed:
+        out["reasons"].append(
+            "no separate already signed-in scratch profile: set ANTIGRAVITY_LIVE_HOME to a "
+            "disposable signed-in home (never the user's real home or copied credentials) and "
+            "ANTIGRAVITY_LIVE_ALLOW=1 for the bounded paid run")
+    else:
+        lh = Path(live_home).resolve()
+        if lh == real_home:
+            out["reasons"].append("refused: ANTIGRAVITY_LIVE_HOME is the user's real home, not a scratch profile")
+        elif not (lh / ".gemini" / "antigravity-cli").is_dir():
+            out["reasons"].append("refused: ANTIGRAVITY_LIVE_HOME is not an initialized Antigravity scratch profile")
+        else:
+            out["checks"]["scratch_home"] = {"separate": True, "signed_in_marker":
+                (lh / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified").is_file()}
+            if not out["checks"]["scratch_home"]["signed_in_marker"]:
+                out["reasons"].append("scratch profile has no existing host-managed sign-in; refusing to create/copy one")
+            else:
+                out["status"] = "ready"
+                out["notes"] = [
+                    "paid exercise is time-boxed to 15 minutes and uses only the scratch profile above",
+                    "run the two-stage plan, capture the 14 mandatory events in a trace, then pass it to --trace for validation",
+                ]
+    if out["status"] != "ready" and not out["reasons"]:
+        out["reasons"].append("live qualification preconditions were not met")
+    return finish(out, str(Path.home()), redact_home)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--case", required=True, help="loader (or live, added in a later task)")
     ap.add_argument("--bin", default=shutil.which("agy") or "agy")
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--source", help="validate this package directory instead of fixtures")
+    ap.add_argument("--trace", help="analyze a recorded live trace (JSON) without any paid call")
+    ap.add_argument("--project", help="disposable project directory for a live run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     if args.case not in ("loader", "live"):
         ap.error(f"unknown case {args.case!r}; choose loader or live")
     if args.case == "live":
-        print("antigravity-probe: --case live is not built yet", file=sys.stderr)
-        return 2
+        if args.trace:
+            try:
+                trace = json.loads(Path(args.trace).read_text(encoding="utf-8"))
+                built = Path(args.source) if args.source else BUILT_DEFAULT
+                expected = {"version": json.loads((built / "plugin.json").read_text()).get("version"),
+                            "sha256": tree_digest(built)} if (built / "plugin.json").is_file() else None
+                ok, problems, missing = validate_trace(trace, expected)
+            except (OSError, ValueError) as e:
+                print(f"antigravity-probe: {e}", file=sys.stderr)
+                return 1
+            result = {"case": "live-trace", "ok": ok, "problems": problems, "missing": missing}
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if ok else 1
+        try:
+            result = probe_live(args.bin, args.timeout, args.source, True)
+        except ProbeError as e:
+            print(f"antigravity-probe: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(f"antigravity-probe: live {result.get('status')} — "
+                  f"version={result.get('artifact', {}).get('version')} "
+                  f"reasons={' | '.join(result.get('reasons', []))}")
+        return 0
     try:
         result = probe_loader(args.bin, args.timeout, args.source, True)
     except ProbeError as e:
