@@ -107,7 +107,7 @@ features:
   note: a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed
 - id: context-usage
   status: equivalent
-  note: planned as a bounded session-reading adapter fed by the statusLine telemetry; calibrated in Stage 2 (provisional)
+  note: scripts/usage-capture.py records a bounded atomic private statusLine sample (conversationId==rootConversationId, project/worktree, branch, run_id, revision bound to a successful transition receipt, exact integer tokens/window, model, freshness); context-usage.py returns unknown for null, stale, foreign, disabled or wrong-model inputs and keeps core's 80/90 thresholds, limit_source, stage projection, close-out priority and owner rollover
 - id: run-card
   status: equivalent
   note: planned PreInvocation injectSteps once after a verified compaction boundary; wired and exercised in Stage 2 (provisional)

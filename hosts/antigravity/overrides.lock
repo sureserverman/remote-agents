@@ -16,6 +16,10 @@ skills/executing-plans/references/progress-state-file.md:
   base_sha256: 52d8bc981714915f5134e28a6c810e9a1549b531c648bb420b6b82920230388e
 skills/executing-plans/references/stack-routing.md:
   base_sha256: df03565ab402810827dc8a8aac2d7bdee88b08a8b2d10fb2884916d0b97f54b8
+skills/executing-plans/scripts/context-usage.py:
+  base_sha256: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+  depends_on: {}
+  host_fact: Antigravity exposes session context only through its statusLine command payload (current_usage/context_window) and records the run card via statusLine; the fork reads the project-bound, run-bound, fresh sample written by scripts/usage-capture.py and returns unknown for stale/foreign/disabled/wrong-model/null inputs.
 skills/executing-plans/scripts/validate-stack-routing.py:
   base_sha256: 25b8f76e828df535a7e1270559709e367fec4068668665e8886cdaf9581d7bb2
   host_fact: 'Antigravity dispatches the plugin''s agents by bare role names (no Claude Code general-purpose/Explore built-ins or planning: namespace), so the routing validator accepts bare shipped agent names and has no built-ins.'
