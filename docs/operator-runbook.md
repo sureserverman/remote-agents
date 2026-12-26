@@ -3488,10 +3488,13 @@ drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` 
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
 command there, usually a Gradle daemon or an emulator, and nothing else. Check it with
 `systemctl --user status 'ra-opencode-shared-*'`. The service unit also gains
-`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A daemon an OpenCode
-command detached *before* the server was moved -- a Gradle or Kotlin daemon -- is not a
-descendant any more and stays where it was until it exits. Rolling back below 0.88.0
-leaves a running server in its scope until it restarts; nothing moves the next one.
+`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A move caps later growth
+only: memory already charged to the origin cgroup stays charged there until freed. A daemon an
+OpenCode command detached *before* the server was moved -- a Gradle or Kotlin daemon -- follows
+its server on the next pass when it started after the server and is still in an OpenCode pane's
+own `tmux-spawn-*.scope`; any other origin keeps the descendants-only rule, and the service's
+own group is never swept. Rolling back below 0.88.0 leaves a running server in its scope until
+it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
 session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover
