@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -81,11 +82,13 @@ def make_repo(root):
 
 
 def bind_session(repo, conversation="conv-1"):
+    command = (f"python3 plan-state.py transition --repo {shlex.quote(str(repo))} "
+               f"--expected-revision 1 --operation-id tr-1")
     payload = {
         "conversationId": conversation, "rootConversationId": conversation,
         "cwd": str(repo), "hookEventName": "PostToolUse",
         "toolCall": {"id": "t1", "name": "run_command",
-                     "args": {"CommandLine": "python3 plan-state.py transition --phase task"}},
+                     "args": {"CommandLine": command}},
     }
     subprocess.run([sys.executable, "-B", str(BIND)], input=json.dumps(payload),
                    capture_output=True, text=True, timeout=30,
@@ -160,6 +163,14 @@ def main():
           len(stop) == 1 and stop[0].get("type") == "command"
           and stop[0].get("command") == "./scripts/plan-continue.py"
           and isinstance(stop[0].get("timeout"), int) and stop[0]["timeout"] <= 10, stop)
+    post = (hooks.get("session-bind") or {}).get("PostToolUse") if isinstance(hooks, dict) else None
+    check("session-bind registers PostToolUse run_command with ./scripts/session-bind.py",
+          isinstance(post, list) and len(post) == 1
+          and post[0].get("matcher") == "run_command"
+          and isinstance(post[0].get("hooks"), list) and len(post[0]["hooks"]) == 1
+          and post[0]["hooks"][0].get("type") == "command"
+          and post[0]["hooks"][0].get("command") == "./scripts/session-bind.py"
+          and isinstance(post[0]["hooks"][0].get("timeout"), int), post)
 
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)

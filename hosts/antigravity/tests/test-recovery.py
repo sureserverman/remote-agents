@@ -20,6 +20,7 @@ Checks the built plugin's PreInvocation recovery adapter and the shipped handoff
 import datetime
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -84,11 +85,13 @@ def make_repo(root):
 
 
 def bind_session(repo, conversation="conv-1"):
+    command = (f"python3 plan-state.py transition --repo {shlex.quote(str(repo))} "
+               f"--expected-revision 1 --operation-id tr-1")
     payload = {
         "conversationId": conversation, "rootConversationId": conversation,
         "cwd": str(repo), "hookEventName": "PostToolUse",
         "toolCall": {"id": "t1", "name": "run_command",
-                     "args": {"CommandLine": "python3 plan-state.py transition --phase task"}},
+                     "args": {"CommandLine": command}},
     }
     subprocess.run([sys.executable, "-B", str(BIND)], input=json.dumps(payload),
                    capture_output=True, text=True, timeout=30,

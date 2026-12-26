@@ -21,6 +21,7 @@ import datetime
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -59,11 +60,14 @@ def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
 
 
-def bind_session(repo, conversation="conv-1", command="python3 plan-state.py transition --phase task",
-                 root_conv=None):
+def bind_session(repo, conversation="conv-1", command=None, root_conv=None,
+                 expected=2, op_id="op1", cwd=None):
+    if command is None:
+        command = (f"python3 plan-state.py transition --repo {shlex.quote(str(repo))} "
+                   f"--expected-revision {expected} --operation-id {op_id}")
     payload = {
         "conversationId": conversation, "rootConversationId": root_conv or conversation,
-        "cwd": str(repo), "hookEventName": "PostToolUse",
+        "cwd": str(cwd or repo), "hookEventName": "PostToolUse",
         "toolCall": {"id": "t1", "name": "run_command",
                      "args": {"CommandLine": command}},
     }
@@ -390,31 +394,68 @@ def main():
         rc, doc, _ = cu(repo2)
         check("reader refuses a symlinked .claude directory", doc.get("verdict") == "unknown", doc)
 
-    # 6. Session-to-run binding: capture alone is not enough; unbound or ambiguous
-    # conversations never give a measurement.
+    # 6. Session-to-run binding: capture alone is not enough; only a real successful
+    # transition observed in the session binds it, and a successor supersedes the old one.
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         r = t / "unbound"
         make_repo(r, bind=False)
+        bind_file = r / ".claude" / "plan-session-bindings.json"
         rc, out, _ = capture(r, payload(r, tokens=500, window=1000))
         check("capture stores a sample even before a transition was observed",
               out.get("written") is True, out)
         rc, doc, _ = cu(r)
         check("a sample from a conversation with no observed state transition is unknown",
               doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
-        check("a subagent stop or non-transition command never binds",
-              bind_session(r, root_conv="parent-9") and bind_session(r, command="python3 plan-state.py show"))
-        rc, doc, _ = cu(r)
-        check("after non-transition commands the sample is still unknown",
-              doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        neg = [
+            ("subagent", dict(root_conv="parent-9")),
+            ("grep mention", dict(command="grep plan-state.py transition docs/plan.md")),
+            ("non-transition command", dict(command="python3 plan-state.py show")),
+            ("stale expected revision", dict(expected=3)),
+            ("unknown operation id", dict(op_id="missing")),
+        ]
+        for label, kwargs in neg:
+            bind_session(r, **kwargs)
+            check(f"a {label} never binds", not bind_file.exists(), bind_file)
+            rc, doc, _ = cu(r)
+            check(f"after {label} the sample stays unknown",
+                  doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        # A state larger than the 64 KiB sidecar limit must still be readable for binding.
+        big = t / "big-state"
+        make_repo(big, bind=False)
+        big_file = big / ".claude" / "plan-progress.json"
+        big_doc = json.loads(big_file.read_text())
+        big_doc["padding"] = "x" * 70000
+        big_file.write_text(json.dumps(big_doc))
+        bind_session(big, cwd=t)
+        check("a >64 KiB state binds (explicit --repo parsed from the command, not cwd)",
+              (big / ".claude" / "plan-session-bindings.json").is_file())
         check("session bindings need the state-bound transition hook", bind_session(r))
+        check("the observed transition writes the binding file", bind_file.is_file())
         rc, doc, _ = cu(r)
         check("after the hook observes a successful transition, the same sample is read",
               doc.get("verdict") != "unknown" and doc.get("now") == 500, doc)
-        # A second top-level conversation bound to the same run makes it ambiguous.
-        check("a second conversation can be bound for ambiguity test", bind_session(r, "conv-2"))
+        # A successor session's own transition supersedes the predecessor's binding
+        # (same-root handoff); it is not ambiguous forever.
+        check("a successor conversation can bind on its own transition",
+              bind_session(r, conversation="conv-2"))
         rc, doc, _ = cu(r)
-        check("two conversations bound to one run are ambiguous and return unknown",
+        check("the predecessor binding is superseded and its sample is refused",
+              doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        capture(r, payload(r, conv="conv-2", tokens=500, window=1000))
+        rc, doc, _ = cu(r)
+        check("the successor session's sample is read after handoff",
+              doc.get("verdict") != "unknown" and doc.get("now") == 500
+              and doc.get("session") == "conv-2", doc)
+        # A binding file holding two conversations for the same run is ambiguous and
+        # every sample is refused.
+        doc_b = json.loads(bind_file.read_text())
+        doc_b["bindings"]["conv-3"] = dict(doc_b["bindings"]["conv-2"],
+                                           conversation_id="conv-3",
+                                           root_conversation_id="conv-3")
+        bind_file.write_text(json.dumps(doc_b))
+        rc, doc, _ = cu(r)
+        check("two conversations present in the binding file are ambiguous",
               doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
         # Unbound foreign conversation with its own captured sample.
         r2 = t / "foreign-conv"

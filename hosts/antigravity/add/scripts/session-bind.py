@@ -2,48 +2,160 @@
 """Antigravity PostToolUse hook: bind a top-level conversation to the exact run only
 when that session's own successful state transition is observed.
 
-The hook matches `run_command`. When the command invoked `plan-state.py transition`,
-the hook had no tool error, and the current run state at the payload's cwd carries a
-successful receipt for its run id, the hook records
+The hook matches `run_command`. It parses the actual command segment (not a string
+mention such as grep), requiring a Python invocation of `plan-state.py transition`
+with `--expected-revision`, `--operation-id` and optional `--repo`. The hook then
+verifies in that target repository's state that revision advanced from the expected
+revision to the current one and that the named operation-id has a successful transition
+receipt at that revision. Only then does it record
 `conversationId -> {run_id, revision, project_root, branch}` in
 <project>/.claude/plan-session-bindings.json (0600 atomic, no links).
 
-Status-line samples and continuation/recovery adapters accept a conversation only when
-this positive binding exists for the exact run/worktree/branch; repository proximity
-alone never suffices, and two conversations bound to one run are ambiguous (all refused).
-Malformed input, subagents, failed commands, missing state or a write failure simply allow
-and write nothing; the hook prints nothing and always exits 0.
+A new observed transition supersedes other conversations bound to the same run/worktree/
+branch (a same-root handoff or successor session takes ownership). A binding file that
+still holds two matching conversations is ambiguous and every reader refuses it.
+Malformed input, subagents, failed commands, missing state or a write failure writes
+nothing; the hook prints nothing and always exits 0.
 """
+import datetime
 import json
 import os
-import re
-import subprocess
+import shlex
 import sys
-import datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-PLUGIN_ROOT = HERE.parent
-CLASSIFIER = PLUGIN_ROOT / "hooks" / "plan_continue_classify.py"
 sys.path.insert(0, str(HERE))
 import session_binding as sb  # noqa: E402
 
-MUTATING = re.compile(r"plan-state\.py\s+transition\b")
+STATE_LIMIT = 8 * 1024 * 1024  # plan_state.MAX_BYTES
+BINDING_LIMIT = 64 * 1024
+SEPARATORS = {"|", "||", "&&", ";", "&", "(", ")", "{", "}", "\n"}
 
 
-def gather(cwd):
+def _is_python(token):
+    name = os.path.basename(token)
+    return name in ("python", "python3") or name.startswith("python3.")
+
+
+def _parse_flags(args):
+    out = {"repo": None, "expected": None, "op_id": None}
+    flags = (("repo", "--repo"), ("expected", "--expected-revision"),
+             ("op_id", "--operation-id"))
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        matched = False
+        for key, flag in flags:
+            if arg == flag:
+                if i + 1 >= len(args):
+                    return None
+                out[key] = args[i + 1]
+                i += 2
+                matched = True
+                break
+            if arg.startswith(flag + "="):
+                out[key] = arg[len(flag) + 1:]
+                i += 1
+                matched = True
+                break
+        if not matched:
+            i += 1
+    if not isinstance(out["op_id"], str) or not out["op_id"]:
+        return None
     try:
-        p = Path(cwd).resolve()
+        out["expected"] = int(out["expected"])
+    except (TypeError, ValueError):
+        return None
+    if out["expected"] < 0:
+        return None
+    return out
+
+
+def parse_transition(cmd):
+    """Flags of the last real `python ... plan-state.py transition ...` in a shell command."""
+    if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64 * 1024:
+        return None
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None
+    if len(tokens) > 2000:
+        return None
+    segments, current = [], []
+    for token in tokens:
+        if token in SEPARATORS or (token and set(token) <= set("|&;(){}") and token):
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        segments.append(current)
+    found = None
+    for segment in segments:
+        for i, token in enumerate(segment):
+            if os.path.basename(token) != "plan-state.py":
+                continue
+            if i + 1 >= len(segment) or segment[i + 1] != "transition":
+                continue
+            if not any(_is_python(t) for t in segment[:i]):
+                continue
+            found = _parse_flags(segment[i + 2:])
+            break
+    return found
+
+
+def _read_state(root):
+    state = sb.read_json(str(root), ".claude/plan-progress.json", STATE_LIMIT)
+    return state if isinstance(state, dict) else None
+
+
+def gather(cwd, repo_arg):
+    """(root, state) for an explicit --repo path, else the nearest ancestor state."""
+    try:
+        base = Path(cwd).resolve()
     except (OSError, ValueError):
         return None
-    for d in (p, *p.parents):
+    if repo_arg is not None:
+        target = Path(repo_arg)
+        if not target.is_absolute():
+            target = base / target
+        try:
+            target = target.resolve()
+        except (OSError, ValueError):
+            return None
+        if not target.is_dir():
+            return None
+        state = _read_state(target)
+        return {"root": str(target), "state": state} if state is not None else None
+    for d in (base, *base.parents):
         if os.path.lexists(d / ".claude" / "plan-progress.json"):
-            state = sb.read_json(str(d), ".claude/plan-progress.json")
-            if not isinstance(state, dict):
+            state = _read_state(d)
+            if state is None:
                 return None
             return {"root": str(d), "state": state}
     return None
+
+
+def _latest_transition_ok(state, run_id, revision, op_id):
+    if type(state.get("revision")) is not int or state["revision"] != revision:
+        return False
+    receipts = state.get("receipts")
+    if not isinstance(receipts, dict):
+        return False
+    entry = receipts.get(op_id)
+    if not isinstance(entry, dict) or not isinstance(entry.get("receipt"), dict):
+        return False
+    receipt = entry["receipt"]
+    return (receipt.get("operation") == "transition"
+            and receipt.get("status") == "ok"
+            and receipt.get("operation_id") == op_id
+            and receipt.get("run_id") == run_id
+            and receipt.get("revision") == revision)
 
 
 def main():
@@ -54,29 +166,33 @@ def main():
         return 0
     if not isinstance(payload, dict):
         return 0
+    if payload.get("hookEventName") not in (None, "PostToolUse"):
+        return 0
     conv = payload.get("conversationId") or payload.get("conversation_id")
-    root_conv = payload.get("rootConversationId") or payload.get("root_conversation_id") \
-        or payload.get("rootConversationID")
+    root_conv = (payload.get("rootConversationId") or payload.get("root_conversation_id")
+                 or payload.get("rootConversationID"))
     if not isinstance(conv, str) or not conv:
         return 0
     if root_conv is not None and root_conv != conv:
         return 0  # subagent
     if payload.get("error"):
         return 0
-    tc = payload.get("toolCall")
-    if not isinstance(tc, dict) or tc.get("name") != "run_command":
+    tool_call = payload.get("toolCall")
+    if not isinstance(tool_call, dict) or tool_call.get("name") != "run_command":
         return 0
-    args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
     cmd = args.get("CommandLine") or args.get("command") or ""
-    if not isinstance(cmd, str) or not MUTATING.search(cmd):
+    parsed = parse_transition(cmd)
+    if parsed is None:
         return 0
     cwd = payload.get("cwd")
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
-        ws = payload.get("workspacePaths")
-        cwd = ws[0] if isinstance(ws, list) and ws and isinstance(ws[0], str) else None
+        workspace = payload.get("workspacePaths")
+        cwd = (workspace[0] if isinstance(workspace, list) and workspace
+               and isinstance(workspace[0], str) else None)
     if not cwd or not os.path.isdir(cwd):
         return 0
-    gathered = gather(cwd)
+    gathered = gather(cwd, parsed["repo"])
     if gathered is None:
         return 0
     root, state = gathered["root"], gathered["state"]
@@ -91,34 +207,47 @@ def main():
             and isinstance(branch, str) and isinstance(owner_root, str)):
         return 0
     try:
-        if os.path.realpath(owner_root) != os.path.realpath(root):
+        root_real = os.path.realpath(root)
+        if os.path.realpath(owner_root) != root_real:
             return 0
     except OSError:
         return 0
-    receipts = state.get("receipts")
-    if not isinstance(receipts, dict) or not any(
-            isinstance(r, dict) and isinstance(r.get("receipt"), dict)
-            and r["receipt"].get("status") == "ok"
-            and r["receipt"].get("run_id") == run_id for r in receipts.values()):
+    expected = parsed["expected"]
+    if expected + 1 != revision:
         return 0
-    doc = sb.read_json(root, ".claude/plan-session-bindings.json") or {
-        "schema": "antigravity-session-bindings.v1", "bindings": {}}
-    if not isinstance(doc, dict) or not isinstance(doc.get("bindings"), dict):
+    if not _latest_transition_ok(state, run_id, revision, parsed["op_id"]):
+        return 0
+    doc = sb.read_json(root, sb.BINDINGS, BINDING_LIMIT)
+    if doc is None:
+        doc = {"schema": sb.BINDING_SCHEMA, "bindings": {}}
+    if (not isinstance(doc, dict) or doc.get("schema") != sb.BINDING_SCHEMA
+            or not isinstance(doc.get("bindings"), dict)):
         return 0
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    doc["schema"] = "antigravity-session-bindings.v1"
-    doc["bindings"][conv] = {
+    bindings = {}
+    for cid, entry in doc["bindings"].items():
+        if cid == conv or not isinstance(entry, dict):
+            continue
+        try:
+            same = (entry.get("run_id") == run_id and entry.get("branch") == branch
+                    and os.path.realpath(entry.get("project_root") or "") == root_real)
+        except OSError:
+            same = False
+        if not same:
+            bindings[cid] = entry
+    bindings[conv] = {
         "conversation_id": conv, "root_conversation_id": conv,
         "run_id": run_id, "revision": revision,
-        "project_root": os.path.realpath(root), "branch": branch,
+        "project_root": root_real, "branch": branch,
         "updated": now,
     }
-    # Keep bounded: newest 32 bindings.
-    bindings = doc["bindings"]
     keep = sorted(bindings, key=lambda k: str((bindings[k] or {}).get("updated")),
                   reverse=True)[:32]
-    doc["bindings"] = {k: bindings[k] for k in keep}
-    sb.write_json(root, ".claude/plan-session-bindings.json", doc)
+    doc = {"schema": sb.BINDING_SCHEMA,
+           "bindings": {k: bindings[k] for k in keep if conv in keep}}
+    if conv not in doc["bindings"]:
+        doc["bindings"][conv] = bindings[conv]
+    sb.write_json(root, sb.BINDINGS, doc, BINDING_LIMIT)
     return 0
 
 
