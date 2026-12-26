@@ -669,7 +669,10 @@ screen. Send Cancel or Back instead to leave the step without sending.
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
   `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
   `agent_settled`), and the
-  pane is checked again first. Still busy means it keeps waiting. On
+  pane is checked again first. Still busy means it keeps waiting. A message queued behind a turn
+  that ends with its hook's "finished" record is typed within a few seconds of the turn's end
+  (measured 2.93 s on Pi, 2026-12-26): the fast check wakes the 30 s activity pass for that
+  session's own spool file (BL-185). On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
   fires no "finished" event -- is typed within about 3 s of the stop (DEC-104). The
