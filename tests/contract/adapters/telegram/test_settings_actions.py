@@ -452,7 +452,7 @@ async def _press_limits_source(bot: PrivateBotBoundary, screen) -> dict[str, obj
     token = _token(screen, _row_label(screen, LIMITS_SOURCE_TITLE))
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None and state.action == "settings.limits_source"
+    assert state is not None and state.action == "settings.limits.step"
     return await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
 
@@ -806,11 +806,11 @@ async def test_turning_cursor_limits_on_is_one_press_that_writes_and_reads_it_ba
     source.calls.clear()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     assert source.value == "usage-api"
-    assert source.calls[:2] == ["write:usage-api", "read"], source.calls
+    assert source.calls[:3] == ["read", "write:usage-api", "read"], source.calls
     assert f"{CURSOR_LIMITS_SOURCE_TITLE}: {CURSOR_LIMITS_SOURCE_LABELS['usage-api']}" in _labels(
         _Screen(result)
     )
@@ -866,7 +866,7 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
     screen = await bot.settings.limits()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     assert source.value == "off"
@@ -875,9 +875,9 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
     )
 
 
-async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -> None:
+async def test_a_stale_cursor_limits_press_changes_nothing_and_says_so() -> None:
     """A token outlives its screen (DEC-011). A stale "turn off" pressed after the terminal
-    already turned it off writes off again; it never turns the credential read on."""
+    already turned it off writes nothing; it never turns the credential read on."""
     from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
@@ -885,12 +885,12 @@ async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -
     screen = await bot.settings.limits()
     source.value = "off"  # the terminal's Settings screen got there first
 
-    await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+    reply = await _press(
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
-    assert source.value == "off"
-    assert "write:usage-api" not in source.calls
+    assert not [call for call in source.calls if call.startswith("write")], source.calls
+    assert "Nothing was changed" in str(reply["text"]), reply["text"]
 
 
 async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> None:
@@ -918,7 +918,7 @@ async def test_a_refused_cursor_limits_write_says_so() -> None:
     screen = await bot.settings.limits()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     said = str(result["text"])
@@ -971,11 +971,11 @@ async def test_opencode_limits_turns_on_with_one_press_and_reads_usage_api_back(
         bot,
         screen,
         _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE),
-        "settings.opencode_limits.set",
+        "settings.limits.step",
     )
 
     assert source.value == "usage-api"
-    assert source.calls[:2] == ["write:usage-api", "read"]
+    assert source.calls[:3] == ["read", "write:usage-api", "read"]
     assert f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['usage-api']}" in (
         _labels(_Screen(result))
     )
@@ -1431,7 +1431,9 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
 _STEPPED = pytest.mark.parametrize(
     ("field", "group", "action", "shown", "since"),
     [
-        ("claude", "limits", "settings.limits_source", "status-line", "usage-api"),
+        ("claude", "limits", "settings.limits.step", "status-line", "usage-api"),
+        ("cursor_agent", "limits", "settings.limits.step", "usage-api", "off"),
+        ("opencode", "limits", "settings.limits.step", "off", "ollama-cloud"),
         ("early_reset_notice", "limits", "settings.early_reset", "off", "1h"),
         ("resume_after_limit", "recovery", "settings.resume_after_limit", False, True),
         ("resume_interrupted", "recovery", "settings.resume_interrupted", True, False),
@@ -1443,8 +1445,9 @@ _STEPPED = pytest.mark.parametrize(
 def _bot_with(field: str, value: object) -> tuple[PrivateBotBoundary, object]:
     setting = FakeLimitsSource(value) if isinstance(value, str) else FakeResumeSetting(value)
     bot = _bot(None, None)
-    wired = {"limit_accounts": declared_limits(claude=setting)} if field == "claude" else None
-    bot.backend = replace(bot.backend, **(wired or {field: setting}))
+    account = field in ("claude", "cursor_agent", "opencode")
+    wired = {"limit_accounts": declared_limits(**{field: setting})} if account else {field: setting}
+    bot.backend = replace(bot.backend, **wired)
     return bot, setting
 
 
@@ -1496,9 +1499,13 @@ async def test_a_button_that_shows_what_is_stored_acts(field, group, action, sho
 async def test_a_button_an_older_bot_sent_still_steps_on(
     field, group, action, shown, since
 ) -> None:
-    """It names no value, so there is nothing to compare."""
+    """It names no value to compare: the agent, the value to write, or neither."""
     bot, setting = _bot_with(field, shown)
-    entity = "claude" if field == "claude" else "service"
+    action, entity = {
+        "claude": ("settings.limits_source", "claude"),
+        "cursor_agent": ("settings.cursor_limits.set", "off"),
+        "opencode": ("settings.opencode_limits.set", "usage-api"),
+    }.get(field, (action, "service"))
     token = bot.callbacks.create(action, entity, OWNER, CHAT, 1, mutation=True)
     await bot._reply_for(action, entity, token=token, message_id=1)
     assert setting.value != shown

@@ -485,34 +485,27 @@ async def test_each_declared_limits_switch_is_one_row_with_its_vertical_s_words(
     assert rows == [f"{s.title}: {s.labels[s.default]}" for s in specs]
 
 
-async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
-    """The strings v0.84.2 minted, read off its source (Stage 3 premise 2). A token is
-    answered by its action string, so a row minting another one leaves every Settings message
-    already on the owner's phone with a button that answers "no longer available". Since
-    DEC-169 a row that is off mints the write to on where it minted its question; the
-    question's `ask` string is still answered (the next test), and no row mints it now."""
-    boundary, _switches, _ = _declared_bot()
+async def test_every_limits_row_mints_one_action_with_its_account_and_the_value_shown() -> None:
+    """Red if a frontend has to name an account to give it a button. What older versions minted
+    is still answered (the next test, and `test_stored_actions_still_answer`)."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    boundary, _switches, _ = _declared_bot(cursor="usage-api", opencode="ollama-cloud")
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
-    # Since 0.96.1 with the value it shows; the agent's name is still answered (the next test).
-    assert ("settings.limits_source", "status-line") in limits
-    assert ("settings.cursor_limits.set", "usage-api") in limits
-    assert ("settings.opencode_limits.set", "usage-api") in limits
-    assert not [action for action, _ in limits if action.endswith(".ask")], limits
-    # The same action since 0.96.0, now with the value it writes, as the limits rows have. The
-    # agent's name that v0.84.2 put there is still answered (the next test).
+    shown = {"cursor-agent": "usage-api", "opencode": "ollama-cloud"}
+    assert [entry for entry in limits if entry[0].startswith("settings.limits")] == [
+        (
+            "settings.limits.step",
+            f"{d.profile_id}|{shown.get(str(d.profile_id), d.limits_source.default)}",
+        )
+        for d in provider_descriptors()
+        if d.limits_source is not None
+    ]
+    # The same action since 0.96.0, now with the value it writes. The agent's name that v0.84.2
+    # put there is still answered (the next test).
     assert ("settings.claude", "provider_default") in remote
-
-    turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
-    on = _minted(turned_on, await turned_on.settings.limits())
-    assert ("settings.cursor_limits.set", "off") in on
-    # OpenCode's third value since 0.86.0 (DEC-170): the same action, the next value.
-    assert ("settings.opencode_limits.set", "ollama-cloud") in on
-
-    third, _switches, _ = _declared_bot(opencode="ollama-cloud")
-    last = _minted(third, await third.settings.limits())
-    assert ("settings.opencode_limits.set", "off") in last
 
 
 async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
@@ -545,14 +538,15 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
         assert "no longer available" not in landed["text"]
 
 
-async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -> None:
+async def test_one_handler_serves_every_limits_row_told_apart_by_its_account() -> None:
     """A press on one row writes that switch and no other."""
     boundary, switches, _ = _declared_bot(cursor="usage-api")
     screen = await boundary.settings.limits()
     token = _drawn_row(screen, "Grok limits")
     boundary.callbacks.bind_pending(11, 1)
 
-    await boundary._reply_for("settings.cursor_limits.set", "off", token=token, message_id=1)
+    state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
+    await boundary._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert switches["cursor"].writes == ["off"]
     assert switches["claude"].writes == [] and switches["opencode"].writes == []

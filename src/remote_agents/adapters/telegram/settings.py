@@ -220,14 +220,18 @@ def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _LimitsRowActions:
-    """The callback actions one limits row mints and answers.
+#: What every limits row's button carries since 0.98.0: the account and the value shown, as
+#: `<account id>|<value>`. One action for them all, so a new account needs none of its own.
+_LIMITS_STEP = "settings.limits.step"
 
-    `ask` opened the row's question, carrying `entity`; an older button still carries it and is
-    answered with the group. `set` writes the value its entity names.
-    `advance`, where present, is a press that writes the value after the one its button showed,
-    which its entity names; an older button names the agent.
+
+@dataclass(frozen=True, slots=True)
+class _OldLimitsActions:
+    """The callback actions one limits switch's buttons carried before 0.98.0.
+
+    `ask` opened the row's question, and is answered with the group. `set` writes the value its
+    entity names. `advance`, where present, writes the value after the one its button showed,
+    which its entity names; an older button names the agent, as `entity`.
     """
 
     ask: str
@@ -236,36 +240,32 @@ class _LimitsRowActions:
     advance: str | None = None
 
 
-#: The actions each limits row minted in v0.84.2, by its switch's config key. A Settings
-#: message already on the owner's phone keeps its buttons across an upgrade --
-#: `callback_states` answers a token by its action string, whatever code minted it -- so these
-#: rows mint the same strings and answer them. Never edit an entry: a renamed string is a dead
-#: button on a message already sent. Claude's row advanced from a fresh read rather than
-#: carrying its target, and still does.
-_STORED_LIMITS_ACTIONS: dict[str, _LimitsRowActions] = {
-    "claude_limits_source": _LimitsRowActions(
+#: The switches whose actions do not follow the rule below, by config key. A Settings message
+#: already on the owner's phone keeps its buttons across an upgrade -- `callback_states` answers
+#: a token by its action string, whatever code minted it -- so nothing mints these any more and
+#: every one is still answered. Never edit an entry: a renamed string is a dead button on a
+#: message already sent.
+_OLD_LIMITS_ACTIONS: dict[str, _OldLimitsActions] = {
+    "claude_limits_source": _OldLimitsActions(
         ask="settings.limits.claude_limits_source.ask",
         set="settings.limits.claude_limits_source.set",
         entity="claude",
         advance="settings.limits_source",
     ),
-    "cursor_limits_source": _LimitsRowActions(
+    "cursor_limits_source": _OldLimitsActions(
         ask="settings.cursor_limits.ask", set="settings.cursor_limits.set", entity="cursor"
     ),
-    "opencode_limits_source": _LimitsRowActions(
+    "opencode_limits_source": _OldLimitsActions(
         ask="settings.opencode_limits.ask", set="settings.opencode_limits.set", entity="opencode"
     ),
 }
 
 
-def _limits_row_actions(setting: LimitAccountSetting) -> _LimitsRowActions:
-    """The actions a limits row mints: the stored ones for a switch v0.84.2 drew, otherwise a
-    pair named by the switch's config key, which the `[limits]` table keeps unique."""
+def _old_limits_actions(setting: LimitAccountSetting) -> _OldLimitsActions:
+    """The actions a switch's older buttons carry: the ones above, otherwise a pair named by its
+    config key, which the `[limits]` table keeps unique."""
     key = setting.spec.config_key
-    stored = _STORED_LIMITS_ACTIONS.get(key)
-    if stored is not None:
-        return stored
-    return _LimitsRowActions(
+    return _OLD_LIMITS_ACTIONS.get(key) or _OldLimitsActions(
         ask=f"settings.limits.{key}.ask", set=f"settings.limits.{key}.set", entity=key
     )
 
@@ -628,7 +628,7 @@ class SettingsScreens(ScreenActions):
         landed: Mapping[AccountId, str] | None = None,
         early_reset: str | None = None,
     ) -> RenderedMessage:
-        """One row per declared limits switch, in registry order, then the early-reset row.
+        """One row for each account with a switch, in their order, then the early-reset row.
 
         `landed` carries a value a press just read back, so the redraw does not read it twice.
         """
@@ -649,7 +649,11 @@ class SettingsScreens(ScreenActions):
                     (
                         Button(
                             f"{_LIMITS_EMOJI} {spec.title}: {spec.labels.get(chosen, chosen)}",
-                            self._limits_row_callback(setting, chosen),
+                            self._callback(
+                                _LIMITS_STEP,
+                                f"{setting.account}|{_shown(chosen)}",
+                                mutation=True,
+                            ),
                         ),
                     )
                 )
@@ -911,66 +915,66 @@ class SettingsScreens(ScreenActions):
             screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         return _reply_arguments(screen)
 
-    def _limits_row_callback(self, setting: LimitAccountSetting, chosen: str) -> str:
-        """What pressing a limits row carries, one-shot, under the switch's stored action: the
-        value to write, or for an advance the value shown. No switch asks first (DEC-169)."""
-        actions = _limits_row_actions(setting)
-        if actions.advance is not None:
-            return self._callback(actions.advance, _shown(chosen), mutation=True)
-        return self._callback(actions.set, next_choice(setting.spec.cycle, chosen), mutation=True)
-
     async def _limits_reply(
-        self,
-        setting: LimitAccountSetting,
-        action: str,
-        entity_id: str,
-        token: str,
-        message_id: int,
+        self, action: str, entity_id: str, token: str, message_id: int
     ) -> dict[str, object] | None:
-        """Answer a press on a limits row: one handler for every declared switch, the row told
-        apart by the action its stored strings name. `None` for an action no row owns.
+        """Answer a press on a limits row, of this version or an older one. `None` for an action
+        no row owns.
 
-        A set carries its value; an advance writes the next after the one it showed. Either way the
-        row is redrawn from what the file says after the write, so a refused write shows the
-        unchanged value with a sentence saying so.
+        A press writes the value after the one its button showed, and nothing where another value
+        has been stored since; no switch asks first (DEC-169). The row is redrawn from what the
+        file says after the write, so a refused write shows the unchanged value with a sentence
+        saying so.
         """
-        actions = _limits_row_actions(setting)
-        spec = setting.spec
-
-        def draw(value: str) -> Awaitable[RenderedMessage]:
-            return self.limits({setting.account: value})
-
-        if action == actions.ask:
-            # A question an older bot drew a button for; no switch asks now (DEC-169), so the
-            # button shows the group, whose row press is the write.
-            return _reply_arguments(await self.limits())
-        if action == actions.set:
-            if entity_id not in spec.labels:
-                return _reply_arguments(
-                    self._message(f"That {escape(spec.title)} request is incomplete.")
-                )
-            return await self._advance(
-                token,
-                message_id,
-                setting.port,
-                spec.title,
-                spec.labels,
-                lambda _: entity_id,
-                draw,
-                carried=True,
-            )
-        if action == actions.advance:
-            return await self._advance(
-                token,
-                message_id,
-                setting.port,
-                spec.title,
-                spec.labels,
-                lambda value: next_choice(spec.cycle, value),
-                draw,
-                shown=None if entity_id == actions.entity else entity_id,
-            )
+        account, _, shown = entity_id.partition("|")
+        for setting in switched_accounts(self.backend.limit_accounts):
+            old = _old_limits_actions(setting)
+            if action == _LIMITS_STEP and account == str(setting.account):
+                return await self._step_limits(setting, token, message_id, shown)
+            if action == old.advance:
+                named = None if entity_id == old.entity else entity_id
+                return await self._step_limits(setting, token, message_id, named)
+            if action == old.ask:
+                # The question an older bot drew a button for: the group, whose rows act.
+                return _reply_arguments(await self.limits())
+            if action == old.set:
+                return await self._set_limits(setting, token, message_id, entity_id)
         return None
+
+    async def _step_limits(
+        self, setting: LimitAccountSetting, token: str, message_id: int, shown: str | None
+    ) -> dict[str, object]:
+        spec = setting.spec
+        return await self._advance(
+            token,
+            message_id,
+            setting.port,
+            spec.title,
+            spec.labels,
+            lambda value: next_choice(spec.cycle, value),
+            lambda value: self.limits({setting.account: value}),
+            shown=shown,
+        )
+
+    async def _set_limits(
+        self, setting: LimitAccountSetting, token: str, message_id: int, value: str
+    ) -> dict[str, object]:
+        """An older button that names the value to write."""
+        spec = setting.spec
+        if value not in spec.labels:
+            return _reply_arguments(
+                self._message(f"That {escape(spec.title)} request is incomplete.")
+            )
+        return await self._advance(
+            token,
+            message_id,
+            setting.port,
+            spec.title,
+            spec.labels,
+            lambda _: value,
+            lambda landed: self.limits({setting.account: landed}),
+            carried=True,
+        )
 
     async def _pairing_reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -1077,8 +1081,7 @@ class SettingsScreens(ScreenActions):
                     holds_for=spec.holds_for,
                     by_hand=remote_control_default_by_hand(spec),
                 )
-        for setting in switched_accounts(self.backend.limit_accounts):
-            reply = await self._limits_reply(setting, action, entity_id, token, message_id)
-            if reply is not None:
-                return reply
+        reply = await self._limits_reply(action, entity_id, token, message_id)
+        if reply is not None:
+            return reply
         return _reply_arguments(self.root("That action is no longer available."))

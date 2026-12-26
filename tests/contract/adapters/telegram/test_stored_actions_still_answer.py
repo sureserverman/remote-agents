@@ -6,10 +6,11 @@ bot resolves from its own store, which survives the restart, so the upgraded bot
 old action string with the mutation flag v0.85.1 minted it with.
 
 `STORED` is that closed set, read from `git show v0.85.1:src/remote_agents/adapters/telegram/`
-when this was written and frozen here; it is not re-derived from today's code, which no longer
-mints most of it. Each one either acts once under the act's own checks, redraws the screen its
-question belonged to and acts on nothing, or answers that the state it was drawn against has
-changed. None may answer "That action is no longer available." and none may raise.
+when this was written and frozen here, with the limits rows' presses as v0.97.0 minted them. It
+is not re-derived from today's code, which no longer mints most of it. Each one either acts once
+under the act's own checks, redraws the screen its question belonged to and acts on nothing, or
+answers that the state it was drawn against has changed. None may answer "That action is no
+longer available." and none may raise.
 """
 
 from __future__ import annotations
@@ -336,6 +337,14 @@ STORED: tuple[Stored, ...] = (
         "redraw",
         "limits",
     ),
+    # The rows' own presses, until 0.98.0 gave them all one action: a value to write, or the
+    # value shown, or on the oldest the agent's name.
+    Stored("settings.limits_source", "claude", True, "act", "limits"),
+    Stored("settings.limits_source", "off", True, "act", "limits"),
+    Stored("settings.limits.claude_limits_source.set", "usage-api", True, "act", "limits"),
+    Stored("settings.cursor_limits.set", "usage-api", True, "act", "limits"),
+    Stored("settings.opencode_limits.set", "ollama-cloud", True, "act", "limits"),
+    Stored("settings.limits.example_agent_limits_source.set", "on", True, "act", "limits"),
     # A schedule: the question opener redraws; its answer deletes once.
     Stored("schedules.delete", "s1", False, "redraw", "delete"),
     Stored("schedules.deleted", "s1", True, "act", "delete"),

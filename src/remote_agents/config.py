@@ -301,7 +301,7 @@ class AppConfig:
     else (DEC-088). Sub-plan 01 built the key and its writer with no caller and scrubbed this
     sentence rather than let the docstring promise a control that did not exist yet; sub-plan
     02 built the row, so it goes back. The terminal draws it as
-    `settings:claude-limits-source`, the bot as the `settings.limits_source` button, and both
+    `settings:claude-limits-source`, the bot as a button of its Usage limits page, and both
     read it back from this file afterwards rather than drawing what they asked for -- two
     surfaces are two writers (DEC-005), so the file is the only thing that knows.
     """

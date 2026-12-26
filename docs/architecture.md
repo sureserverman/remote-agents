@@ -541,10 +541,9 @@ field, and no frontend edit.
   draws no row; there is no "unavailable" row for a switch nobody declared.
 - **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
   per entry, with the spec's words, and one handler serves every limits row. The console
-  tells rows apart by profile id; the bot by the callback actions each row mints, named from
-  its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
-  switches, so a Settings message sent before the upgrade still answers; a new switch mints
-  `settings.limits.<config key>.ask` / `.set`.
+  tells rows apart by account; the bot's buttons all carry one action, `settings.limits.step`,
+  with the account and the value the row shows, so a press on an outdated message changes
+  nothing. The bot still answers the actions older versions minted for each switch.
 - **Read by the vertical's own reader through one factory.** `provider_descriptors` takes
   `limits_switch_for`, and asks it for each spec a vertical declares; composition passes
   `composition/limits_source.limits_switch_from_config(path)` once, which reads the spec's key

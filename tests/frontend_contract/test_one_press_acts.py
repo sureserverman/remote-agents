@@ -137,7 +137,7 @@ ROWS = (
     Row(
         "limits switch",
         "the limits switch question",
-        frozenset({"settings.limits.example_agent_limits_source.set"}),
+        frozenset({"settings.limits.step"}),
     ),
     Row(
         "host remote control",
