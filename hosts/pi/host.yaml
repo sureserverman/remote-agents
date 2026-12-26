@@ -1,0 +1,105 @@
+# Pi: facts measured by scripts/probes/pi-probe.py in throwaway HOMEs
+# (pi 1.11.0, Node 22.19.0, no login and no model).
+host: pi
+out: packages/pi
+probe_date: '2026-12-26'
+probe_script: scripts/probes/pi-probe.py
+# Measured by pi-probe.py --case loader against installed pi 1.11.0: DEFAULT_MAX_BYTES
+# 51200 and DEFAULT_MAX_LINES 2000 in the installed read tool; explicit /skill:<name>
+# expansion reads the full body without that cut.
+skill_load_max_bytes: 51200
+skill_load_max_lines: 2000
+install_shape:
+  # A local package directory listed in ~/.pi/agent/settings.json `packages` loads its
+  # explicit pi manifest; project .pi/settings.json packages load only after trust
+  # (--approve) and not with --no-approve.
+  local_package: true
+  project_trust: --approve
+  # Skills are listed as `skill:<name>` in RPC get_commands; extension commands and
+  # tools register from the package's pi.extensions entry.
+  skill_command_prefix: 'skill:'
+  # First listed package wins a same-named skill collision; the interactive startup
+  # screen reports the skipped loser, while RPC get_commands lists the winner only.
+  collision_order: first-wins
+  # A broken extension is warned by `pi list` (exit 0, package still listed) and fails
+  # RPC startup with the extension error; reload reruns the factory once per session.
+  extension_error_surface: rpc-startup
+  reload_reason: reload
+rewrites:
+  - glob: '**/*.md'
+    pattern: \$\{CLAUDE_PLUGIN_ROOT\}
+    replace: <planning-plugin>
+  # A specific Claude Code example in the handoff protocol comes before the generic rule.
+  - glob: references/handoff-protocol.md
+    pattern: \(on Claude Code,\s+`/planning:executing-plans --adopt-handoff <id>`\)
+    replace: (on Pi, run `executing-plans` with `--adopt-handoff <id>`)
+  - glob: '**/*.md'
+    pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
+    replace: \1
+  - glob: '**/*.md'
+    pattern: /planning:([a-z][a-z0-9-]*)
+    replace: /\1
+  - glob: skills/*/SKILL.md
+    pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
+    replace: '\1
+
+      > On Pi, `<planning-plugin>` is this package''s installed folder: the folder that
+
+      > holds `package.json` and `skills/`. In a shell command use its absolute path,
+
+      > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
+
+      > ship as data in `agents/`; an owner question uses the extension UI when it is
+
+      > available, and a non-interactive run persists the pending question and stops
+
+      > safely. A timeout or cancellation is never consent.'
+  - glob: '**/*.md'
+    pattern: \bBash\b
+    replace: bash
+exclude:
+  - hooks/plan-continue.sh
+  - hooks/run-card.sh
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+features:
+  - id: skills
+    status: native
+    note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; offline only (provisional: live model use not exercised)'
+  - id: agents
+    status: equivalent
+    note: 'probe: test-build.py — three core roles ship as unpinned agent data with translated Pi tool names; code-reviewer declares read/grep/find/ls only; dispatch adapter arrives in Stage 2 (provisional)'
+  - id: review-dispatch
+    status: absent
+    note: 'lost until the Stage 2 extension dispatch adapter is built; the reviewer role data ships now, with no isolated child runner yet'
+  - id: parallel-dispatch
+    status: absent
+    note: 'lost until the Stage 2 bounded child pool is built; no parallel worker runner ships in the Task 1.2 build'
+  - id: stop-continue
+    status: absent
+    note: 'lost until the Stage 2 agent_before_settle adapter is built; no continuation hook ships in the Task 1.2 build'
+  - id: handoff-envelope
+    status: native
+    note: 'probe: scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'
+  - id: plan-progress
+    status: native
+    note: 'probe: test-build.py,test-cross-host-progress.py — core plan-state.py and plan-progress.py ship unchanged in the package (provisional: live behavior unverified)'
+  - id: statusline
+    status: absent
+    note: 'lost until the Stage 3 widget adapter is built; no in-editor progress bar ships in the Task 1.2 build'
+  - id: band-pane-mod
+    status: absent
+    note: 'lost until the Stage 3 widget and plan-view adapter is built; Pi has no band contribution in this build'
+  - id: design-sync
+    status: absent
+    note: 'lost until the Stage 3 local design-pack intake is built; no connector discovery or design intake ships in the Task 1.2 build'
+  - id: context-usage
+    status: absent
+    note: 'lost until the Stage 2 context-usage adapter is built; the package ships core scripts but no host sample adapter yet'
+  - id: run-card
+    status: absent
+    note: 'lost until the Stage 2 compaction recovery adapter is built; no session_compact or context hook ships yet'
+  - id: commands
+    status: equivalent
+    note: 'probe: test-build.py — the extension entry registers /planning-diagnose and fails loudly on an incompatible Pi extension API; Stage 3 adds the plan view and utility routes (provisional)'

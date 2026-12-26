@@ -17,7 +17,7 @@ The probe runs the real `pi` binary (1.11.0) in a throwaway HOME and measures:
     RPC startup exits non-zero and names the extension failure;
   - read truncation: the installed read tool truncates at 51200 bytes or 2000 lines,
     with the sentinel past either limit dropped;
-  - explicit `/skill:name` expansion carries a body over 51200 bytes in full, with its
+  - explicit `/skill:<name>` expansion carries a body over 51200 bytes in full, with its
     argument, before any provider request (the probe aborts in before_agent_start);
   - refusals: empty stdout, a broken binary, a timeout, a wrong source and an unknown
     case all exit non-zero without a traceback, and the scratch path is redacted.
@@ -38,6 +38,9 @@ HERE = Path(__file__).resolve()
 REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 PROBE = REPO / "scripts" / "probes" / "pi-probe.py"
 BIN = shutil.which("pi")
+SKILL_CMD = "skill" + ":"
+SKILL_ONE = SKILL_CMD + "one"
+SKILL_TWO = SKILL_CMD + "two"
 FAILS = []
 
 
@@ -80,7 +83,7 @@ def main():
     comp = out.get("components", {})
     lp = out.get("local_package", {})
     check("local package lists its skill and extension command with tool registration",
-          comp.get("skills") == ["skill:one"]
+          comp.get("skills") == [SKILL_ONE]
           and comp.get("extension_commands") == ["probe-hello"]
           and "probe_tool" in comp.get("tools_at_session_start", [])
           and comp.get("session_start_reason") == "startup",
@@ -97,18 +100,18 @@ def main():
     trust = out.get("trust", {})
     check("project package is gated behind --approve",
           trust.get("no_approve_skills") == []
-          and trust.get("approve_skills") == ["skill:one"]
+          and trust.get("approve_skills") == [SKILL_ONE]
           and trust.get("gated") is True, repr(trust))
     dis = out.get("disabled", {})
     check("a package skill filter disables one skill and keeps the rest",
-          dis.get("skills") == ["skill:two"]
+          dis.get("skills") == [SKILL_TWO]
           and dis.get("extension_commands") == ["probe-filter"]
           and dis.get("disabled_absent") is True
           and dis.get("other_kept") is True, repr(dis))
     col = out.get("collision", {})
     check("collision order picks the first package",
           col.get("winner") == "A" and col.get("loser") == "B"
-          and col.get("skill_commands") == ["skill:one"]
+          and col.get("skill_commands") == [SKILL_ONE]
           and col.get("rpc_rc") == 0, repr(col))
     check("interactive startup shows the collision warning naming winner and loser",
           col.get("interactive_warning") is True
@@ -144,7 +147,7 @@ def main():
           and lim.get("lines_past", {}).get("loaded") is False,
           repr(lim))
     exp = out.get("expansion", {})
-    check("explicit /skill:name expansion carries a body past the read limit in full",
+    check("explicit /skill:<name> expansion carries a body past the read limit in full",
           exp.get("hook_ran") is True
           and exp.get("rpc_rc") == 0
           and exp.get("message_type") == "user"
@@ -183,7 +186,7 @@ def main():
             sout = {}
         check("a valid --source package reports its skills",
               sr.returncode == 0
-              and sout.get("source", {}).get("skills") == ["skill:one"],
+              and sout.get("source", {}).get("skills") == [SKILL_ONE],
               f"exit {sr.returncode}: {(sr.stderr or sr.stdout)[-400:]}")
     return fake_binary_cases()
 

@@ -106,12 +106,14 @@ def frontmatter(text):
 
 
 # Hosts whose agent files take no model or effort field.
-UNPINNED_HOSTS = ("grok", "opencode", "antigravity")
+UNPINNED_HOSTS = ("grok", "opencode", "antigravity", "pi")
 # Where each of them ships its built agents (read with the HOST-PIN rule only).
 BUILT_AGENTS = {"grok": "plugins/grok/planning/agents",
                 "opencode": "packages/opencode/agents",
-                "antigravity": "plugins/antigravity/planning/agents"}
-_BUILT_DISPLAY = {"grok": "Grok", "opencode": "OpenCode", "antigravity": "Antigravity"}
+                "antigravity": "plugins/antigravity/planning/agents",
+                "pi": "packages/pi/agents"}
+_BUILT_DISPLAY = {"grok": "Grok", "opencode": "OpenCode", "antigravity": "Antigravity",
+                  "pi": "Pi"}
 
 
 def check_effort(rel, effort, field):

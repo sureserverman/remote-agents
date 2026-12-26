@@ -32,7 +32,8 @@ REPO = next((d for d in HERE.parents if (d / "core").is_dir() and (d / "hosts").
 BUILDS = {"claude": "plugins/claude/planning", "codex": "plugins/codex/planning",
           "grok": "plugins/grok/planning",
           "opencode": "packages/opencode",
-          "antigravity": "plugins/antigravity/planning"}
+          "antigravity": "plugins/antigravity/planning",
+          "pi": "packages/pi"}
 SCRIPTS = "skills/executing-plans/scripts"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PLAN = """# Project Plan: Cross-host

@@ -1,0 +1,8 @@
+README.md:
+  base_sha256: 9e953bdacb3113b5f0fc6b21ba8bad8857857db9ecb3c35f923947d1c5e65e34
+agents/architecture-researcher.md:
+  base_sha256: a86aa8da79eddb2182f9a90fc0a87846a36e9ae432d2aa6f6803e0e002cc4090
+agents/code-reviewer.md:
+  base_sha256: d04d373307bd3802261fdad18695cae486686d7a428e41b2762cd61f29e8b927
+agents/design-handoff-reproducer.md:
+  base_sha256: 73089a291824b2d23d08bdd2a3ddaa6bdd45722c4973cf921fe2b33522c2d334
