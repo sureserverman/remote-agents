@@ -662,20 +662,22 @@ class LimitsRegion:
         self._draw_limits()
 
     async def _reload_remote_control_defaults(self) -> None:
-        """Re-read each stored Remote Control default, or draw none.
+        """Re-read each stored Remote Control default, or leave its last reading drawn.
 
         The third read, and the one whose subject is an *intention* rather than an observation:
         a host line says what the machine's daemon is doing now, this one says what the agent's
         next pane will come up as. Neither can answer for the other, which is why both are read.
 
-        A default kept in `config.toml` raises while that file cannot be read. No session starts
-        connected then, so the last reading is dropped: an "on" kept on the bar would be wrong.
+        A read that raises leaves a stale word, not a wrong one, but for a default kept in our
+        `config.toml`: no session starts connected while that file cannot be read, so an "on" kept
+        on the bar would be wrong, and the reading is dropped.
         """
         for profile_id, setting in self.services.backend.remote_control_defaults.items():
             try:
                 self._stored_defaults[profile_id] = await setting.port.read()
             except Exception as error:
-                self._stored_defaults[profile_id] = None
+                if setting.spec.config_key is not None:
+                    self._stored_defaults[profile_id] = None
                 _LOG.warning("%s's stored default could not be read: %s", setting.title, error)
 
     def _remote_control_marks(self) -> tuple[RemoteControlMark, ...]:

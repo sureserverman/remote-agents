@@ -2350,6 +2350,7 @@ notifications are still delivered and the menu simply stays where it was.
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
 | `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
 | `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
+| `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
