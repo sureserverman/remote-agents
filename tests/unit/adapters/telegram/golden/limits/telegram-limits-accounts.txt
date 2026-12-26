@@ -1,0 +1,28 @@
+*Limits* · read 22:36
+
+*claude* · via usage API
+`5h ██░░░░░░  16%  ↻ 2h`
+`wk ██░░░░░░  25%  ↻ 5d  ▲ 2 over`
+Banked resets unavailable
+
+*codex*
+`5h ░░░░░░░░   0%  ↻ 4h`
+`wk ░░░░░░░░   0%  ↻ 6d  on pace`
+2 banked resets
+• 2 more, no details
+
+*antigravity* · via agy usage
+`wk ███░░░░░  28%  ↻ 4d  ▼ 2 under`
+
+*ollama cloud* · via Ollama API
+`5h ░░░░░░░░   0%  ↻ 3h`
+`wk ██████░░  68%  ↻ 2d  ▼ 3 under`
+
+*opencode go* · via OpenCode Go API
+`5h ███░░░░░  34%  ↻ 1h`
+`wk ████░░░░  48%  ↻ 3d  ▼ 9 under`
+`mo ██████░░  71%  ↻ 12d`
+
+*grok* · via Cursor API · resets in 6d
+`Cursor ███████░  76%  ▼ 1 under`
+`other  ░░░░░░░░   0%  ▼ 77 under`

@@ -431,7 +431,7 @@ class SessionScreens(ScreenActions):
         rendered above the heading rather than below it so the owner reads what happened
         before they read the list it happened to. It reaches the empty branch too.
 
-        **Budget.** A page of eight two-line rows over the limits block of four agents at their
+        **Budget.** A page of eight two-line rows over the limits block of four accounts at their
         widest measures about 1,050 UTF-16 units against `MAX_TELEGRAM_TEXT_UNITS`, so the page
         size stays at eight.
         Every string here passes `escape()` and then `presenters._message` (DEC-014).
@@ -2130,19 +2130,18 @@ class SessionScreens(ScreenActions):
         )
 
     async def _limit_block(self) -> str:
-        """Each agent's rate-limit windows, as a monospace block under the rows.
+        """Each account's fullest window, as a monospace block under the rows.
 
         Last on the screen and separated by a blank line, because it is a statement about the
         account rather than about any row — the placement that stops a window reading as the
         spend of whichever session it happens to sit beside, which is the report this block
-        exists to answer. `limits_block` lays it out, and it carries what the terminal's limits
-        pane carries: a row per agent that publishes limits or is a switch away from it, its
-        bars, reset countdowns, pace, and its source and age (DEC-061).
+        exists to answer. `limits_block` lays it out, and it has a line for every row the
+        terminal's limits pane has (DEC-061).
 
-        **The row set is the profile set's**, as it is on the terminal: an agent that answered
-        nothing keeps its row and says which silence it is.
+        **The rows are the accounts'**, as they are on the terminal: an account that answered
+        nothing keeps its row and says which silence it is, and one that is off has none.
 
-        **A failed read shows every agent as unreadable, never a vanished block.** A block that
+        **A failed read shows every account as unreadable, never a vanished block.** A block that
         disappeared read as "no limits to report", which is a different answer. The broad
         `except` is `_usage`'s trade made again one screen up, and it matters more here:
         this block sits on the screen that is the only way to reach a session at all, so a

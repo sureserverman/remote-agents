@@ -1,6 +1,6 @@
 """The `Limits` block of the sessions list and the `/limits` screen, laid out for a phone.
 
-The sessions block is one `<code>` line per agent, the same line as the terminal's compact
+The sessions block is one `<code>` line per account, the same line as the terminal's compact
 pane (the shared `summary_window` says which window it shows):
 
     Limits
@@ -9,7 +9,7 @@ pane (the shared `summary_window` says which window it shows):
     cursor…  mo █████░░░ 62% ↻ 12d ▲2
     openco…  no reading yet
 
-`/limits` is the detail, one section per agent: a name line, a `<code>` gauge line per
+`/limits` is the detail, one section per account: a name line, a `<code>` gauge line per
 published window, then banked resets as ordinary text a phone wraps as prose:
 
     claude · via status-line cache
@@ -22,9 +22,9 @@ a medium: the `┃` pace tick, the `expected` figure, and colour. The parity con
 (`tests/frontend_contract/test_limits_parity.py`) hands one `limit_rows` result to this
 renderer and to the terminal's and asks each for every fact in it.
 
-**A function of the rows and nothing else.** Which agents have a row, what a percent rounds to
-and when a reading is dated are `limit_rows`' decisions (DEC-043). What is here is the phone's
-half: the layout and the words.
+**A function of the rows and nothing else.** Which accounts have a row, in what order, what a
+percent rounds to and when a reading is dated are `limit_rows`' decisions (DEC-043). What is here
+is the phone's half: the layout and the words.
 
 **Telegram has no colour**, so a threshold is carried by the bar and the number alone
 (DEC-010: colour is only ever a second signal).
@@ -39,6 +39,7 @@ from collections.abc import Sequence
 from html import escape
 
 from remote_agents.application.session_views import (
+    SUMMARY_MONTH_LABEL,
     BankedView,
     LimitRow,
     LimitWindow,
@@ -66,8 +67,9 @@ _RESET_GLYPH = "↻ "
 
 
 def _label(kind: str) -> str:
-    """A paced kind as a phone line writes it, in two characters: the pace words need the room."""
-    return short_label(kind)
+    """A kind as a phone line writes it, in two characters: the pace words need the room, and
+    the widest label of a section is the width of them all."""
+    return SUMMARY_MONTH_LABEL if kind in ("month", "monthly") else short_label(kind)
 
 
 def _cell_label(window: LimitWindow) -> str:
@@ -92,9 +94,9 @@ def _cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-# --- the sessions block: one line per agent ------------------------------------------------
+# --- the sessions block: one line per account ----------------------------------------------
 def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
-    """One line per agent, in row order, each at most `WIDTH` characters.
+    """One line per account, in row order, each at most `WIDTH` characters.
 
     A live reading is a bar; a stale one or a silence is words, because a bar is a picture of
     the present. To fit, the layout sheds its countdown column first and its window label
@@ -149,7 +151,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
 
 
 def limits_block(rows: Sequence[LimitRow]) -> str:
-    """The heading, then one `<code>` line per agent; nothing at all for no rows.
+    """The heading, then one `<code>` line per account; nothing at all for no rows.
 
     The heading is part of the block, so it goes when the block does: a bare `Limits` over
     nothing promises a block and delivers none.
@@ -161,7 +163,7 @@ def limits_block(rows: Sequence[LimitRow]) -> str:
     return "\n".join(lines)
 
 
-# --- /limits: one section per agent --------------------------------------------------------
+# --- /limits: one section per account ------------------------------------------------------
 #: One line of a section: the markup before the text, the text (escaped when drawn, so it may
 #: be clipped by characters), and the markup after it.
 _Entry = tuple[str, str, str]
@@ -263,7 +265,7 @@ def _drawn(entry: _Entry, room: int) -> str:
 
 
 def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, ...]:
-    """Each agent's section, a blank line between; a page break inside one repeats its name.
+    """Each account's section, a blank line between; a page break inside one repeats its name.
 
     Leaves space for the screen title and page number. Every line is kept intact: one that
     would not fit a page by itself is clipped to a complete, escaped line.

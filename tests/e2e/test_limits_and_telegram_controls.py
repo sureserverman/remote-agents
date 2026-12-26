@@ -136,15 +136,14 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
                 return "\n".join(pane.render_line(i).text.rstrip() for i in range(pane.size.height))
 
             closed = paint()
-            # Closed, an agent's inventory is one summary line; Enter on its row opens the
-            # grants (R11, R12).
+            # Closed, a row says nothing of its inventory; Enter on it opens the grants (R12).
             row = f"limits:row:{profile}"
             pane.focus()
             pane.highlighted = pane.get_option_index(row)
             await pilot.press("enter")
             await pilot.pause()
             painted = paint()
-        assert "3 banked resets" in closed
+        assert "3 resets" not in closed and "banked" not in closed
         for fact in ("Weekly × 2", "Session", "no expiry", "3 resets"):
             assert fact in painted
         # The phone words a grant of one without the count: `• no expiry — Session`.
