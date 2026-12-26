@@ -38,6 +38,11 @@ import {
   mergeBoundaryResult,
 } from "./continue.ts";
 import { createRecovery } from "./recovery.ts";
+import {
+  createViewRuntime,
+  installViewCommands,
+  type CommandInstall,
+} from "./view.ts";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -166,8 +171,31 @@ export default function (pi: ExtensionAPI): void {
     }
   };
   const recovery = createRecovery({ packageRoot: root });
+  const view = createViewRuntime({ packageRoot: root });
+  let viewCommandInfo: CommandInstall | null = null;
 
   pi.on("session_start", async (event: any, ctx: any) => {
+    try {
+      if (!viewCommandInfo) {
+        viewCommandInfo = installViewCommands(pi, {
+          root,
+          warn: (message: string) => {
+            try {
+              process.stderr.write(`${message}\n`);
+            } catch {
+              /* stderr unavailable */
+            }
+          },
+        });
+      }
+    } catch {
+      /* view commands never break the host */
+    }
+    try {
+      await view.start(ctx);
+    } catch {
+      /* view never breaks the host */
+    }
     try {
       recovery.onSessionStart(event, ctx);
     } catch {
@@ -194,6 +222,11 @@ export default function (pi: ExtensionAPI): void {
     }
   });
   pi.on("session_shutdown", async (event: any, ctx: any) => {
+    try {
+      view.stop();
+    } catch {
+      /* view never breaks the host */
+    }
     try {
       recovery.onSessionShutdown(event, ctx);
     } catch {
@@ -289,6 +322,9 @@ export default function (pi: ExtensionAPI): void {
         parentToolCallId: event.parentToolCallId,
       });
       if (bound.bound) clearPendingQuestion(ctx.cwd, sid);
+      if (["bash", "edit", "write"].includes(String(event.toolName || ""))) {
+        view.requestRefresh();
+      }
     } catch {
       /* telemetry never breaks the host */
     }
@@ -506,17 +542,22 @@ export default function (pi: ExtensionAPI): void {
         "src/telemetry.ts",
         "src/continue.ts",
         "src/recovery.ts",
+        "src/view.ts",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",
       ];
       const missing = required.filter((rel) => !existsSync(join(root, rel)));
       const tools = pi.getAllTools().map((t) => t.name).sort();
+      const commandList = viewCommandInfo ? Object.values(viewCommandInfo.names).join(",") : "not installed";
       const lines = [
         `package: ${root}`,
         `version: ${version}`,
         `api: ${REQUIRED_API.join(",")}`,
         `tools: ${tools.join(",")}`,
+        `commands: planning-diagnose${commandList === "not installed" ? "" : `,${commandList}`}`,
+        ...(viewCommandInfo && viewCommandInfo.conflicts.length > 0
+          ? [`command conflicts: ${viewCommandInfo.conflicts.join("; ")}`] : []),
         `continuation: ${continuation.enabled ? "enabled" : continuation.diagnostic}`,
         missing.length > 0 ? `missing: ${missing.join(", ")}` : "helpers: reachable",
       ];

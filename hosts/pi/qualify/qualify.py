@@ -153,7 +153,9 @@ FEATURE_COMPONENTS = {
     "handoff-envelope": ["skills/executing-plans/scripts/handoff-envelope.py"],
     "plan-progress": ["skills/executing-plans/scripts/plan-state.py",
                       "skills/executing-plans/scripts/plan-progress.py"],
-    "commands": ["src/index.ts"],
+    "statusline": ["src/view.ts", "src/index.ts"],
+    "band-pane-mod": ["src/view.ts", "src/index.ts"],
+    "commands": ["src/index.ts", "src/view.ts"],
 }
 
 
@@ -396,6 +398,7 @@ def check_built(built, bin_path):
                 problems.append(f"skill {s} is over {limit_l} lines")
 
     required = ["src/dispatch.ts", "src/telemetry.ts", "src/continue.ts", "src/recovery.ts",
+                "src/view.ts",
                 "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
                 "hooks/plan_continue_classify.py",
                 "skills/executing-plans/scripts/plan-state.py",

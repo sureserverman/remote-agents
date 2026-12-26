@@ -119,10 +119,13 @@ executor reads it.
 | `⚠ recovered` | the run was rebuilt after its snapshot was lost: its `recovery` record names history (receipts, verifications, …) that no recovery brings back, so what the run did before the loss cannot be proven from the state. It stays for the life of the run, also after the owner resolves the recovery: resolving it does not bring the history back. `--json` says `recovered: true`. |
 | `⏸ HANDOFF` | the executor stopped on purpose at a stage gate because a measured stop rule fired (or the owner asked, `rule requested`). Followed by `reason`. Not a failure: the next session resumes from the plan's `**RESUME HERE (<date>):**` block, whose `handoff_id: <id>` line names the handoff. |
 
-**How the bars reach a user.** This Stage 1 package build ships no Pi progress widget or
-plan-view overlay: read the rows with `../scripts/plan-progress.py --json` or its text
-rendering with task, agent and stage detail. A later build adds the display without
-changing this file contract.
+**How the bars reach a user.** Pi mounts the package extension's progress widget above the
+editor on session start through `setWidget`; it draws the core renderer's `--json` rows
+with their ordering, palette colors and width rules, refreshed on writing tool results and
+by a bounded poll for external edits. `/plan-view` opens a keyboard-navigable overlay for
+every plan in flight with the selected plan's stages, tasks, gate counts and sub-plans,
+and emits a plain text equivalent in headless modes. Terminal escapes never reach RPC or
+print.
 
 What `--json` adds for the band, beside each group's counts, markers and `tail`:
 
@@ -160,6 +163,7 @@ already ignore it), together with `.claude/plan-context.json` when a host adapte
 live-window sidecar while a plan is in `preflight`, `task` or `gate` (`session-handoff.md`). For a master plan, the state file always points at the
 **sub-plan** currently executing.
 
-**Display setup.** This Stage 1 build has no Pi widget to set up; `../scripts/plan-progress.py`
-(plain text or `--json`) is the supported text reader. A later widget will preserve the
-existing footer and other widgets and remove only its own widget on reload or shutdown.
+**Display setup.** The extension widget above the editor needs no setup and keeps the
+existing footer and other extension widgets; it removes only its own key and releases its
+timer on reload or shutdown. `/plan-view` is the on-demand detail overlay and the plain
+text route for headless clients.

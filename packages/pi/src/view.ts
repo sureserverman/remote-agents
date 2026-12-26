@@ -1,0 +1,843 @@
+/**
+ * Pi progress view: the in-editor progress widget, plan-view overlay and utility routes.
+ *
+ * Everything shown comes from the core `plan-progress.py --json` document (the one
+ * renderer every host ships): its ordering, `line_spans` text and palette colors, and
+ * the stage/task breakdown for details. Pure row/width helpers stay testable under Node;
+ * the runtime owns one bounded poll for external edits plus a tool-result refresh, and
+ * releases its timers and only its own widget key on reload or shutdown.
+ */
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+
+export const VIEW_WIDGET_KEY = "planning-plan-progress";
+export const VIEW_COMMAND = "plan-view";
+export const VIEW_POLL_MS = 2000;
+export const VIEW_RENDER_TIMEOUT_MS = 5000;
+export const VIEW_SKILL_ROUTES: Record<string, string> = {
+  backlog: "backlog",
+  decisions: "decisions",
+  "project-maturity": "project-maturity",
+};
+
+export type Span = { text: string; color?: string; dim?: boolean };
+export type ViewGroup = Record<string, any>;
+
+const ANSI_RE = /[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
+const ANSI_AT = /^\u001b\[[0-9;?]*[ -/]*[@-~]/;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+const HIDDEN_RE = /[\p{Cf}\p{Cs}]/gu;
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+const WIDE_RE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u;
+const ZERO_RE = /\p{M}|[\ufe00-\ufe0f]/u;
+const MAX_DISPLAY_LINES = 10;
+
+function plainText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(ANSI_RE, "")
+    .replace(CONTROL_RE, "")
+    .replace(HIDDEN_RE, "");
+}
+
+function cellOf(ch: string): number {
+  return ZERO_RE.test(ch) ? 0 : WIDE_RE.test(ch) ? 2 : 1;
+}
+
+/** Terminal cell width of a plain or ANSI-styled string. */
+export function textWidth(value: string): number {
+  let sum = 0;
+  for (const ch of Array.from(String(value ?? "").replace(ANSI_RE, ""))) sum += cellOf(ch);
+  return sum;
+}
+
+function cellsOfPlain(s: string): number {
+  let sum = 0;
+  for (const ch of Array.from(s)) sum += cellOf(ch);
+  return sum;
+}
+
+function cutPlain(s: string, width: number): string {
+  if (cellsOfPlain(s) <= width) return s;
+  if (width <= 0) return "";
+  let out = "";
+  let used = 0;
+  for (const ch of Array.from(s)) {
+    const w = cellOf(ch);
+    if (used + w > width - 1) break;
+    out += ch;
+    used += w;
+  }
+  return out + "…";
+}
+
+function cutSpans(spans: Span[], width: number): Span[] {
+  if (cellsOfPlain(spans.map((s) => s.text).join("")) <= width) return spans;
+  const out: Span[] = [];
+  let room = Math.max(0, width);
+  for (const span of spans) {
+    if (room <= 0) break;
+    const w = cellsOfPlain(span.text);
+    if (w <= room) {
+      out.push(span);
+      room -= w;
+    } else {
+      out.push({ ...span, text: cutPlain(span.text, room) });
+      room = 0;
+    }
+  }
+  const last = out[out.length - 1];
+  if (last && !last.text.endsWith("…")) {
+    const exact = cutPlain(last.text + " ", cellsOfPlain(last.text));
+    if (exact) out[out.length - 1] = { ...last, text: exact };
+  }
+  return out;
+}
+
+function truncateAnsi(value: string, width: number): string {
+  const s = String(value ?? "");
+  if (width <= 0) return "";
+  if (textWidth(s) <= width) return s;
+  let out = "";
+  let used = 0;
+  for (let i = 0; i < s.length;) {
+    if (s[i] === "\u001b") {
+      const m = ANSI_AT.exec(s.slice(i));
+      if (m) {
+        out += m[0];
+        i += m[0].length;
+        continue;
+      }
+    }
+    const cp = s.codePointAt(i);
+    if (cp === undefined) break;
+    const ch = String.fromCodePoint(cp);
+    const w = cellOf(ch);
+    if (used + w > width - 1) break;
+    out += ch;
+    used += w;
+    i += ch.length;
+  }
+  const reset = out.includes("\u001b") ? "\u001b[0m" : "";
+  return `${out}…${reset}`;
+}
+
+/** Parse a renderer JSON string or validate a document object. */
+export function parseProgressDoc(input: unknown): any | null {
+  let doc: any = input;
+  if (typeof input === "string") {
+    try {
+      doc = JSON.parse(input);
+    } catch {
+      return null;
+    }
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  if (!Array.isArray(doc.groups)) return null;
+  return doc;
+}
+
+function groupSpans(group: ViewGroup): Span[] | null {
+  if (Array.isArray(group?.line_spans)) {
+    const spans: Span[] = [];
+    for (const raw of group.line_spans) {
+      const text = plainText(raw?.text);
+      if (!text) continue;
+      const span: Span = { text };
+      if (typeof raw?.color === "string" && HEX_RE.test(raw.color)) span.color = raw.color;
+      if (raw?.dim === true) span.dim = true;
+      spans.push(span);
+    }
+    if (spans.length) return spans;
+  }
+  const done = Number(group?.done) || 0;
+  const total = Number(group?.total) || 0;
+  const filled = total ? Math.min(20, Math.max(0, Math.round((20 * done) / total))) : 0;
+  const tail = plainText(group?.tail).trim();
+  const fallback: Span[] = [
+    { text: `⚙ ${plainText(group?.name) || "plan"} ` },
+    { text: "▐", dim: true },
+    { text: "█".repeat(filled) },
+    { text: `${"░".repeat(20 - filled)}▌`, dim: true },
+    { text: ` ${total ? `${done}/${total} (${Math.floor((100 * done) / total)}%)` : ""}${tail ? ` ${tail}` : ""}` },
+  ].filter((s) => s.text.length > 0);
+  return fallback.length ? fallback : null;
+}
+
+/** One row of spans per plan in flight, in the core renderer's order and colors. */
+export function progressRows(input: unknown, width?: number): Span[][] {
+  const doc = parseProgressDoc(input);
+  if (!doc) return [];
+  const fit = typeof width === "number" && Number.isFinite(width) && width > 0
+    ? Math.floor(width) : 0;
+  const rows: Span[][] = [];
+  for (const group of doc.groups as ViewGroup[]) {
+    if (!group || typeof group !== "object") continue;
+    let row = groupSpans(group);
+    if (!row) continue;
+    if (fit > 0) row = cutSpans(row, fit);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** The plain text equivalent of the rows (no ANSI escapes). */
+export function progressLines(input: unknown, width?: number): string[] {
+  return progressRows(input, width).map((row) => row.map((s) => s.text).join(""));
+}
+
+function sgrFor(span: Span): string {
+  const parts: string[] = [];
+  if (span.color && HEX_RE.test(span.color)) {
+    const r = parseInt(span.color.slice(1, 3), 16);
+    const g = parseInt(span.color.slice(3, 5), 16);
+    const b = parseInt(span.color.slice(5, 7), 16);
+    parts.push(`38;2;${r};${g};${b}`);
+  }
+  if (span.dim) parts.push("2");
+  return parts.length ? `\u001b[${parts.join(";")}m` : "";
+}
+
+/** ANSI truecolor rows for the TUI widget and overlay. */
+export function ansiRows(input: unknown, width?: number): string[] {
+  return progressRows(input, width).map((row) => {
+    let line = "";
+    for (const span of row) {
+      const open = sgrFor(span);
+      line += open ? `${open}${span.text}\u001b[0m` : span.text;
+    }
+    return line;
+  });
+}
+
+function taskTitle(detail: any, taskId: unknown): string {
+  if (!detail || typeof detail !== "object" || typeof taskId !== "string") return "";
+  for (const stage of Array.isArray(detail.stages) ? detail.stages : []) {
+    if (!stage || !Array.isArray(stage.tasks)) continue;
+    for (const task of stage.tasks) {
+      if (task && String(task.id) === taskId) return plainText(task.title);
+    }
+  }
+  return "";
+}
+
+function statusWord(status: unknown): string {
+  if (status === "done") return "done";
+  if (status === "partial") return "partial";
+  if (status === "open") return "open";
+  return "unknown";
+}
+
+/** Detail lines for one plan: stage/task breakdown, gate counts, markers and sub-plans. */
+export function detailLines(input: unknown, id?: string, width?: number): string[] {
+  const doc = parseProgressDoc(input);
+  if (!doc || !doc.groups.length) return [];
+  const groups = doc.groups as ViewGroup[];
+  let group: ViewGroup | undefined;
+  if (id) group = groups.find((g) => g && g.id === id);
+  if (!group) group = groups.find((g) => g && g.role === "pinned");
+  if (!group) group = groups[0];
+  const gid = group?.id;
+  const detail = (gid && doc.details && typeof doc.details === "object" && !Array.isArray(doc.details)
+    ? doc.details[gid] : null) ?? (doc.detail && group?.role === "pinned" ? doc.detail : null);
+  const lines: string[] = [];
+  const add = (line: string) => lines.push(line);
+  add(`plan: ${plainText(group.name) || "plan"} [${plainText(group.role) || "plan"}] `
+      + `${Number(group.done) || 0}/${Number(group.total) || 0}`);
+  if (typeof group.plan === "string" && group.plan) add(`path: ${plainText(group.plan)}`);
+  const stageBits: string[] = [];
+  if (group.stage !== null && group.stage !== undefined) {
+    stageBits.push(group.stage_count !== null && group.stage_count !== undefined
+      ? `stage: ${group.stage}/${group.stage_count}` : `stage: ${group.stage}`);
+  }
+  if (group.phase) stageBits.push(`phase: ${group.phase}`);
+  if (group.task) {
+    const title = taskTitle(detail, group.task);
+    stageBits.push(`task: ${group.task}${title ? ` ${title}` : ""}`);
+  }
+  if (stageBits.length) add(stageBits.join(" · "));
+  if (group.gate_id) {
+    let gate = `gate: ${plainText(group.gate_id)}`;
+    if (group.phase === "gate" && group.remediation_round !== null
+        && group.remediation_round !== undefined) {
+      gate += ` round ${group.remediation_round}/${group.remediation_budget ?? "?"}`;
+    }
+    add(gate);
+  }
+  const markers: string[] = [];
+  if (group.gate_blocked) markers.push("⊘ GATE BLOCKED");
+  if (group.stage_order) markers.push("⊘ STAGE ORDER");
+  if (group.status_lag) markers.push(`⚠ status lag ${group.status_lag}`);
+  if (group.task_not_in_plan) markers.push("⚠ not in plan");
+  if (group.recovered) markers.push("⚠ recovered");
+  if (group.stale_hours !== null && group.stale_hours !== undefined) {
+    markers.push(`stale ${group.stale_hours}h`);
+  }
+  if (group.blocked_note) markers.push(`blocked: ${plainText(group.blocked_note)}`);
+  if (markers.length) add(`markers: ${markers.join(" · ")}`);
+  if (detail && typeof detail === "object") {
+    add("");
+    const stages = Array.isArray(detail.stages) ? detail.stages : [];
+    for (const stage of stages) {
+      if (!stage || typeof stage !== "object") continue;
+      const number = stage.number === null || stage.number === undefined ? "?" : stage.number;
+      const name = stage.name ? ` ${plainText(stage.name)}` : "";
+      add(`Stage ${number}:${name} (gate ${Number(stage.gate_checked) || 0}/${Number(stage.gate_total) || 0})`);
+      for (const task of Array.isArray(stage.tasks) ? stage.tasks : []) {
+        if (!task || typeof task !== "object") continue;
+        add(`  Task ${plainText(task.id) || "?"}: ${plainText(task.title)} [${statusWord(task.status)}]`);
+      }
+    }
+    const subplans = Array.isArray(detail.subplans) ? detail.subplans : [];
+    if (subplans.length) {
+      add("Sub-plans:");
+      for (const sub of subplans) {
+        if (!sub || typeof sub !== "object") continue;
+        add(`  Sub-plan ${sub.number ?? "?"}: ${plainText(sub.title)} [${statusWord(sub.status)}]`
+            + ` ${sub.name ? `(${plainText(sub.name)})` : ""}`
+            + (sub.done !== null && sub.done !== undefined ? ` ${sub.done}/${sub.total ?? "?"}` : ""));
+      }
+    }
+  } else {
+    add("");
+    add("(detail unavailable)");
+  }
+  const fit = typeof width === "number" && Number.isFinite(width) && width > 0
+    ? Math.floor(width) : 0;
+  return lines.map((line) => (fit > 0 ? cutPlain(line, fit) : line));
+}
+
+/** Plain text plan view for headless clients: every row plus the pinned plan's detail. */
+export function fullTextView(input: unknown, width?: number): string {
+  const doc = parseProgressDoc(input);
+  if (!doc || !doc.groups.length) return "";
+  const rows = progressLines(doc, width);
+  const detail = detailLines(doc, undefined, width);
+  return [...rows, "", ...detail].join("\n");
+}
+
+function resolveCommandName(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) return base;
+  let candidate = `planning-${base}`;
+  let n = 2;
+  while (taken.has(candidate)) {
+    candidate = `planning-${base}-${n}`;
+    n++;
+  }
+  return candidate;
+}
+
+function describeCommand(command: any): string {
+  const source = typeof command?.source === "string" ? command.source : "unknown";
+  const path = command?.sourceInfo?.path;
+  return typeof path === "string" && path ? `${source} (${path})` : source;
+}
+
+export type CommandInstall = {
+  names: Record<string, string>;
+  conflicts: string[];
+};
+
+/** Register plan-view and the utility routes without shadowing existing commands. */
+export function installViewCommands(
+  pi: any,
+  options: { warn?: (message: string) => void; root?: string } = {},
+): CommandInstall {
+  let existing: any[] = [];
+  try {
+    if (typeof pi?.getCommands === "function") {
+      const list = pi.getCommands();
+      if (Array.isArray(list)) existing = list;
+    }
+  } catch {
+    existing = [];
+  }
+  const taken = new Set<string>();
+  const owners = new Map<string, any>();
+  for (const cmd of existing) {
+    const name = typeof cmd?.name === "string" ? cmd.name : "";
+    if (!name) continue;
+    taken.add(name);
+    owners.set(name, cmd);
+  }
+  const names: Record<string, string> = {};
+  const conflicts: string[] = [];
+  const warn = options.warn || ((message: string) => {
+    try {
+      process.stderr.write(`${message}\n`);
+    } catch {
+      /* stderr unavailable */
+    }
+  });
+  const choose = (base: string): string => {
+    const actual = resolveCommandName(base, taken);
+    if (actual !== base) {
+      const owner = owners.get(base);
+      const message = `staged-planning: /${base} is already provided by ${describeCommand(owner)}; `
+        + `registering /${actual} instead (the existing command is kept)`;
+      conflicts.push(message);
+      warn(message);
+    }
+    taken.add(actual);
+    names[base] = actual;
+    return actual;
+  };
+  const planViewName = choose(VIEW_COMMAND);
+  pi.registerCommand(planViewName, {
+    description: planViewName === VIEW_COMMAND
+      ? "Open the plan-view overlay for plans in flight (use --text for plain output)"
+      : `Open the plan-view overlay (fallback for /${VIEW_COMMAND})`,
+    handler: async (args: string, ctx: any) => {
+      const folder = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
+      const doc = await readProgressDoc(folder, options.root || "", VIEW_RENDER_TIMEOUT_MS);
+      const argText = typeof args === "string" ? args.trim() : "";
+      if (argText.includes("--json")) {
+        emitText(ctx, JSON.stringify(doc || { groups: [] }));
+        return;
+      }
+      if (argText.includes("--text") || ctx?.mode !== "tui" || !ctx?.ui
+          || typeof ctx.ui.custom !== "function") {
+        emitText(ctx, fullTextView(doc) || "no plan in flight");
+        return;
+      }
+      const parsed = parseProgressDoc(doc);
+      if (!parsed || parsed.groups.length === 0) {
+        emitText(ctx, "no plan in flight");
+        return;
+      }
+      try {
+        await ctx.ui.custom(
+          (tui: any, theme: any, keybindings: any, done: (value: any) => void) =>
+            new PlanViewOverlay({ doc: parsed, tui, theme, keybindings, done }),
+          { overlay: true, overlayOptions: { anchor: "center", width: "80%", maxHeight: 24 } },
+        );
+      } catch {
+        emitText(ctx, fullTextView(parsed) || "no plan in flight");
+      }
+    },
+  });
+  for (const [base, skill] of Object.entries(VIEW_SKILL_ROUTES)) {
+    const actual = choose(base);
+    pi.registerCommand(actual, {
+      description: actual === base
+        ? `Route to the bundled ${skill} skill with the given operation and arguments`
+        : `Route to the bundled ${skill} skill (fallback for /${base})`,
+      handler: async (args: string, ctx: any) => {
+        const line = `/skill:${skill}${typeof args === "string" && args.trim() ? ` ${args.trim()}` : ""}`;
+        try {
+          if (typeof pi.sendUserMessage === "function") {
+            pi.sendUserMessage(line, { expandPromptTemplates: true });
+          } else if (ctx?.hasUI && ctx?.ui?.notify) {
+            ctx.ui.notify(line, "info");
+          }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          if (ctx?.hasUI && ctx?.ui?.notify) ctx.ui.notify(`could not route ${line}: ${reason}`, "error");
+        }
+      },
+    });
+  }
+  return { names, conflicts };
+}
+
+function emitText(ctx: any, text: string): void {
+  const value = String(text ?? "");
+  if (ctx?.hasUI && ctx?.ui && typeof ctx.ui.notify === "function") {
+    try {
+      ctx.ui.notify(value, "info");
+      return;
+    } catch {
+      /* fall through to a plain stream */
+    }
+  }
+  try {
+    if (ctx?.mode === "print") process.stdout.write(`${value}\n`);
+    else process.stderr.write(`${value}\n`);
+  } catch {
+    /* nowhere left to print */
+  }
+}
+
+/** The interactive keyboard-navigable plan-view overlay. */
+export class PlanViewOverlay {
+  doc: any;
+  groups: ViewGroup[];
+  selected: number;
+  tui: any;
+  theme: any;
+  keybindings: any;
+  done: (value: any) => void;
+  private cachedWidth = 0;
+  private cachedLines: string[] | null = null;
+
+  constructor(input: {
+    doc: any;
+    tui?: any;
+    theme?: any;
+    keybindings?: any;
+    done?: (value: any) => void;
+  }) {
+    this.doc = input.doc;
+    this.groups = Array.isArray(input.doc?.groups) ? input.doc.groups : [];
+    const pinned = this.groups.findIndex((g) => g && g.role === "pinned");
+    this.selected = pinned >= 0 ? pinned : 0;
+    this.tui = input.tui;
+    this.theme = input.theme;
+    this.keybindings = input.keybindings;
+    this.done = input.done || (() => {});
+  }
+
+  invalidate(): void {
+    this.cachedWidth = 0;
+    this.cachedLines = null;
+  }
+
+  render(width: number): string[] {
+    const w = typeof width === "number" && Number.isFinite(width) && width > 0
+      ? Math.floor(width) : 80;
+    if (this.cachedLines && this.cachedWidth === w) return this.cachedLines;
+    const lines: string[] = [];
+    const accent = (text: string) =>
+      (this.theme?.fg ? this.theme.fg("accent", text) : text);
+    const dim = (text: string) =>
+      (this.theme?.dim ? this.theme.dim(text) : (this.theme?.fg ? this.theme.fg("dim", text) : text));
+    lines.push(truncateAnsi(
+      accent("Plan view — ↑/↓ select, Enter close, Esc close"), w));
+    const doc = { ...this.doc, groups: this.groups };
+    const rows = progressRows(doc);
+    const rowAnsi = ansiRows(doc);
+    for (let i = 0; i < this.groups.length; i++) {
+      const selected = i === this.selected;
+      const prefix = selected ? accent("▶ ") : "  ";
+      const row = ansiRows({ ...this.doc, groups: [this.groups[i]] }, Math.max(0, w - 2))[0]
+        || (rows[i] || []).map((s) => s.text).join("");
+      lines.push(truncateAnsi(`${prefix}${row}`, w));
+    }
+    const selectedGroup = this.groups[this.selected];
+    if (selectedGroup) {
+      lines.push(truncateAnsi(dim("─".repeat(Math.max(1, Math.min(w, 40)))), w));
+      const detail = detailLines(doc, selectedGroup.id, Math.max(0, w - 2));
+      for (const line of detail) lines.push(truncateAnsi(`  ${line}`, w));
+    }
+    const footer = this.groups.length > 1
+      ? "↑/↓ plan · Enter close · Esc close"
+      : "Enter/Esc close";
+    lines.push(truncateAnsi(dim(footer), w));
+    const capped = lines.slice(0, MAX_DISPLAY_LINES);
+    this.cachedWidth = w;
+    this.cachedLines = capped;
+    return capped;
+  }
+
+  handleInput(data: string): void {
+    const matches = (action: string, fallback: string): boolean => {
+      try {
+        if (this.keybindings && typeof this.keybindings.matches === "function") {
+          return Boolean(this.keybindings.matches(data, action));
+        }
+      } catch {
+        /* fall through */
+      }
+      return data === fallback;
+    };
+    if (matches("tui.select.up", "\u001b[A") || data === "k") {
+      if (this.groups.length) {
+        this.selected = (this.selected - 1 + this.groups.length) % this.groups.length;
+      }
+    } else if (matches("tui.select.down", "\u001b[B") || data === "j") {
+      if (this.groups.length) this.selected = (this.selected + 1) % this.groups.length;
+    } else if (matches("tui.select.confirm", "\r") || data === "\n") {
+      this.done(this.groups[this.selected]?.id ?? null);
+      return;
+    } else if (matches("tui.select.cancel", "\u001b") || data === "q") {
+      this.done(undefined);
+      return;
+    } else {
+      return;
+    }
+    this.invalidate();
+    try {
+      this.tui?.requestRender?.();
+    } catch {
+      /* render request is best-effort */
+    }
+  }
+}
+
+/** Read the core renderer's JSON document for `folder`, bounded by `timeoutMs`. */
+export function readProgressDoc(
+  folder: string,
+  packageRoot: string,
+  timeoutMs: number = VIEW_RENDER_TIMEOUT_MS,
+  env: Record<string, string | undefined> = process.env,
+  python?: string,
+): Promise<any | null> {
+  return new Promise((resolve) => {
+    try {
+      if (!folder || !packageRoot) return resolve(null);
+      const script = join(packageRoot, "skills", "executing-plans", "scripts", "plan-progress.py");
+      const bound = Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.max(50, Math.floor(timeoutMs)) : VIEW_RENDER_TIMEOUT_MS;
+      const child = execFile(
+        python || env?.PYTHON || "python3",
+        ["-B", script, "--json"],
+        {
+          cwd: folder,
+          timeout: bound,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, ...env, PYTHONDONTWRITEBYTECODE: "1" },
+          windowsHide: true,
+        },
+        (err, stdout) => {
+          if (err) return resolve(null);
+          try {
+            const doc = JSON.parse(String(stdout || ""));
+            resolve(parseProgressDoc(doc));
+          } catch {
+            resolve(null);
+          }
+        },
+      );
+      child.on("error", () => resolve(null));
+      try {
+        child.stdin?.end(JSON.stringify({ cwd: folder }));
+      } catch {
+        /* closed stdin is fine */
+      }
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+class ProgressWidget {
+  doc: any = null;
+  tui: any = null;
+  private cachedWidth = 0;
+  private cachedLines: string[] | null = null;
+
+  setDoc(doc: any): void {
+    this.doc = doc;
+  }
+
+  setTui(tui: any): void {
+    this.tui = tui;
+  }
+
+  invalidate(): void {
+    this.cachedWidth = 0;
+    this.cachedLines = null;
+  }
+
+  dispose(): void {
+    this.tui = null;
+  }
+
+  render(width: number): string[] {
+    if (this.cachedLines && this.cachedWidth === width) return this.cachedLines;
+    this.cachedWidth = width;
+    this.cachedLines = ansiRows(this.doc, width).slice(0, MAX_DISPLAY_LINES);
+    return this.cachedLines;
+  }
+}
+
+export type ViewRuntimeOptions = {
+  packageRoot: string;
+  pollMs?: number;
+  timeoutMs?: number;
+  env?: Record<string, string | undefined>;
+  python?: string;
+  readDoc?: (folder: string, timeoutMs: number) => Promise<any | null>;
+};
+
+export type ViewRuntime = {
+  readonly key: string;
+  start(ctx: any): Promise<void>;
+  refreshNow(): Promise<boolean>;
+  requestRefresh(): void;
+  stop(): void;
+  isRunning(): boolean;
+};
+
+/**
+ * One widget controller per extension load/session. It mounts a single setWidget key
+ * above the editor (or plain lines in RPC), polls externally edited state on a bounded
+ * interval, redraws on tool results, and releases its timer and own key on stop.
+ */
+export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
+  const key = VIEW_WIDGET_KEY;
+  const pollMs = typeof options.pollMs === "number" && Number.isFinite(options.pollMs)
+      && options.pollMs > 0 ? Math.max(10, Math.floor(options.pollMs)) : VIEW_POLL_MS;
+  const timeoutMs = typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      && options.timeoutMs > 0 ? Math.max(50, Math.floor(options.timeoutMs)) : VIEW_RENDER_TIMEOUT_MS;
+  const readDoc = options.readDoc || ((folder: string, limit: number) =>
+    readProgressDoc(folder, options.packageRoot, limit, options.env, options.python));
+  let ctxRef: any = null;
+  let mode: "tui" | "rpc" | "none" = "none";
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let busy = false;
+  let pending = false;
+  let stopped = false;
+  let mounted = false;
+  let rpcShown = false;
+  let rpcLast = "";
+  let component: ProgressWidget | null = null;
+  let lastKey = "";
+
+  const clearWidget = () => {
+    if (!ctxRef?.ui || typeof ctxRef.ui.setWidget !== "function") return;
+    try {
+      if (mounted || rpcShown) ctxRef.ui.setWidget(key, undefined);
+    } catch {
+      /* clearing is best-effort */
+    }
+    mounted = false;
+    rpcShown = false;
+    rpcLast = "";
+  };
+
+  const applyDoc = (doc: any): boolean => {
+    const valid = parseProgressDoc(doc);
+    if (!valid) return false;
+    const serialized = JSON.stringify(valid.groups) + "|" + JSON.stringify(valid.palette || {});
+    if (serialized === lastKey) return false;
+    lastKey = serialized;
+    const rows = progressRows(valid);
+    if (mode === "tui") {
+      if (rows.length === 0) {
+        clearWidget();
+        component?.setDoc(valid);
+        component?.invalidate();
+        return true;
+      }
+      if (!component) component = new ProgressWidget();
+      component.setDoc(valid);
+      component.invalidate();
+      if (!mounted) {
+        try {
+          ctxRef.ui.setWidget(
+            key,
+            (tui: any) => {
+              component?.setTui(tui);
+              return component;
+            },
+            { placement: "aboveEditor" },
+          );
+          mounted = true;
+        } catch {
+          mounted = false;
+        }
+      } else {
+        try {
+          component.tui?.requestRender?.();
+        } catch {
+          /* render request is best-effort */
+        }
+      }
+      return true;
+    }
+    if (mode === "rpc") {
+      if (rows.length === 0) {
+        clearWidget();
+        return true;
+      }
+      const lines = progressLines(valid);
+      const plainKey = JSON.stringify(lines);
+      if (plainKey !== rpcLast || !rpcShown) {
+        try {
+          ctxRef.ui.setWidget(key, lines, { placement: "aboveEditor" });
+          rpcShown = true;
+          rpcLast = plainKey;
+        } catch {
+          rpcShown = false;
+        }
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const refreshNow = async (): Promise<boolean> => {
+    if (mode === "none" || stopped) return false;
+    if (busy) {
+      pending = true;
+      return false;
+    }
+    busy = true;
+    let changed = false;
+    try {
+      const folder = typeof ctxRef?.cwd === "string" && ctxRef.cwd
+        ? ctxRef.cwd : process.cwd();
+      const doc = await readDoc(folder, timeoutMs);
+      if (stopped || mode === "none") return false;
+      if (doc !== null && doc !== undefined) changed = applyDoc(doc);
+    } catch {
+      /* fail open: keep the previous bar */
+    } finally {
+      busy = false;
+      if (pending && !stopped && mode !== "none") {
+        pending = false;
+        void refreshNow();
+      }
+    }
+    return changed;
+  };
+
+  const requestRefresh = () => {
+    if (mode === "none" || stopped) return;
+    if (busy) {
+      pending = true;
+      return;
+    }
+    void refreshNow();
+  };
+
+  const start = async (ctx: any): Promise<void> => {
+    if (timer !== null) {
+      await refreshNow();
+      return;
+    }
+    ctxRef = ctx;
+    stopped = false;
+    lastKey = "";
+    const hasUI = Boolean(ctx?.hasUI && ctx?.ui);
+    const ctxMode = ctx?.mode;
+    if (!hasUI || ctxMode === "print" || ctxMode === "json") {
+      mode = "none";
+      return;
+    }
+    mode = ctxMode === "rpc" ? "rpc" : "tui";
+    timer = setInterval(() => {
+      void refreshNow();
+    }, pollMs);
+    await refreshNow();
+  };
+
+  const stop = () => {
+    stopped = true;
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    pending = false;
+    clearWidget();
+    try {
+      component?.dispose?.();
+    } catch {
+      /* ignore */
+    }
+    component = null;
+    lastKey = "";
+    mode = "none";
+    ctxRef = null;
+  };
+
+  return {
+    key,
+    start,
+    refreshNow,
+    requestRefresh,
+    stop,
+    isRunning: () => timer !== null,
+  };
+}

@@ -82,6 +82,25 @@ supervisor identity command mints the id, `checkpoint` writes the RESUME HERE bl
 `verify` validates it, and one-shot `accept` records the successor without copying state
 pointers.
 
+## Progress widget, plan view and utility commands
+
+On session start the extension mounts a single widget key above the editor
+(`setWidget`, placement aboveEditor) drawing the same rows as core
+`plan-progress.py --json`: the tree glyph under a master, aligned names, the 20-cell
+bar, counts and tail in the renderer's colors, cut to the terminal width. It redraws on
+writing tool results and polls with a bounded renderer call for external edits, without
+starting a second bar. It never replaces the footer or another extension's widget and
+releases its timer and its own key on reload or shutdown. RPC mode receives plain string
+lines with no terminal escapes; print and JSON modes mount nothing.
+
+`/plan-view` opens a keyboard-navigable custom overlay listing every plan in flight with
+the selected plan's stage/task/gate detail and sub-plans. In headless modes (and with
+`--text`) it emits the plain text equivalent; `--json` prints the renderer's document.
+`/backlog`, `/decisions` and `/project-maturity` route their arguments to the bundled
+skills. A command name already owned by a user prompt or another extension is kept
+rather than shadowed: the extension registers a `planning-<name>` fallback and reports
+the conflict in stderr and `/planning-diagnose`.
+
 ## Diagnostic command
 
 The package's extension entry exposes `/planning-diagnose`, which reports the package

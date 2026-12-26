@@ -174,13 +174,13 @@ features:
     note: 'probe: scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'
   - id: plan-progress
     status: native
-    note: 'probe: test-build.py,test-cross-host-progress.py — core plan-state.py and plan-progress.py ship unchanged in the package (provisional: live behavior unverified)'
+    note: 'probe: test-view.py,test-build.py — core plan-state.py and plan-progress.py ship unchanged in the package; the Pi widget/plan-view read plan-progress.py --json ordering, palette colors and width rules (provisional: live visual behavior unverified)'
   - id: statusline
-    status: absent
-    note: 'lost until the Stage 3 widget adapter is built; no in-editor progress bar ships in the Task 1.2 build'
+    status: equivalent
+    note: 'probe: test-view.py — the extension sets one widget above the editor via setWidget from plan-progress.py --json, redraws on writing tool results, polls external edits with a bounded renderer call, truncates to terminal width, preserves the footer and other widgets, and releases its timer/key on reload or shutdown; RPC/print receive plain text without terminal escapes (provisional: live TUI visual not exercised)'
   - id: band-pane-mod
-    status: absent
-    note: 'lost until the Stage 3 widget and plan-view adapter is built; Pi has no band contribution in this build'
+    status: equivalent
+    note: 'probe: test-view.py — widget above the editor plus a keyboard-navigable /plan-view custom overlay with every plan in flight, selected stage/task/gate detail and sub-plans, resize-safe rendering and a headless plain text route; retains existing footer/widgets (provisional: live TUI interaction not exercised)'
   - id: design-sync
     status: absent
     note: 'lost until the Stage 3 local design-pack intake is built; no connector discovery or design intake ships in the Task 1.2 build'
@@ -191,5 +191,5 @@ features:
     status: equivalent
     note: 'probe: test-recovery.py — session_compact arms a marker and context includes the verified run-card.py output once; compaction failure, retry, reload, branch change, shutdown, held/foreign/ambiguous/stale bindings suppress stale cards; manual fallback and supervisor checkpoint/verify/one-shot accept work (provisional: live compaction delivery not exercised)'
   - id: commands
-    status: absent
-    note: 'lost until Stage 3 adds the plan view and utility routes; only /planning-diagnose ships in this build, and an incompatible extension API fails loudly at load'
+    status: equivalent
+    note: 'probe: test-view.py — /plan-view opens the plan-view overlay or emits plain text headlessly and /backlog, /decisions, /project-maturity route arguments to bundled skills; user or other-extension command names are not shadowed, a planning-<name> fallback is registered and the conflict is visible in stderr and /planning-diagnose (provisional: live skill handoff not exercised)'
