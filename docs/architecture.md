@@ -36,8 +36,8 @@ reports zero violations.
 Two exceptions are written into the checker, and both are narrow:
 
 - **Driver adapters may also import `application` and `config`.** `DRIVER_ADAPTERS` is
-  `{"telegram", "tui"}`. The other adapter families — `agents`, `git`, `projects`,
-  `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
+  `{"telegram", "tui"}`. The other adapter families — `accounts`, `agents`, `git`,
+  `projects`, `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
   themselves. An adapter family may never import another adapter family, driver or not.
 - **The modules that may compose adapters are enumerated by name.**
   `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py", "statusline.py"}`, and the package

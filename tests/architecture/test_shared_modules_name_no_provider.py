@@ -32,7 +32,8 @@ curated tables by profile, and DEC-070 kept those tables where they are; this ru
 deciding behaviour by comparing a name, not about naming a row.
 
 The names come from the registry rather than a word list, so a fifth provider is covered the day
-its descriptor lands.
+its descriptor lands. A provider account's id is a name by the same rule, from the accounts'
+registry (DEC-200), and its package is the one place that may compare it.
 """
 
 from __future__ import annotations
@@ -88,9 +89,10 @@ _ALLOWED_FUNCTIONS = frozenset(
 
 
 def _provider_names() -> frozenset[str]:
+    from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    names: set[str] = set()
+    names: set[str] = {str(account.id) for account in account_descriptors()}
     for descriptor in provider_descriptors():
         names.add(str(descriptor.profile_id))
         if isinstance(descriptor.hooks, str):
@@ -102,7 +104,9 @@ def _provider_names() -> frozenset[str]:
 
 def _is_vertical(relative: pathlib.Path) -> bool:
     parts = relative.parts
-    return len(parts) > 3 and parts[:2] == ("adapters", "agents") and parts[2] in _VERTICALS
+    if len(parts) <= 3 or parts[0] != "adapters":
+        return False
+    return parts[1] == "accounts" or (parts[1] == "agents" and parts[2] in _VERTICALS)
 
 
 def _allowed_nodes(relative: str, tree: ast.Module) -> set[int]:
