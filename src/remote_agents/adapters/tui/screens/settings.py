@@ -142,6 +142,7 @@ from remote_agents.application.limit_accounts import (
     AccountState,
     LimitAccountSetting,
     account_state,
+    is_on,
     key_in_use,
     state_word,
     switched_accounts,
@@ -314,13 +315,18 @@ def _limits_said(setting: LimitAccountSetting) -> Callable[[str], _Said]:
 
 
 def _account_said(setting: LimitAccountSetting) -> Callable[[AccountState], _Said]:
-    """An account that takes a key: its row opens a step (`screens/account_key.py`)."""
+    """An account that takes a key: its row opens a step (`screens/account_key.py`).
+
+    While it is off, its value says nothing of what turning it on reads and calls, so the step's
+    own words for that press are said here too."""
+    spec = setting.spec
 
     def said(state: AccountState) -> _Said:
+        turn_on = () if is_on(setting, state) else (f"Turn {press_label(spec, state.value)}",)
         return _Said(
             state_word(setting, state),
-            setting.spec.labels.get(state.value, state.value),
-            (OPENS_ACCOUNT, key_in_use(state.held)),
+            spec.labels.get(state.value, state.value),
+            (OPENS_ACCOUNT, *turn_on, key_in_use(state.held)),
         )
 
     return said

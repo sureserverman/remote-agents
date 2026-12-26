@@ -730,8 +730,9 @@ order. The contract is [WF-SET-001](workflows/settings.md).
 
 **In the console every setting is one line**, a short title and a short value. Move to a row and read the strip
 under the list. It names the setting in full, says what its value means, and says after `Enter sets:` what a
-press will do, with what that reads, calls or costs. Enter then acts at once. Three kinds of row open a list
-instead: launch permissions, OpenCode's pairing, and a switch of this computer that can go either way. A click on
+press will do, with what that reads, calls or costs. Enter then acts at once. Four kinds of row open a list
+instead: launch permissions, OpenCode's pairing, a switch of this computer that can go either way, and an account
+that takes a key, whose strip says while it is off what turning it on reads and calls. A click on
 another row only moves the cursor there; click again to press.
 
 **A press that changes nothing** and says that the row was read again means that the setting was no longer what
@@ -865,8 +866,8 @@ section is the operator summary.
   `limit_accounts.ollama-cloud` line as `on (reads your stored Ollama Cloud key and calls ollama.com)`,
   followed by the place the key is read from. `no key found` means that no place holds one (run
   `opencode auth login` for Ollama Cloud, or enter a key in the console's Settings), and `OpenCode's key was refused` that ollama.com
-  refused the one OpenCode holds (`Pi's key` and `own key` are said the same way). To turn it off, press the
-  row until it reads `off`, or set the key to `"off"`; its limits row then goes away. Until
+  refused the one OpenCode holds (`Pi's key` and `own key` are said the same way). To turn it off, open its row in
+  the console and choose `Turn off`, press it off in the bot, or set the key to `"off"`; its limits row then goes away. Until
   0.97.0 this was OpenCode's switch at `ollama-cloud` (DEC-170). A file that still says so
   reads as this account on and OpenCode's own switch off, and the first press on either row
   moves it. Before rolling back below 0.97.0, delete the `[limit_accounts]` table, and below 0.86.0

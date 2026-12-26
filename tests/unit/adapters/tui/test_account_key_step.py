@@ -117,6 +117,10 @@ async def test_the_row_says_whether_it_is_on_and_whose_key_is_read(
         assert (_row(app).title, _row(app).word) == ("Ollama Cloud", word)
         said = str(app.screen.query_one("#strip", Static).content)
         assert "Enter opens it" in said and "Enter sets" not in said
+        # What an account that is off would read and call is said before its step is opened.
+        assert ("Turn on (reads your stored Ollama Cloud key, calls ollama.com)" in said) is (
+            switch == "off"
+        )
 
 
 async def test_enter_opens_the_step_and_changes_nothing(tmp_path: Path) -> None:
