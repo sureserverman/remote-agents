@@ -759,7 +759,7 @@ handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 WIDTH = 56
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 
 def finished_turn():
@@ -1311,7 +1311,7 @@ log = ["READY"]
 menu = False
 quitting = False
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 
 def finished_turn():

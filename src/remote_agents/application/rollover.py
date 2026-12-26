@@ -256,10 +256,11 @@ amending DEC-099). Its only field is the note's path, built from the session's r
 rollover's own id. The root may be a folder the session reported, so it is held to `_typable`
 (printable, one line, no backtick, bounded); no byte of the text is anything an agent wrote."""
 
-NOTE_FIRST_MESSAGE = "Read `{path}` and continue the work it describes."
-"""The one text a note rollover types into its successor: the note's path, never its words
-(BL-119). With `NOTE_REQUEST`, the only two messages this kind types, both after the owner's
-press, and neither holding a byte an agent wrote."""
+NOTE_FIRST_MESSAGE = "Read {path} and continue the work it describes. Work in {folder}."
+"""The one text a note rollover types into its successor: the note's path and the folder the
+note was written for (BL-178, amending DEC-147), never its words (BL-119). With `NOTE_REQUEST`,
+the only two messages this kind types, both after the owner's press, and neither holding a byte
+an agent wrote. Each field is one code span (`_code_span`)."""
 
 #: What a booting agent shows on its way to an idle composer, so the template waits it out.
 _BOOTING = frozenset(
@@ -1536,12 +1537,10 @@ class RolloverPass:
         rollover's `NOTE_FIRST_MESSAGE`. None once it landed, else why it was not typed."""
         if rollover.kind is RolloverKind.NOTE:
             root = rollover.source_root
-            path = (
-                None
-                if root is None or self._notes is None
-                else self._notes.note_path(await self._note_base(rollover, root), rollover.id)
-            )
-            if path is None or not _typable(str(path)):
+            notes = self._notes
+            base = None if root is None or notes is None else await self._note_base(rollover, root)
+            path = None if base is None or notes is None else notes.note_path(base, rollover.id)
+            if path is None or base is None or not _typable(str(path)):
                 return "the note's path cannot be typed"
             # Before the keys: its time is the line the successor's finished turn must cross. It
             # is taken before `_type_text`'s boot retries, so a turn the successor reported while
@@ -1550,7 +1549,7 @@ class RolloverPass:
             # (BL-119, Task 2.4 review); Grok's counts only an `end_turn` that names the prompt it
             # answered (`grok_hooks._finished_turn`).
             await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
-            return await self._type_text(successor, _note_first_message(path))
+            return await self._type_text(successor, _note_first_message(path, base))
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`
         return await self._type_template(
             successor,
@@ -2168,9 +2167,22 @@ def _typable(text: str) -> bool:
     )
 
 
-def _note_first_message(path: Path) -> str:
-    """`NOTE_FIRST_MESSAGE` with the note's path, the one field the service fills in."""
-    return NOTE_FIRST_MESSAGE.format(path=path)
+def _code_span(text: str) -> str:
+    """`text` as a Markdown code span that still reads as one path: a space stays inside the
+    span, and a backtick inside it gets a longer fence around both (CommonMark's rule)."""
+    longest = run = 0
+    for character in text:
+        run = run + 1 if character == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    if text.startswith("`") or text.endswith("`"):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
+
+
+def _note_first_message(path: Path, folder: Path) -> str:
+    """`NOTE_FIRST_MESSAGE` with the note's path and the folder the note was written for."""
+    return NOTE_FIRST_MESSAGE.format(path=_code_span(str(path)), folder=_code_span(str(folder)))
 
 
 def _note_request(path: Path) -> str:

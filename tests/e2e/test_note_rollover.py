@@ -53,7 +53,7 @@ from pathlib import Path
 MODE, DATABASE, FACT = Path(sys.argv[1]).read_text(), sys.argv[2], sys.argv[3]
 me = os.environ["REMOTE_AGENTS_SESSION_ID"]
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 print("READY", flush=True)
 while True:

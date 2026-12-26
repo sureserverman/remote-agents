@@ -72,7 +72,7 @@ from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
-from remote_agents.application.rollover import NOTE_FIRST_MESSAGE
+from remote_agents.application.rollover import _note_first_message
 from remote_agents.application.session_actions import NOTE_ROLLOVER, rollover_outcome
 from remote_agents.composition.service import (
     _ROLLOVER_POLL_SECONDS,
@@ -530,7 +530,9 @@ class _NoteModel(BaseHTTPRequestHandler):
         asked = re.search(r"Write a handoff note for a fresh session to `([^`]+)`", text)
         if asked and not results:
             return "write", _file(asked[1], self.server.note)
-        told = re.search(r"Read `([^`]+)` and continue the work", text)
+        told = re.search(
+            r"Read `([^`]+)` and continue the work it describes\. Work in `([^`]+)`", text
+        )
         if told and not results:
             return "read", _file(told[1])
         if told and len(results) == 1:
@@ -665,7 +667,7 @@ def test_a_fresh_real_opencode_follows_the_note(
         workspace,
         command,
         {**environment, _MODEL_VARIABLE: model},
-        NOTE_FIRST_MESSAGE.format(path=note),
+        _note_first_message(note, workspace),
     )
     answer = workspace / "answer.txt"
     assert answer.is_file(), "the fresh session left the note's step undone"
