@@ -64,3 +64,33 @@ resume and handoff envelopes work without a supervisor.
 A skill body is loaded up to 24000 bytes on agy 1.6.4; the two long skills are split at
 natural boundaries into references the skill reads before use. The repository's
 `docs/host-matrix.md` records every feature's status on each host.
+
+## Progress display and plan view
+
+The opt-in status line is one `statusLine` entry in
+`~/.gemini/antigravity-cli/settings.json`:
+
+```bash
+python3 <planning-plugin>/scripts/statusline-install.py --preview
+python3 <planning-plugin>/scripts/statusline-install.py --install
+python3 <planning-plugin>/scripts/statusline-install.py --status
+python3 <planning-plugin>/scripts/statusline-install.py --remove
+```
+
+`--install` writes `stack_with_default: true` so Antigravity keeps its own default
+status line above the plan rows. An existing custom `statusLine` is refused unless
+`--chain` is passed; with `--chain` the existing command stays the base and runs on the
+same stdin before the core `plan-progress.py` rows, and `--remove` restores it. A script
+that already runs `plan-progress.py` is refused as a duplicate bar. The installer follows
+a regular symlinked settings file, preserves every unrelated key, is idempotent, leaves
+later user edits to `statusLine` untouched on removal, and refuses malformed/unreadable
+settings without changing them. The same command records the run-bound context sample
+through `scripts/usage-capture.py --write`.
+
+`python3 <planning-plugin>/scripts/plan-view.py [--cwd <repo>] [--json]` prints the
+current rows plus stage, task and agent detail. Antigravity 1.6.4 documents no in-client
+panel contribution, so the view is static and says so; interactive band/pane parity is
+lost. Utility routes are the bundled skills `/backlog`, `/decisions` and
+`/project-maturity`; they do not shadow built-in user commands because the plugin does
+not ship `commands/` entries. After installation, a hook or statusLine may be reported
+as pending review/trust by Antigravity; approve it only for the package you installed.
