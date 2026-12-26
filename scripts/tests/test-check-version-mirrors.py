@@ -242,6 +242,64 @@ def version_file_cases():
         check(run(root) == [], "VERSION mode applies only to the core/ source layout")
 
 
+def build_multi_host(root):
+    """A layered layout with a second host output, template and root changelog."""
+    build_layered(root)
+    with open(os.path.join(root, "CHANGELOG.md"), "w", encoding="utf-8") as fh:
+        fh.write("## 1.2.3 — 2026-01-01\n\n- x\n")
+    os.makedirs(os.path.join(root, "hosts", "pi", "add"))
+    with open(os.path.join(root, "hosts", "pi", "host.yaml"), "w", encoding="utf-8") as fh:
+        fh.write("host: pi\nout: packages/pi\n")
+    out = os.path.join(root, "packages", "pi")
+    os.makedirs(out)
+    template = '{\n  "name": "pi-thing",\n  "version": "{{VERSION}}"\n}\n'
+    with open(os.path.join(root, "hosts", "pi", "add", "package.json.tmpl"), "w",
+              encoding="utf-8") as fh:
+        fh.write(template)
+    with open(os.path.join(out, "package.json"), "w", encoding="utf-8") as fh:
+        fh.write(template.replace("{{VERSION}}", "1.2.3"))
+
+
+def multi_host_cases():
+    """Version-bearing files across all outputs, templates and the root changelog."""
+    with tempfile.TemporaryDirectory() as root:
+        build_multi_host(root)
+        check(run(root) == [], "every host output, template and changelog agrees with VERSION")
+
+    with tempfile.TemporaryDirectory() as root:
+        build_multi_host(root)
+        with open(os.path.join(root, "packages", "pi", "package.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"name": "pi-thing", "version": "1.2.2"}, fh)
+        p = run(root)
+        check(any("GENERATED-DRIFT" in x and "packages/pi/package.json" in x for x in p),
+              "a second host output manifest drifting from VERSION is caught")
+
+    with tempfile.TemporaryDirectory() as root:
+        build_multi_host(root)
+        tpath = os.path.join(root, "hosts", "pi", "add", "package.json.tmpl")
+        with open(tpath, "w", encoding="utf-8") as fh:
+            fh.write('{\n  "name": "pi-thing",\n  "version": "1.2.3"\n}\n')
+        p = run(root)
+        check(any("TEMPLATE-DRIFT" in x and "{{VERSION}}" in x for x in p),
+              "a package template with a literal version instead of {{VERSION}} is caught")
+
+    with tempfile.TemporaryDirectory() as root:
+        build_multi_host(root)
+        with open(os.path.join(root, "CHANGELOG.md"), "w", encoding="utf-8") as fh:
+            fh.write("## 1.2.2 — 2026-01-01\n\n- x\n")
+        check(any("CHANGELOG-DRIFT" in x for x in run(root)),
+              "a stale root changelog top entry is caught")
+
+    with tempfile.TemporaryDirectory() as root:
+        build_multi_host(root)
+        for p in sorted(os.listdir(os.path.join(root, "packages", "pi"))):
+            os.unlink(os.path.join(root, "packages", "pi", p))
+        os.rmdir(os.path.join(root, "packages", "pi"))
+        check(any("OUTPUT-MISSING" in x for x in run(root)),
+              "a declared host output root that is missing is caught")
+
+
 def real_tree():
     check(vm.main([]) == 0, "every shipped mirror agrees")
     _p, n, counts = vm.check(vm.REPO_ROOT)
@@ -266,6 +324,8 @@ if __name__ == "__main__":
     cases()
     print("VERSION file:")
     version_file_cases()
+    print("multi-host outputs:")
+    multi_host_cases()
     print("real tree:")
     real_tree()
     print()

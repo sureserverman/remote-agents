@@ -40,5 +40,5 @@ jobs:
       - name: Every suite and validator
         run: bash scripts/run-tests.sh
 
-      - name: The committed Claude package matches its sources
-        run: python3 build/build.py --host claude --check --committed
+      - name: The committed packages and release inventory match their sources
+        run: python3 scripts/check-host-parity.py --committed

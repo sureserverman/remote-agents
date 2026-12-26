@@ -32,6 +32,18 @@ reference, so a site can only pass by agreeing, never by being unreachable.
   GENERATED-DRIFT    the generated manifest the marketplace entry names is missing,
                      or its version != VERSION (VERSION changed, the build did not run).
   METADATA-DRIFT     the marketplace metadata version != VERSION.
+  OUTPUT-MISSING     a host's declared output root does not exist.
+  TEMPLATE-DRIFT     a host add/ template carries a literal version instead of
+                     {{VERSION}}, or its built output differs from the rendered template.
+  CHANGELOG-DRIFT    the repo-root CHANGELOG's top release entry != VERSION.
+
+In a layered source layout every host's declared output root is swept for its
+version-bearing manifests (root plugin.json/package.json, .<name>-plugin/plugin.json),
+every `hosts/<host>/add/**/*.tmpl` template is checked for the {{VERSION}} placeholder
+and against its built output, source manifests under hosts/*/add cannot carry a version
+of their own, and README lead markers in built outputs must agree with VERSION. A
+version that lives in one host's manifest and not another is drift the marketplace
+entry for Claude alone cannot see.
 
 The CHANGELOG class matters because a changelog that declares itself the record of
 "All notable changes" while its top entry sits releases behind has real consumers: a
@@ -150,6 +162,183 @@ def changelog_version(root, plugin_dir):
     return m.group(1) if m else None
 
 
+OUT_RE = re.compile(r"^out:\s*['\"]?([^'\"\s#]+)['\"]?\s*(?:#.*)?$", re.M)
+ROOT_CHANGELOG_RE = re.compile(r"^##\s+\[?(\d+\.\d+\.\d+)\]?", re.M)
+TEMPLATE_MANIFESTS = {"package.json.tmpl", "plugin.json.tmpl"}
+VERSION_MANIFESTS = ("plugin.json", "package.json",
+                     os.path.join(".claude-plugin", "plugin.json"),
+                     os.path.join(".codex-plugin", "plugin.json"),
+                     os.path.join(".grok-plugin", "plugin.json"))
+
+
+def host_outputs(root):
+    """[(host, out_rel)] from hosts/*/host.yaml, sorted by host."""
+    found = []
+    base = os.path.join(root, "hosts")
+    if not os.path.isdir(base):
+        return found
+    for host in sorted(os.listdir(base)):
+        path = os.path.join(base, host, "host.yaml")
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            m = OUT_RE.search(fh.read())
+        if m:
+            found.append((host, m.group(1).rstrip("/")))
+    return found
+
+
+def output_manifest_relpaths(out_dir):
+    """Version-bearing manifest paths expected directly in a built output root."""
+    rels = set(VERSION_MANIFESTS)
+    try:
+        entries = os.listdir(out_dir)
+    except OSError:
+        return sorted(rels)
+    for name in entries:
+        if name.startswith(".") and name.endswith("-plugin"):
+            rels.add(os.path.join(name, "plugin.json"))
+    return sorted(rels)
+
+
+def readme_lead_marker(text):
+    lead = re.split(r"^## ", text, maxsplit=1, flags=re.M)[0]
+    m = LEAD_VERSION_RE.search(lead)
+    return m.group(1) if m else None
+
+
+def template_version_problems(root, host, out, version):
+    """Problems in this host's add/*.tmpl templates and their rendered outputs."""
+    problems = []
+    add = os.path.join(root, "hosts", host, "add")
+    if not os.path.isdir(add):
+        return problems
+    for dirpath, dirnames, filenames in os.walk(add):
+        dirnames[:] = [d for d in dirnames if d not in ("tests", "fixtures", "test-fixtures")]
+        for name in sorted(filenames):
+            if not name.endswith(".tmpl"):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root)
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            m = re.search(r'"version"\s*:\s*"([^"]*)"', text)
+            if m and m.group(1) != "{{VERSION}}":
+                problems.append(
+                    f"{host}: TEMPLATE-DRIFT — {rel} carries version {m.group(1)!r} "
+                    "instead of {{VERSION}}; the build cannot stamp it")
+            elif "{{VERSION}}" not in text and name in TEMPLATE_MANIFESTS:
+                problems.append(
+                    f"{host}: TEMPLATE-DRIFT — {rel} has no {{{{VERSION}}}} placeholder")
+            if version is None:
+                continue
+            target_rel = os.path.relpath(path, add)[:-len(".tmpl")]
+            built = os.path.join(root, out, target_rel)
+            built_rel = os.path.relpath(built, root)
+            rendered = text.replace("{{VERSION}}", version)
+            if not os.path.isfile(built):
+                problems.append(
+                    f"{host}: TEMPLATE-DRIFT — {built_rel} is missing for template {rel}")
+            else:
+                with open(built, encoding="utf-8") as fh:
+                    actual = fh.read()
+                if actual != rendered:
+                    problems.append(
+                        f"{host}: TEMPLATE-DRIFT — {built_rel} does not match rendered "
+                        f"template {rel}; run the build")
+    return problems
+
+
+def source_manifest_problems(root):
+    """A host source manifest under hosts/*/add or overrides may not carry a version."""
+    problems = []
+    for path in sorted(os.listdir(os.path.join(root, "hosts"))
+                       if os.path.isdir(os.path.join(root, "hosts")) else []):
+        for layer in ("add", "overrides"):
+            base = os.path.join(root, "hosts", path, layer)
+            if not os.path.isdir(base):
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = [d for d in dirnames
+                               if d not in ("tests", "fixtures", "test-fixtures", "__pycache__")]
+                for name in sorted(filenames):
+                    if not name.endswith(".json"):
+                        continue
+                    full = os.path.join(dirpath, name)
+                    rel = os.path.relpath(full, root)
+                    if not (name in ("plugin.json", "package.json")
+                            or (os.path.basename(dirpath).startswith(".")
+                                and os.path.basename(dirpath).endswith("-plugin"))):
+                        continue
+                    try:
+                        with open(full, encoding="utf-8") as fh:
+                            doc = json.load(fh)
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(doc, dict) and "version" in doc:
+                        problems.append(
+                            f"{rel}: SECOND-SOURCE — carries version {doc['version']!r} "
+                            "beside VERSION; remove it")
+    return problems
+
+
+def layered_mirror_problems(root, version):
+    """Every host output, template, source manifest and root changelog agrees with VERSION."""
+    problems = []
+    outputs = host_outputs(root)
+    for host, out in outputs:
+        full = os.path.join(root, out)
+        if not os.path.isdir(full):
+            problems.append(f"{host}: OUTPUT-MISSING — declared output root {out} does not exist")
+            continue
+        found = 0
+        for rel in output_manifest_relpaths(full):
+            path = os.path.join(full, rel)
+            if not os.path.isfile(path):
+                continue
+            found += 1
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError) as e:
+                problems.append(f"{host}: GENERATED-DRIFT — {os.path.join(out, rel)} "
+                                f"is not readable JSON ({e})")
+                continue
+            if not isinstance(doc, dict):
+                problems.append(f"{host}: GENERATED-DRIFT — {os.path.join(out, rel)} "
+                                "is not a JSON object")
+                continue
+            if version is None:
+                continue
+            gv = doc.get("version")
+            if gv != version:
+                problems.append(f"{host}: GENERATED-DRIFT — {os.path.join(out, rel)} "
+                                f"says {gv!r}, {VERSION_FILE} says {version!r}; run the build")
+        if version is not None and not found:
+            problems.append(f"{host}: GENERATED-DRIFT — output root {out} has no "
+                            "version-bearing manifest")
+        readme = os.path.join(full, "README.md")
+        if version is not None and os.path.isfile(readme):
+            with open(readme, encoding="utf-8") as fh:
+                rv = readme_lead_marker(fh.read())
+            if rv is not None and rv != version:
+                problems.append(f"{host}: README-DRIFT — {os.path.join(out, 'README.md')} "
+                                f"lead paragraph says (v{rv}), {VERSION_FILE} says {version}")
+        problems += template_version_problems(root, host, out, version)
+    problems += source_manifest_problems(root)
+    if version is not None:
+        cl = os.path.join(root, "CHANGELOG.md")
+        if os.path.isfile(cl):
+            with open(cl, encoding="utf-8") as fh:
+                m = ROOT_CHANGELOG_RE.search(fh.read())
+            if m is None:
+                problems.append(f"CHANGELOG-DRIFT — CHANGELOG.md has no X.Y.Z release entry")
+            elif m.group(1) != version:
+                problems.append(f"CHANGELOG-DRIFT — CHANGELOG.md's top entry is [{m.group(1)}], "
+                                f"{VERSION_FILE} says {version}")
+    return problems
+
+
 def check(root):
     problems = []
     mp_path = os.path.join(root, MARKETPLACE)
@@ -218,6 +407,9 @@ def check(root):
                             "to carry released entries and has none")
         if cv is not None:
             counts["changelog"] += 1
+
+    if layered:
+        problems += layered_mirror_problems(root, version)
 
     # A plugin with a manifest and no marketplace entry ships nowhere, and no
     # version check would ever look at it.
