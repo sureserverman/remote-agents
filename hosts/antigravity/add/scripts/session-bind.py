@@ -84,7 +84,26 @@ def _parse_flags(args):
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^']+)'|\"([^\"]+)\"|\\?([A-Za-z_][A-Za-z0-9_]*))")
 WRAPPERS = {"env", "exec", "command", "nohup", "time"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
-PY_FLAGS_WITH_VALUE = {"-W", "-X", "-Q"}
+PY_FLAGS_WITH_VALUE = {"-W", "-X"}
+PY_SHORT_FLAGS = set("bBdEiIOPqsSuxR")
+PY_LONG_FLAGS = ()
+
+
+def _python_flag_step(token, segment, j):
+    """Advance past one Python flag before a script operand, or return None if invalid.
+
+    Only flags that do not execute a different operand (not -c/-m/-/--version/-h) and
+    are not rejected are allowed; -W/-X consume their value.
+    """
+    if not token.startswith("-") or token == "-" or token.startswith("--"):
+        return None
+    if token in PY_FLAGS_WITH_VALUE:
+        return j + 1 if j + 1 < len(segment) else None
+    if token.startswith("-W") or token.startswith("-X"):
+        return j if len(token) > 2 else None
+    if token.startswith("-") and len(token) > 1 and set(token[1:]) <= PY_SHORT_FLAGS:
+        return j
+    return None
 
 
 def _strip_heredocs(cmd):
@@ -133,7 +152,7 @@ def parse_transition(cmd):
     """Flags of the last real `python ... plan-state.py transition ...` in a shell command."""
     if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64 * 1024:
         return None
-    text = _strip_heredocs(cmd).replace("\n", " ; ")
+    text = re.sub(r"\\\r?\n", "", _strip_heredocs(cmd)).replace("\n", " ; ")
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -159,11 +178,12 @@ def parse_transition(cmd):
             continue
         j = i + 1
         while j < len(segment) and segment[j].startswith("-"):
-            flag = segment[j]
-            j += 1
-            if flag in PY_FLAGS_WITH_VALUE and j < len(segment):
-                j += 1
-        if j >= len(segment) or os.path.basename(segment[j]) != "plan-state.py":
+            nxt = _python_flag_step(segment[j], segment, j + 1)
+            if nxt is None:
+                j = -1
+                break
+            j = nxt
+        if j < 0 or j >= len(segment) or os.path.basename(segment[j]) != "plan-state.py":
             continue
         if j + 1 >= len(segment) or segment[j + 1] != "transition":
             continue

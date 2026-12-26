@@ -63,7 +63,7 @@ def git(repo, *args):
 def bind_session(repo, conversation="conv-1", command=None, root_conv=None,
                  expected=2, op_id="op1", cwd=None):
     if command is None:
-        command = (f"python3 plan-state.py transition --repo {shlex.quote(str(repo))} "
+        command = (f"python3 -B plan-state.py transition --repo {shlex.quote(str(repo))} "
                    f"--expected-revision {expected} --operation-id {op_id}")
     payload = {
         "conversationId": conversation, "rootConversationId": root_conv or conversation,
@@ -423,6 +423,27 @@ def main():
             ("invalid extra argument",
              dict(command=f"python3 plan-state.py transition {repo_cmd} "
                           "--expected-revision 2 --operation-id op1 --bogus 1")),
+            ("python - non-script stdin",
+             dict(command=f"python3 - plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("python --version then script text",
+             dict(command=f"python3 --version plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("python -V then script text",
+             dict(command=f"python3 -V plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("python -h then script text",
+             dict(command=f"python3 -h plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("python -c then script text",
+             dict(command=f"python3 -c pass plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("python -m module then script text",
+             dict(command=f"python3 -m json plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
+            ("backslash-newline echo mention",
+             dict(command=f"echo \\\npython3 -B plan-state.py transition {repo_cmd} "
+                          "--expected-revision 2 --operation-id op1")),
             ("non-transition command", dict(command="python3 plan-state.py show")),
             ("stale expected revision", dict(expected=3)),
             ("unknown operation id", dict(op_id="missing")),

@@ -85,7 +85,7 @@ def make_repo(root):
 
 
 def bind_session(repo, conversation="conv-1"):
-    command = (f"python3 plan-state.py transition --repo {shlex.quote(str(repo))} "
+    command = (f"python3 -B plan-state.py transition --repo {shlex.quote(str(repo))} "
                f"--expected-revision 1 --operation-id tr-1")
     payload = {
         "conversationId": conversation, "rootConversationId": conversation,
