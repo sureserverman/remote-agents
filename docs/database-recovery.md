@@ -104,3 +104,25 @@ snapshot first, `sessions.sqlite3.pre-split-<stamp>.bak`.
 
 Such a snapshot may still be on a host that upgraded through 0.42.0. `restore-database` refuses it,
 like any backup two or more schemas behind. Keep or delete it as you wish: nothing reads it.
+
+## Migration 30 adds the exact flag, and rolling back below 0.100.0
+
+Migration 30 (0.100.0) adds one nullable column to `agent_activity`: `exact`, `1` when a
+thread-filed hook record's thread was bound to the session or was its resume source, `0`
+when the folder-and-time fallback filed it there, and NULL for an agent not filed by thread
+and for every row written earlier. Older code ignores the column when it is present, but an
+older build refuses to open a store whose recorded schema version is newer than it knows,
+so rolling back below 0.100.0 sets the version back to 29 first.
+
+Stop the service, keep a copy of the store, then:
+
+```bash
+cp "$HOME/.local/state/remote-agents/sessions.sqlite3" "$HOME/sessions.sqlite3.before-0.100.0"
+sqlite3 "$HOME/.local/state/remote-agents/sessions.sqlite3" \
+  "ALTER TABLE agent_activity DROP COLUMN exact; UPDATE schema_version SET version = 29;"
+```
+
+Dropping the column lets a later upgrade re-run migration 30 cleanly; every row written
+before that upgrade then reads as not exact. `ALTER TABLE ... DROP COLUMN` needs SQLite 3.35
+or newer (the Python SQLite this project ships with is newer). Install the older release
+and start the service; the copy taken first is the way back if anything else is wrong.

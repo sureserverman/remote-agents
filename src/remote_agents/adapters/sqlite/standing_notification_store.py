@@ -116,6 +116,7 @@ def _encoded(activities: tuple[AgentActivity, ...]) -> str:
                 "observed_at": activity.observed_at.astimezone(UTC).isoformat(),
                 "ask": activity.ask,
                 "limit": _encoded_limit(activity.limit),
+                "exact": activity.exact,
             }
             for activity in activities
         ]
@@ -146,6 +147,7 @@ def _notification(row: tuple) -> StandingNotification | None:
                 # restart notifications that were mid-flight across the upgrade.
                 line.get("ask"),
                 limit=_decoded_limit(ActivityKind(line["kind"]), line.get("limit")),
+                exact=line.get("exact") if isinstance(line.get("exact"), bool) else None,
             )
             for line in lines
         )

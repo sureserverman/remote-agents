@@ -727,6 +727,84 @@ async def test_no_finished_turn_within_the_patience_fails_and_keeps_the_predeces
     assert not rig.note_folder(asked).exists()
 
 
+async def test_a_codex_successor_that_never_binds_times_out_with_its_predecessor_running(
+    tmp_path: Path,
+) -> None:
+    """BL-169: a late turn of the predecessor filed under the successor by the folder
+    fallback is not the successor's own, so it cannot adopt the note rollover."""
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+    asked = await rig.to_handoff_ready()
+    await rig.run()
+    activity = SQLiteActivityStore(rig.store._connection)
+    rig.later(timedelta(seconds=5))
+    await activity.append(
+        AgentActivity(
+            str(rig.successor),
+            ActivityKind.COMPLETED,
+            "the predecessor's late turn",
+            rig.clock[0],
+            exact=False,
+        )
+    )
+
+    async def finished_turn(session_id: SessionId, since: datetime) -> bool:
+        return await activity.finished_turn_since(str(session_id), since)
+
+    rig.finished_turn = finished_turn  # type: ignore[method-assign]
+    rig._pass = rig.new_pass()
+    await rig.run(passes=2)
+
+    assert rig.stops == []
+    assert (await rig.row()).state is RolloverState.ADOPTING
+
+    rig.later(ADOPTION_PATIENCE)
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+    assert rig.stops == []
+    assert not rig.note_folder(asked).exists()
+
+
+async def test_a_codex_successor_whose_own_thread_finished_adopts(tmp_path: Path) -> None:
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+    await rig.to_handoff_ready()
+    await rig.run()
+    activity = SQLiteActivityStore(rig.store._connection)
+    rig.later(timedelta(seconds=5))
+    await activity.append(
+        AgentActivity(
+            str(rig.successor), ActivityKind.COMPLETED, "its own turn", rig.clock[0], exact=True
+        )
+    )
+
+    async def finished_turn(session_id: SessionId, since: datetime) -> bool:
+        return await activity.finished_turn_since(str(session_id), since)
+
+    rig.finished_turn = finished_turn  # type: ignore[method-assign]
+    rig._pass = rig.new_pass()
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.COMPLETED
+    assert [command.session_id for command in rig.stops] == [rig.predecessor]
+
+
 async def test_an_untrusted_successor_holds_and_is_typed_once_trusted(
     successor_rig: SuccessorRig,
 ) -> None:

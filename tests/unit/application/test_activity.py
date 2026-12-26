@@ -73,6 +73,29 @@ def test_a_paused_stop_drains_as_a_paused_completion(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("fields", "exact"),
+    [
+        ({}, None),
+        ({"exact": True}, True),
+        ({"exact": False}, False),
+        ({"exact": "yes"}, None),
+        ({"exact": 1}, None),
+        ({"exact": None}, None),
+    ],
+)
+def test_only_a_boolean_exact_mark_is_kept(
+    fields: dict[str, object], exact: bool | None, tmp_path: Path
+) -> None:
+    """BL-169: a thread-filed record says whether its thread is the session's own; absent
+    reads as not exact, and a value that is not a boolean is no claim at all."""
+    _spool(tmp_path, event="Stop", **fields)
+
+    (activity,) = drain_activity(tmp_path)
+
+    assert activity.exact is exact
+
+
+@pytest.mark.parametrize(
     ("fields", "paused"),
     [({}, False), ({"paused": "yes"}, False), ({"paused": 1}, False), ({"paused": False}, False)],
 )
