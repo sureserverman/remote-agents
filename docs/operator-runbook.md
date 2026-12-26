@@ -2988,8 +2988,8 @@ the window back in its proportions afterwards — including its own projects sur
 split back in beside the sessions pane. "On the next start" is literal: nothing watches the
 panes, so a pane that dies mid-session stays dead until `remote-agents` runs again. An ordinary
 start does *not* resize anything, so a layout you adjusted by hand survives until the terminal is
-next resized or attached, or a mouse drag is let go on one of the console's borders; each puts the
-proportions back.
+next resized or attached, which puts the proportions back. Letting go of a mouse drag on one of the
+console's borders puts the sessions list's height back, and not the width.
 
 **Upgrading an already-running console, which is the surface-side half of every deploy.** A
 console is a tmux session, so it outlives the code that built it: after deploying a new version,
