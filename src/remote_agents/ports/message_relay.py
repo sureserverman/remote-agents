@@ -55,6 +55,10 @@ class MessageRelay(Protocol):
 
     def pending(self, session_id: SessionId) -> WaitingMessage | None: ...
 
+    def waiting_sessions(self) -> tuple[SessionId, ...]:
+        """Every session with a waiting message, for the fast check's activity wake (BL-185)."""
+        ...
+
     async def sweep(self) -> None:
         """Drop waiting messages whose session is no longer running."""
         ...

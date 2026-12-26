@@ -18,8 +18,8 @@ Result: pass — typed 2.93 s after the turn ended (recorded in the table below;
 The "before" row is the same test with its deadline raised to let the 30 s activity pass run: at
 the 6 s bound it had not typed the message (6.01 s, still queued). With the fast check waking
 the activity pass for this session's own spool file, the same message is typed a couple of
-seconds after the turn ends. A second run after the change measured the same shape; the test
-asserts the 6 s bound, that the message reached Pi, and that nothing else was left behind.
+seconds after the turn ends. The test asserts the 6 s bound, that the queue cleared, and that
+the held prompt reached Pi.
 
 Not measured: a Claude turn paused for background work (covered by the integration hold tests,
 `tests/integration/test_paused_turn_hold.py`).
