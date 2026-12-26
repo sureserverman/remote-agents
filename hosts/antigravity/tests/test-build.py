@@ -129,12 +129,15 @@ def check_built_output(out, version):
     for rel in required_helpers:
         if not (out / rel).is_file():
             problems.append(f"missing required helper {rel}")
-    # No tests/fixtures or bytecode in a host build.
+    # No tests/fixtures in a host build. Python's __pycache__/*.pyc is an ignored
+    # local byproduct (build.py BYPRODUCTS), produced by running the shipped scripts.
     for p in out.rglob("*"):
         rel = p.relative_to(out).as_posix()
-        if p.is_dir() and any(seg in ("tests", "fixtures", "test-fixtures", "__pycache__")
+        if any(seg in ("__pycache__",) for seg in rel.split("/")):
+            continue
+        if p.is_dir() and any(seg in ("tests", "fixtures", "test-fixtures")
                               for seg in rel.split("/")):
-            problems.append(f"built output carries test/cache path {rel}")
+            problems.append(f"built output carries test path {rel}")
         if p.is_file() and p.suffix in (".pyc", ".pyo"):
             problems.append(f"built output carries {rel}")
     return problems

@@ -192,7 +192,7 @@ def probe_loader(bin_path, timeout, source, redact_home):
             if m and "body" in msg:
                 warning = True
                 limit = int(m.group(1))
-        out["limits"] = {"body_bytes": limit}
+        out["limits"] = {"body_bytes": limit, "body_chars_ascii": limit}
         out["oversize_warning"] = warning and not ok_over
         out["validation_findings"] = [f.get("message", "")[:200] for f in odoc.get("findings", [])]
         within_off = within_body.find(SENTINEL_WITHIN)
@@ -230,6 +230,16 @@ def probe_loader(bin_path, timeout, source, redact_home):
         after = json.loads(run(bin_path, ["plugin", "list", "--json"], home, timeout))
         ena = next((p for p in after if p.get("name") == "probe-mini"), {})
         out["enabled_after_enable"] = ena.get("enabled")
+        # Hook review is reported separately: listing a named hook does not mean the user
+        # approved its review, and the probe never answers a review prompt.
+        approval_fields = sorted(k for k in ena if "trust" in k.lower() or "approv" in k.lower())
+        out["hook_review"] = {
+            "listed": ena.get("hooks", []),
+            "approval_fields_present": approval_fields,
+            "pending_review": bool(ena.get("hooks")) and not bool(
+                ena.get("hooksApproved") or ena.get("trusted")),
+            "answered_by_probe": False,
+        }
 
         # A second plugin shipping a skill of the same name: both list, the duplicate is
         # visible from the listed origins.
@@ -242,6 +252,10 @@ def probe_loader(bin_path, timeout, source, redact_home):
             for s in p.get("skills", []) or []:
                 owners.setdefault(s, []).append(p.get("name"))
         dupes = {s: names for s, names in owners.items() if len(names) > 1}
+        out["unmeasured"] = {
+            "workspace_vs_global_shadowing": "requires a model session; duplicate installs were measured",
+            "summary_eviction": "requires a model session; no login in loader probe",
+        }
         out["shadow"] = {"detected": bool(dupes),
                          "skill": next(iter(dupes), None),
                          "origins": sorted(dupes.get(next(iter(dupes), ""), []))}

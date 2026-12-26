@@ -42,21 +42,35 @@ rewrites:
     pattern: '\(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)'
     replace: '(on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)'
   # Recovery and status-line instructions: keep Antigravity's route, not Claude Code's
-  # excluded hook scripts.
+  # excluded hook scripts or transcript paths.
+  - glob: skills/executing-plans/references/session-handoff.md
+    pattern: '`\.\./scripts/context-usage\.py` reads this session''s transcript\s+\(`~/\.claude/projects/<cwd-slug>/<session>\.jsonl`\) and reports the exact context in use — the\s+last main-thread turn''s `input \+ cache_read \+ cache_creation` tokens, not a guess — against\s+the limit below, the point where Claude Code compacts, plus the context each `Stage N green`\s+commit in this session cost:'
+    replace: |-
+      `../scripts/context-usage.py` reads this session's recorded usage and reports the exact
+      context in use — input, cache-read and cache-write tokens from the last main-thread turn,
+      not a guess — against the limit below, the point where this host compacts, plus the
+      context each `Stage N green` commit in this session cost:
+  - glob: skills/executing-plans/references/session-handoff.md
+    pattern: '\*\*The window\.\*\* `--window N` wins\. Next comes the live window: on Claude Code 2\.1\.288\+ the\s+planning mod has `\.claude/plan-context\.json`[\s\S]*?Gitignore it with the state file\.'
+    replace: |-
+      **The window.** `--window N` wins. Next comes the live window: when host status-line
+      telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
+      pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
+      the window only when its `session_id` matches this session, its `window` is a positive
+      integer, and its `updated` is under 15 minutes old. Links and non-regular files are
+      refused. Gitignore it with the state file.
+  - glob: skills/executing-plans/references/session-handoff.md
+    pattern: 'the tokens at which Claude Code compacts\s+this session'
+    replace: the tokens at which this host compacts this session
   - glob: skills/executing-plans/references/session-handoff.md
     pattern: '- \*\*Claude Code:\*\* the card arrives by itself\.[\s\S]*?`run-card\.py --root <repo root>`\.'
     replace: |-
       - **Antigravity:** print the card with the command above; after a verified compaction
         boundary the plugin's recovery adapter reads the same card on the next request once
         (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`.
-  - glob: skills/executing-plans/references/progress-state-file.md
-    pattern: '\*\*One-time user setup\*\*[\s\S]*?takes it back out\.'
-    replace: |-
-      **One-time user setup** (only if asked to wire it, and only where the band is not
-      available): Antigravity reads its own `statusLine` command in
-      `~/.gemini/antigravity-cli/settings.json`. The plugin's status-line adapter (wired in
-      Stage 3) writes the option there, keeping any existing command by chaining it; a
-      manual `statusLine` edit changes only the user's own settings.
+  - glob: agents/design-handoff-reproducer.md
+    pattern: 'You have Read/Write/Edit/Bash\.'
+    replace: 'You have `read_file`/`write_file`/`edit_file`/`run_command`.'
   # Skills name the plugin root as <planning-plugin>; nothing substitutes it on
   # Antigravity, so each skill says where its installed folder is.
   - glob: skills/*/SKILL.md
@@ -199,6 +213,33 @@ rewrites:
       subagent: true
       mainAgent: false
       excludeDefaultComponents: true
+  # Design-handoff delegation on Antigravity: spawn the reproducer with invoke_subagent;
+  # the Claude-only section gate and Playwright MCP line must not ship unchanged.
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+    replace: |-
+      ## Delegation
+
+      Keep input detection, normalization, the inventory, the fidelity map, the
+      reconciliation report, and its sign-off in this session — that's where the judgment
+      lives. Delegate with `invoke_subagent`:
+
+      - **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on
+        browser stacks it renders each slice with Playwright and follows the mock as it builds.
+      - **Platform best-practice** → an installed skill for the target stack where the session
+        has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
+        ships no per-surface UI agent, so there is none to brief.
+      - **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
+        rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
+        never the implementation diff or this transcript.
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+    replace: |-
+      - **In the skill session:** prefer a **Playwright MCP** server if one is installed; if
+        none is loaded, fall back to the headless script.
+      - **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always
+        use the headless-script path via `npx playwright` (see below). It has `run_command`,
+        so it can serve, render, and screenshot without the MCP.
 exclude:
   # Claude Code's command hooks and status-line installer/chain: Antigravity uses its
   # native root hooks.json (wired in Stage 2) and its own statusLine setup (Stage 3).

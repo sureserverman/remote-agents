@@ -53,14 +53,18 @@ def env_home(home, extra_path=None):
 
 def agy(home, *args):
     return subprocess.run([AGY, *args], capture_output=True, text=True,
-                          env=env_home(home), cwd=home, timeout=120)
+                          env=env_home(home), cwd=home, timeout=120,
+                          stdin=subprocess.DEVNULL)
 
 
 def main():
     check("built plugin exists", (OUT / "plugin.json").is_file(), str(OUT))
-    check("agy is installed", bool(AGY), "not on PATH")
-    if not (OUT / "plugin.json").is_file() or not AGY:
+    if not (OUT / "plugin.json").is_file():
         return 1
+    if not AGY:
+        print("SKIP  agy is not installed — the isolated install suite needs the local agy "
+              "binary; ordinary CI without agy leaves this suite unrun")
+        return 0
 
     r = subprocess.run([sys.executable, "-B", str(QUALIFY), "--check-built"],
                        capture_output=True, text=True, timeout=180)
@@ -118,10 +122,11 @@ def main():
         copy = home / ".gemini" / "config" / "plugins" / "planning-copy"
         shutil.copytree(home / ".gemini" / "config" / "plugins" / "planning", copy)
         r = status("--expect", IDENT)
-        check("a duplicate copy is detected as a second loaded identity",
-              r.returncode == 1 and ("duplicate" in (r.stdout + r.stderr).lower()
-                                     or "loads" in (r.stdout + r.stderr).lower()),
-              r.stdout + r.stderr)
+        out = r.stdout + r.stderr
+        check("a duplicate copy is detected as a second loaded identity with both paths",
+              r.returncode == 1 and "loads 2 copies" in out
+              and str(home / ".gemini" / "config" / "plugins" / "planning") in out
+              and str(copy) in out, out)
         shutil.rmtree(copy)
 
         # Unreadable host response: a broken agy is exit 2, never a pass.

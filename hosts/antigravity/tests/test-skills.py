@@ -123,7 +123,7 @@ def main():
               and report.get("components", {}).get("agents") == 3,
               repr(report.get("components")))
     else:
-        check("agy is available for strict validation", False, "agy not on PATH")
+        print("SKIP  agy is not installed — strict loader validation not run here")
 
     # Byte budget and split-part tails (what the loader actually sees).
     for s in SKILLS:
@@ -143,9 +143,13 @@ def main():
                 check(f"skill {s}: split reference {ref} ships", rp.is_file())
                 if rp.is_file():
                     rt = rp.read_text()
-                    check(f"skill {s}: reference {ref} fits the loader size and keeps its tail",
-                          len(rt.encode()) <= LIMIT and rt.rstrip()
-                          and len(rt.encode()) <= LIMIT, f"{len(rt.encode())} B")
+                    rb = rt.encode()
+                    last = rt.rstrip().splitlines()[-1] if rt.strip() else ""
+                    tail_off = len(rt[:rt.rstrip().rfind(last)].encode()) if last else -1
+                    check(f"skill {s}: reference {ref} fits the loader size and its tail "
+                          "sits inside the loaded prefix",
+                          len(rb) <= LIMIT and bool(last) and tail_off < LIMIT,
+                          f"{len(rb)} B, tail offset {tail_off}")
 
     # Mandatory sections from core survive across each split's parts.
     for s, refs in SPLITS.items():

@@ -239,24 +239,20 @@ exists — say so explicitly rather than skipping silently.
       platform capture on native) — mock rendered alongside where the pack carries one.
 - [ ] Fidelity verify loop run (separate evaluator, ≥85, max 3 iterations) or skip stated.
 
-## Delegation (Claude Code only)
-
-> **Skip this section unless you are Claude Code.** The Agent tool with
-> `subagent_type:` is a Claude Code feature; other hosts run the workflow inline.
+## Delegation
 
 Keep input detection, normalization, the inventory, the fidelity map, the
 reconciliation report, and its sign-off in this session — that's where the judgment
-lives. Delegate:
+lives. Delegate with `invoke_subagent`:
 
-- **Code reproduction** → `design-handoff-reproducer` (sonnet) per spec slice;
-  on browser stacks it renders each slice with Playwright and follows the mock as it builds.
+- **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on
+  browser stacks it renders each slice with Playwright and follows the mock as it builds.
 - **Platform best-practice** → an installed skill for the target stack where the session
   has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
   ships no per-surface UI agent, so there is none to brief.
 - **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
   rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
   never the implementation diff or this transcript.
-
 ## Integration
 
 - **executing-plans** — drives this skill for a design-handoff / redesign task and fires

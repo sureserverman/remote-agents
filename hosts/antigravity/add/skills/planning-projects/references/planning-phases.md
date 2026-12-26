@@ -97,7 +97,7 @@ this compressed path. The deltas from the Standard flow:
 - **Output location is unchanged.** Same records-home resolution as any plan
   (`../SKILL.md` § Output location). Filename ends in `-light-plan.md` (and its first heading is
   `# Light Plan:` — either one lets `executing-plans` detect the format).
-- **Use the Light checklist**, not the full one (§ Checklist — Light plans).
+- **Use the Light checklist**, not the full one (`../SKILL.md` § Checklist — Light plans).
 
 If while authoring you find the job needs a second stage or a 6th task, stop treating it as
 Light: re-issue it as a Standard plan (the upgrade rule in `light-plan-format.md`).

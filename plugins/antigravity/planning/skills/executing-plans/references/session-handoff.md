@@ -9,23 +9,22 @@ taken on purpose. Every executing-plans file that mentions a fresh session cites
 
 ## The measurement
 
-`../scripts/context-usage.py` reads this session's transcript
-(`~/.claude/projects/<cwd-slug>/<session>.jsonl`) and reports the exact context in use — the
-last main-thread turn's `input + cache_read + cache_creation` tokens, not a guess — against
-the limit below, the point where Claude Code compacts, plus the context each `Stage N green`
-commit in this session cost:
+`../scripts/context-usage.py` reads this session's recorded usage and reports the exact
+context in use — input, cache-read and cache-write tokens from the last main-thread turn,
+not a guess — against the limit below, the point where this host compacts, plus the
+context each `Stage N green` commit in this session cost:
 
 ```
 python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
   --plan <plan path> --next-stage <N+1> [--sub-plan-boundary]
 ```
 
-**The window.** `--window N` wins. Next comes the live window: on Claude Code 2.1.288+ the
-planning mod has `.claude/plan-context.json` written beside the state file at the end of each
-main-loop turn, and just before a main-loop run_command call that runs this script, while the
-pinned plan is in `preflight`, `task` or `gate` and not stale
-(`../../../hooks/mod/context.ts`, through `context-usage.py --write-sidecar`, which never
-follows a link the repo planted). Gitignore it with the state file.
+**The window.** `--window N` wins. Next comes the live window: when host status-line
+telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
+pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
+the window only when its `session_id` matches this session, its `window` is a positive
+integer, and its `updated` is under 15 minutes old. Links and non-regular files are
+refused. Gitignore it with the state file.
 The script uses it only when its `session_id` equals `CLAUDE_CODE_SESSION_ID`, its `window`
 is a positive integer, and its `updated` is under 15 minutes old. Below the state root the
 read refuses links and non-regular files. The `reason:` then says `window from live session`. Otherwise the model
@@ -34,8 +33,7 @@ window: the tokens still come from the transcript, and rules 1–4 of § The fiv
 script's alone (rule 5, the dated wait, is the executor's): the band and hooks display, the script decides. The band's `context NN%` on the pinned row is a display of the
 same engine figure, never a verdict.
 
-**The limit.** Every percentage below is of `limit`: the tokens at which Claude Code compacts
-this session, far under a 1M window. The verdict line prints both, and `limit_source` says
+**The limit.** Every percentage below is of `limit`: the tokens at which this host compacts this session, far under a 1M window. The verdict line prints both, and `limit_source` says
 where the limit came from; the first of these that answers wins:
 
 | `limit_source` | The limit |

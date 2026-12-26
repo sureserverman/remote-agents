@@ -30,7 +30,7 @@ import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 BUILDS = ["plugins/claude/planning", "plugins/codex/planning", "plugins/grok/planning",
-          "packages/opencode"]
+          "packages/opencode", "plugins/antigravity/planning"]
 FIXTURE = REPO / "core/skills/planning-projects/tests/fixtures/dry-run-plan.md"
 FAILS = []
 

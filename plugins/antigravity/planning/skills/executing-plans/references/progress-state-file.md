@@ -119,13 +119,10 @@ executor reads it.
 | `⚠ recovered` | the run was rebuilt after its snapshot was lost: its `recovery` record names history (receipts, verifications, …) that no recovery brings back, so what the run did before the loss cannot be proven from the state. It stays for the life of the run, also after the owner resolves the recovery: resolving it does not bring the history back. `--json` says `recovered: true`. |
 | `⏸ HANDOFF` | the executor stopped on purpose at a stage gate because a measured stop rule fired (or the owner asked, `rule requested`). Followed by `reason`. Not a failure: the next session resumes from the plan's `**RESUME HERE (<date>):**` block, whose `handoff_id: <id>` line names the handoff. |
 
-**Two front ends draw it.** On Claude Code 2.1.288 or later the plugin's mod
-(`../../../hooks/mod/`) draws the bars as a band over the prompt, sized to the band's own
-width, and `/plan-view` opens the whole plan in a pane. It needs no wiring. It runs
-`../scripts/plan-progress.py --json` — the same model the text bars come from, plus each
-line's text after its bar as `tail` — when a tool call in this session writes this file
-or a plan file, and every 30 s; never while drawing. Everywhere else, and on older builds, the status-line bar
-is the display. Both read this file exactly as written here.
+**How the bars reach a user.** Antigravity renders the stacked multiline status line
+configured in `~/.gemini/antigravity-cli/settings.json` (`statusLine`), and the plan-view
+route prints `../scripts/plan-progress.py --json` with task, agent and stage detail in the
+terminal. Both read this file exactly as written here.
 
 What `--json` adds for the band, beside each group's counts, markers and `tail`:
 
@@ -145,14 +142,14 @@ front end that needs them), and a pane can show any plan in flight, not only the
 OpenCode and Codex draw `line_spans` and lay nothing out themselves, so their rows are the
 status line's rows.
 
-**The renderer is not the file's only automated reader.** `../../../hooks/plan-continue.sh`
-— the optional `Stop`-hook backstop, off unless the user sets `PLAN_CONTINUE=1` — reads
-an owned run's `disposition` to decide whether to continue it (`working` and `repairing`
-continue at every phase; a recorded blocker, owner decision, handoff or `finish` lets the
-turn end, a `finish` that leaves only the master's close-out to do excepted), and on a legacy state file reads `phase`, where `blocked`, `closeout` and
-`handoff` let a run stop on purpose. That is why these fields are a contract and not a
-label, and why a placeholder or hand-written `updated` reads as stale by design. See
-`plan-continue-hook.md`.
+**The renderer is not the file's only automated reader.** The plugin's native Stop-hook
+continuation backstop (`plan-continue-hook.md`) reads an owned run's `disposition` to
+decide whether to continue it (`working` and `repairing` continue at every phase; a
+recorded blocker, owner decision, handoff or `finish` lets the turn end, with a `finish`
+leaving only the master's close-out excepted), and on a legacy state file reads `phase`,
+where `blocked`, `closeout` and `handoff` let a run stop on purpose. That is why these
+fields are a contract and not a label, and why a placeholder or hand-written `updated`
+reads as stale by design.
 
 Done/total counts are **not** in the file — the renderer derives them from the
 plan's authoritative `Status:` fields, so a forgotten update can never show
@@ -163,46 +160,15 @@ already ignore it), together with `.claude/plan-context.json`, the live-window
 sidecar the planning mod rewrites while a plan is in `preflight`, `task` or `gate` (`session-handoff.md`). For a master plan, the state file always points at the
 **sub-plan** currently executing.
 
-**One-time user setup** (only if asked to wire it, and only where the band is not
-available): Antigravity reads its own `statusLine` command in
-`~/.gemini/antigravity-cli/settings.json`. The plugin's status-line adapter (wired in
-Stage 3) writes the option there, keeping any existing command by chaining it; a
-manual `statusLine` edit changes only the user's own settings.
+**One-time user setup** (only if asked to wire it): Antigravity keeps its status-line
+command in `~/.gemini/antigravity-cli/settings.json` under `statusLine`. The plugin's
+status-line route (wired in Stage 3) writes that entry, chaining any existing command
+first and appending the rendered bar on the next line when non-empty; `--status` reports
+what is wired and `--remove` restores the previous value.
 
-**What "existing statusline" covers.** The installer preserves a displaced entry as the
-chain's base only when it is a plain `bash <script>` invocation, which it records as a
-`PLAN_STATUSLINE_BASE=<path>` prefix on the written command. A `node`/`deno`/`bun`
-command, a pipeline, or a `bash` call carrying its own arguments cannot be chained
-safely: without `--force` the install refuses, and with `--force` the old command is
-replaced, echoed to stderr, and left in the timestamped backup. One shape is refused
-deliberately even though it parses — a base script that itself runs `plan-progress.py`,
-i.e. a hand-written wrapper, because chaining it would print the bar twice. `--remove` restores a preserved base rather than clearing the key.
-
-**Both subprocesses are time-bounded**, so a base that blocks cannot freeze every redraw.
-The bounds differ deliberately: the base defaults to 15s and the renderer to 5s, because a
-base legitimately does slow work and bounds *itself* — a base that makes a
-`curl --max-time 10` call is common, so a snug wrapper bound would
-truncate a base working exactly as designed. The wrapper exists to catch an *unbounded*
-hang, not to second-guess a self-bounded base. Override with
-`PLAN_STATUSLINE_BASE_TIMEOUT` / `PLAN_STATUSLINE_BAR_TIMEOUT`. Where neither `timeout`
-nor `gtimeout` exists (a stock macOS), both run unbounded rather than not running at all.
-
-**The written pointer resolves the newest installed version at render time**, rather than
-freezing today's path. A plugin installs to a version-pinned directory that changes on
-every bump, and `statusLine` is not a plugin contribution point — so `/reload-plugins`,
-which re-points hooks, MCP and LSP servers, cannot re-point it, and the stale directory is
-removed after roughly two weeks. A frozen path would then take the user's *base* statusline
-down with it, since the chain script is what invokes the base.
-
-The wiring is **global and one-time** — it applies in every project, not per repo — and it
-is the one piece that cannot ship with the plugin: `statusLine` is not a plugin
-contribution point (a plugin's `settings.json` supports only `agent` and
-`subagentStatusLine`), so exactly one entry must live in the user's global settings. The
-installer exists so that entry is generated rather than hand-authored.
-
-Do **not** tell a user to write their own wrapper script: a hand-written wrapper hard-codes an absolute path to a dev checkout, so it keeps executing that copy
-after the plugin is installed somewhere else, and the shipped renderer and the running one
-silently diverge. `statusline-chain.sh` resolves the renderer as its own sibling for that
-reason, so it carries no hard-coded checkout path. (It does default the *base* statusline
-to `$HOME/.claude/statusline.sh` — an absolute path, but an overridable default rather
-than a baked-in location.)
+**What "existing statusLine" covers.** The setup refuses to replace or double-chain a
+command that already renders `plan-progress.py`, so the bar cannot print twice. An
+existing value that is not a plain chained command keeps its own setting unless the
+owner explicitly replaces it, and the original is reported rather than silently lost.
+The setting is global to the user's Antigravity profile and survives plugin reloads and
+upgrades because the plugin's installed path is resolved when the command runs.

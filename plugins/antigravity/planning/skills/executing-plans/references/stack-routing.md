@@ -30,24 +30,25 @@ A `Dispatch: NO` task runs inline.
 ## Routing table
 
 Match by what the task touches. Pick the most specific row that fits; fall through to
-`general-purpose` when nothing does.
+spawning a fresh agent when nothing does.
 
-Agent names are written as Claude Code dispatches them: this plugin's agents use their
-`planning:<agent>` form and built-ins (`general-purpose`, `Explore`) are bare. The table
-names no other plugin's agent or skill. Stack work goes to whatever is **installed**: read
-the subagent types and skills the session lists, and pick the one whose description
-matches the task's stack. When none matches, dispatch `general-purpose` working from the
-task brief alone, and say so in the brief. `../scripts/validate-stack-routing.py` fails on
-any row naming an agent or skill this plugin does not ship.
+Agent names are the bare names Antigravity dispatches with `invoke_subagent`: this
+plugin's agents (`code-reviewer`, `architecture-researcher`, `design-handoff-reproducer`)
+and any installed agent are bare. The table names no other plugin's agent or skill.
+Stack work goes to whatever is **installed**: read the agents and skills the session
+lists, and pick the one whose description matches the task's stack. When none matches,
+spawn a fresh agent working from the task brief alone, and say so in the brief.
+`../scripts/validate-stack-routing.py` fails on any row naming an agent or skill this
+plugin does not ship.
 
 | Task / stack signal | Subagent type | Stack skill the subagent loads first |
 |---|---|---|
-| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed agent whose description matches the stack; otherwise `general-purpose` | the stack's skill, if one is installed |
+| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed agent whose description matches the stack; otherwise a fresh spawned agent | the stack's skill, if one is installed |
 | Reproduce a Claude Design handoff pack (redesign to spec, any stack) | `design-handoff-reproducer` | `applying-design-handoff` |
 | Research ONE architecture candidate — evidence, layout, libraries (any stack) | `architecture-researcher` | `architecting-projects` (dispatching context only — the skill orchestrates, the agent researches) |
-| Find-and-fix investigation, unknown location | `Explore` then `general-purpose` | — |
+| Find-and-fix investigation, unknown location | a fresh read-only agent then a fresh spawned agent | — |
 | Independent review of an integrated diff | `code-reviewer` | — |
-| Nothing above fits | `general-purpose` | — |
+| Nothing above fits | a fresh spawned agent | — |
 
 When the table names a stack skill, put it in the dispatched agent's prompt
 (`## Stack skill — invoke <skill> first`) so the delegate authors to the stack's
@@ -77,41 +78,14 @@ run the task's `Test:` and write the commit from this session.
 
 ## Resolving a capability whose plugin isn't enabled
 
-The routing table names agents and skills by the identity Claude Code uses **when
-their plugin is enabled** — a registered `<plugin>:<agent>` type, an invocable skill.
-But a task can need a capability whose plugin isn't in the current session's
-loadout (a fresh project, a narrow task profile). Enablement only controls what
-Claude Code *injects and registers* at session start; the component files are on
-disk regardless. So resolve the capability from disk instead of assuming it's
-registered.
-
-**Find the index.** `capability-index.json` lives at the marketplace repo root and
-lists every component: `plugin`, `kind` (skill/agent/command), `name`, repo-relative
-`path`, `description`, `model`, `disable_model_invocation`, `requires_enablement`.
-There is no absolute `root` field — resolve each component's `path` **against the
-directory that contains the index file** (that directory *is* the marketplace root
-by construction, so the index is machine-independent). Match the task against
-`description`/`name` to pick the component the routing table points at.
-
-Then, by `kind`:
-
-- **Skill** — put an explicit instruction in the delegate's prompt to **Read the SKILL.md**
-  at that `path` and follow it (load its `references/` the same way the skill's own
-  body directs). Caveat: a skill reached this way runs **without its
-  frontmatter `allowed-tools` scoping** — that scoping only applies when Claude Code
-  invokes the skill as a registered skill. If the skill relies on a restricted tool
-  set, say so in the brief or prefer enabling the plugin.
-- **Agent** — the agent isn't a registered subagent type, so you can't set
-  `subagent_type` to it. Instead dispatch a `general-purpose` subagent and **inject
-  the agent's `.md` body** (below its frontmatter) into the prompt as its operating
-  instructions, and pass the agent's frontmatter **`model`** as the subagent's model
-  so the pin is preserved (e.g. a `model: sonnet` agent still runs on Sonnet). This
-  is the same content the agent type would carry; only the delivery differs.
-- **`requires_enablement: true`** — the component depends on machinery that only
-  activates on enablement (native hooks, a native or bundled MCP server), so it
-  **cannot** be faithfully lazy-loaded. Do **not** Read-and-follow it. Stop and tell
-  the user which plugin to enable and why (e.g. "this task needs the device-emulator
-  plugin's MCP server — enable that plugin for this session").
+The table names this plugin's agents and skills. With `invoke_subagent`, use an
+Antigravity agent's bare role name and a clean brief. When a role is not installed or its
+plugin is disabled, spawn a fresh agent with the role's Markdown body from the installed
+plugin's `agents/` injected as its operating instructions (below its frontmatter), or with
+the skill's `skills/<name>/SKILL.md` text when a skill is needed. Skills load by their
+bare slash name when the plugin is enabled. Resolve the plugin folder through
+`<planning-plugin>` or the installed plugin directory, and confirm the file exists with
+`read_file` before relying on it.
 
 ---
 

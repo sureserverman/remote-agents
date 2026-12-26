@@ -179,6 +179,9 @@ def opencode():
     return out
 
 
+ANTIGRAVITY_ORIGINS = {}
+
+
 def antigravity():
     try:
         rows = json.loads(_cli(["agy", "plugin", "list", "--json"]))
@@ -197,18 +200,29 @@ def antigravity():
         name, path = entry.get("name"), entry.get("path")
         if not isinstance(name, str) or not name or not isinstance(path, str) or not path:
             raise Unreadable("an enabled agy plugin row has no name or path")
-        ident = _declared(path)
-        if ident is None:
-            if not os.path.isdir(path):
-                raise Unreadable(f"an enabled agy plugin path is unreadable: {path}")
-            manifest_name = None
+        if not os.path.isdir(path):
+            raise Unreadable(f"an enabled agy plugin path is unreadable: {path}")
+        ident_path = os.path.join(path, IDENT)
+        if os.path.isfile(ident_path):
             try:
-                with open(os.path.join(path, "plugin.json"), encoding="utf-8") as fh:
+                with open(ident_path, encoding="utf-8") as fh:
+                    ident = json.load(fh).get("id")
+            except (OSError, ValueError, AttributeError) as e:
+                raise Unreadable(f"{ident_path} is unreadable: {e}")
+            if not isinstance(ident, str) or "@" not in ident:
+                raise Unreadable(f"{ident_path} declares no valid plugin id")
+        else:
+            manifest_path = os.path.join(path, "plugin.json")
+            try:
+                with open(manifest_path, encoding="utf-8") as fh:
                     manifest_name = json.load(fh).get("name")
-            except (OSError, ValueError, AttributeError):
-                manifest_name = None
-            ident = f"{manifest_name if isinstance(manifest_name, str) and manifest_name else name}@local"
+            except (OSError, ValueError, AttributeError) as e:
+                raise Unreadable(f"{manifest_path} is unreadable: {e}")
+            if not isinstance(manifest_name, str) or not manifest_name:
+                raise Unreadable(f"{manifest_path} declares no plugin name")
+            ident = f"{manifest_name}@local"
         out.append(ident)
+        ANTIGRAVITY_ORIGINS.setdefault(ident, []).append(path)
     return out
 
 
@@ -241,10 +255,18 @@ def main(argv=None):
                 problems.append(f"{host}: {ident} missing")
             copies = loaded.count(ident)
             if copies > 1:
-                problems.append(f"{host}: {ident} loads {copies} copies (duplicate install)")
+                where = ""
+                if host == "antigravity":
+                    where = ": " + ", ".join(ANTIGRAVITY_ORIGINS.get(ident, []))
+                problems.append(f"{host}: {ident} loads {copies} copies (duplicate install){where}")
             others = [i for i in loaded if i.split("@")[0] == name and i != ident]
             if ident in loaded and others:
-                problems.append(f"{host}: {ident} loads beside {', '.join(others)}")
+                where = ""
+                if host == "antigravity":
+                    where = " (" + ", ".join(
+                        p for i in [ident, *others]
+                        for p in ANTIGRAVITY_ORIGINS.get(i, [])) + ")"
+                problems.append(f"{host}: {ident} loads beside {', '.join(others)}{where}")
         problems += [f"{host}: {f} present" for f in forbid if f in loaded]
     for p in problems:
         print(f"  {p}")

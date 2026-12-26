@@ -388,11 +388,21 @@ class Run:
             raise RuntimeError("`agy plugin list --json` did not print a list")
         return data
 
-    def entry(self, cwd, name=None):
+    def entries(self, cwd, name=None):
         name = name or self.name
         rows = self.listed(cwd)
-        hits = [e for e in rows if isinstance(e, dict) and e.get("name") == name]
+        return [e for e in rows if isinstance(e, dict) and e.get("name") == name]
+
+    def entry(self, cwd, name=None):
+        hits = self.entries(cwd, name)
         return hits[0] if hits else None
+
+    def one_row(self, cwd, what):
+        hits = self.entries(cwd)
+        if len(hits) != 1:
+            return None, (f"{what}: expected one {self.name} row, listed {len(hits)}: "
+                          + ", ".join(str(h.get("path")) for h in hits))
+        return hits[0], ""
 
     def run(self, owner):
         before = owner_fingerprint(owner)
@@ -419,15 +429,15 @@ class Run:
         installed_ok = (rc == 0 and target.is_dir()
                         and tree_hashes(target) == tree_hashes(self.plugin))
         try:
-            ent = self.entry(repo)
+            ent, row_why = self.one_row(repo, "install")
         except RuntimeError as e:
-            ent = None
-            self.record("install", False, f"{e}; install output: {out.strip()[-200:]}")
-        else:
-            self.record("install", installed_ok and ent is not None
-                        and ent.get("enabled") is True and ent.get("version") == version
-                        and Path(ent.get("path", "")).resolve() == target.resolve(),
-                        "" if installed_ok else f"install exit {rc}: {out.strip()[-200:]}")
+            ent, row_why = None, f"{e}; install output: {out.strip()[-200:]}"
+        ok_install = (installed_ok and ent is not None and not row_why
+                      and ent.get("enabled") is True and ent.get("version") == version
+                      and Path(ent.get("path", "")).resolve() == target.resolve())
+        self.record("install", ok_install,
+                    "" if ok_install else (row_why or
+                    ("" if installed_ok else f"install exit {rc}: {out.strip()[-200:]}")))
         if ent is None:
             for case in ("skill-discovery", "agent-discovery", "hooks", "disable-enable",
                          "upgrade", "conflict", "uninstall", "unrelated-settings",
@@ -480,12 +490,13 @@ class Run:
         (up / "plugin.json").write_text(json.dumps(up_manifest, indent=2) + "\n",
                                         encoding="utf-8")
         rcu, ou = self.agy("plugin", "install", str(up), cwd=repo)
-        eu = self.entry(repo)
-        upgrade_ok = (rcu == 0 and eu is not None and eu.get("version") == bumped
+        eu, up_why = self.one_row(repo, "upgrade")
+        upgrade_ok = (rcu == 0 and eu is not None and not up_why
+                      and eu.get("version") == bumped
                       and Path(eu.get("path", "")).resolve() == target.resolve()
                       and "replaced existing installation" in ou)
         self.record("upgrade", upgrade_ok,
-                    "" if upgrade_ok else f"install exit {rcu}: {ou.strip()[-200:]}")
+                    "" if upgrade_ok else (up_why or f"install exit {rcu}: {ou.strip()[-200:]}"))
 
         # conflicting copy: same plugin name, different tree (replaces visibly)
         conflict = self.work / "conflict-src"
@@ -496,18 +507,21 @@ class Run:
         cm["version"] = "9.9.9"
         (conflict / "plugin.json").write_text(json.dumps(cm, indent=2) + "\n", encoding="utf-8")
         rcc, oc = self.agy("plugin", "install", str(conflict), cwd=repo)
-        ec = self.entry(repo)
-        conflict_ok = (rcc == 0 and ec is not None and ec.get("version") == "9.9.9"
+        ec, c_why = self.one_row(repo, "conflict")
+        conflict_ok = (rcc == 0 and ec is not None and not c_why
+                       and ec.get("version") == "9.9.9"
                        and Path(ec.get("path", "")).resolve() == target.resolve())
         self.record("conflict", conflict_ok,
-                    "" if conflict_ok else f"install exit {rcc}: {oc.strip()[-200:]}")
+                    "" if conflict_ok else (c_why or f"install exit {rcc}: {oc.strip()[-200:]}"))
 
         # uninstall: remove the plugin, keep unrelated settings untouched
         rcr, orem = self.agy("plugin", "uninstall", self.name, cwd=repo)
-        gone = self.entry(repo) is None and not target.exists()
+        left = self.entries(repo)
+        gone = not left and not target.exists()
         uninstall_ok = rcr == 0 and gone
         self.record("uninstall", uninstall_ok,
-                    "" if uninstall_ok else f"uninstall exit {rcr}: {orem.strip()[-200:]}")
+                    "" if uninstall_ok else (f"rows left: {[r.get('path') for r in left]}; "
+                                             f"uninstall exit {rcr}: {orem.strip()[-200:]}"))
         keep_ok = sentinel.is_file() and sentinel.read_text() == sentinel_text
         self.record("unrelated-settings", keep_ok,
                     "" if keep_ok else "unrelated scratch settings was removed or changed")
