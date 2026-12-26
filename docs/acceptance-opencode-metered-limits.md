@@ -85,19 +85,22 @@ unqualified indicator. Repaired:
 
 ## The metered reading of 2026-12-26 (backlog sweep, master OD-13)
 
-Run once on the owner's running OpenCode service (`opencode v2.6.7`) over loopback, in scratch
-state, with the three switches:
+Run once against the owner's running OpenCode service (`opencode v2.6.7`) over loopback, using
+the owner's home state record (the service record is `~/.local/state/opencode/service.json`; no
+scratch `HOME` was used), with the three switches:
 
 ```
 REMOTE_AGENTS_LIVE_ACCEPTANCE=1 RA_OC_READ_METERED_LIMITS=1 RA_OC_METERED_RECEIPT=/tmp/opencode/opencode-metered-receipt-2026-12-26.json uv run --locked pytest -q -rs tests/live/test_opencode_metered_read.py
 ```
 
-Result (2026-12-26): OpenCode Console workspace reading — rolling 12% (resets 20:58 UTC), weekly
-57% (resets 2026-12-28 00:00 UTC), monthly 28% (resets 2027-01-23 19:26 UTC); source
-`OpenCode API`, `qualified: false`, `live: false`.
+Result (2026-12-26): OpenCode Go meters — rolling 12% (resets 20:58 UTC), weekly 57% (resets
+2026-12-28 00:00 UTC), monthly 28% (resets 2027-01-23 19:26 UTC); source `OpenCode API`,
+`qualified: false`, `live: false`. The three windows are the Go meters (`rolling`, `weekly`,
+`monthly`); no Console budget entry was in this sample. The receipt's `account_scope` string is a
+fixed label written by the probe, not read from the payload.
 
-The probe passed once (1 passed in 0.46 s): it read the service record, confirmed the recorded
-listener, `/api/info` answered with the recorded pid and version, and the limits route returned
-the three windows. No service was started, no setting changed, no credential copied and the
-provider login stayed inside OpenCode. The product route still withholds the shape
+The probe passed once (1 passed in 0.46 s): it read the running service's recorded listener,
+`/api/info` answered with the recorded pid and version, and the limits route returned the three
+windows. No service was started, no setting changed, no credential copied and the provider login
+stayed inside OpenCode. The product route still withholds the shape
 (`METERED_SHAPE_QUALIFIED = False`) until a separate authorized change qualifies it.

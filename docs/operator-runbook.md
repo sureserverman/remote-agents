@@ -50,7 +50,7 @@ under DEC-061, and indistinguishable from an agent that genuinely publishes noth
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
 `codex app-server` with its own rollout files as the stamped fallback, and OpenCode's and
 Cursor's account limits are opt-in Settings switches, off by default. OpenCode's declared
-account shape has no authorized measured sample yet, so on its own
+account shape has one unqualified metered reading (2026-12-26) but is still not qualified, so on its own
 account the row reads *withheld, see Settings*; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
 `claude_limits`, without moving `healthy`. The installer's own closing output names the Claude
 command for the same reason, so an operator who scrolls back has it without re-reading this
@@ -898,7 +898,8 @@ section is the operator summary.
   switch says, the shared service is asked for its model list, on this host, with its own password: that
   is where a session's context window comes from. Each process keeps the list five minutes.)
   `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
-  authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
+  authorized change has qualified the shape (`METERED_SHAPE_QUALIFIED = False`; one unqualified
+  reading was captured on 2026-12-26). A
   qualified reader would only ask the already-running shared service's loopback read-only
   limits route, using its own existing login; it never starts the service, copies the Console
   login or changes provider settings. Local session context still comes from read-only

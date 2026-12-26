@@ -71,9 +71,10 @@ login, as above.
   each of those three (`204`). `review`, `auto`, `approve`, `always` and `never` were all refused
   with `400 InvalidRequestError: Expected Permission.Effect at ["permissions"][0]["effect"]`:
   there is still no rule action that reviews a request.
-- **`--auto` only approves permissions that are not explicitly denied.** With a session rule
-  `ask` on `shell` and a local model asking for `touch proof-ran`, `opencode run --standalone
-  --model proof/proof --auto` ran the command (file created, exit 0). With a `deny` rule on
-  `shell` it did not run even with `--auto`. Without `--auto`, the same non-interactive run
+- **`--auto` only approves permissions that are not explicitly denied.** With a `permissions`
+  rule `ask` on `shell` in the scratch home's `.config/opencode/opencode.json` (and the deny
+  case set the same way) and a local model asking for `touch proof-ran`, `opencode run
+  --standalone --model proof/proof --auto` ran the command under `ask` (file created, exit 0).
+  Under `deny` it did not run even with `--auto`. Without `--auto`, the same non-interactive run
   refused the ask (auto-rejected, file not created). `--auto` is not a reviewing mode: it
   approves what no rule denies and never inspects the request.

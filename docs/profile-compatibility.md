@@ -543,7 +543,8 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   `off|usage-api`, with a shared Settings row that acts on one press and says
   first what the press sets (DEC-169). Off makes no limits
   request; on currently reads `OpenCode limits: withheld, see Settings` and still makes none
-  because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
+  because `METERED_SHAPE_QUALIFIED = False` — one unqualified metered reading was captured on
+  2026-12-26 (Go meters only), and the shape remains unqualified/withheld.
   The local session context reader stays read-only on `opencode.db`, and takes the model's
   window from the running shared service's `GET /api/model`, on loopback with its recorded
   password, whatever the switch says; a qualified account reader
