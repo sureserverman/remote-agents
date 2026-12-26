@@ -215,9 +215,14 @@ def test_waiting_sessions_skips_a_malformed_stored_row(world) -> None:
         "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
         "VALUES ('not-a-uuid', 'bad', '2026-12-26T00:00:00+00:00', NULL)"
     )
+    world.ui.execute(
+        "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
+        "VALUES ('bad-stamp', 'bad', 'not-a-date', NULL)"
+    )
     world.ui.commit()
 
     assert world.relay.waiting_sessions() == (first,)
+    asyncio.run(world.relay.sweep())
 
 
 def test_a_retry_with_nothing_waiting_asks_nothing(world) -> None:

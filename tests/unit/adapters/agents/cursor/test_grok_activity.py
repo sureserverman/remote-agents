@@ -366,6 +366,40 @@ def test_an_oversized_owner_prompt_keeps_the_marker_terminal_and_new_moves_it(st
     assert marks.latest(_id("pane-A")) == _id("A-new")
 
 
+def test_an_oversized_owner_prompt_keeps_last_owner_terminal_without_a_mark(spool):
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    # No SessionStart: the normal prompt starts a marker but leaves no conversation mark.
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"), terminal=1)
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t2", prompt="x" * 40_000), terminal=1)
+    markers = FileTurnMarkers(spool)
+    assert markers.owner(_id("pane-A")) == _id("A")
+    assert markers.ran_in(_id("pane-A")) == 1
+    assert FileConversationMarks(spool).latest(_id("pane-A")) is None
+    _fire(spool, "A", _payload("SessionStart", "A-new", source="new"), terminal=1)
+    assert markers.owner(_id("pane-A")) is None
+    assert FileConversationMarks(spool).latest(_id("pane-A")) == _id("A-new")
+
+
+def test_an_oversized_helper_after_marker_ended_cannot_claim_the_marker(started):
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"), terminal=1)
+    FileTurnMarkers(spool).end(_id("pane-A"))
+    huge = _payload(
+        "UserPromptSubmit",
+        "A-helper",
+        turn="h1",
+        subagentType="general",
+        agent_type="general",
+        prompt="x" * 40_000,
+    )
+    _fire(spool, "A", huge, terminal=1)
+    assert FileTurnMarkers(spool).owner(_id("pane-A")) is None
+    assert FileConversationMarks(spool).latest(_id("pane-A")) == _id("A")
+
+
 def test_an_oversized_helper_submit_cannot_take_the_parents_marker_or_mark(started):
     """The prefix recovery drops the subagent fields, so a recovered submit never takes over."""
     from remote_agents.adapters.agents.turn_markers import FileConversationMarks

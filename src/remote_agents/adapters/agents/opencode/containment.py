@@ -393,6 +393,30 @@ class SharedServerContainment:
             if adopted is not None and origin is None:
                 del self._origins[server.pid]
                 origins_changed = True
+            if origin is None:
+                # An older release contained a server without recording its origin. If exactly
+                # one managed OpenCode pane scope holds a non-descendant started after it, that
+                # scope is its origin; record it so later passes and restarts keep following.
+                family_pids = {p.pid for p in family}
+                scopes = {
+                    p.cgroup
+                    for p in processes
+                    if p.cgroup in managed_scopes
+                    and p.cgroup != self._own_group
+                    and p.pid != server.pid
+                    and p.pid not in managed_pids
+                    and p.pid not in family_pids
+                    and p.started > server.started
+                }
+                if len(scopes) == 1:
+                    origin = next(iter(scopes))
+                    self._origins[server.pid] = (server.started, origin)
+                    origins_changed = True
+                    _LOG.info(
+                        "adopted %s as the origin of already-contained OpenCode server %d",
+                        origin,
+                        server.pid,
+                    )
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
             if origin is not None and origin in managed_scopes and origin != self._own_group:
                 family_pids = {p.pid for p in family}

@@ -334,22 +334,29 @@ def spool_agent_event(
                     previous_owner = turns.owner(session_id)
                 except Exception:
                     previous_owner = None
-            follow_terminal = keeps_terminal and not recovered_from_prefix
+            marked = None
             if keeps_terminal and recovered_from_prefix:
-                # A recovered prefix cannot prove it is no helper subagent, so it may never
-                # take over a different owner; it may only keep its own conversation's
-                # terminal session on the same owner's turn.
                 try:
                     marked = FileConversationMarks(activity_directory).latest(session_id)
                 except Exception:
                     marked = None
-                follow_terminal = (
-                    previous_owner in (None, starter) and marked is not None and marked == starter
+            different_owner = (previous_owner is not None and previous_owner != starter) or (
+                previous_owner is None and marked is not None and marked != starter
+            )
+            # A recovered prefix cannot prove it is no helper subagent: it may never take over
+            # a different owner nor create a marker when the pane already names another
+            # conversation. It may only keep the terminal session of its own conversation.
+            start_marker = not (keeps_terminal and recovered_from_prefix and different_owner)
+            follow_terminal = keeps_terminal and not recovered_from_prefix
+            if keeps_terminal and recovered_from_prefix and start_marker:
+                follow_terminal = previous_owner == starter or (
+                    previous_owner is None and marked is not None and marked == starter
                 )
-            if follow_terminal:
-                turns.start(session_id, owner=starter, terminal=terminal())
-            else:
-                turns.start(session_id, owner=starter)
+            if start_marker:
+                if follow_terminal:
+                    turns.start(session_id, owner=starter, terminal=terminal())
+                else:
+                    turns.start(session_id, owner=starter)
             takeover = (
                 keeps_terminal
                 and not recovered_from_prefix
@@ -365,7 +372,7 @@ def spool_agent_event(
             # costs the marker.
             try:
                 agent = safe_session_id(owner)
-                if agent is not None and turns.owner(session_id) == agent:
+                if start_marker and agent is not None and turns.owner(session_id) == agent:
                     # A licence with no conversation event takes the conversation from the
                     # start itself (Claude's, Codex's). One that names events takes it from
                     # the event the licence lists -- so a provider whose turn can be lost

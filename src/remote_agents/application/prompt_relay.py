@@ -177,7 +177,11 @@ class PromptRelay:
         """Drop every waiting message, and every turn marker, whose session stopped, ended or is
         gone -- a marker left behind would only ever read a later session busy (DEC-104)."""
         for waiting in self._queue.waiting():
-            record = await self._sessions.get(SessionId.parse(waiting.session_id))
+            try:
+                session = SessionId.parse(waiting.session_id)
+            except ValueError:
+                continue
+            record = await self._sessions.get(session)
             if record is None or record.state is not SessionState.RUNNING:
                 self._queue.clear(waiting.session_id)
         if self._turn_markers is None:

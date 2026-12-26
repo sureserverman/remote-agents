@@ -142,6 +142,28 @@ async def test_an_already_contained_server_keeps_its_origin_across_a_restart(tmp
     assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
 
 
+async def test_an_already_contained_server_with_no_recorded_origin_adopts_one_scope(
+    tmp_path,
+) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {
+        "processes": (
+            _pane_root(),
+            _server(_SCOPE, started=1000),
+            _detached(200, _PANE, started=1500),
+        )
+    }
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+    assert _PANE in origin_file.read_text()
+
+
 async def test_a_reused_pid_different_start_does_not_inherit_the_origin(tmp_path) -> None:
     calls = _Calls()
     origin_file = tmp_path / "origins.json"
@@ -155,7 +177,7 @@ async def test_a_reused_pid_different_start_does_not_inherit_the_origin(tmp_path
     state["processes"] = (
         _pane_root(),
         _server(_SCOPE, started=9000),
-        _detached(200, _PANE, started=9500),
+        _detached(200, _PANE, started=8000),
     )
     restarted = SharedServerContainment(
         _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
