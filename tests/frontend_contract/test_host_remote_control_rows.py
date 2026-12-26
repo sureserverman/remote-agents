@@ -11,9 +11,9 @@ import re
 from html import unescape
 
 import pytest
+import settings_page
 from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, owner_commands, unmarked
@@ -147,28 +147,30 @@ def _app(switches) -> RemoteAgentsTui:
     )
 
 
-async def _settings_rows(app, pilot) -> list[tuple[str, str]]:
+async def _open_settings(app, pilot) -> None:
     await pilot.pause()
     await pilot.press(SETTINGS_KEY)
     await pilot.pause()
     assert isinstance(app.screen, SettingsScreen)
-    choices = app.screen.query_one("#choices", OptionList)
-    options = (choices.get_option_at_index(i) for i in range(choices.option_count))
-    return [(str(option.id), str(option.prompt)) for option in options]
 
 
 async def _tui_rows(switches) -> list[str]:
     app = _app(switches)
     async with app.run_test() as pilot:
-        rows = await _settings_rows(app, pilot)
-        return [line.split(" · ")[0] for _, line in rows if "Example" in line]
+        await _open_settings(app, pilot)
+        rows = [row for row in settings_page.rows(app) if "Example" in row.title]
+        titles = [settings_page.full_title(app, row.id) for row in rows]
+        assert [row.title for row in rows] == [
+            title.replace(" Remote Control", " · this computer") for title in titles
+        ]
+        return titles
 
 
 async def _tui_press(switches, title: str) -> None:
     app = _app(switches)
     async with app.run_test() as pilot:
-        rows = await _settings_rows(app, pilot)
-        await app.screen.choose(next(key for key, line in rows if line.startswith(title)))
+        await _open_settings(app, pilot)
+        await app.screen.choose(settings_page.row(app, title).id)
         await pilot.pause()
 
 
@@ -253,9 +255,8 @@ async def test_the_console_key_opens_the_first_row_and_is_dead_with_none(declare
         opened = isinstance(app.screen, SettingsScreen)
         assert opened is (declared != "none")
         if opened:
-            choices = app.screen.query_one("#choices", OptionList)
-            line = str(choices.get_option_at_index(choices.highlighted).prompt)
-            assert line.startswith(_titles(_switches(declared))[0])
+            first = _titles(_switches(declared))[0]
+            assert settings_page.highlighted(app) == settings_page.row_id(app, first)
 
 
 @pytest.mark.parametrize("declared", DECLARED)

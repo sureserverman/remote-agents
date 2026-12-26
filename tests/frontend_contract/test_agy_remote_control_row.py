@@ -17,6 +17,7 @@ from html import unescape
 from types import SimpleNamespace
 
 import pytest
+import settings_page
 from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
@@ -167,9 +168,7 @@ async def _open(app: RemoteAgentsTui, pilot) -> None:  # noqa: ANN001
 
 
 def _row(app: RemoteAgentsTui) -> str:
-    choices = app.screen.query_one("#choices", OptionList)
-    options = [choices.get_option_at_index(i) for i in range(choices.option_count)]
-    return _plain(next(str(o.prompt) for o in options if SPEC.title in str(o.prompt)))
+    return _plain(settings_page.told(app, SPEC.title))
 
 
 async def _enter(app: RemoteAgentsTui) -> None:
@@ -204,8 +203,25 @@ async def _console(
 SURFACES = surface_pairs(telegram=_bot, tui=_console)
 
 
+#: How each surface names the direction of a press before it says what that costs. The console says
+#: what Enter sets where only one direction is open.
+MARKS = {ON: (f"{ON}:", "Enter sets: on."), OFF: (f"{OFF}:", "Enter sets: off.")}
+
+
 def _offers(text: str) -> set[str]:
-    return {label for label in (ON, OFF) if f"{label}:" in text}
+    return {label for label, marks in MARKS.items() if any(mark in text for mark in marks)}
+
+
+def _warned(text: str, label: str) -> str:
+    """What is said from the offer of this direction on."""
+    return next(text.split(mark, 1)[1] for mark in MARKS[label] if mark in text)
+
+
+def _told(text: str) -> str:
+    """What is said of the reading itself, without what a press costs."""
+    for said in (*SPEC.cautions.values(), *(mark for marks in MARKS.values() for mark in marks)):
+        text = text.replace(said, "")
+    return text
 
 
 def _says(text: str, *phrases: str) -> None:
@@ -217,7 +233,7 @@ def _says(text: str, *phrases: str) -> None:
 async def test_before_the_press_on_says_a_connected_session_may_stay(surface, use) -> None:
     seen = await use(Daemon("on", "off"), 0)
     assert _offers(seen.before) == {OFF}, surface
-    _says(seen.before.split(f"{OFF}:")[1], "started connected may stay reachable")
+    _says(_warned(seen.before, OFF), "started connected may stay reachable")
 
 
 @pytest.mark.parametrize(("surface", "use"), SURFACES)
@@ -225,7 +241,7 @@ async def test_before_the_press_on_says_a_connected_session_may_stay(surface, us
 async def test_before_the_press_turning_on_says_what_it_does(surface, use, reading) -> None:
     seen = await use(Daemon(reading, "on"), 0)
     assert _offers(seen.before) == ({ON} if reading == "off" else {ON, OFF}), surface
-    warned = seen.before.split(f"{ON}:")[1]
+    warned = _warned(seen.before, ON)
     _says(warned, "Google account", "resume conversations that were cut off", "run commands")
     _says(warned, "use quota", "stays on after a restart")
     if reading == "unknown":
@@ -237,7 +253,7 @@ async def test_after_the_press_on_says_what_can_reach_this_computer(surface, use
     daemon = Daemon("off", "on")
     seen = await use(daemon, 1)
     assert daemon.asked == [RemoteControlState.ACTIVE], surface
-    told = seen.after.split(f"{OFF}:")[0]
+    told = _told(seen.after)
     _says(told, SPEC.title, " on ", "Google account", "until you turn this off")
     _says(told, "a restart does not end it", "cut off may go on", "use quota")
     _says(told, "not shown or managed here")
@@ -248,7 +264,7 @@ async def test_after_the_press_off_says_that_sessions_go_on(surface, use) -> Non
     daemon = Daemon("on", "off")
     seen = await use(daemon, 1)
     assert daemon.asked == [RemoteControlState.INACTIVE], surface
-    told = seen.after.split(f"{ON}:")[0]
+    told = _told(seen.after)
     _says(told, SPEC.title, " off ", "sessions running here go on")
     assert "no phone can reach" not in told and "cannot be reached" not in told
 
@@ -259,7 +275,7 @@ async def test_after_the_press_unknown_gives_the_reason_and_no_direction(
     surface, use, before
 ) -> None:
     seen = await use(Daemon(before, "unknown"), 1)
-    told = seen.after.split(f"{ON}:")[0]
+    told = _told(seen.after)
     _says(told, REASON, "unknown")
     assert not re.search(r"\b(is|now) (on|off)\b|· (on|off)\b|unreachable", told), (surface, told)
     assert "nothing could be read" not in told, "the reason may say what was read"

@@ -159,10 +159,6 @@ class PermissionSettings:
             if profile_id not in self.profiles
         }
 
-    def unoffered_line(self, profile_id: ProfileId) -> str:
-        """The row the terminal draws for such an agent, where the others show their default."""
-        return f"{self.title(profile_id)} · none, it {self._as_it_is(profile_id)}"
-
     def _as_it_is(self, profile_id: ProfileId) -> str:
         return f"runs with the access {self._name(profile_id)} gives"
 

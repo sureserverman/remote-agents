@@ -26,12 +26,20 @@ from owned_sockets import owned_socket
 
 _PYTHON = Path(__file__).resolve().parents[2] / ".venv" / "bin" / "python3"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
-#: Bold: what marks the highlighted option. Every row carries the screen's background code,
-#: so a background match alone holds on all of them (the first draft of this drill pressed
-#: the wrong row that way).
-_BOLD = re.compile(r"\x1b\[(?:[0-9;]*;)?1m")
-
-_ROWS = ("Claude Remote Control", "Claude limits source", "OpenCode limits", "Grok limits")
+#: What is drawn when the page is whole: the five headings, and the rows only one agent has.
+_PAGE = (
+    "REMOTE CONTROL",
+    "Claude · new sessions",
+    "LAUNCH PERMISSIONS",
+    "USAGE LIMITS",
+    "Early reset notice",
+    "RECOVERY",
+    "THIS TERMINAL",
+    "Project order",
+)
+#: The strip under the list names the row under the cursor in full, which the rows do not: "Claude"
+#: is a row under two headings.
+_CLAUDE, _OPENCODE = "Claude limits source: ", "OpenCode limits: "
 
 _REGISTRY = """version: 1
 projects:
@@ -100,8 +108,22 @@ def _row(lines: list[str], title: str) -> str | None:
     return next((_ANSI.sub("", line) for line in lines if title in _ANSI.sub("", line)), None)
 
 
-def _highlighted(lines: list[str], title: str) -> bool:
-    return any(title in _ANSI.sub("", line) and _BOLD.search(line) for line in lines)
+def _strip(lines: list[str]) -> str:
+    """What is under the rule below the list, as one text."""
+    rule = max((at for at, line in enumerate(lines) if "──────" in line), default=len(lines))
+    return " ".join(" ".join(lines[rule + 1 :]).split())
+
+
+async def _walk_to(socket: str, title: str) -> str:
+    """Move the cursor until the strip is about `title`, and confirm it before any Enter: a blind
+    count would press whatever row the list happened to start on."""
+    for _ in range(40):
+        if title in _strip(await _capture(socket)):
+            break
+        await _key(socket, "Down")
+    said = _strip(await _capture(socket))
+    assert title in said, "\n".join(await _capture(socket))
+    return said
 
 
 def _owner_config() -> bytes | None:
@@ -141,55 +163,40 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
 
         async def settings() -> list[str] | None:
             lines = await _capture(socket)
-            return lines if all(_row(lines, title) for title in _ROWS) else None
+            return lines if all(_row(lines, title) for title in _PAGE) else None
 
         lines = await _until(settings, 20.0)
         assert lines, "\n".join(await _capture(socket))
-        before = _row(lines, "Claude limits source")
-        assert before is not None and "status line" in before, before
+        assert [_row(lines, title) for title in _PAGE] == sorted(
+            (_row(lines, title) for title in _PAGE), key=lines.index
+        ), "the sections are not in their order"
         assert "claude_limits_source" not in config.read_text(encoding="utf-8")
 
-        # Walk the highlight onto the row and confirm it before Enter: a blind count would
-        # press whatever row the list happened to start on.
-        for _ in range(30):
-            if _highlighted(await _capture(socket, escapes=True), "Claude limits source"):
-                break
-            await _key(socket, "Down")
-        assert _highlighted(await _capture(socket, escapes=True), "Claude limits source")
+        # What the press turns on is on the screen before it (DEC-169).
+        said = await _walk_to(socket, _CLAUDE)
+        assert "Claude limits source: status line" in said, said
+        assert "Enter sets: usage API (reads your Claude credential, calls Anthropic)" in said, said
         await _key(socket, "Enter")
 
-        async def changed() -> str | None:
-            row = _row(await _capture(socket), "Claude limits source")
-            return row if row and "usage API" in row else None
+        async def changed() -> bool:
+            return "Claude limits source: usage API" in _strip(await _capture(socket))
 
-        after = await _until(changed, 15.0)
-        assert after, "\n".join(await _capture(socket))
+        assert await _until(changed, 15.0), "\n".join(await _capture(socket))
         assert 'claude_limits_source = "usage-api"' in config.read_text(encoding="utf-8")
 
         # OpenCode's row walks three values since 0.86.0 (DEC-170): each press writes the next
         # and redraws its words, and the third press is off again. Under the throwaway HOME
         # `ollama-cloud` finds no login store, so it asks for a sign-in and sends nothing.
-        for _ in range(30):
-            if _highlighted(await _capture(socket, escapes=True), "OpenCode limits"):
-                break
-            await _key(socket, "Down")
-        assert _highlighted(await _capture(socket, escapes=True), "OpenCode limits")
+        await _walk_to(socket, _OPENCODE)
         for value, words in (
-            ("usage-api", "reads the OpenCode service"),
-            ("ollama-cloud", "Ollama Cloud"),
-            ("off", None),
+            ("usage-api", "on (reads the OpenCode service"),
+            ("ollama-cloud", "Ollama Cloud (reads"),
+            ("off", "off Enter sets"),
         ):
             await _key(socket, "Enter")
 
-            async def moved(words: str | None = words) -> str | None:
-                # `OpenCode limits ·` is the row; the notice above the list names the title too.
-                row = _row(await _capture(socket), "OpenCode limits ·")
-                if row is None:
-                    return None
-                # The row sits in the list's frame, so its words are matched inside the line.
-                if words is None:
-                    return row if "OpenCode limits · off " in row else None
-                return row if words in row else None
+            async def moved(words: str = words) -> bool:
+                return f"{_OPENCODE}{words}" in _strip(await _capture(socket))
 
             assert await _until(moved, 15.0), "\n".join(await _capture(socket))
             assert f'opencode_limits_source = "{value}"' in config.read_text(encoding="utf-8")

@@ -52,6 +52,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+import settings_page
 from backends import (
     CODEX_HOST,
     FakeHostRemoteControl,
@@ -204,20 +205,9 @@ def _context(
     )
 
 
-def _rows(app: RemoteAgentsTui) -> list[str]:
-    """Every row the position on screen drew, in order."""
-    choices = app.screen.query_one("#choices", OptionList)
-    return [str(choices.get_option_at_index(index).prompt) for index in range(choices.option_count)]
-
-
 def _row(app: RemoteAgentsTui, title: str) -> str:
-    """The one row naming `title`, which is how a row is found without counting positions."""
-    drawn = _rows(app)
-    matching = [row for row in drawn if title in row]
-    assert len(matching) == 1, f"expected exactly one {title} row, drew {drawn}"
-    # The row's own line. The Codex row draws what its press costs on the lines under it
-    # (DEC-169); `test_tui_host_remote_control.py` pins those.
-    return matching[0].splitlines()[0]
+    """What the one row about `title` says: `<full title> · <the row's short value>`."""
+    return settings_page.reading(app, title)
 
 
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
@@ -304,8 +294,8 @@ async def test_a_host_that_declares_neither_draws_no_row_for_either() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        assert not any(line.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for line in _rows(app))
-        assert not any(line.startswith(CODEX_HOST.title) for line in _rows(app))
+        assert not settings_page.is_drawn(app, REMOTE_CONTROL_DEFAULT_TITLE)
+        assert not settings_page.is_drawn(app, CODEX_HOST.title)
 
 
 # --- The Claude row -------------------------------------------------------------------
@@ -372,7 +362,7 @@ async def test_no_claude_row_is_drawn_where_no_stored_default_is_declared() -> N
         await pilot.pause()
         await _open_settings(app, pilot)
         assert isinstance(app.screen, SettingsScreen)
-        assert not any(line.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for line in _rows(app))
+        assert not settings_page.is_drawn(app, REMOTE_CONTROL_DEFAULT_TITLE)
         assert not announcements(app)
 
 
@@ -440,7 +430,7 @@ async def test_no_codex_row_is_drawn_where_no_switch_is_declared() -> None:
         await pilot.pause()
         await _open_settings(app, pilot)
         assert isinstance(app.screen, SettingsScreen)
-        assert not any(line.startswith(CODEX_HOST.title) for line in _rows(app))
+        assert not settings_page.is_drawn(app, CODEX_HOST.title)
 
 
 # --- Getting in and out ----------------------------------------------------------------
@@ -546,7 +536,8 @@ async def test_the_cursor_stays_on_the_row_that_was_just_pressed() -> None:
         await _open_settings(app, pilot)
         await pilot.press("down")
         await pilot.pause()
-        assert app.screen.query_one("#choices", OptionList).highlighted == 1, "on the Codex row"
+        codex = settings_page.row_id(app, CODEX_HOST.title)
+        assert settings_page.highlighted(app) == codex, "the cursor is on the Codex row"
 
         await pilot.press("enter")
         await pilot.pause()
@@ -556,7 +547,7 @@ async def test_the_cursor_stays_on_the_row_that_was_just_pressed() -> None:
         await asyncio.sleep(0)
         await pilot.pause()
 
-        assert app.screen.query_one("#choices", OptionList).highlighted == 1, (
+        assert settings_page.highlighted(app) == codex, (
             "the cursor left the row the owner acted on, so the next Enter would change the "
             "other provider's setting"
         )
@@ -625,9 +616,9 @@ async def test_read_failures_and_recovery_are_visible_per_setting(port_name, met
     app = RemoteAgentsTui(replace(context, backend=_wire(context.backend, port_name, port)))
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
-        failed = [line for line in _rows(app) if "Could not read" in line]
+        failed = [row.id for row in settings_page.rows(app) if row.word == "Could not read"]
         assert len(failed) == 1
-        title = failed[0].split(" · ")[0]
+        title = settings_page.full_title(app, failed[0])
         neighbor = (
             CODEX_HOST.title
             if title == REMOTE_CONTROL_DEFAULT_TITLE
@@ -878,18 +869,8 @@ async def test_presses_that_follow_each_other_are_all_taken(port_name, title, sh
 
 
 async def _press_row(app: RemoteAgentsTui, pilot, title: str) -> None:
-    """Move the cursor onto the row naming `title` and press it."""
-    choices = app.screen.query_one("#choices", OptionList)
-    target = next(
-        index
-        for index in range(choices.option_count)
-        if title in str(choices.get_option_at_index(index).prompt)
-    )
-    while (choices.highlighted or 0) != target:
-        await pilot.press("down" if (choices.highlighted or 0) < target else "up")
-        await pilot.pause()
-    await pilot.press("enter")
-    await pilot.pause()
+    """Move the cursor onto the row about `title` and press it."""
+    await settings_page.press(app, pilot, title)
 
 
 async def test_the_theme_row_flips_the_app_theme_and_remembers_it(tmp_path: Path) -> None:
@@ -1237,7 +1218,8 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
     """The rows swept from `settings_rows`, so the count is the declaration and not a numeral
     in a docstring that the list grows past. With every declared setting wired, as production
     wires them, the screen holds thirteen rows: the stored default first, the declared limits
-    switches after launch permissions in registry order (ARCH-10)."""
+    switches after launch permissions in registry order (ARCH-10). None may go missing when a row
+    changes its place."""
     from remote_agents.adapters.tui.screens import settings as module
 
     context = _context(
@@ -1258,8 +1240,7 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        drawn = [choices.get_option_at_index(i).id for i in range(choices.option_count)]
+        drawn = [row.id for row in settings_page.rows(app)]
 
         assert drawn == list(module.settings_rows(backend))
         assert len(drawn) == len(set(drawn)) == 13, "every row needs a stable id of its own"
@@ -1272,7 +1253,7 @@ async def test_the_screen_draws_its_rows_in_the_declared_order(tmp_path: Path) -
 
 
 async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path: Path) -> None:
-    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_SHORT, LIMITS_SOURCE_TITLE
 
     context = _with_limits_source(
         _context(preferences_path=tmp_path / "preferences.json"), FakeLimitsSource()
@@ -1283,14 +1264,14 @@ async def test_the_limits_source_row_reads_the_hop_on_a_default_config(tmp_path:
         await _open_settings(app, pilot)
 
         assert _row(app, LIMITS_SOURCE_TITLE) == (
-            f"{LIMITS_SOURCE_TITLE} · {LIMITS_SOURCE_LABELS['status-line']}"
+            f"{LIMITS_SOURCE_TITLE} · {LIMITS_SOURCE_SHORT['status-line']}"
         )
 
 
 async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_returns(
     tmp_path: Path,
 ) -> None:
-    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_SHORT, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource()
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1301,17 +1282,17 @@ async def test_one_press_on_the_limits_source_row_writes_the_api_and_a_second_re
 
         await _press_row(app, pilot, LIMITS_SOURCE_TITLE)
         assert port.writes == ["usage-api"]
-        assert LIMITS_SOURCE_LABELS["usage-api"] in _row(app, LIMITS_SOURCE_TITLE)
+        assert LIMITS_SOURCE_SHORT["usage-api"] in _row(app, LIMITS_SOURCE_TITLE)
 
         await _press_row(app, pilot, LIMITS_SOURCE_TITLE)
         assert port.writes == ["usage-api", "status-line"]
-        assert _row(app, LIMITS_SOURCE_TITLE).endswith(LIMITS_SOURCE_LABELS["status-line"])
+        assert _row(app, LIMITS_SOURCE_TITLE).endswith(LIMITS_SOURCE_SHORT["status-line"])
 
 
 async def test_a_refused_limits_source_write_reads_as_a_refusal(tmp_path: Path) -> None:
     """The port cannot raise to say it declined, so the row compares the read-back against
     what the press intended -- the same detection the Claude row makes, for the same reason."""
-    from limits_words import LIMITS_SOURCE_LABELS, LIMITS_SOURCE_TITLE
+    from limits_words import LIMITS_SOURCE_SHORT, LIMITS_SOURCE_TITLE
 
     port = FakeLimitsSource(refuse=True)
     context = _with_limits_source(_context(preferences_path=tmp_path / "preferences.json"), port)
@@ -1323,7 +1304,7 @@ async def test_a_refused_limits_source_write_reads_as_a_refusal(tmp_path: Path) 
         await _press_row(app, pilot, LIMITS_SOURCE_TITLE)
 
         assert port.writes == ["usage-api"]
-        assert LIMITS_SOURCE_LABELS["status-line"] in _row(app, LIMITS_SOURCE_TITLE)
+        assert LIMITS_SOURCE_SHORT["status-line"] in _row(app, LIMITS_SOURCE_TITLE)
         said = " ".join(announcements(app))
         assert LIMITS_SOURCE_TITLE in said, said
         assert "still" in said.lower(), said
@@ -1372,7 +1353,7 @@ async def test_a_host_with_no_claude_switch_draws_no_row_for_it(tmp_path: Path) 
         await pilot.pause()
         await _open_settings(app, pilot)
 
-        assert not any(line.startswith(LIMITS_SOURCE_TITLE) for line in _rows(app))
+        assert not settings_page.is_drawn(app, LIMITS_SOURCE_TITLE)
 
 
 def test_the_limits_switches_are_read_as_a_declared_backend_field_not_probed() -> None:
@@ -1509,10 +1490,7 @@ def _cursor_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
 
 
 async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Path) -> None:
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import CURSOR_LIMITS_SOURCE_SHORT, CURSOR_LIMITS_SOURCE_TITLE
 
     app = _cursor_app(tmp_path, FakeCursorLimitsSource())
     async with app.run_test() as pilot:
@@ -1520,7 +1498,7 @@ async def test_the_cursor_limits_row_reads_off_on_a_default_config(tmp_path: Pat
         await _open_settings(app, pilot)
 
         assert _row(app, CURSOR_LIMITS_SOURCE_TITLE) == (
-            f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_LABELS['off']}"
+            f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_SHORT['off']}"
         )
 
 
@@ -1529,10 +1507,7 @@ async def test_turning_cursor_limits_on_is_one_press_that_writes_usage_api_once(
 ) -> None:
     """Enter on the row, as the owner presses it: no question comes up (DEC-169), the value
     is written once, and the redrawn row carries the label that names the read and the call."""
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import CURSOR_LIMITS_SOURCE_SHORT, CURSOR_LIMITS_SOURCE_TITLE
 
     port = FakeCursorLimitsSource()
     app = _cursor_app(tmp_path, port)
@@ -1545,16 +1520,13 @@ async def test_turning_cursor_limits_on_is_one_press_that_writes_usage_api_once(
         assert isinstance(app.screen, SettingsScreen), "on is one press, with no question"
         assert port.writes == ["usage-api"]
         assert _row(app, CURSOR_LIMITS_SOURCE_TITLE) == (
-            f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_LABELS['usage-api']}"
+            f"{CURSOR_LIMITS_SOURCE_TITLE} · {CURSOR_LIMITS_SOURCE_SHORT['usage-api']}"
         )
         assert CURSOR_LIMITS_SOURCE_TITLE in status(app)
 
 
 async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import CURSOR_LIMITS_SOURCE_SHORT, CURSOR_LIMITS_SOURCE_TITLE
 
     port = FakeCursorLimitsSource("usage-api")
     app = _cursor_app(tmp_path, port)
@@ -1566,14 +1538,11 @@ async def test_turning_cursor_limits_off_asks_nothing(tmp_path: Path) -> None:
 
         assert isinstance(app.screen, SettingsScreen), "off is one press, with no question"
         assert port.writes == ["off"]
-        assert _row(app, CURSOR_LIMITS_SOURCE_TITLE).endswith(CURSOR_LIMITS_SOURCE_LABELS["off"])
+        assert _row(app, CURSOR_LIMITS_SOURCE_TITLE).endswith(CURSOR_LIMITS_SOURCE_SHORT["off"])
 
 
 async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) -> None:
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        CURSOR_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import CURSOR_LIMITS_SOURCE_SHORT, CURSOR_LIMITS_SOURCE_TITLE
 
     port = FakeCursorLimitsSource("usage-api", refuse=True)
     app = _cursor_app(tmp_path, port)
@@ -1584,7 +1553,7 @@ async def test_a_refused_cursor_limits_write_reads_as_a_refusal(tmp_path: Path) 
         await _press_row(app, pilot, CURSOR_LIMITS_SOURCE_TITLE)
 
         assert port.writes == ["off"]
-        assert CURSOR_LIMITS_SOURCE_LABELS["usage-api"] in _row(app, CURSOR_LIMITS_SOURCE_TITLE)
+        assert CURSOR_LIMITS_SOURCE_SHORT["usage-api"] in _row(app, CURSOR_LIMITS_SOURCE_TITLE)
         said = " ".join(announcements(app))
         assert CURSOR_LIMITS_SOURCE_TITLE in said and "still" in said.lower(), said
 
@@ -1597,14 +1566,11 @@ async def test_a_host_with_no_cursor_switch_draws_no_row_for_it(tmp_path: Path) 
         await pilot.pause()
         await _open_settings(app, pilot)
 
-        assert not any(line.startswith(CURSOR_LIMITS_SOURCE_TITLE) for line in _rows(app))
+        assert not settings_page.is_drawn(app, CURSOR_LIMITS_SOURCE_TITLE)
 
 
 def test_the_cursor_limits_words_cover_exactly_the_config_s_closed_set() -> None:
-    from limits_words import (
-        CURSOR_LIMITS_SOURCE_LABELS,
-        next_cursor_limits_source,
-    )
+    from limits_words import CURSOR_LIMITS_SOURCE_LABELS, next_cursor_limits_source
 
     from remote_agents.config import CURSOR_LIMITS_SOURCES, DEFAULT_CURSOR_LIMITS_SOURCE
 
@@ -1631,34 +1597,26 @@ def _opencode_app(tmp_path: Path, port: object | None) -> RemoteAgentsTui:
 async def test_turning_opencode_limits_on_is_one_press_that_writes_usage_api_once(
     tmp_path: Path,
 ) -> None:
-    from limits_words import (
-        OPENCODE_LIMITS_SOURCE_LABELS,
-        OPENCODE_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import OPENCODE_LIMITS_SOURCE_SHORT, OPENCODE_LIMITS_SOURCE_TITLE
 
     port = FakeCursorLimitsSource()
     app = _opencode_app(tmp_path, port)
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
-            OPENCODE_LIMITS_SOURCE_LABELS["off"]
-        )
+        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(OPENCODE_LIMITS_SOURCE_SHORT["off"])
 
         await _press_row(app, pilot, OPENCODE_LIMITS_SOURCE_TITLE)
 
         assert isinstance(app.screen, SettingsScreen), "on is one press, with no question"
         assert port.writes == ["usage-api"]
         assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
-            OPENCODE_LIMITS_SOURCE_LABELS["usage-api"]
+            OPENCODE_LIMITS_SOURCE_SHORT["usage-api"]
         )
 
 
 async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
-    from limits_words import (
-        OPENCODE_LIMITS_SOURCE_LABELS,
-        OPENCODE_LIMITS_SOURCE_TITLE,
-    )
+    from limits_words import OPENCODE_LIMITS_SOURCE_SHORT, OPENCODE_LIMITS_SOURCE_TITLE
 
     # `ollama-cloud` is the last value since 0.86.0 (DEC-170); the press after it is off.
     port = FakeCursorLimitsSource("ollama-cloud")
@@ -1669,16 +1627,11 @@ async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
         await _press_row(app, pilot, OPENCODE_LIMITS_SOURCE_TITLE)
         assert isinstance(app.screen, SettingsScreen)
         assert port.writes == ["off"]
-        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(
-            OPENCODE_LIMITS_SOURCE_LABELS["off"]
-        )
+        assert _row(app, OPENCODE_LIMITS_SOURCE_TITLE).endswith(OPENCODE_LIMITS_SOURCE_SHORT["off"])
 
 
 def test_the_opencode_limits_words_cover_the_closed_set() -> None:
-    from limits_words import (
-        OPENCODE_LIMITS_SOURCE_LABELS,
-        next_opencode_limits_source,
-    )
+    from limits_words import OPENCODE_LIMITS_SOURCE_LABELS, next_opencode_limits_source
 
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
@@ -1896,3 +1849,134 @@ def test_the_restart_resume_switch_is_a_declared_backend_field() -> None:
 
     assert "resume_interrupted" in {field.name for field in fields(Backend)}
     assert Backend(sessions=object(), projects=object()).resume_interrupted is None
+
+
+# --- Five sections, one line for each row ------------------------------------------------
+
+
+_HEADINGS = ["REMOTE CONTROL", "LAUNCH PERMISSIONS", "USAGE LIMITS", "RECOVERY", "THIS TERMINAL"]
+
+
+def _full_app(tmp_path: Path) -> RemoteAgentsTui:
+    """A host with a row of every kind."""
+    context = _context(
+        preferences_path=tmp_path / "preferences.json",
+        claude_default=FakeRemoteControlDefault(RemoteControlDefault.ON),
+        host_remote_control=FakeHostRemoteControl(HostConnection.DISABLED),
+    )
+    backend = with_declared_limits(
+        context.backend,
+        claude=FakeLimitsSource(),
+        cursor_agent=FakeCursorLimitsSource(),
+        opencode=FakeCursorLimitsSource(),
+    )
+    presets = AsyncMock()
+    presets.read.return_value = PermissionPreset.ASK
+    return RemoteAgentsTui(
+        replace(context, backend=replace(backend, permission_presets=_presets(presets)))
+    )
+
+
+async def test_every_row_is_one_line_under_its_heading(tmp_path: Path) -> None:
+    app = _full_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        drawn = settings_page.sections(app)
+
+        assert [heading for heading, _rows in drawn] == _HEADINGS
+        assert [[row.title for row in rows] for _heading, rows in drawn] == [
+            ["Claude · new sessions", "Codex · this computer", "OpenCode · this computer"],
+            ["Codex"],
+            ["Claude", "OpenCode", "Grok", "Early reset notice"],
+            ["Resume after a limit lifts", "Resume after restart", "Roll over on handoff"],
+            ["Theme", "Project order"],
+        ]
+        for _heading, rows in drawn:
+            for row in rows:
+                assert "\n" not in row.text, "what a press costs is the strip's, not the row's"
+                assert "Enter sets" not in row.text and "A press sets" not in row.text
+        starts = {
+            row.text.index(row.word, len(row.title)) for _heading, rows in drawn for row in rows
+        }
+        assert len(starts) == 1, "the values are not in one column"
+
+
+async def test_the_cursor_steps_over_every_heading_both_ways(tmp_path: Path) -> None:
+    app = _full_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        order = [row.id for row in settings_page.rows(app)]
+        assert settings_page.highlighted(app) == order[0], "the cursor opens on the first row"
+        for key, wanted in (("down", order[1:]), ("up", order[-2::-1])):
+            for row in wanted:
+                await pilot.press(key)
+                assert settings_page.highlighted(app) == row
+        await pilot.press("end")
+        assert settings_page.highlighted(app) == order[-1]
+        await pilot.press("home")
+        assert settings_page.highlighted(app) == order[0]
+        assert app.screen.query_one("#choices", OptionList).scroll_offset.y == 0, (
+            "the first heading is off the screen while its first row is under the cursor"
+        )
+
+
+async def test_a_heading_answers_neither_a_click_nor_enter(tmp_path: Path) -> None:
+    app = _full_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        before = settings_page.drawn(app)
+        app.screen.choose = AsyncMock()
+        choices = app.screen.query_one("#choices", OptionList)
+        lines = [choices.render_line(y).text for y in range(choices.size.height)]
+        for heading in _HEADINGS[:2]:
+            at = next(y for y, line in enumerate(lines) if heading in line)
+            await pilot.click("#choices", offset=(5, at + choices.gutter.top))
+            await pilot.pause()
+        app.screen.choose.assert_not_awaited()
+        assert settings_page.highlighted(app) == settings_page.rows(app)[0].id
+        assert settings_page.drawn(app) == before
+
+
+async def test_a_heading_is_as_readable_as_a_row(tmp_path: Path) -> None:
+    """A disabled option is muted by default, which is how this surface says "nothing here"."""
+    app = _full_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        colours = {
+            segment.text.strip(): segment.style.color
+            for y in range(choices.size.height)
+            for segment in choices.render_line(y)
+            if segment.text.strip()
+        }
+        row = next(colours[text] for text in colours if text.startswith("Codex · this"))
+        for heading in _HEADINGS[:2]:
+            assert colours[heading] == row
+
+
+async def test_a_section_with_nothing_wired_says_so(tmp_path: Path) -> None:
+    app = RemoteAgentsTui(_context(preferences_path=tmp_path / "preferences.json"))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        headings = {row.title: row.word for row in settings_page.drawn(app) if not row.enabled}
+        assert headings["LAUNCH PERMISSIONS"] == "unavailable"
+        assert headings["USAGE LIMITS"] == "USAGE LIMITS", "its rows say what they hold"
+
+
+async def test_a_narrow_pane_shortens_the_title_and_keeps_the_value(tmp_path: Path) -> None:
+    app = _full_app(tmp_path)
+    async with app.run_test(size=(36, 40)) as pilot:
+        await pilot.pause()
+        await _open_settings(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        lines = [choices.render_line(y).text for y in range(choices.size.height)]
+        assert any("Ask me" in line for line in lines)
+        assert any("Codex · th" in line and "…  off" in line for line in lines), lines
+        await pilot.resize_terminal(100, 40)
+        await pilot.pause()
+        assert settings_page.row(app, CODEX_HOST.title).title == "Codex · this computer"

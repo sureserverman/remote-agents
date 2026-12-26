@@ -14,6 +14,7 @@ from dataclasses import replace
 from html import unescape
 
 import pytest
+import settings_page
 from backends import FakeHostPairingService, SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
@@ -144,12 +145,7 @@ async def _tui_facts(pairing: FakeHostPairingService) -> tuple[str, list[str]]:
         await pilot.press(SETTINGS_KEY)
         await pilot.pause()
         assert isinstance(app.screen, SettingsScreen)
-        choices = app.screen.query_one("#choices", OptionList)
-        row = next(
-            str(choices.get_option_at_index(i).prompt)
-            for i in range(choices.option_count)
-            if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-        )
+        row = await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
         if not opencode_pairing_actions(pairing.current):
             await app.screen.confirm_opencode_pairing()
             await pilot.pause()

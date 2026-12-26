@@ -17,9 +17,9 @@ import re
 from html import unescape
 
 import pytest
+import settings_page
 from backends import SessionUseCaseDouble, backend_for
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
@@ -166,38 +166,33 @@ def _app(switch: _Switch, stored: _StoredDefault) -> RemoteAgentsTui:
     )
 
 
-async def _open_settings(app: RemoteAgentsTui, pilot) -> list[tuple[str, str]]:
+async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
     await pilot.pause()
     await pilot.press(SETTINGS_KEY)
     await pilot.pause()
     assert isinstance(app.screen, SettingsScreen)
-    choices = app.screen.query_one("#choices", OptionList)
-    return [
-        (str(option.id), str(option.prompt))
-        for option in (choices.get_option_at_index(i) for i in range(choices.option_count))
-    ]
 
 
 async def _tui_limits(switch: _Switch) -> tuple[str, str, str]:
     app = _app(switch, _StoredDefault())
     async with app.run_test() as pilot:
-        rows = await _open_settings(app, pilot)
-        before = "\n".join(line for _, line in rows)
-        key, row = next((key, line) for key, line in rows if line.startswith(SPEC.title))
+        await _open_settings(app, pilot)
+        before = await settings_page.read(app, pilot, SPEC.title)
+        key = settings_page.row_id(app, SPEC.title)
         await asyncio.wait_for(app.screen.choose(key), timeout=5)
         await pilot.pause()
         assert isinstance(app.screen, SettingsScreen), "the press opened something"
-        choices = app.screen.query_one("#choices", OptionList)
-        after = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-        return row, next(line for line in after if line.startswith(SPEC.title)), before
+        after = settings_page.told(app, SPEC.title)
+        # What the row holds is what is said before what Enter sets.
+        return before.split("Enter sets")[0], after.split("Enter sets")[0], before
 
 
 async def _tui_remote(stored: _StoredDefault) -> str:
     app = _app(_Switch("off"), stored)
     async with app.run_test() as pilot:
-        rows = await _open_settings(app, pilot)
-        key, row = next((key, line) for key, line in rows if line.startswith(REMOTE_TITLE))
-        await app.screen.choose(key)
+        await _open_settings(app, pilot)
+        row = await settings_page.read(app, pilot, REMOTE_TITLE)
+        await app.screen.choose(settings_page.row_id(app, REMOTE_TITLE))
         await pilot.pause()
         return row
 

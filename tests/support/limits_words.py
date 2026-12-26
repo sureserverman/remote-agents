@@ -15,12 +15,15 @@ from remote_agents.application.provider_settings import next_choice
 
 LIMITS_SOURCE_TITLE = _CLAUDE.title
 LIMITS_SOURCE_LABELS = dict(_CLAUDE.labels)
+LIMITS_SOURCE_SHORT = dict(_CLAUDE.short)
 
 CURSOR_LIMITS_SOURCE_TITLE = _CURSOR.title
 CURSOR_LIMITS_SOURCE_LABELS = dict(_CURSOR.labels)
+CURSOR_LIMITS_SOURCE_SHORT = dict(_CURSOR.short)
 
 OPENCODE_LIMITS_SOURCE_TITLE = _OPENCODE.title
 OPENCODE_LIMITS_SOURCE_LABELS = dict(_OPENCODE.labels)
+OPENCODE_LIMITS_SOURCE_SHORT = dict(_OPENCODE.short)
 
 
 def next_limits_source(current: str) -> str:
