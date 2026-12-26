@@ -468,6 +468,15 @@ async function main() {
       session_id: "sess-1" }));
     record("pending-question helper clears the file on resume",
            mod.clearPendingQuestion(pRepo, "sess-1") === true && !existsSync(pFilePath));
+    writeFileSync(pFilePath, "{bad");
+    record("pending-question clear refuses malformed markers",
+           mod.clearPendingQuestion(pRepo, "sess-1") === false && existsSync(pFilePath));
+    writeFileSync(pFilePath, JSON.stringify({ question: "x".repeat(9000), options: [],
+      asked_at: new Date().toISOString(), status: "pending",
+      session_id: "sess-1" }));
+    record("pending-question clear refuses oversized markers",
+           mod.clearPendingQuestion(pRepo, "sess-1") === false && existsSync(pFilePath));
+    rmSync(pFilePath);
     const cRepo = makeRepo("model-override").repo;
     mod.captureSample({ sessionId: "sess-m", cwd: cRepo, provider: "p", modelId: "old",
       modelContextWindow: 1000, usage: { tokens: 500, contextWindow: 1000, percent: 50 },

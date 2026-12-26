@@ -36,6 +36,7 @@ export const MAX_BINDING_AGE_S = 12 * 3600;
 export const MAX_STORE_BYTES = 64 * 1024;
 export const MAX_BINDING_BYTES = 64 * 1024;
 export const MAX_STATE_BYTES = 8 * 1024 * 1024;
+export const PENDING_QUESTION_MAX_BYTES = 8192;
 export const MAX_SESSIONS = 8;
 export const MAX_BINDINGS = 32;
 export const MAX_SCAN = 200;
@@ -280,7 +281,7 @@ export function pathExists(path: string): boolean {
 
 export function pendingQuestionForSession(cwd: string, sessionId: string): boolean {
   if (!sessionId) return false;
-  const doc = safeReadJson(cwd, "pending-question.json", 8192);
+  const doc = safeReadJson(cwd, "pending-question.json", PENDING_QUESTION_MAX_BYTES);
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
   return doc.status === "pending" && doc.session_id === sessionId;
 }
@@ -291,10 +292,9 @@ export function clearPendingQuestion(cwd: string, sessionId?: string): boolean {
   try {
     const path = join(dir, "pending-question.json");
     if (sessionId) {
-      const doc = safeReadJson(cwd, "pending-question.json", 8192);
-      if (doc && typeof doc === "object" && !Array.isArray(doc)
-          && typeof doc.session_id === "string" && doc.session_id
-          && doc.session_id !== sessionId) {
+      const doc = safeReadJson(cwd, "pending-question.json", PENDING_QUESTION_MAX_BYTES);
+      if (!doc || typeof doc !== "object" || Array.isArray(doc)
+          || typeof doc.session_id !== "string" || doc.session_id !== sessionId) {
         return false;
       }
     }

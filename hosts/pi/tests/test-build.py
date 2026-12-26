@@ -231,6 +231,7 @@ def ask_owner_behavior_checks():
 import fs from "node:fs";
 import path from "node:path";
 import factory from "./src/index.ts";
+import * as telemetry from "./src/telemetry.ts";
 const commands = {}, tools = {}, handlers = {};
 factory({
   on(event, fn) { (handlers[event] ||= []).push(fn); },
@@ -264,6 +265,24 @@ if (typeof beforeStart === "function") {
 } else {
   out.pendingHookMissing = true;
 }
+const bigQuestion = "Q".repeat(20000) + "\\n" + "é".repeat(1000);
+const bigOptions = Array.from({ length: 100 }, (_, i) => `opt-${i}-` + "x".repeat(300));
+out.big = await ask.execute("7", { question: bigQuestion, options: bigOptions }, null, null,
+  { hasUI: false, cwd: project, sessionManager: sessionCtx });
+const bigText = fs.readFileSync(pfile, "utf-8");
+const bigDoc = JSON.parse(bigText);
+out.bigBytes = Buffer.byteLength(bigText, "utf8");
+out.bigQuestion = bigDoc.question;
+out.bigSession = bigDoc.session_id;
+out.bigStatus = bigDoc.status;
+out.bigPending = telemetry.pendingQuestionForSession(project, "sess-ask");
+fs.writeFileSync(pfile, "{bad");
+out.badClear = telemetry.clearPendingQuestion(project, "sess-ask");
+out.badExists = fs.existsSync(pfile);
+fs.writeFileSync(pfile, JSON.stringify({ question: "x".repeat(9000), options: [],
+  asked_at: new Date().toISOString(), status: "pending", session_id: "sess-ask" }));
+out.oversizeClear = telemetry.clearPendingQuestion(project, "sess-ask");
+out.oversizeExists = fs.existsSync(pfile);
 out.selected = await ask.execute("3", { question: "Which color?", options: ["red", "blue"] },
   null, null, { hasUI: true, ui: { select: async () => "blue", input: async () => "unused" } });
 out.cancelled = await ask.execute("4", { question: "Which color?", options: ["red", "blue"] },
@@ -305,6 +324,20 @@ console.log(JSON.stringify(out));
               and d.get("pendingAfterCustom") is True
               and d.get("pendingAfterOtherUser") is True
               and d.get("pendingAfterUser") is False, repr(d))
+        check("ask_owner bounds an oversized pending marker under the read cap",
+              d.get("big", {}).get("details", {}).get("persisted") is True
+              and 0 < d.get("bigBytes", 0) <= 8192
+              and "truncated" in str(d.get("bigQuestion", ""))
+              and d.get("bigSession") == "sess-ask"
+              and d.get("bigStatus") == "pending"
+              and d.get("bigPending") is True,
+              repr({k: d.get(k) for k in ("bigBytes", "bigQuestion", "bigSession",
+                                          "bigStatus", "bigPending")})[:500])
+        check("pending-question clear refuses unparsable or oversized markers",
+              d.get("badClear") is False and d.get("badExists") is True
+              and d.get("oversizeClear") is False and d.get("oversizeExists") is True,
+              repr({k: d.get(k) for k in ("badClear", "badExists",
+                                          "oversizeClear", "oversizeExists")}))
         sel = d.get("selected", {})
         check("ask_owner returns an owner-selected answer from select",
               sel.get("details", {}).get("answered") is True

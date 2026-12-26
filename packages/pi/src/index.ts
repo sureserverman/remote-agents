@@ -26,6 +26,7 @@ import {
   clearPendingQuestion,
   invalidateSession,
   observeCompaction,
+  PENDING_QUESTION_MAX_BYTES,
   pendingQuestionForSession,
   switchSession,
 } from "./telemetry.ts";
@@ -46,6 +47,40 @@ const ASK_OWNER_PARAMS = Type.Object({
     description: "Optional fixed choices; omit for free-form input.",
   })),
 });
+
+function serializePendingQuestion(question: string, options: string[], sessionId: string): string {
+  const askedAt = new Date().toISOString();
+  const make = (q: string, opts: string[]) => `${JSON.stringify({
+    question: q,
+    options: opts,
+    asked_at: askedAt,
+    status: "pending",
+    ...(sessionId ? { session_id: sessionId } : {}),
+  }, null, 2)}\n`;
+  const fits = (text: string) => Buffer.byteLength(text, "utf8") <= PENDING_QUESTION_MAX_BYTES;
+  let opts = options.slice(0, 32).map((o) => (o.length > 256 ? `${o.slice(0, 255)}…` : o));
+  let q = question;
+  while (opts.length > 0 && !fits(make(q, opts))) opts = opts.slice(0, -1);
+  if (!fits(make(q, opts))) {
+    const chars = Array.from(q);
+    let low = 0;
+    let high = chars.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      const candidate = `${chars.slice(0, mid).join("")}… [truncated]`;
+      if (fits(make(candidate, opts))) low = mid;
+      else high = mid - 1;
+    }
+    q = low > 0 ? `${chars.slice(0, low).join("")}… [truncated]` : "[question omitted: too large]";
+  }
+  let text = make(q, opts);
+  if (!fits(text)) {
+    opts = [];
+    q = "[question omitted: too large]";
+    text = make(q, opts);
+  }
+  return text;
+}
 
 const DISPATCH_REQUEST = Type.Object({
   role: Type.String({
@@ -151,8 +186,9 @@ export default function (pi: ExtensionAPI): void {
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     try {
       if (event?.messageType !== "user") return;
+      const sid = sessionIdOf(ctx);
       const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : "";
-      if (cwd) clearPendingQuestion(cwd, sessionIdOf(ctx) || undefined);
+      if (sid && cwd) clearPendingQuestion(cwd, sid);
     } catch {
       /* pending-question lifecycle never breaks the host */
     }
@@ -406,10 +442,8 @@ export default function (pi: ExtensionAPI): void {
         const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
         const ownerSession = typeof ctx?.sessionManager?.getSessionId === "function"
           ? String(ctx.sessionManager.getSessionId() || "") : "";
-        writeFileSync(tmp, `${JSON.stringify({
-          question, options, asked_at: new Date().toISOString(), status: "pending",
-          ...(ownerSession ? { session_id: ownerSession } : {}),
-        }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+        writeFileSync(tmp, serializePendingQuestion(question, options, ownerSession),
+          { mode: 0o600, flag: "wx" });
         renameSync(tmp, file);
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
