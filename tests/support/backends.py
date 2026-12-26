@@ -103,6 +103,11 @@ def declared_limits(**ports: object) -> dict:
     }
 
 
+def accounts_of(*agents: str) -> dict:
+    """`Backend.limit_accounts` of a host with these agents alone, and no switch."""
+    return {account: s for account, s in declared_limits().items() if str(account) in agents}
+
+
 def with_declared_limits(backend: Backend, **ports: object) -> Backend:
     """`backend` with these limits switches wired over the ones it already has (a `None` port
     unwires one), still in registry order -- for a test that adds one switch at a time."""

@@ -81,6 +81,7 @@ import pytest
 from backends import (
     FakeHostPairingService,
     SessionUseCaseDouble,
+    accounts_of,
     backend_for,
     codex_host,
     declared_limits,
@@ -92,6 +93,7 @@ from tui_positions import position
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import ALL_SCREENS
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_queue import QueueEntry
@@ -136,6 +138,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
+from remote_agents.ports.limit_account import AccountId, AccountLimits, RowLayout
 
 _SNAPSHOTS = Path(__file__).parent / "snapshots"
 
@@ -604,7 +607,7 @@ def _context(
     activity_feed=None,
     limits=None,
     usage=None,
-    cursor: bool = False,
+    accounts: tuple[str, ...] = ("claude", "codex"),
 ) -> TuiContext:
     """The collaborators every capture is driven against.
 
@@ -624,6 +627,7 @@ def _context(
             conversations=_Conversations() if conversations is None else conversations,  # type: ignore[arg-type]
             activity_feed=_activity_reader() if activity_feed is None else activity_feed,
             limits=_limits_reader() if limits is None else limits,
+            limit_accounts=accounts_of(*accounts),
             host_remote_controls=codex_host(_HostRemoteControl()),
             # Wired here, not only in `_settings_context`, because the limits pane draws
             # `remote_control_default_line` directly above its host line -- so leaving it out
@@ -644,9 +648,6 @@ def _context(
         profiles=(
             ProfileAvailability("claude", True),
             ProfileAvailability("codex", False, "not installed on this host"),
-            # Only for the states that photograph its limits row: every other baseline was
-            # captured on a host offering two agents, and a third would move all of them.
-            *((ProfileAvailability("cursor-agent", True),) if cursor else ()),
         ),
         attach_argv=lambda session_id: (
             "tmux",
@@ -1196,7 +1197,7 @@ def _cursor_pools_reader():
 
 
 def _cursor_off_reader():
-    """Cursor's answer on an untouched host: the switch is off, and the row says where it is."""
+    """Cursor's answer with its switch off, which draws no row at all (DEC-200)."""
     return _cursor_reader(
         AgentLimits(
             ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
@@ -1204,8 +1205,66 @@ def _cursor_off_reader():
     )
 
 
+def _accounts_context() -> TuiContext:
+    """Five accounts on the fixed grid and one whose cells are named: the mixed table."""
+    soon, later = datetime.now(UTC) + timedelta(hours=2, minutes=1), _in_days(3)
+
+    def reading(account: str, five_hour: float | None, week: float, *more: UsageWindow):
+        first = () if five_hour is None else (UsageWindow("5h", five_hour, resets_at=soon),)
+        return AccountLimits(
+            AccountId(account), (*first, UsageWindow("week", week, resets_at=later), *more)
+        )
+
+    readings = (
+        reading("claude", 16.0, 25.0),
+        reading("codex", 0.0, 57.0),
+        AccountLimits(
+            AccountId("cursor-agent"),
+            (
+                UsageWindow(
+                    "month",
+                    76.0,
+                    resets_at=_in_days(6),
+                    parts=(UsagePart("cursor", 76.0, "Cursor"), UsagePart("other", 0.0)),
+                ),
+            ),
+        ),
+        reading("agy", None, 28.0),
+        reading("ollama-cloud", 0.0, 68.0),
+        reading("opencode-go", 34.0, 48.0, UsageWindow("month", 71.0, resets_at=_in_days(12))),
+    )
+
+    async def read() -> tuple[AccountLimits, ...]:
+        return readings
+
+    names = {"cursor-agent": "Grok", "agy": "Antigravity"}
+    accounts = {
+        entry.account: LimitAccountSetting(
+            entry.account,
+            names.get(str(entry.account), str(entry.account).replace("-", " ")),
+            RowLayout.CELLS if str(entry.account) == "cursor-agent" else RowLayout.WINDOWS,
+        )
+        for entry in readings
+    }
+    context = _context()
+    return replace(
+        context,
+        backend=replace(context.backend, account_limits=read, limit_accounts=accounts),
+    )
+
+
+def _in_days(days: int) -> datetime:
+    """An hour past, so the countdown reads whole days however long the capture takes."""
+    return datetime.now(UTC) + timedelta(days=days, hours=1)
+
+
 async def _to_settings(app: RemoteAgentsTui, _pilot) -> None:
     await app.show_settings()
+
+
+#: Only the states that photograph Grok's limits row have its account: every other baseline is of
+#: a host with two, and a third would move all of them.
+_WITH_GROK = ("claude", "codex", "cursor-agent")
 
 
 _STATES = (
@@ -1214,13 +1273,13 @@ _STATES = (
     _State(
         "LIMITS_PANE_CURSOR_POOLS",
         "LIMITS_PANE",
-        lambda: _context(limits=_cursor_pools_reader(), cursor=True),
+        lambda: _context(limits=_cursor_pools_reader(), accounts=_WITH_GROK),
         _to_limits_pane,
     ),
     _State(
         "LIMITS_PANE_CURSOR_OFF",
         "LIMITS_PANE",
-        lambda: _context(limits=_cursor_off_reader(), cursor=True),
+        lambda: _context(limits=_cursor_off_reader(), accounts=_WITH_GROK),
         _to_limits_pane,
     ),
     _State(
@@ -1238,9 +1297,13 @@ _STATES = (
     _State(
         "LIMITS_PANE_STATES",
         "LIMITS_PANE",
-        lambda: _context(limits=_exceptions_reader(), cursor=True),
+        lambda: _context(
+            limits=_exceptions_reader(), accounts=("claude", "codex", "opencode", "cursor-agent")
+        ),
         _to_limits_pane,
     ),
+    # Two cells for the border and two of padding: the table itself has 73.
+    _State("LIMITS_PANE_ACCOUNTS", "LIMITS_PANE", _accounts_context, _to_limits_pane, (77, 30)),
     _State(
         "LIMITS_PANE_CLAUDE_WEEK_ONLY",
         "LIMITS_PANE",

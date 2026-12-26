@@ -39,6 +39,7 @@ from uuid import uuid4
 
 import pytest
 import settings_page
+from owned_sockets import owned_socket
 from textual.css.query import NoMatches
 from textual.widgets import OptionList, TextArea
 from tui_feedback import status as _status
@@ -64,6 +65,8 @@ from remote_agents.composition.tui import _local_runtime, local_context
 from remote_agents.config import load_config
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord, SessionState
 from remote_agents.production import ProductionPaths
+
+from . import test_provider_settings_live as drill
 
 #: How long a driven step is given to land, as tries by interval rather than as one wait. The
 #: bound is a ceiling on giving up, never a guess at how long this host needs (BL-017): the
@@ -480,6 +483,57 @@ async def test_the_terminal_shows_five_settings_rows(
             print(f"  {line}")
     finally:
         harness.close()
+
+
+@pytest.mark.live_acceptance
+async def test_the_real_console_draws_a_row_for_each_account_that_is_on(tmp_path: Path) -> None:
+    """`remote-agents tui` itself, over a throwaway home with one switch on and one left off.
+
+    No agent is signed in there and none is started, so every row says why it has no figures.
+    What this proves is the composition: the accounts it declares reach the pane, an account
+    that is off has no row, and Grok's named cells come after the fixed columns.
+    """
+    if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
+        pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
+    home = drill._throwaway_home(tmp_path)
+    config = home / ".config" / "remote-agents" / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "[limits]\n", '[limits]\ncursor_limits_source = "usage-api"\n'
+        ),
+        encoding="utf-8",
+    )
+    # Its own tmux folder too: the program's console server is then neither the owner's nor this.
+    servers = tmp_path / "t"
+    servers.mkdir()
+    socket = owned_socket()
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("TMUX", None)
+    try:
+        await drill._run(
+            "tmux", "-L", socket, "new-session", "-d", "-s", "tui", "-x", "200", "-y", "50",
+            "env", "-u", "TMUX", f"HOME={home}", f"TMUX_TMPDIR={servers}",
+            str(drill._PYTHON), "-m", "remote_agents", "tui",
+            env=env,
+        )  # fmt: skip
+
+        async def named() -> list[str] | None:
+            """The names down the pane, once every row has said something."""
+            lines = await drill._capture(socket)
+            top = next((at for at, line in enumerate(lines) if "─ Limits" in line), None)
+            if top is None:
+                return None
+            left = lines[top].index("─ Limits")
+            pane = [line[left:].split() for line in lines[top + 1 :]]
+            known = ("claude", "codex", "antigravity", "opencode", "grok")
+            names = [words[0] for words in pane if words and words[0] in known]
+            return names if "grok" in names else None
+
+        names = await drill._until(named, 60.0)
+        assert names == ["claude", "codex", "grok"], "\n".join(await drill._capture(socket))
+        print("\n".join(await drill._capture(socket)))
+    finally:
+        await drill._run("tmux", "-L", socket, "kill-session", "-t", "tui")
 
 
 async def _retire(service: SessionService, record: SessionRecord | None) -> None:

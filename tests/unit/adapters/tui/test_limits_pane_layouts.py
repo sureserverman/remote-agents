@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_rows import agent_rows
 from backends import SessionUseCaseDouble, backend_for
 from rich.cells import cell_len
 from textual.events import Resize
@@ -37,10 +38,10 @@ from remote_agents.application.session_views import (
     GrantView,
     LimitRow,
     LimitWindow,
-    limit_rows,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
+from remote_agents.ports.limit_account import RowLayout
 
 GOLDEN = Path(__file__).parent / "golden" / "limits"
 
@@ -69,6 +70,7 @@ ROWS = (
             grants=(GrantView("26 Dec", FULL_RESET, 1, 0), GrantView("2 Jan", FULL_RESET, 1, 1)),
         ),
     ),
+    LimitRow("opencode", (), None, None, absence="no reading yet"),
     LimitRow(
         "cursor-agent",
         (
@@ -79,8 +81,8 @@ ROWS = (
         None,
         read="40s",
         name="grok",
+        layout=RowLayout.CELLS,
     ),
-    LimitRow("opencode", (), None, None, absence="no reading yet"),
 )
 
 STATES = (
@@ -99,8 +101,76 @@ STATES = (
         read="12s",
         banked=BankedView(total=None, unavailable=True),
     ),
-    LimitRow("cursor-agent", (), None, None, absence="off in Settings", name="grok"),
     LimitRow("opencode", (LimitWindow("week", 22, "5d", 30, -8),), None, None, read="12s"),
+    LimitRow(
+        "cursor-agent",
+        (),
+        None,
+        None,
+        absence="sign in to grok",
+        name="grok",
+        layout=RowLayout.CELLS,
+    ),
+)
+
+_GO_MONTH = LimitWindow("month", 71, "12d")
+
+#: Five accounts on the fixed grid, one with a third window nearer its limit, and one whose cells
+#: are named, as `limit_rows` orders them (DEC-200).
+ACCOUNTS = (
+    LimitRow(
+        "claude",
+        (LimitWindow("5h", 16, "2h"), LimitWindow("week", 25, "5d", 23, 2)),
+        "usage API",
+        None,
+        read="12s",
+        banked=BankedView(total=None, unavailable=True),
+    ),
+    LimitRow(
+        "codex",
+        (LimitWindow("5h", 0, "4h"), LimitWindow("week", 0, "6d", 0, 0)),
+        None,
+        None,
+        read="12s",
+        banked=BankedView(total=2, source="account API", next_in="9d"),
+    ),
+    LimitRow(
+        "agy",
+        (LimitWindow("week", 28, "4d", 30, -2),),
+        "agy usage",
+        None,
+        read="12s",
+        name="antigravity",
+    ),
+    LimitRow(
+        "ollama-cloud",
+        (LimitWindow("5h", 0, "3h"), LimitWindow("week", 68, "2d", 71, -3)),
+        "Ollama API",
+        None,
+        read="12s",
+        name="ollama cloud",
+    ),
+    LimitRow(
+        "opencode-go",
+        (LimitWindow("5h", 34, "1h"), LimitWindow("week", 48, "3d", 57, -9), _GO_MONTH),
+        "OpenCode Go API",
+        None,
+        read="12s",
+        name="opencode go",
+        nearer=_GO_MONTH,
+    ),
+    LimitRow(
+        "cursor-agent",
+        (
+            LimitWindow("5h", 76, "6d", 77, -1, name="Cursor"),
+            LimitWindow("week", 0, "6d", 77, -77, name="other"),
+        ),
+        "Cursor API",
+        None,
+        read="12s",
+        name="grok",
+        layout=RowLayout.CELLS,
+    ),
 )
 
 #: golden file -> (rows, pane width, how it is drawn)
@@ -118,6 +188,10 @@ CASES: dict[str, tuple[tuple[LimitRow, ...], int, dict[str, object]]] = {
     "tui-stacked-38": (ROWS, 38, {}),
     "tui-stacked-28": (ROWS, 28, {}),
     "tui-stacked-38-states": (STATES, 38, {}),
+    "tui-wide-73-accounts": (ACCOUNTS, 73, {}),
+    "tui-wide-73-accounts-expanded-go": (ACCOUNTS, 73, {"expanded": "opencode-go"}),
+    "tui-stacked-38-accounts": (ACCOUNTS, 38, {}),
+    "tui-compact-38-accounts": (ACCOUNTS, 38, {"compact": True}),
     "tui-compact-28": (ROWS, 28, {"compact": True}),
     "tui-compact-28-states": (STATES, 28, {"compact": True}),
 }
@@ -168,29 +242,86 @@ def test_one_missing_window_is_a_dotted_track_and_not_an_empty_bar() -> None:
 
 def test_enter_opens_only_a_row_with_a_reading_or_an_inventory() -> None:
     silent = LimitRow("opencode", (), None, None, absence="no reading yet")
-    keyed = [line.profile for line in limit_rows_lines((*ROWS[:3], silent), 73) if line.profile]
+    keyed = [line.account for line in limit_rows_lines((*ROWS, silent), 73) if line.account]
     assert keyed == ["claude", "codex", "cursor-agent"]
     banked_only = LimitRow(
         "codex", (), None, None, absence="no reading yet", banked=BankedView(total=2)
     )
-    assert [line.profile for line in limit_rows_lines((banked_only,), 73)][0] == "codex"
+    assert [line.account for line in limit_rows_lines((banked_only,), 73)][0] == "codex"
 
 
 def test_each_layout_keys_the_first_line_of_an_agent() -> None:
     for width in (96, 38):
         lines = limit_rows_lines(ROWS, width)
-        keyed = [(line.profile, line.content.plain) for line in lines if line.profile]
+        keyed = [(line.account, line.content.plain) for line in lines if line.account]
         assert [profile for profile, _plain in keyed] == ["claude", "codex", "cursor-agent"]
         # Keyed by the stored id, drawn under the provider's name.
         assert [plain.split()[0] for _profile, plain in keyed] == ["claude", "codex", "grok"]
 
 
-def test_an_opened_row_adds_lines_beneath_its_own_and_no_summary_line() -> None:
-    closed = _drawn(ROWS, 73)
-    opened = _drawn(ROWS, 73, expanded="codex")
-    assert any(line.startswith("codex · 3 banked resets") for line in closed)
-    assert not any(line.startswith("codex · ") for line in opened)
-    assert any("banked  3 resets" in line for line in opened)
+def test_a_note_is_in_the_opened_row_and_nowhere_else() -> None:
+    """No layout writes a line under the table: red if a closed pane names a banked reset."""
+    for width, how in ((73, {}), (38, {}), (38, {"compact": True})):
+        for rows in (ROWS, STATES, ACCOUNTS):
+            closed = "\n".join(_drawn(rows, width, **how))
+            assert "banked" not in closed and "resets unavailable" not in closed, closed
+    opened = _drawn(ACCOUNTS, 73, expanded="claude")
+    assert "  banked  unavailable" in opened
+    assert any("banked  3 resets" in line for line in _drawn(ROWS, 73, expanded="codex"))
+
+
+# --- one table, one header (DEC-200) ------------------------------------------------------
+
+
+def test_each_header_is_drawn_once_and_the_reset_arrow_only_in_a_header() -> None:
+    lines = _drawn(ACCOUNTS, 73)
+    fixed = [at for at, line in enumerate(lines) if "5h" in line and "week" in line]
+    pools = [at for at, line in enumerate(lines) if "Cursor pool" in line]
+    grok = next(at for at, line in enumerate(lines) if line.startswith("grok"))
+
+    assert fixed == [0] and pools == [grok - 1] == [len(lines) - 2], lines
+    assert [at for at, line in enumerate(lines) if "↻" in line] == [0, grok - 1], lines
+
+
+def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
+    lines = _drawn(ACCOUNTS, 73)
+    slot = lines[0].index("vs pace")
+    said = {line[:slot].split("  ")[0]: line[slot:] for line in lines[1:]}
+
+    assert said["opencode go"] == "month 71%"
+    assert said["ollama cloud"] == "▼ 3 under" and said["codex"] == "on pace"
+    # The stacked layout gives the month a line of its own, so its slot keeps the pace.
+    stacked = _drawn(ACCOUNTS, 38)
+    name = next(at for at, line in enumerate(stacked) if line.startswith("opencode go"))
+    assert stacked[name].endswith("▼ 9 under"), stacked[name]
+    assert stacked[name + 3].split()[0] == "month", stacked[name : name + 4]
+
+
+@pytest.mark.parametrize("width, how", [(73, {}), (38, {}), (38, {"compact": True})])
+def test_every_layout_keeps_the_rows_in_the_order_given(width: int, how: dict) -> None:
+    for rows in (ROWS, STATES, ACCOUNTS):
+        lines = _drawn(rows, width, **how)
+        starts = [
+            next(at for at, line in enumerate(lines) if line.startswith(row.shown[:5]))
+            for row in rows
+        ]
+        assert starts == sorted(starts), lines
+
+
+def test_a_named_cell_row_leaves_the_column_it_does_not_use_blank() -> None:
+    """Dots say a window was not published; a row that names one cell promised no second."""
+    month = LimitRow(
+        "cursor-agent",
+        (LimitWindow("month", 9, "20d"),),
+        None,
+        None,
+        name="grok",
+        layout=RowLayout.CELLS,
+    )
+    header, line = _drawn((*ACCOUNTS[:1], month), 73)[-2:]
+
+    assert header.split() == ["month", "↻"], header
+    assert "·" not in line and line.split() == ["grok", "█░░░░░░░", "9%", "20d"], line
 
 
 # --- widths -------------------------------------------------------------------------------
@@ -236,6 +367,7 @@ def _extreme_rows(percent: int, left: str, delta: int, absence: str) -> tuple[Li
             banked=BankedView(
                 total=None, grants=(GrantView("unknown", "Unspecified reset", 1, 0),)
             ),
+            layout=RowLayout.CELLS,
         ),
         LimitRow(
             "opencode", (), None, None, absence=absence, banked=BankedView(None, unavailable=True)
@@ -254,7 +386,22 @@ def _extreme_rows(percent: int, left: str, delta: int, absence: str) -> tuple[Li
             None,
             read="1s",
         ),
-        LimitRow("grok", (LimitWindow("month", percent, left),), None, None, read="1s"),
+        LimitRow(
+            "opencode-go",
+            (LimitWindow("5h", 0, left), LimitWindow("month", percent, left)),
+            None,
+            None,
+            read="1s",
+            nearer=LimitWindow("month", percent, left),
+        ),
+        LimitRow(
+            "grok",
+            (LimitWindow("month", percent, left),),
+            None,
+            None,
+            read="1s",
+            layout=RowLayout.CELLS,
+        ),
     )
 
 
@@ -267,7 +414,7 @@ def test_no_line_of_any_layout_is_wider_than_its_pane_at_any_width() -> None:
     for percent, left, delta, absence in grid:
         rows = _extreme_rows(percent, left, delta, absence)
         for width in range(25, 101):  # 25: an 80-column console with a scroll bar
-            for opened in (None, *(row.profile for row in rows)):
+            for opened in (None, *(row.account for row in rows)):
                 layouts = [{"expanded": opened}]
                 if opened is None:
                     layouts.append({"compact": True})
@@ -375,7 +522,7 @@ async def test_the_pane_comes_to_rest_at_every_height_with_no_word_under_a_scrol
     """Red if a draw follows the scroll bar that it caused: the pane then drew for ever where the
     lines just fit (measured at 80 by 32, with one CPU core taken)."""
     entries = await read()
-    rows = limit_rows(entries, tuple(e.profile_id for e in entries), profile_names())
+    rows = agent_rows(entries, tuple(e.profile_id for e in entries), profile_names())
     if read is not _five_agents:
         assert layout_height(rows, 25) > layout_height(rows, 27), "the mix that could not rest"
     draw, draws, bars = LimitsPaneScreen._draw_limits, [], 0
@@ -468,9 +615,9 @@ async def test_five_agents_show_every_row_on_a_console_of_80_by_24(most: int) ->
         assert [line.split()[0] for line in small] == [
             "claude",
             "codex",
-            "grok",
             "openc…",
             "antig…",
+            "grok",
         ]
         assert column.asked[-1] == 5 + 2, "and the feed keeps the rows it does not need"
 

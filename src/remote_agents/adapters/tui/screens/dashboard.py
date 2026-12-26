@@ -726,7 +726,7 @@ class LimitsRegion:
     #: until a read has succeeded, which is also what a host with no limits reader stays at.
     _limits_read_at: str | None = None
 
-    #: The profile whose row is open (R12), or `None`. One row at a time, held here so a redraw
+    #: The account whose row is open (R12), or `None`. One row at a time, held here so a redraw
     #: -- the sixty-second reload, a resize -- keeps it open.
     _expanded: str | None = None
 
@@ -816,9 +816,9 @@ class LimitsRegion:
         if room is not None and room < len(lines):  # a scroll bar will cover the last cells
             lines = lay(max(width - pane.styles.scrollbar_size_vertical, 1))
         for index, line in enumerate(lines):
-            if line.profile is not None:
-                # An agent's first line, when it has a reading or an inventory: Enter opens it.
-                option = Option(line.content, id=f"{_LIMITS_OPEN_PREFIX}{line.profile}")
+            if line.account is not None:
+                # An account's first line, when it has a reading or an inventory: Enter opens it.
+                option = Option(line.content, id=f"{_LIMITS_OPEN_PREFIX}{line.account}")
             elif line.block is not None:
                 option = Option(line.content, id=f"{_LIMITS_BLOCK_PREFIX}{line.block}:{index}")
             else:
@@ -849,7 +849,7 @@ class LimitsRegion:
         """Nothing: only bare `tui`'s dashboard has a header to put the Remote Control words in."""
 
     async def open_limits_row(self, key: str) -> None:
-        """Enter on an agent's line opens its row, or closes it if it is the one open (R12).
+        """Enter on an account's line opens its row, or closes it if it is the one open (R12).
 
         Opening mutates nothing -- it only draws what the row already holds -- so it needs no
         confirmation, busy interlock or policy, which is the reason `LimitsPaneScreen` can still
@@ -859,12 +859,12 @@ class LimitsRegion:
         """
         if key.startswith(_LIMITS_BLOCK_PREFIX):
             # Enter on a line of the open block closes its row, and the cursor goes back to it.
-            profile = key.removeprefix(_LIMITS_BLOCK_PREFIX).rsplit(":", 1)[0]
+            account = key.removeprefix(_LIMITS_BLOCK_PREFIX).rsplit(":", 1)[0]
             self._expanded = None
-            self._limits_cursor = f"{_LIMITS_OPEN_PREFIX}{profile}"
+            self._limits_cursor = f"{_LIMITS_OPEN_PREFIX}{account}"
         else:
-            profile = key.removeprefix(_LIMITS_OPEN_PREFIX)
-            self._expanded = None if self._expanded == profile else profile
+            account = key.removeprefix(_LIMITS_OPEN_PREFIX)
+            self._expanded = None if self._expanded == account else account
         self._draw_limits()
 
     def _fit_own_pane(self, height: int) -> None:

@@ -4,9 +4,10 @@ claude                         ▲ 8 over
 codex                         ▲ 14 over
   5h █░░░░░░░  12%  ↻ 4h
   wk █████┃░░  71%  ↻ 3d
+  5h      12% used · resets in 4h
   week    71% used · 57% of the week
           gone · 14 points over an even
-          spend
+          spend · resets in 3d
   read    40s ago
   banked  3 resets · 1 unusable now ·
           via account API, read 2h ago
@@ -16,7 +17,7 @@ codex                         ▲ 14 over
                   5 hr)   unusable now
                   1 more without
                   details
+opencode                 no reading yet
 grok                           ▲ 2 over
   Cursor █████┃░░  62%
   other  ██░░░┃░░  18%  ↻ 12d
-opencode                 no reading yet

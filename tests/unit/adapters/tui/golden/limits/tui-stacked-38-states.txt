@@ -4,7 +4,6 @@ claude                        as of 3h
 codex                       ■ at limit
   5h ████████ full  ↻ 41m
   wk █████┃░░  71%  ↻ 3d
-grok                   off in Settings
 opencode                     ▼ 8 under
   wk ██┃░░░░░  22%  ↻ 5d
-codex · banked resets unavailable
+grok                   sign in to grok

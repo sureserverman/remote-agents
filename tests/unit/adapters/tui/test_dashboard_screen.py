@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import SessionUseCaseDouble, accounts_of, backend_for
 from textual.widgets import OptionList
 from tui_feedback import announcements
 
@@ -85,6 +85,7 @@ def _context(
     records: tuple[SessionRecord, ...] = (),
     feed=None,
     limits=None,
+    accounts: tuple[str, ...] = ("claude",),
     usage=None,
     state_events=None,
 ) -> TuiContext:
@@ -96,6 +97,7 @@ def _context(
             catalogue=(_PROJECT,),
             activity_feed=feed,
             limits=limits,
+            limit_accounts=accounts_of(*accounts),
             usage=usage,
             state_events=state_events,
         ),
@@ -348,7 +350,7 @@ _ALL_AGENTS = tuple(
 
 def _every_agent(**kwargs) -> TuiContext:
     """A host offering every curated agent, which is what the owner's actually does."""
-    context = _context(**kwargs)
+    context = _context(accounts=tuple(a.profile_id for a in _ALL_AGENTS), **kwargs)
     return replace(context, profiles=_ALL_AGENTS)
 
 
@@ -419,7 +421,8 @@ async def test_the_limits_pane_draws_one_row_per_answering_agent() -> None:
             limits=_limits_reader(
                 AgentLimits(ProfileId("claude"), (UsageWindow("5h", 2.0),)),
                 AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),)),
-            )
+            ),
+            accounts=("claude", "codex"),
         )
     )
     async with app.run_test() as pilot:
@@ -455,7 +458,8 @@ async def test_only_an_agents_first_line_in_the_limits_pane_is_enabled() -> None
     """
     app = RemoteAgentsTui(
         _context(
-            limits=_limits_reader(AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),)))
+            limits=_limits_reader(AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),))),
+            accounts=("claude", "codex"),
         )
     )
     async with app.run_test() as pilot:
@@ -524,7 +528,7 @@ async def test_a_read_that_finds_nothing_withdraws_the_figures_it_last_drew() ->
     pinned the last percentage on screen permanently -- countdown included, so `(resets in 3h)`
     still read 3h four hours later -- while the bot correctly dropped its block at the same
     instant. Two surfaces asserting different things about one account is the divergence sharing
-    `limit_lines` exists to prevent.
+    `limit_rows` exists to prevent.
     """
     answers = [
         (AgentLimits(ProfileId("claude"), (UsageWindow("5h", 2.0),)),),
@@ -1226,7 +1230,7 @@ def read_at(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize("size", [(200, 50), (100, 30)])
 async def test_the_border_subtitle_is_the_time_of_the_last_read(size, read_at) -> None:
     """R5: `read HH:MM` at every width, where the legend used to sit on a wide pane only."""
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex(), accounts=("claude", "codex")))
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
         await pilot.pause()
@@ -1259,7 +1263,7 @@ async def test_a_reload_that_raises_leaves_the_figures_and_their_time(read_at) -
 
 
 async def test_a_successful_reload_moves_the_time(read_at) -> None:
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex(), accounts=("claude", "codex")))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
         await pilot.pause()
@@ -1272,7 +1276,7 @@ async def test_a_successful_reload_moves_the_time(read_at) -> None:
 
 async def test_the_border_subtitle_goes_when_the_pane_empties(read_at) -> None:
     """Readings, then a redraw with no agents: the time must not outlive the figures."""
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex(), accounts=("claude", "codex")))
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.pause()
         await pilot.pause()
@@ -1286,7 +1290,7 @@ async def test_the_border_subtitle_goes_when_the_pane_empties(read_at) -> None:
 
 async def test_enter_opens_a_row_and_the_border_names_the_key_that_closes_it(read_at) -> None:
     """R12 and R5: one row at a time; the subtitle leads with `enter collapse` while one is open."""
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex(), accounts=("claude", "codex")))
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.pause()
         await pilot.pause()
@@ -1311,7 +1315,7 @@ async def test_enter_opens_a_row_and_the_border_names_the_key_that_closes_it(rea
 
 
 async def test_an_open_row_stays_open_across_the_reload_and_keeps_the_cursor(read_at) -> None:
-    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex()))
+    app = RemoteAgentsTui(_context(limits=_stale_claude_live_codex(), accounts=("claude", "codex")))
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.pause()
         await pilot.pause()
@@ -1345,6 +1349,7 @@ async def test_the_dashboard_goes_compact_where_its_region_is_too_short(read_at)
         reader = _limits_reader(
             AgentLimits(ProfileId("claude"), windows(49.0), inventory=inventory),
             AgentLimits(ProfileId("codex"), windows(61.0), inventory=inventory),
+            AgentLimits(ProfileId("opencode"), windows(20.0)),
         )
         app = RemoteAgentsTui(_every_agent(limits=reader))
         async with app.run_test(size=size) as pilot:
@@ -1355,7 +1360,7 @@ async def test_the_dashboard_goes_compact_where_its_region_is_too_short(read_at)
     small, large = await drawn((80, 24)), await drawn((120, 60))
     assert len(small) == 4, small
     assert small[0].startswith("claude") and " wk " in small[0] and small[0].endswith("▼8"), small
-    assert small[2].startswith("opencode") and small[2].endswith("no reading yet"), small
+    assert small[-1].startswith("grok") and small[-1].endswith("no reading yet"), small
     assert all(len(line) <= 28 for line in small), small
     assert len(large) == 10, large
     assert large[0].startswith("claude") and large[1].startswith("  5h "), large
