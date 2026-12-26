@@ -16,7 +16,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 | `band-pane-mod` | the band and pane above the prompt that show the plan in flight | native | absent | absent | absent | absent | absent |
 | `design-sync` | reading a design handoff from the host's design tool, not only a local pack | native | equivalent | equivalent | equivalent | equivalent | absent |
 | `context-usage` | a measured context-usage reading decides when a run hands off | native | equivalent | equivalent | equivalent | equivalent | equivalent |
-| `run-card` | after a compaction the run gets its place and its calls back | native | equivalent | equivalent | absent | equivalent | absent |
+| `run-card` | after a compaction the run gets its place and its calls back | native | equivalent | equivalent | absent | equivalent | equivalent |
 | `commands` | slash commands the plugin ships (statusline install) | native | equivalent | absent | native | equivalent | absent |
 
 ## Notes
@@ -81,7 +81,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 - **codex / `run-card`** (equivalent): SessionStart with the matcher compact runs hooks/run-card.sh once the user trusts it; Codex documents that the hook's stdout reaches the model. Checked with Codex's payload shape and real rollouts, not in a live compaction
 - **grok / `run-card`** (absent): no hook is registered for it yet; the script skills/executing-plans/scripts/run-card.py prints the card on request
 - **opencode / `run-card`** (equivalent): run-card.ts adds run-card.py's card to the first model request after a compaction, through the session hook experimental.step, for the session that drives the run only; live on 2.6.4 it followed 32 of 32 compactions before the next answer (opencode-probe.sh --case compaction-card); it fails open
-- **pi / `run-card`** (absent): lost until the Stage 2 compaction recovery adapter is built; no session_compact or context hook ships yet
+- **pi / `run-card`** (equivalent): probe: test-recovery.py — session_compact arms a marker and context includes the verified run-card.py output once; compaction failure, retry, reload, branch change, shutdown, held/foreign/ambiguous/stale bindings suppress stale cards; manual fallback and supervisor checkpoint/verify/one-shot accept work (provisional: live compaction delivery not exercised)
 - **antigravity / `commands`** (equivalent): probe: test-view.py — statusLine setup is a bundled script; utility routes use the existing bundled /backlog, /decisions and /project-maturity skills without shadowing user commands; offline statusline setup tested (provisional: live prompt/UI invocation blocked)
 - **codex / `commands`** (absent): no slash commands: Codex invokes skills by name, and the one command installs a status line Codex does not have
 - **grok / `commands`** (native): a plugin command is listed among the skills (statusline); not invoked by the probe

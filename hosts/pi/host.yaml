@@ -188,8 +188,8 @@ features:
     status: equivalent
     note: 'probe: test-usage.py — extension captures ctx.getContextUsage() with active session, branch and provider/model plus model-override compaction settings into a bounded private sample; the context-usage override preserves core verdicts, limit_source and projection and returns unknown for stale, foreign, disabled, wrong-model or null inputs (provisional: live compaction threshold calibration not exercised)'
   - id: run-card
-    status: absent
-    note: 'lost until the Stage 2 compaction recovery adapter is built; no session_compact or context hook ships yet'
+    status: equivalent
+    note: 'probe: test-recovery.py — session_compact arms a marker and context includes the verified run-card.py output once; compaction failure, retry, reload, branch change, shutdown, held/foreign/ambiguous/stale bindings suppress stale cards; manual fallback and supervisor checkpoint/verify/one-shot accept work (provisional: live compaction delivery not exercised)'
   - id: commands
     status: absent
     note: 'lost until Stage 3 adds the plan view and utility routes; only /planning-diagnose ships in this build, and an incompatible extension API fails loudly at load'

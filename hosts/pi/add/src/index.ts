@@ -34,6 +34,7 @@ import {
   lastAssistantText,
   mergeBoundaryResult,
 } from "./continue.ts";
+import { createRecovery } from "./recovery.ts";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -127,8 +128,14 @@ export default function (pi: ExtensionAPI): void {
       return null;
     }
   };
+  const recovery = createRecovery({ packageRoot: root });
 
   pi.on("session_start", async (event: any, ctx: any) => {
+    try {
+      recovery.onSessionStart(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
     try {
       const sid = sessionIdOf(ctx);
       if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
@@ -139,6 +146,11 @@ export default function (pi: ExtensionAPI): void {
     }
   });
   pi.on("session_shutdown", async (event: any, ctx: any) => {
+    try {
+      recovery.onSessionShutdown(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
     try {
       const sid = sessionIdOf(ctx);
       if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
@@ -230,6 +242,62 @@ export default function (pi: ExtensionAPI): void {
       });
     } catch {
       /* telemetry never breaks the host */
+    }
+  });
+  pi.on("session_compact", async (event: any, ctx: any) => {
+    try {
+      recovery.onCompact(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("session_compact_failed", async (event: any, ctx: any) => {
+    try {
+      recovery.onCompactFailed(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("session_tree", async (event: any, ctx: any) => {
+    try {
+      recovery.onBranchChange(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("session_before_switch", async (event: any, ctx: any) => {
+    try {
+      recovery.onBranchChange(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("session_before_fork", async (event: any, ctx: any) => {
+    try {
+      recovery.onBranchChange(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("session_before_tree", async (event: any, ctx: any) => {
+    try {
+      recovery.onBranchChange(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
+    }
+  });
+  pi.on("context", async (event: any, ctx: any) => {
+    try {
+      return recovery.onContext(event, ctx);
+    } catch {
+      return;
+    }
+  });
+  pi.on("tool_call", async (event: any, ctx: any) => {
+    try {
+      recovery.beforeTool(event, ctx);
+    } catch {
+      /* recovery never breaks the host */
     }
   });
 
@@ -387,6 +455,7 @@ export default function (pi: ExtensionAPI): void {
         "src/dispatch.ts",
         "src/telemetry.ts",
         "src/continue.ts",
+        "src/recovery.ts",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",

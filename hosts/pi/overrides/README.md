@@ -69,6 +69,19 @@ sanitized extension-authored `custom_message` continuation below the cap. An
 incompatible Pi version disables the adapter with an explicit diagnostic. Injected text
 is sanitized and bounded.
 
+## Compaction recovery
+
+A successful `session_compact` arms a marker for the active top-level session, and the
+next `context` request includes the run card from the shipped `run-card.py` once. The
+card is verified to name this run's id and root through a positive session-to-run binding;
+held, foreign, ambiguous, stale, branch-changed, failed-compaction, reloaded or shut-down
+sessions see no card. The manual fallback
+`python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
+works without a supervisor. The core supervisor handoff protocol ships unchanged: a
+supervisor identity command mints the id, `checkpoint` writes the RESUME HERE block,
+`verify` validates it, and one-shot `accept` records the successor without copying state
+pointers.
+
 ## Diagnostic command
 
 The package's extension entry exposes `/planning-diagnose`, which reports the package

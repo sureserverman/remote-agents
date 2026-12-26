@@ -19,15 +19,17 @@ python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
   --plan <plan path> --next-stage <N+1> [--sub-plan-boundary]
 ```
 
-**The window.** `--window N` supplies the window. This Stage 1 Pi package build has no
-live usage adapter and reads no Pi session sample; without `--window` the window is
-unknown.
+**The window.** `--window N` wins. Without it, the window comes from the Pi
+  extension's private sample at `<root>/.claude/plan-context.json` (the active bound
+  session's `ctx.getContextUsage()` window), when that sample is fresh and belongs to
+  this exact run, branch, worktree and session.
 
-**The limit.** Every percentage below is of `limit`: the tokens at which the host compacts
-this session. `--limit N` supplies the limit (`limit_source: flag`); otherwise this build
-reports `unknown` and never guesses one from a table or environment default. When a
-trustworthy measurement and limit exist, the script applies the five stop rules below;
-`unknown` never stops.
+  **The limit.** Every percentage below is of `limit`: the tokens at which Pi compacts
+  this session (`contextWindow - reserveTokens` from the effective settings, including
+  model-specific `modelOverrides`; disabled compaction leaves the limit at the window).
+  The verdict line prints both; `limit_source` says where the limit came from: `flag`
+  (`--limit N`) wins, then an exact `sample` limit, then `window`. Anything missing,
+  stale, foreign, disabled, wrong-model or malformed is `unknown`; `unknown` never stops.
 
 **When.** Once per stage gate and once per sub-plan gate, **after** the
 gate commit, **in a separate bash call**. The turn that is running is not in the transcript
@@ -36,9 +38,9 @@ not see that commit and reports the previous stage's cost. At a master plan's su
 close-out, add `--sub-plan-boundary`.
 
 **What it reads for per-stage cost.** A stage boundary is the run's `Stage N green`
-commit; with a trustworthy sample the exact tokens at each boundary give the cost from
-the baseline, and a lower reading resets the baseline for a compaction so no cost spans
-one. Without a live usage adapter in this build, `last_stage_cost` is unknown.
+commit; the sample records exact tokens at each boundary, giving the cost from the
+baseline, and a lower reading resets the baseline for a compaction so no cost spans
+one.
 
 ## The five stop rules
 
@@ -95,8 +97,8 @@ rule has the same failure shape, so the same discipline applies here.
   commit — never mid-stage and never mid-task.
 - **A stop without the script's `reason:` line is not a legal stop.** "Context feels large"
   is the eyeball call this rule replaces. The optional continuation guard
-  (`plan-continue-hook.md`, not shipped in this build) will nudge through a `RESUME HERE`
-  block that lacks a `reason:` line.
+  (`plan-continue-hook.md`, `PI_PLAN_CONTINUE=1`) nudges through a `RESUME HERE` block
+  that lacks a `reason:` line.
 
 ## After a compaction
 
@@ -109,10 +111,10 @@ build registers the hook the card arrives by itself; on any host this prints it:
 python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py
 ```
 
-- **Pi:** automatic compaction recovery is not shipped in this Stage 1 build. Print the
-  card with `run-card.py --root <repo root>`; the card and resume work without any
-  supervisor. A later build adds a `session_compact` marker for the bound top-level
-  session, once per compaction.
+- **Pi:** a successful `session_compact` arms a marker for that bound top-level
+  session, and the next `context` request includes the run card once (suppressed for
+  held, foreign, ambiguous or stale sessions). Manual fallback:
+  `run-card.py --root <repo root>`; the card and resume work without any supervisor.
 
 After a sub-plan's `finish` it says what its master is still owed. It prints nothing when no run is in flight and none is owed that, when the run's state has not moved for 12 hours,
 which reads as abandoned, or when the state file predates run ownership.

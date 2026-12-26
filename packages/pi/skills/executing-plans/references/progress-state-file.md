@@ -142,10 +142,10 @@ front end that needs them), and a pane can show any plan in flight, not only the
 OpenCode and Codex draw `line_spans` and lay nothing out themselves, so their rows are the
 status line's rows.
 
-**The renderer is not the file's only automated reader.** A later build's continuation
-guard (`plan-continue-hook.md`, not shipped in this Stage 1 build) will read an owned
-run's `disposition` to decide whether to continue it (`working` and `repairing` continue
-at every phase; a recorded blocker, owner decision, handoff or `finish` lets the turn end,
+**The renderer is not the file's only automated reader.** The opt-in continuation
+guard (`plan-continue-hook.md`, `PI_PLAN_CONTINUE=1`) reads an owned run's
+`disposition` to decide whether to continue it (`working` and `repairing` continue at
+every phase; a recorded blocker, owner decision, handoff or `finish` lets the turn end,
 with a `finish` leaving only the master's close-out excepted), and on a legacy state file
 reads `phase`, where `blocked`, `closeout` and `handoff` let a run stop on purpose. That
 is why these fields are a contract and not a label, and why a placeholder or hand-written

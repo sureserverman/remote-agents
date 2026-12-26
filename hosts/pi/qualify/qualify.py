@@ -395,7 +395,7 @@ def check_built(built, bin_path):
             if len(p.read_text(encoding="utf-8").splitlines()) > limit_l:
                 problems.append(f"skill {s} is over {limit_l} lines")
 
-    required = ["src/dispatch.ts", "src/telemetry.ts", "src/continue.ts",
+    required = ["src/dispatch.ts", "src/telemetry.ts", "src/continue.ts", "src/recovery.ts",
                 "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
                 "hooks/plan_continue_classify.py",
                 "skills/executing-plans/scripts/plan-state.py",
