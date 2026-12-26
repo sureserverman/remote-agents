@@ -171,7 +171,7 @@ features:
     note: 'probe: test-continue.py — opt-in agent_before_settle adapter uses core classifier --inputs, positive session-to-run binding, durable per-run/key 0600 counter, sanitized custom_message and fails open on abort/stale/pending/malformed/timeout/counter-write failure; repairing and owed master close-out continue (provisional: live provider continuation not exercised)'
   - id: handoff-envelope
     status: native
-    note: 'probe: scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'
   - id: plan-progress
     status: native
     note: 'probe: test-view.py,test-build.py — core plan-state.py and plan-progress.py ship unchanged in the package; the Pi widget/plan-view read plan-progress.py --json ordering, palette colors and width rules (provisional: live visual behavior unverified)'
@@ -182,8 +182,8 @@ features:
     status: equivalent
     note: 'probe: test-view.py — widget above the editor plus a keyboard-navigable /plan-view custom overlay with every plan in flight, selected stage/task/gate detail and sub-plans, resize-safe rendering and a headless plain text route; retains existing footer/widgets (provisional: live TUI interaction not exercised)'
   - id: design-sync
-    status: absent
-    note: 'lost until the Stage 3 local design-pack intake is built; no connector discovery or design intake ships in the Task 1.2 build'
+    status: equivalent
+    note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset checks through scripts/design-intake.py; --probe-connector scans the installed pi 1.11.0 CLI/tool inventory and reports no design connector, so generic MCP support is not a design connector and Claude Design access is not claimed (provisional: connector unavailable; local pack only)'
   - id: context-usage
     status: equivalent
     note: 'probe: test-usage.py — extension captures ctx.getContextUsage() with active session, branch and provider/model plus model-override compaction settings into a bounded private sample; the context-usage override preserves core verdicts, limit_source and projection and returns unknown for stale, foreign, disabled, wrong-model or null inputs (provisional: live compaction threshold calibration not exercised)'

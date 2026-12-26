@@ -150,13 +150,150 @@ FEATURE_COMPONENTS = {
                "agents/general-worker.md"],
     "review-dispatch": ["agents/code-reviewer.md", "src/dispatch.ts"],
     "parallel-dispatch": ["src/dispatch.ts"],
-    "handoff-envelope": ["skills/executing-plans/scripts/handoff-envelope.py"],
+    "stop-continue": ["src/continue.ts", "src/index.ts",
+                      "hooks/plan_continue_classify.py"],
+    "handoff-envelope": ["skills/executing-plans/scripts/handoff-envelope.py",
+                         "references/handoff-protocol.md"],
     "plan-progress": ["skills/executing-plans/scripts/plan-state.py",
                       "skills/executing-plans/scripts/plan-progress.py"],
     "statusline": ["src/view.ts", "src/index.ts"],
     "band-pane-mod": ["src/view.ts", "src/index.ts"],
+    "design-sync": ["scripts/design-intake.py",
+                    "skills/applying-design-handoff/scripts/validate-handoff-pack.py"],
+    "context-usage": ["src/telemetry.ts",
+                      "skills/executing-plans/scripts/context-usage.py"],
+    "run-card": ["src/recovery.ts", "skills/executing-plans/scripts/run-card.py"],
     "commands": ["src/index.ts", "src/view.ts"],
 }
+
+FEATURE_PROBES = {
+    "skills": ["hosts/pi/tests/test-loader.py", "hosts/pi/tests/test-build.py"],
+    "agents": ["hosts/pi/tests/test-build.py", "hosts/pi/tests/test-dispatch.py"],
+    "review-dispatch": ["hosts/pi/tests/test-dispatch.py"],
+    "parallel-dispatch": ["hosts/pi/tests/test-dispatch.py"],
+    "stop-continue": ["hosts/pi/tests/test-continue.py"],
+    "handoff-envelope": ["hosts/pi/tests/test-recovery.py",
+                         "scripts/tests/test-host-handoff-copies.py"],
+    "plan-progress": ["hosts/pi/tests/test-view.py", "hosts/pi/tests/test-build.py"],
+    "statusline": ["hosts/pi/tests/test-view.py"],
+    "band-pane-mod": ["hosts/pi/tests/test-view.py"],
+    "design-sync": ["hosts/pi/tests/test-claims.py"],
+    "context-usage": ["hosts/pi/tests/test-usage.py"],
+    "run-card": ["hosts/pi/tests/test-recovery.py"],
+    "commands": ["hosts/pi/tests/test-view.py"],
+}
+
+LIVE_UNVERIFIED = {
+    "skills", "agents", "review-dispatch", "parallel-dispatch", "stop-continue",
+    "handoff-envelope", "plan-progress", "statusline", "band-pane-mod", "design-sync",
+    "context-usage", "run-card", "commands",
+}
+BANNED_CLAIMS = re.compile(
+    r"\b(live[- ]?(?:verified|confirmed|proven|certified|validated)"
+    r"|(?:verified|confirmed|proven|certified|validated)\s+live"
+    r"|works\s+live"
+    r"|live\b[^.;]{0,60}\b(?:verified|confirmed|proven|certified|validated|working|works|passed))\b",
+    re.I)
+
+
+def _probe_files(repo):
+    out = set()
+    for rel in FEATURE_PROBES.values():
+        out.update(Path(x).name for x in rel)
+    for d in ("hosts/pi/tests", "scripts/tests", "scripts/probes"):
+        base = Path(repo) / d
+        if base.is_dir():
+            out.update(x.name for x in base.iterdir() if x.is_file())
+    return out
+
+
+def _check_probe_tokens(fid, note, repo):
+    problems = []
+    if "probe:" not in note:
+        return [f"feature {fid}: positive claim lacks a probe: reference"]
+    tail = note.split("probe:", 1)[1]
+    for sep in (" — ", " - ", ";"):
+        if sep in tail:
+            tail = tail.split(sep, 1)[0]
+    tokens = [t.strip() for t in tail.split(",") if t.strip()]
+    if not tokens:
+        return [f"feature {fid}: probe: reference names no probe"]
+    known = _probe_files(repo)
+    allowed = {Path(x).name for x in FEATURE_PROBES.get(fid, [])}
+    matched = False
+    for tok in tokens:
+        tok = tok.split()[0].strip("`'\"")
+        if "/" in tok:
+            ok = (Path(repo) / tok).is_file()
+        else:
+            ok = tok in known
+        if not ok:
+            problems.append(f"feature {fid}: dead probe referenced in note: {tok}")
+        if Path(tok).name in allowed:
+            matched = True
+    if not matched:
+        problems.append(f"feature {fid}: probe reference does not name a file from its probe coverage")
+    return problems
+
+
+def validate_claim_rows(rows, ids, built, repo, probes=None):
+    """Pure claim validation used by --check-built and test-claims."""
+    problems = []
+    probes = FEATURE_PROBES if probes is None else probes
+    ids = list(ids)
+    row_ids = [r.get("id") for r in rows if isinstance(r, dict)]
+    if len(row_ids) != len(set(row_ids)):
+        problems.append("duplicate feature ids in host.yaml claims")
+    if sorted(set(row_ids)) != sorted(set(ids)) or len(row_ids) != len(ids):
+        problems.append(f"feature rows {row_ids} do not match features.yaml order {ids}")
+    for r in rows:
+        if not isinstance(r, dict):
+            problems.append("feature row is not an object")
+            continue
+        fid = r.get("id")
+        status = r.get("status")
+        note = r.get("note") or ""
+        if status not in ("native", "equivalent", "inline", "absent"):
+            problems.append(f"feature {fid}: bad status {status!r}")
+        if not note.strip():
+            problems.append(f"feature {fid}: carries no evidence note")
+            continue
+        if fid not in probes:
+            problems.append(f"feature {fid}: no probe coverage entry")
+        else:
+            for rel in probes[fid]:
+                if not (Path(repo) / rel).is_file():
+                    problems.append(f"feature {fid}: probe file is missing: {rel}")
+            problems.extend(_check_probe_tokens(fid, note, repo))
+        for rel in FEATURE_COMPONENTS.get(fid, []):
+            if not (Path(built) / rel).is_file():
+                problems.append(f"feature {fid}: required component missing: {rel}")
+        if status == "absent":
+            if not re.search(r"\b(lost|no |not |unavailable|without|none)\b", note, re.I):
+                problems.append(f"feature {fid}: absent without a qualified loss note")
+        if BANNED_CLAIMS.search(note):
+            problems.append(f"feature {fid}: unsupported live claim in note")
+        if fid in LIVE_UNVERIFIED and not re.search(
+                r"\b(provisional|unverified|blocked|not exercised|offline|unavailable)\b",
+                note, re.I):
+            problems.append(f"feature {fid}: live behavior must stay qualified/provisional")
+    return problems
+
+
+def validate_docs_claims(built):
+    problems = []
+    readme = Path(built) / "README.md"
+    try:
+        text = readme.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"README.md cannot be read: {e}"]
+    if BANNED_CLAIMS.search(text):
+        problems.append("README.md carries an unsupported live claim")
+    if "Claude Design" in text and "not claimed" not in text:
+        problems.append("README.md claims Claude Design access")
+    if "generic MCP" in text.lower() and "not a design connector" not in text.lower():
+        problems.append("README.md treats generic MCP support as a design connector")
+    return problems
 
 
 def validate_feature_rows(rows, ids, built, repo):
@@ -272,7 +409,8 @@ def check_built(built, bin_path):
         raise Unjudgeable(f"cannot read host declarations: {e}")
     ids = [f["id"] for f in features.get("features", [])]
     rows = host.get("features", [])
-    problems.extend(validate_feature_rows(rows, ids, built, REPO))
+    problems.extend(validate_claim_rows(rows, ids, built, REPO))
+    problems.extend(validate_docs_claims(built))
 
     try:
         manifest = json.loads((built / "package.json").read_text(encoding="utf-8"))
@@ -398,7 +536,7 @@ def check_built(built, bin_path):
                 problems.append(f"skill {s} is over {limit_l} lines")
 
     required = ["src/dispatch.ts", "src/telemetry.ts", "src/continue.ts", "src/recovery.ts",
-                "src/view.ts",
+                "src/view.ts", "scripts/design-intake.py",
                 "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
                 "hooks/plan_continue_classify.py",
                 "skills/executing-plans/scripts/plan-state.py",

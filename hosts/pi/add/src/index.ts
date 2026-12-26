@@ -543,6 +543,7 @@ export default function (pi: ExtensionAPI): void {
         "src/continue.ts",
         "src/recovery.ts",
         "src/view.ts",
+        "scripts/design-intake.py",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",

@@ -114,6 +114,55 @@ removed when that session resumes, when the owner sends a new user prompt, or wh
 observed transition binds the run. An incompatible Pi extension API fails loudly at load
 instead of loading a partial toolset.
 
+## Setup, trust, model selection and limits
+
+- **Install / Remove:** `pi install <clone>/packages/pi` installs the package in the
+  host-managed agent settings; `pi remove <clone>/packages/pi` removes it. Check with
+  `pi list`. For a disposable project, put the package in `.pi/settings.json` and run
+  with `--approve` instead of changing global settings; remove that entry to uninstall
+  the project scope. Qualification leaves unrelated settings and the owner profile
+  untouched.
+- **Trust:** project-local `.pi/settings.json` packages and project resources load only
+  after trust (`--approve` or the interactive trust prompt); without it they are
+  ignored. Global packages need no project trust. Approve only a package you installed;
+  `/planning-diagnose` reports the loaded package path, version and helper
+  reachability, and an incompatible extension API fails loudly at load.
+- **Model selection:** no role definition pins a model or effort level. Dispatched
+  children inherit the parent's provider/model; no model or effort pin is passed.
+  Existing host-managed sign-in is used in place; credentials are never copied,
+  exported or logged.
+- **Continuation opt-in:** the `agent_before_settle` adapter is opt-in with
+  `PI_PLAN_CONTINUE=1` (`PI_PLAN_CONTINUE_MAX` default 3;
+  `PI_PLAN_CONTINUE_HOOK_TIMEOUT` default 4 s). Without the opt-in it allows every
+  stop; an incompatible Pi version disables it with an explicit diagnostic.
+- **Usage availability:** context telemetry is captured on each turn with the active
+  session, branch, provider/model and effective compaction settings; the
+  `context-usage.py` override uses it only when fresh and positively bound to the exact
+  owned run, otherwise the verdict is `unknown`. Explicit `--limit` and `--window`
+  arguments remain available for manual calculation, and a compaction boundary sets
+  the sample to null rather than inventing a reading.
+- **UI limits:** the progress widget is above the editor in TUI/RPC mode; print and
+  JSON modes mount no widget and no terminal escapes are sent to RPC or print.
+  `/plan-view` uses a keyboard-navigable custom overlay in TUI mode and its plain text
+  equivalent in headless modes; RPC `custom()` cannot open the overlay. It retains
+  existing footer and widget content and removes only its own widget on reload or
+  shutdown.
+- **Recovery:** a successful `session_compact` arms one marker and the next `context`
+  request includes the verified run card once; failed compactions, retries, reloads,
+  branch changes and shutdown clear or suppress stale markers. Manual
+  `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
+  and the unchanged supervisor handoff protocol work without a supervisor.
+- **Local design packs:** `python3 <planning-plugin>/scripts/design-intake.py --source
+  <local-pack> --dest <new-pack>` validates a local handoff pack read-only, refuses
+  symlinks, missing declared assets, denied access and mismatched snapshots before
+  leaving anything at the destination, copies files read-only in the same pack format
+  and records `handoff-import.json` snapshot metadata. `--probe-connector` scans the
+  installed Pi CLI help and tool inventory and reports that no design connector is
+  exposed; generic MCP support is not a design connector and
+  Claude Design access is not claimed.
+
 ## Limits
 
 The repository's `docs/host-matrix.md` records every feature's status on each host.
+Live provider behavior, automatic compaction thresholds, TUI visuals and design
+connector behavior remain provisional until exercised in an authorized scratch run.

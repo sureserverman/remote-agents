@@ -50,6 +50,7 @@ REQUIRED_HELPERS = [
     "src/continue.ts",
     "src/recovery.ts",
     "src/view.ts",
+    "scripts/design-intake.py",
     "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
     "hooks/plan_continue_classify.py",
     "skills/executing-plans/scripts/plan-state.py",
