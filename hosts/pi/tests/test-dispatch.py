@@ -273,7 +273,9 @@ sys.stdout.flush()
   record("disjoint scopes pass", mod.scopesDisjoint(["src/a.py", "tests/b.py"]).length === 0);
   record("overlapping parallel scopes are refused",
          mod.scopesDisjoint(["src", "src/a.py"]).length === 1 &&
-         mod.scopesDisjoint(["src/x", "src/x"]).length === 1);
+         mod.scopesDisjoint(["src/x", "src/x"]).length === 1 &&
+         mod.scopesDisjoint([".", "src"]).length === 1 &&
+         mod.scopesDisjoint(["./", "src/a.py"]).length === 1);
 
   // Bounded overlapping pool, cancel and handoff.
   const marker = (n) => join(scratch, `marker-${n}`);

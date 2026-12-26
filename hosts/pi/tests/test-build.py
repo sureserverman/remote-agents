@@ -231,9 +231,10 @@ def ask_owner_behavior_checks():
 import fs from "node:fs";
 import path from "node:path";
 import factory from "./src/index.ts";
-const commands = {}, tools = {};
+const commands = {}, tools = {}, handlers = {};
 factory({
-  on() {}, registerCommand(n, d) { commands[n] = d; },
+  on(event, fn) { (handlers[event] ||= []).push(fn); },
+  registerCommand(n, d) { commands[n] = d; },
   registerTool(d) { tools[d.name] = d; },
   getAllTools() { return [{ name: "ask_owner" }, { name: "planning_dispatch" }]; },
 });
@@ -242,12 +243,27 @@ if (!commands["planning-diagnose"] || !tools["ask_owner"] || !tools["planning_di
 const out = {};
 const project = process.argv[2];
 const ask = tools["ask_owner"];
+const sessionCtx = { getSessionId: () => "sess-ask" };
 out.empty = await ask.execute("1", { question: "  " }, null, null, { hasUI: false, cwd: project });
 out.nonInteractive = await ask.execute("2", { question: "Which color?", options: ["red", "blue"] },
-  null, null, { hasUI: false, cwd: project });
+  null, null, { hasUI: false, cwd: project, sessionManager: sessionCtx });
 const pfile = path.join(project, ".claude", "pending-question.json");
 out.persistedFile = JSON.parse(fs.readFileSync(pfile, "utf-8"));
 out.persistedMode = fs.statSync(pfile).mode & 0o777;
+const beforeStart = (handlers["before_agent_start"] || [])[0];
+if (typeof beforeStart === "function") {
+  await beforeStart({ messageType: "custom" },
+    { cwd: project, sessionManager: sessionCtx });
+  out.pendingAfterCustom = fs.existsSync(pfile);
+  await beforeStart({ messageType: "user" },
+    { cwd: project, sessionManager: { getSessionId: () => "sess-other" } });
+  out.pendingAfterOtherUser = fs.existsSync(pfile);
+  await beforeStart({ messageType: "user" },
+    { cwd: project, sessionManager: sessionCtx });
+  out.pendingAfterUser = fs.existsSync(pfile);
+} else {
+  out.pendingHookMissing = true;
+}
 out.selected = await ask.execute("3", { question: "Which color?", options: ["red", "blue"] },
   null, null, { hasUI: true, ui: { select: async () => "blue", input: async () => "unused" } });
 out.cancelled = await ask.execute("4", { question: "Which color?", options: ["red", "blue"] },
@@ -281,8 +297,14 @@ console.log(JSON.stringify(out));
               and d.get("persistedFile", {}).get("question") == "Which color?"
               and d.get("persistedFile", {}).get("options") == ["red", "blue"]
               and d.get("persistedFile", {}).get("status") == "pending"
+              and d.get("persistedFile", {}).get("session_id") == "sess-ask"
               and d.get("persistedMode") == 0o600,
               f"{ni}, file={d.get('persistedFile')}, mode={d.get('persistedMode')}")
+        check("pending question clears on a matching owner prompt, not custom or foreign input",
+              not d.get("pendingHookMissing")
+              and d.get("pendingAfterCustom") is True
+              and d.get("pendingAfterOtherUser") is True
+              and d.get("pendingAfterUser") is False, repr(d))
         sel = d.get("selected", {})
         check("ask_owner returns an owner-selected answer from select",
               sel.get("details", {}).get("answered") is True

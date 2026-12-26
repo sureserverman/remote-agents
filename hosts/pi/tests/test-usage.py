@@ -448,6 +448,85 @@ async function main() {
   record("a state larger than 64 KiB still binds through the explicit repo", bigBind.bound === true,
          JSON.stringify(bigBind));
 
+  // 6b. Pending-question lifecycle helpers and compaction threshold model override.
+  {
+    const pRepo = makeRepo("pending").repo;
+    const pFilePath = join(pRepo, ".claude", "pending-question.json");
+    writeFileSync(pFilePath,
+      JSON.stringify({ question: "q?", options: [], asked_at: new Date().toISOString(),
+        status: "pending", session_id: "sess-1" }));
+    record("pending-question helper matches only its own session",
+           mod.pendingQuestionForSession(pRepo, "sess-1") === true &&
+           mod.pendingQuestionForSession(pRepo, "sess-other") === false);
+    record("pending-question clear refuses a foreign session's marker and keeps it",
+           mod.clearPendingQuestion(pRepo, "sess-other") === false && existsSync(pFilePath));
+    writeFileSync(pFilePath, JSON.stringify({ question: "q?", status: "answered",
+      session_id: "sess-1" }));
+    record("answered pending-question marker no longer suppresses continuation",
+           mod.pendingQuestionForSession(pRepo, "sess-1") === false);
+    writeFileSync(pFilePath, JSON.stringify({ question: "q?", status: "pending",
+      session_id: "sess-1" }));
+    record("pending-question helper clears the file on resume",
+           mod.clearPendingQuestion(pRepo, "sess-1") === true && !existsSync(pFilePath));
+    const cRepo = makeRepo("model-override").repo;
+    mod.captureSample({ sessionId: "sess-m", cwd: cRepo, provider: "p", modelId: "old",
+      modelContextWindow: 1000, usage: { tokens: 500, contextWindow: 1000, percent: 50 },
+      settings: settings(), branchEntries: [assistant(500)] });
+    const obs2 = mod.observeCompaction({ cwd: cRepo, sessionId: "sess-m", provider: "p",
+      modelId: "new", window: 1000,
+      settings: { compaction: { reserveTokens: 200,
+        modelOverrides: { "p/new": { reserveTokens: 100 } } } },
+      tokensBefore: 920, reason: "threshold" });
+    record("observed threshold uses the current model override, not the stale entry model",
+           obs2.expected === 900 && obs2.delta === 20, JSON.stringify(obs2));
+  }
+
+  // 6c. A stage green committed after a null/compaction capture is still recorded.
+  {
+    const gRepo = makeRepo("green-after-null").repo;
+    mod.captureSample({ sessionId: "sess-g", cwd: gRepo, provider: "p", modelId: "m",
+      modelContextWindow: 1000, usage: { tokens: 500, contextWindow: 1000, percent: 50 },
+      settings: settings(), branchEntries: [assistant(500)] });
+    mod.observeCompaction({ cwd: gRepo, sessionId: "sess-g", provider: "p", modelId: "m",
+      window: 1000, settings: settings(), tokensBefore: 820, reason: "threshold" });
+    git(gRepo, ["commit", "-q", "--allow-empty", "-m", "Stage 1 green"]);
+    const newHead = git(gRepo, ["rev-parse", "HEAD"]).trim();
+    mod.captureSample({ sessionId: "sess-g", cwd: gRepo, provider: "p", modelId: "m",
+      modelContextWindow: 1000, usage: { tokens: 700, contextWindow: 1000, percent: 70 },
+      settings: settings(), branchEntries: [assistant(700)] });
+    const eg = readStore(gRepo).sessions["sess-g"];
+    record("a stage-green commit after a null capture is recorded in the stage ledger",
+           Array.isArray(eg.greens) && eg.greens.some((g) => g.stage === 1 &&
+             g.after_compaction === true) && eg.head === newHead,
+           JSON.stringify(eg));
+  }
+
+  // 6d. Shell shapes of the transition command bind, including $PWD, redirects, here-string and option order.
+  {
+    const { repo: repo7 } = makeRepo("bind-shapes");
+    const stPath = join(repo7, ".claude", "plan-progress.json");
+    const st = JSON.parse(readFileSync(stPath, "utf8"));
+    st.receipts = { op7: { request: "x", receipt: { operation: "transition", operation_id: "op7",
+      revision: st.revision, run_id: "run-1", status: "ok" } } };
+    writeFileSync(stPath, JSON.stringify(st));
+    const shapes = [
+      `python3 plan-state.py transition --repo "$PWD" --expected-revision 2 --operation-id op7 2>/dev/null`,
+      `python3 plan-state.py transition --repo $(pwd) --expected-revision 2 --operation-id op7 >/dev/null 2>&1`,
+      `python3 plan-state.py transition --repo ${repo7} --expected-revision 2 --operation-id op7 <<< '{"phase": "task"}'`,
+      `python3 plan-state.py --repo=${repo7} transition --expected-revision 2 --operation-id op7`,
+    ];
+    record("transition parser and binder accept normal shell shapes",
+           shapes.every((cmd) => mod.parseTransitionCommand(cmd)?.op_id === "op7"));
+    let allBound = true;
+    for (let i = 0; i < shapes.length; i++) {
+      const r = mod.bindFromToolResult({ cwd: repo7, sessionId: `shape-${i}`, toolName: "bash",
+        input: { command: shapes[i] }, isError: false });
+      if (!r.bound) allBound = false;
+    }
+    record("bindFromToolResult binds $PWD, redirects, here-string and option order", allBound,
+           JSON.stringify(shapes));
+  }
+
   // 7. Unsafe store paths and writer hardening.
   const { repo: repo4, head: head4 } = makeRepo("unsafe");
   mkdirSync(join(repo4, ".claude"), { recursive: true });
@@ -757,6 +836,25 @@ def python_checks():
         write_store(repo2, store(repo2, {"sess-1": entry(repo2)}))
         rc, doc, _ = cu(repo2)
         check("a symlinked .claude directory is refused", doc.get("verdict") == "unknown", doc)
+
+        # Hardened state reads in the override: symlink and FIFO never yield a sample.
+        for label, make in [
+            ("symlink", lambda p, out: p.symlink_to(out)),
+            ("fifo", lambda p, out: os.mkfifo(p)),
+        ]:
+            rsu = t / f"state-{label}"
+            make_repo(rsu)
+            write_store(rsu, store(rsu, {"sess-1": entry(rsu)}))
+            sp = rsu / ".claude" / "plan-progress.json"
+            outside_state = t / f"outside-state-{label}.json"
+            outside_state.write_text(sp.read_text())
+            sp.unlink()
+            make(sp, outside_state)
+            started = datetime.datetime.now()
+            rc, doc, _ = cu(rsu)
+            took = (datetime.datetime.now() - started).total_seconds()
+            check(f"a {label} run state is refused as unknown without blocking",
+                  rc == 0 and doc.get("verdict") == "unknown" and took < 5, (doc, took))
 
         # 6. End-to-end TS capture+bind read by the Python override.
         repo3 = t / "integration"

@@ -23,8 +23,10 @@ import {
 import {
   bindFromToolResult,
   captureSample,
+  clearPendingQuestion,
   invalidateSession,
   observeCompaction,
+  pendingQuestionForSession,
   switchSession,
 } from "./telemetry.ts";
 import {
@@ -140,9 +142,19 @@ export default function (pi: ExtensionAPI): void {
       const sid = sessionIdOf(ctx);
       if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
         switchSession({ cwd: ctx.cwd, sessionId: sid, reason: event?.reason || "session_start" });
+        if (event?.reason !== "reload") clearPendingQuestion(ctx.cwd, sid);
       }
     } catch {
       /* telemetry never breaks the host */
+    }
+  });
+  pi.on("before_agent_start", async (event: any, ctx: any) => {
+    try {
+      if (event?.messageType !== "user") return;
+      const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : "";
+      if (cwd) clearPendingQuestion(cwd, sessionIdOf(ctx) || undefined);
+    } catch {
+      /* pending-question lifecycle never breaks the host */
     }
   });
   pi.on("session_shutdown", async (event: any, ctx: any) => {
@@ -232,7 +244,7 @@ export default function (pi: ExtensionAPI): void {
       const sid = sessionIdOf(ctx);
       if (!sid || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
       if (event?.toolName !== "bash") return;
-      bindFromToolResult({
+      const bound = bindFromToolResult({
         cwd: ctx.cwd,
         sessionId: sid,
         toolName: event.toolName,
@@ -240,6 +252,7 @@ export default function (pi: ExtensionAPI): void {
         isError: event.isError,
         parentToolCallId: event.parentToolCallId,
       });
+      if (bound.bound) clearPendingQuestion(ctx.cwd, sid);
     } catch {
       /* telemetry never breaks the host */
     }
@@ -328,7 +341,7 @@ export default function (pi: ExtensionAPI): void {
         } catch {
           pendingMessages = 0;
         }
-        const pendingQuestion = existsSync(join(cwd, ".claude", "pending-question.json"));
+        const pendingQuestion = pendingQuestionForSession(cwd, sid);
         const decision = evaluateBeforeSettle({
           packageRoot: root,
           cwd,
@@ -391,8 +404,11 @@ export default function (pi: ExtensionAPI): void {
       try {
         mkdirSync(dir, { recursive: true });
         const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+        const ownerSession = typeof ctx?.sessionManager?.getSessionId === "function"
+          ? String(ctx.sessionManager.getSessionId() || "") : "";
         writeFileSync(tmp, `${JSON.stringify({
           question, options, asked_at: new Date().toISOString(), status: "pending",
+          ...(ownerSession ? { session_id: ownerSession } : {}),
         }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
         renameSync(tmp, file);
       } catch (e) {

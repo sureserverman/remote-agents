@@ -88,9 +88,12 @@ The package's extension entry exposes `/planning-diagnose`, which reports the pa
 path, version, registered tools, the supported extension API and whether required helpers
 resolve relative to the installed module. It also registers the `ask_owner` tool: with an
 interactive UI it asks via `ctx.ui.select` or `ctx.ui.input` and waits for the answer; in
-a non-interactive run it persists `.claude/pending-question.json` and tells the caller to
-stop safely, never treating timeout or cancellation as consent. An incompatible Pi
-extension API fails loudly at load instead of loading a partial toolset.
+a non-interactive run it persists `.claude/pending-question.json` tagged with the owning
+session and tells the caller to stop safely, never treating timeout or cancellation as
+consent. The pending marker suppresses continuation only for its own session and is
+removed when that session resumes, when the owner sends a new user prompt, or when an
+observed transition binds the run. An incompatible Pi extension API fails loudly at load
+instead of loading a partial toolset.
 
 ## Limits
 

@@ -278,6 +278,35 @@ export function pathExists(path: string): boolean {
   }
 }
 
+export function pendingQuestionForSession(cwd: string, sessionId: string): boolean {
+  if (!sessionId) return false;
+  const doc = safeReadJson(cwd, "pending-question.json", 8192);
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
+  return doc.status === "pending" && doc.session_id === sessionId;
+}
+
+export function clearPendingQuestion(cwd: string, sessionId?: string): boolean {
+  const dir = claudeDir(cwd);
+  if (!dir) return false;
+  try {
+    const path = join(dir, "pending-question.json");
+    if (sessionId) {
+      const doc = safeReadJson(cwd, "pending-question.json", 8192);
+      if (doc && typeof doc === "object" && !Array.isArray(doc)
+          && typeof doc.session_id === "string" && doc.session_id
+          && doc.session_id !== sessionId) {
+        return false;
+      }
+    }
+    const st = lstatSync(path);
+    if (!st.isFile() || st.isSymbolicLink()) return false;
+    unlinkSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function gitInfo(cwd: string): { root: string; branch: string; head: string } | null {
   const run = (args: string[]) => spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
@@ -491,7 +520,7 @@ export function invalidateSession(input: {
   return writeStore(root, store);
 }
 
-function greensBetween(root: string, oldHead: string | null, newHead: string): Array<{ sub_plan: number | null; stage: number }> {
+function greensBetween(root: string, oldHead: string | null, newHead: string): Array<{ sub_plan: number | null; stage: number }> | null {
   const run = (args: string[]) => spawnSync("git", ["-C", root, ...args], {
     encoding: "utf8",
     timeout: 5000,
@@ -500,14 +529,17 @@ function greensBetween(root: string, oldHead: string | null, newHead: string): A
   let subjects: string[] | null = null;
   if (oldHead) {
     const anc = run(["merge-base", "--is-ancestor", oldHead, newHead]);
+    if (anc.error || (anc.status !== 0 && anc.status !== 1)) return null;
     if (anc.status === 0) {
       const log = run(["log", "--reverse", `--max-count=${MAX_SCAN}`, "--format=%s", `${oldHead}..${newHead}`]);
-      if (log.status === 0) subjects = String(log.stdout || "").split(/\r?\n/).filter(Boolean);
+      if (log.error || log.status !== 0) return null;
+      subjects = String(log.stdout || "").split(/\r?\n/).filter(Boolean);
     }
   }
   if (subjects === null) {
     const log = run(["log", "-1", "--format=%s", newHead]);
-    subjects = log.status === 0 ? String(log.stdout || "").split(/\r?\n/).slice(0, 1).filter(Boolean) : [];
+    if (log.error || log.status !== 0) return null;
+    subjects = String(log.stdout || "").split(/\r?\n/).slice(0, 1).filter(Boolean);
   }
   const out: Array<{ sub_plan: number | null; stage: number }> = [];
   for (const subject of subjects) {
@@ -560,19 +592,6 @@ function modelFields(input: { provider?: string | null; modelId?: string | null;
   return { provider, modelId, model };
 }
 
-function embeddedModel(entry: any): { provider?: string | null; id?: string | null } | null {
-  if (!entry || typeof entry !== "object") return null;
-  if (typeof entry.provider === "string" && typeof entry.model_id === "string") {
-    return { provider: entry.provider, id: entry.model_id };
-  }
-  if (typeof entry.model === "string" && entry.model) {
-    const slash = entry.model.indexOf("/");
-    if (slash > 0) return { provider: entry.model.slice(0, slash), id: entry.model.slice(slash + 1) };
-    return { provider: null, id: entry.model };
-  }
-  return null;
-}
-
 export function observeCompaction(input: CompactionObservation): { written: boolean; expected: number | null; delta: number | null; agrees: boolean | null; reason?: string } {
   const git = gitInfo(input.cwd);
   if (!git) return { written: false, expected: null, delta: null, agrees: null, reason: "not a git worktree" };
@@ -605,7 +624,7 @@ export function observeCompaction(input: CompactionObservation): { written: bool
     ? Number(input.window)
     : isExactInt(entry.window) && entry.window > 0 ? Number(entry.window)
       : isExactInt(entry.context_window) && entry.context_window > 0 ? Number(entry.context_window) : null;
-  const comp = resolveCompaction(input.settings, embeddedModel({ ...entry, ...model }));
+  const comp = resolveCompaction(input.settings, { provider: model.provider, id: model.modelId });
   const cmp = compareThreshold(
     comp.ok ? { enabled: comp.enabled, reserveTokens: comp.reserveTokens } : {},
     window,
@@ -724,19 +743,22 @@ export function captureSample(input: CaptureInput): { written: boolean; reason?:
     if (tokens !== Number(prev.tokens)) changed = stamp;
     else changed = typeof entry.changed === "string" ? entry.changed : stamp;
     if (git.head && entry.head && entry.head !== git.head) {
-      const added = addGreens(
-        greens,
-        greensBetween(root, String(entry.head), git.head),
-        tokens,
-        base === null ? tokens : Number(base),
-        compacted,
-      );
-      if (added.added) {
-        greens = added.greens;
-        base = tokens;
-        compacted = false;
+      const found = greensBetween(root, String(entry.head), git.head);
+      if (found !== null) {
+        const added = addGreens(
+          greens,
+          found,
+          tokens,
+          base === null ? tokens : Number(base),
+          compacted,
+        );
+        if (added.added) {
+          greens = added.greens;
+          base = tokens;
+          compacted = false;
+        }
+        entry.head = git.head;
       }
-      entry.head = git.head;
     } else if (!entry.head) {
       entry.head = git.head;
     }
@@ -749,10 +771,28 @@ export function captureSample(input: CaptureInput): { written: boolean; reason?:
   } else if (tokens !== null) {
     base = tokens;
     changed = stamp;
-    entry.head = git.head;
+    compacted = Boolean(prev && prev.tokens === null);
+    const prevHead = typeof entry.head === "string" && entry.head ? entry.head : null;
+    if (prevHead && git.head && prevHead !== git.head) {
+      const found = greensBetween(root, prevHead, git.head);
+      if (found === null) {
+        entry.head = prevHead;
+      } else {
+        const added = addGreens(greens, found, tokens, tokens, true);
+        if (added.added) {
+          greens = added.greens;
+          base = tokens;
+          compacted = true;
+        }
+        entry.head = git.head;
+      }
+    } else if (!prevHead) {
+      entry.head = git.head;
+    }
     entry.base = tokens;
     entry.greens = greens.length ? greens : [];
-    delete entry.compacted;
+    if (compacted) entry.compacted = true;
+    else delete entry.compacted;
   }
   Object.assign(entry, {
     session_id: input.sessionId,
@@ -847,9 +887,49 @@ function shellTokens(text: string): string[] | null {
       }
       continue;
     }
+    if (ch === "$" && text[i + 1] === "(") {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === "(") depth++;
+        else if (text[j] === ")") {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      if (j >= text.length) return null;
+      current += text.slice(i, j + 1);
+      hadToken = true;
+      i = j;
+      continue;
+    }
     if (ch === "'" || ch === '"') {
       quote = ch;
       hadToken = true;
+      continue;
+    }
+    if (ch === ">" || ch === "<" || (ch === "&" && text[i + 1] === ">")) {
+      if (/^\d+$/.test(current)) {
+        current = "";
+        hadToken = false;
+      } else {
+        push();
+      }
+      while (i < text.length && "<>&".includes(text[i])) i++;
+      while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+      if (i < text.length) {
+        if (text[i] === "'" || text[i] === '"') {
+          const q = text[i++];
+          while (i < text.length && text[i] !== q) {
+            if (q === '"' && text[i] === "\\") i += 2;
+            else i++;
+          }
+          if (i < text.length) i++;
+        } else {
+          while (i < text.length && !/[\s|&;(){}<>]/.test(text[i])) i++;
+        }
+      }
+      i--;
       continue;
     }
     if (ch === "\n") {
@@ -920,42 +1000,67 @@ function isPythonToken(token: string): boolean {
   return base === "python" || base === "python3" || /^python3\.\d+$/.test(base);
 }
 
-function parseTransitionFlags(args: string[]): { repo: string | null; expected: number; op_id: string } | null {
+function consumePlanStateOption(
+  args: string[],
+  index: number,
+  out: { repo: string | null; expected: string | null; op_id: string | null },
+  seen: Set<string>,
+): number {
+  const arg = args[index];
+  const fields: Array<[keyof typeof out, string]> = [
+    ["repo", "--repo"],
+    ["expected", "--expected-revision"],
+    ["op_id", "--operation-id"],
+  ];
+  for (const [key, flag] of fields) {
+    if (arg === flag) {
+      if (index + 1 >= args.length || seen.has(key)) return -1;
+      out[key] = args[index + 1];
+      seen.add(key);
+      return 2;
+    }
+    if (arg.startsWith(flag + "=")) {
+      if (seen.has(key)) return -1;
+      out[key] = arg.slice(flag.length + 1);
+      seen.add(key);
+      return 1;
+    }
+  }
+  if (arg.startsWith("-")) return -1;
+  return 0;
+}
+
+function parseTransitionFlags(
+  rest: string[],
+): { repo: string | null; expected: number; op_id: string } | "skip" | null {
   const out: { repo: string | null; expected: string | null; op_id: string | null } = {
     repo: null,
     expected: null,
     op_id: null,
   };
   const seen = new Set<string>();
-  const fields: Array<[keyof typeof out, string]> = [
-    ["repo", "--repo"],
-    ["expected", "--expected-revision"],
-    ["op_id", "--operation-id"],
-  ];
   let i = 0;
-  while (i < args.length) {
-    const arg = args[i];
-    let matched = false;
-    for (const [key, flag] of fields) {
-      if (arg === flag) {
-        if (i + 1 >= args.length || seen.has(key)) return null;
-        out[key] = args[i + 1];
-        seen.add(key);
-        i += 2;
-        matched = true;
-        break;
-      }
-      if (arg.startsWith(flag + "=")) {
-        if (seen.has(key)) return null;
-        out[key] = arg.slice(flag.length + 1);
-        seen.add(key);
-        i++;
-        matched = true;
-        break;
-      }
+  let opSeen = false;
+  while (i < rest.length) {
+    const arg = rest[i];
+    if (!opSeen && arg === "transition") {
+      opSeen = true;
+      i++;
+      continue;
     }
-    if (!matched) return null;
+    const consumed = consumePlanStateOption(rest, i, out, seen);
+    if (consumed < 0) {
+      if (!opSeen) return "skip";
+      return null;
+    }
+    if (consumed > 0) {
+      i += consumed;
+      continue;
+    }
+    if (!opSeen) return "skip";
+    return null;
   }
+  if (!opSeen) return "skip";
   if (!out.op_id || out.op_id.includes("\0")) return null;
   if (out.expected === null || !/^\d+$/.test(out.expected)) return null;
   const expected = Number(out.expected);
@@ -1030,9 +1135,9 @@ export function parseTransitionCommand(command: string): { repo: string | null; 
     }
     if (invalid) return null;
     if (j >= segment.length || basename(segment[j]) !== "plan-state.py") continue;
-    if (j + 1 >= segment.length || segment[j + 1] !== "transition") continue;
-    const parsed = parseTransitionFlags(segment.slice(j + 2));
+    const parsed = parseTransitionFlags(segment.slice(j + 1));
     if (parsed === null) return null;
+    if (parsed === "skip") continue;
     found = parsed;
   }
   return found;
@@ -1062,8 +1167,15 @@ export function bindFromToolResult(input: BindInput): { bound: boolean; reason?:
   if (parsed.repo !== null) {
     const target = isAbsolute(parsed.repo) ? parsed.repo : resolve(cwd, parsed.repo);
     const real = realpathOrNull(target);
-    if (real && statSync(real).isDirectory()) root = real;
-  } else {
+    if (real) {
+      try {
+        if (statSync(real).isDirectory()) root = real;
+      } catch {
+        root = null;
+      }
+    }
+  }
+  if (!root) {
     const nearest = nearestState(cwd);
     if (nearest) root = realpathOrNull(nearest.root);
   }

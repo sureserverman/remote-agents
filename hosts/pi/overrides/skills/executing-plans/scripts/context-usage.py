@@ -244,21 +244,10 @@ def add_greens(greens, found, tokens, base, compacted):
     return out, bool(new)
 
 
-def _read_state_json(path):
-    try:
-        with open(path, "rb") as fh:
-            raw = fh.read(MAX_STATE_BYTES + 1)
-        if len(raw) > MAX_STATE_BYTES:
-            return None
-        return json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
 def run_state(root):
     """The current run state at root when it is owned by this exact worktree/branch and
     carries a successful transition receipt for its run id; else None."""
-    state = _read_state_json(os.path.join(root, ".claude", "plan-progress.json"))
+    state = _read_json_rel(root, "plan-progress.json", MAX_STATE_BYTES)
     if state is None:
         return None
     if not isinstance(state, dict):
@@ -500,7 +489,7 @@ def state_plan(cwd):
     if root is None:
         return None
     try:
-        doc = _read_state_json(os.path.join(root, ".claude", "plan-progress.json"))
+        doc = _read_json_rel(root, "plan-progress.json", MAX_STATE_BYTES)
         plan = doc.get("plan") if isinstance(doc, dict) else None
     except (OSError, ValueError, AttributeError):
         return None

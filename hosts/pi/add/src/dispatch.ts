@@ -436,7 +436,12 @@ export function readOnlyDiff(
 }
 
 function normalizeScope(scope: string): string {
-  return String(scope).replace(/\\/g, "/").replace(/\/+$/, "") || ".";
+  let value = String(scope).replace(/\\/g, "/");
+  value = value.replace(/^(?:\.\/)+/, "");
+  value = value.replace(/\/{2,}/g, "/");
+  value = value.replace(/\/+$/, "");
+  if (!value || value === "." || value === "/") return ".";
+  return value;
 }
 
 export function scopesDisjoint(scopes: string[]): Array<[string, string]> {
@@ -446,7 +451,8 @@ export function scopesDisjoint(scopes: string[]): Array<[string, string]> {
     for (let j = i + 1; j < norm.length; j++) {
       const a = norm[i];
       const b = norm[j];
-      if (a === b || a.startsWith(b + SCOPE_SEPARATOR) || b.startsWith(a + SCOPE_SEPARATOR)) {
+      if (a === "." || b === "." || a === b
+          || a.startsWith(b + SCOPE_SEPARATOR) || b.startsWith(a + SCOPE_SEPARATOR)) {
         conflicts.push([a, b]);
       }
     }

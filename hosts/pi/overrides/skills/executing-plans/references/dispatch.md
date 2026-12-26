@@ -113,6 +113,6 @@ gate runs the stage-scope command once. Then back to `../SKILL.md` § Step 3.4.
   explicit scopes and every pair must be disjoint; the tool refuses overlapping or
   unspecified scopes before spawning. Read-only reviews and research may run together.
 - **Cancellation and cleanup.** A cancelled tool call or abort kills the process group
-  of every child; a handoff sentinel stops every running child the same way. Stop all
-  children before a handoff or close-out and report what exited. Children never commit;
+  of every child. Stop all running children and report what exited before a handoff or
+  close-out; the worker pool also accepts a handoff marker file. Children never commit;
   the parent alone integrates, ticks, commits and hands off.
