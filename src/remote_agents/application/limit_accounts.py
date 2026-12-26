@@ -77,6 +77,74 @@ def switched_accounts(
     return tuple(setting for setting in accounts.values() if setting.spec is not None)
 
 
+@dataclass(frozen=True, slots=True)
+class AccountState:
+    """What one account that takes a key stands at: its switch, and where a key is held."""
+
+    value: str
+    held: KeysHeld
+    own: bool
+    """Whether the owner entered a key for it."""
+
+
+async def account_state(setting: LimitAccountSetting) -> AccountState:
+    """Read afresh. Raises what reading the switch raises."""
+    value = await setting.port.read()
+    return AccountState(value, await setting.keys_held(), await setting.keys.held(setting.account))
+
+
+def is_on(setting: LimitAccountSetting, state: AccountState) -> bool:
+    return state.value != setting.spec.default
+
+
+def state_word(setting: LimitAccountSetting, state: AccountState) -> str:
+    """The short value of the account's row: `off`, or `on` and whose key is read."""
+    word = setting.spec.short.get(state.value, state.value)
+    return f"{word} · {state.held.used or 'no key'}" if is_on(setting, state) else word
+
+
+def key_places(setting: LimitAccountSetting, state: AccountState) -> tuple[tuple[str, str], ...]:
+    """Each place the account's key may be kept, and what is to be said of it."""
+    used = "read now" if is_on(setting, state) else "read when this is on"
+    said = []
+    for label in setting.key_labels:
+        if label == state.held.used:
+            word = used
+        elif label in state.held.places:
+            word = "held, not read: a place above comes first"
+        else:
+            word = "no key"
+        said.append((label, word))
+    if state.held.fault is not None:
+        # The owner's own file is the last place, and the only one that is refused.
+        said[-1] = (said[-1][0], f"not read: the key file {state.held.fault.value}")
+    return tuple(said)
+
+
+#: What Settings says of a key, on whichever surface says it.
+KEY_PLACES_TITLE = "WHERE ITS KEY IS LOOKED FOR"
+ENTER_KEY = "Enter a key of your own"
+REPLACE_KEY = "Replace your own key"
+REMOVE_KEY = "Remove your own key"
+OPENS_ACCOUNT = "Enter opens it: turn it on or off, or enter a key of your own."
+
+
+def ask_for_key(setting: LimitAccountSetting, state: AccountState) -> str:
+    """What stands over the field the owner's key is typed into."""
+    ask = f"Type or paste your {setting.spec.row} key, then press enter. Escape keeps nothing."
+    first = state.held.places[0] if state.held.places else None
+    if first is None or first == setting.key_labels[-1]:
+        return ask
+    return f"{ask} {first} comes first, so yours is read only when that one is gone."
+
+
+def key_kept(setting: LimitAccountSetting, state: AccountState) -> str:
+    """What is said once the owner's key is stored."""
+    if state.held.used != setting.key_labels[-1]:
+        return f"Your own key is stored. {state.held.used} comes first, so it is not read now."
+    return "Your own key is stored." + ("" if is_on(setting, state) else " This account is off.")
+
+
 _CARRIED = tuple(field.name for field in fields(AgentLimits) if field.name != "profile_id")
 
 

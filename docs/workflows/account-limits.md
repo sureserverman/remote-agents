@@ -26,6 +26,7 @@ whichever agent spends it. Human review is still required before these become ca
 
 - **Steps:**
   1. The row shows the value held. The words of the value a press sets are shown before the press.
+     On the console the row of an account that takes a key opens a step instead (WF-LIM-003).
   2. One press writes the next value and asks nothing. The rules of a press are WF-SET-001's.
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
@@ -51,7 +52,7 @@ whichever agent spends it. Human review is still required before these become ca
   - A provider account's reading starts and lifts no limit stop. While one of its windows is full, a rollover of
     a session waits for the reset if that agent's login store holds the account's key.
 - **Rollback:** delete the `[limit_accounts]` table before going below 0.97.0: an older version refuses the file.
-- **See also:** WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200.
+- **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200.
 - **Last verified:** 2026-12-26 on branch `limit-accounts`, by `tests/account_contract`,
   `tests/integration/test_limit_accounts_composition.py`,
   `tests/frontend_contract/test_provider_settings_surfaces.py`,
@@ -93,3 +94,38 @@ whichever agent spends it. Human review is still required before these become ca
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.
+
+## WF-LIM-003 — Give an account a key of your own
+
+- **Entry:** Console: Settings → Usage limits → the row of an account that takes a key (Ollama Cloud). Only the
+  console takes a key. The bot's Usage limits page says so and offers on and off alone.
+- **Preconditions:** none. A key can be entered while the account is off.
+- **Steps:**
+  1. The row says `off`, or `on` and whose key is read: `on · OpenCode's key`, `on · Pi's key`, `on · own key`,
+     `on · no key`.
+  2. Enter on the row opens the step and changes nothing. It lists the places a key is looked for, in order,
+     and marks the one read now. Where two hold a key, the second says that it is held and not read.
+  3. `Turn on` or `Turn off` writes the switch, by the rules of WF-LIM-001.
+  4. `Enter a key of your own` (`Replace your own key` once there is one) opens a masked field. Enter stores
+     the key and shows the places again. The next reading uses it.
+  5. `Remove your own key` is there while one is held. It asks nothing and says that the key was removed.
+- **Postconditions:** the key is in `~/.config/remote-agents/account-keys.json`, mode 0600, under the account's
+  id. With the last key removed the file is gone.
+- **Side effects:** one write of that file. Nothing is sent to the provider by entering a key: the next reading
+  of an account that is on is what uses it.
+- **Refusals:**
+  - Nothing typed, a space, a line break, a character no key can hold, or more than 512 characters: the step
+    says why, nothing is stored, and the field is emptied.
+  - Escape in the field: nothing is stored and the step closes.
+  - The file is a link, belongs to another user, is open to other users, or cannot be written: the step says
+    so, and the file and the row stay as they were.
+  - The switch is not what the step showed: nothing is written and the step is drawn again.
+- **Invariants:**
+  - A stored key is drawn on no screen, and no surface can read one back.
+  - What is typed is held by the field alone, until enter, escape or the end of the step. It cannot be copied out.
+  - The bot has no action that takes a key.
+- **Rollback:** delete `account-keys.json`. A version below 0.99.0 does not read it.
+- **See also:** WF-LIM-001, WF-LIM-002, WF-SET-001, DEC-025, DEC-169, DEC-199, DEC-200.
+- **Last verified:** 2026-12-26 on branch `account-keys`, by `tests/unit/adapters/tui/test_account_key_step.py`,
+  `tests/unit/adapters/accounts/test_entered_keys.py`, `tests/security/test_account_keys_are_never_kept.py` and
+  `tests/live/test_account_key_step_live.py`.

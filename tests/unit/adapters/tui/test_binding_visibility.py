@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 from console_selection import SelectionConsole
+from keyed_accounts import KeyedAccount
 from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static
 from tui_feedback import announcements
@@ -149,13 +150,15 @@ class _Conversations:
 
 def _context(*, conversations: bool = True) -> TuiContext:
     return TuiContext(
-        backend=backend_for(
-            sessions=_Launcher(),  # type: ignore[arg-type]
-            projects=_Creator(),  # type: ignore[arg-type]
-            refresh_catalogue=lambda: (_PROJECT,),
-            catalogue=(_PROJECT,),
-            capture=lambda _session_id: _captured(),
-            conversations=_Conversations() if conversations else None,  # type: ignore[arg-type]
+        backend=KeyedAccount().on(
+            backend_for(
+                sessions=_Launcher(),  # type: ignore[arg-type]
+                projects=_Creator(),  # type: ignore[arg-type]
+                refresh_catalogue=lambda: (_PROJECT,),
+                catalogue=(_PROJECT,),
+                capture=lambda _session_id: _captured(),
+                conversations=_Conversations() if conversations else None,  # type: ignore[arg-type]
+            )
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -180,6 +183,7 @@ def _footer_keys(app: RemoteAgentsTui) -> set[str]:
 # for the same reason: a screen that cannot be built without the state it renders is the point.
 def _arrangements():
     from remote_agents.adapters.tui.screens import (
+        AccountKeyScreen,
         AreasScreen,
         DashboardScreen,
         FeedScreen,
@@ -238,6 +242,7 @@ def _arrangements():
         # file or a daemon outside this process -- so it is also the newest case the Refresh
         # sweep has to get right.
         SettingsScreen: SettingsScreen,
+        AccountKeyScreen: lambda: AccountKeyScreen(KeyedAccount().account),
         PermissionsScreen: lambda: PermissionsScreen(None, save_permission, allow_inherit=True),
         ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     }
@@ -262,6 +267,10 @@ async def _arrange(app: RemoteAgentsTui, pilot, screen_type: type[Screen]) -> No
         return
     await app.push_screen(build())
     await pilot.pause()
+    if screen_type.__name__ == "AccountKeyScreen":
+        # It opens on a list, and has something to lose once its field is open.
+        await app.screen.choose("enter")
+        await pilot.pause()
 
 
 @pytest.mark.parametrize("screen_type", ALL_SCREENS, ids=lambda c: c.__name__)
@@ -692,6 +701,8 @@ _PROTECTS_WORK = {
     # Types the message that replaces a queued one; the same kind of work, for the same reason.
     "QueueReplaceScreen",
     "ProjectReviewScreen",
+    # Takes an account's key, which the owner may have nowhere else to hand.
+    "AccountKeyScreen",
     # Gathers a typed time and the message to send, carried to a review step (DEC-114).
     "ScheduleScreen",
 }

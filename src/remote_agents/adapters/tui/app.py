@@ -296,7 +296,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     /* Read whole before a press: what an agent's choices do, what Reconnect loses, and an
        agent's own question. Each takes more rows than the two above. A share of the screen, so
        the rows to press always keep theirs. */
-    PermissionsScreen #status, SessionDetailScreen #status { max-height: 50%; }
+    PermissionsScreen #status, SessionDetailScreen #status, AccountKeyScreen #status {
+        max-height: 50%;
+    }
     SessionFormScreen #status { max-height: 25%; }
     /* An empty status takes no rows (the console facelift): the region gives its rows back to
        the list rather than drawing a blank band. `set_status` and every compose site keep the

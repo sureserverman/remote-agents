@@ -18,6 +18,7 @@ owner can be in, still needs a back path, and still has a committed visual basel
 
 from __future__ import annotations
 
+from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
 from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ForceConfirmModal,
@@ -68,6 +69,7 @@ ALL_SCREENS = (
     # with the top-level positions rather than inside a flow: it is somewhere the owner goes,
     # not a step on the way anywhere.
     SettingsScreen,
+    AccountKeyScreen,
     PermissionsScreen,
     ProjectSessionsScreen,
     ProfilesScreen,
@@ -91,6 +93,7 @@ ALL_SCREENS = (
 __all__ = [
     "ALL_CONFIRMS",
     "ALL_SCREENS",
+    "AccountKeyScreen",
     "AreasScreen",
     "DashboardScreen",
     "FeedScreen",

@@ -14,7 +14,8 @@ bot draws as buttons (ARCH-07). Here each is a heading, a disabled option that t
 over. Under it every row is one line, a short title and a short value, because one agent has a
 row in up to four sections and rows of three and four lines hid the next one. What the value
 reads and calls, and what a press costs, are in the strip under the list, for the row the cursor
-is on: a press acts at once, so that is on the screen before it (DEC-169).
+is on: a press acts at once, so that is on the screen before it (DEC-169). The row of an account
+that takes a key opens a step instead (`screens/account_key.py`), which has more to set.
 
 **Why this is a screen of its own rather than a line on an existing pane.** The first facts it
 carries have the *machine* as their subject, not a session and not a launch. Claude resolves
@@ -136,7 +137,15 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_state_key,
     opencode_pairing_word,
 )
-from remote_agents.application.limit_accounts import LimitAccountSetting, switched_accounts
+from remote_agents.application.limit_accounts import (
+    OPENS_ACCOUNT,
+    AccountState,
+    LimitAccountSetting,
+    account_state,
+    key_line,
+    state_word,
+    switched_accounts,
+)
 from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
 from remote_agents.application.provider_settings import (
     RemoteControlDefaultSetting,
@@ -299,6 +308,19 @@ def _limits_said(setting: LimitAccountSetting) -> Callable[[str], _Said]:
             spec.short.get(value, value),
             spec.labels.get(value, value),
             (_enter_sets(press_label(spec, value)),),
+        )
+
+    return said
+
+
+def _account_said(setting: LimitAccountSetting) -> Callable[[AccountState], _Said]:
+    """An account that takes a key: its row opens a step (`screens/account_key.py`)."""
+
+    def said(state: AccountState) -> _Said:
+        return _Said(
+            state_word(setting, state),
+            setting.spec.labels.get(state.value, state.value),
+            (OPENS_ACCOUNT, f"Its key: {key_line(state.held)}"),
         )
 
     return said
@@ -552,6 +574,8 @@ class SettingsScreen(ChoiceScreen):
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
         self._limits: dict[AccountId, _Reading[str]] = {}
+        #: The same for the accounts that take a key, whose rows open a step.
+        self._accounts: dict[AccountId, _Reading[AccountState]] = {}
         self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
         #: The value each stored default's row was last drawn with. A refresh reads them first and
         #: draws last, so the reading itself can be newer than the row.
@@ -675,6 +699,13 @@ class SettingsScreen(ChoiceScreen):
             )
             await preset.refresh(partial(permissions.read, profile_id))
         for setting in switched_accounts(backend.limit_accounts):
+            if setting.keys is not None:
+                account = self._accounts.setdefault(
+                    setting.account,
+                    _Reading(setting.spec.title, setting.spec.row, _account_said(setting)),
+                )
+                await account.refresh(partial(account_state, setting))
+                continue
             limits = self._limits.setdefault(
                 setting.account,
                 _Reading(setting.spec.title, setting.spec.row, _limits_said(setting)),
@@ -731,7 +762,7 @@ class SettingsScreen(ChoiceScreen):
             },
             **{
                 limits_row(backend.limit_accounts[account]): reading.draw()
-                for account, reading in self._limits.items()
+                for account, reading in (*self._limits.items(), *self._accounts.items())
             },
             _RESUME_ROW: self._resume.draw(),
             _EARLY_RESET_ROW: self._early_reset.draw(),
@@ -860,7 +891,10 @@ class SettingsScreen(ChoiceScreen):
                 return
         for setting in switched_accounts(backend.limit_accounts):
             if key == limits_row(setting):
-                await self.advance_declared_limits(setting.account)
+                if setting.keys is not None:
+                    await self.open_account(setting.account)
+                else:
+                    await self.advance_declared_limits(setting.account)
                 return
         for profile_id in backend.host_remote_controls:
             if key == host_settings_row(profile_id):
@@ -914,6 +948,13 @@ class SettingsScreen(ChoiceScreen):
                 lacks=settings.lacks(profile_id),
             )
         )
+
+    async def open_account(self, account: AccountId) -> None:
+        """The step of an account that takes a key, raised on this screen's own pump (DEC-025)."""
+        from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
+
+        if not self.tui.busy:
+            await self.advance_to(AccountKeyScreen(account))
 
     def _out_of_date[T](self, reading: _Reading[T], title: str) -> bool:
         """Whether a press was made on a row that showed another value than is stored.

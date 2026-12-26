@@ -54,6 +54,7 @@ from remote_agents.adapters.tui.screens import (
     SessionsScreen,
     SettingsScreen,
 )
+from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
 from remote_agents.adapters.tui.screens.base import ChoiceScreen, GatheredSelectionScreen
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
@@ -96,6 +97,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
+from remote_agents.ports.limit_account import AccountId
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION_ID = SessionId.new()
@@ -209,6 +211,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
     InspectScreen: lambda: InspectScreen("some output"),
     SettingsScreen: SettingsScreen,
+    AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     NavigationPalette: NavigationPalette,
     PermissionsScreen: lambda: PermissionsScreen(PermissionPreset.APPROVE_FOR_ME, _save_permission),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
