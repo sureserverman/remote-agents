@@ -40,7 +40,8 @@ whichever agent spends it. Human review is still required before these become ca
 - **Side effects:** One write to `config.toml`, or two for the old value above.
 - **Refusals:**
   - The value is not the one the row showed: nothing is written and the row is drawn again.
-  - `config.toml` cannot be read: no account with a switch is asked, and its limits row reads `unreadable`.
+  - `config.toml` cannot be read: no login or key is read and nothing is called. The limits row of each account
+    with a switch reads `unreadable`, but Claude's shows its status line's reading, as with that value.
 - **Invariants:**
   - An account whose switch is off is never asked, and no login or key is read for its limits.
   - No key is logged, drawn or put in an error.
@@ -69,6 +70,8 @@ whichever agent spends it. Human review is still required before these become ca
      drawn (`month 71%`), the pace of the week.
   4. Enter opens a row: every window with its reset, how old the reading is and where it came from, and the
      banked resets. For a withheld reading it lists what else the switch can be. Enter again closes it.
+     A row that has none of these, such as `sign in to Ollama Cloud`, has nothing to open: the cursor
+     steps over it.
   5. A narrow pane stacks the same rows in the same order, one window to a line, so there the slot names no
      extra window. A low one draws one line for each account.
   6. `/limits` has one section for each row and says what an opened row says. The Sessions block has one line

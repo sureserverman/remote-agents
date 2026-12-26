@@ -44,7 +44,7 @@ the form the one-liner takes, is never asked and installs nothing. Run it yourse
 remote-agents install-agent-hooks --provider claude
 ```
 
-Until it is installed, Claude's row in the `Plan limits` pane reads `no reading yet` — honest
+Until it is installed, Claude's row in the `Limits` pane reads `no reading yet` — honest
 under DEC-061, and indistinguishable from an agent that genuinely publishes nothing. The
 `claude_limits` line of `remote-agents doctor` is the artifact that tells the two apart, and it
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
@@ -586,7 +586,7 @@ lands where `/sessions` lands.
     a pane capture outside the owner workflow.
 
 11a. **Codex Remote Control is a different thing with the same name, and it is host-level.**
-    It appears beside `Plan limits` on both surfaces rather than on a session, because it is a
+    It appears beside `Limits` on both surfaces rather than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
     Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
@@ -3041,7 +3041,7 @@ not require the Telegram environment file, so it starts where `serve` would refu
 uv run --locked remote-agents tui
 ```
 
-1. Check the `Plan limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud
+1. Check the `Limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud
    and Grok; Pi publishes none and has no row — with the
    window columns aligned by kind. Claude's and Codex's are always there. The other four are off by default, and
    an account that is off has no row: switch it on in Settings, under Usage limits. OpenCode's row then reads `OpenCode limits:
@@ -3093,7 +3093,7 @@ uv run --locked remote-agents tui
    they come in the measured shape, the row shows the most spent one, and the opened row names it.
    `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
    lifts no limit stop.
-   The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
+   The bot's `Limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to
    `No agent limits reported.` once a read has landed and any agent reported; that sentence

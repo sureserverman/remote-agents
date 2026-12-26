@@ -12,7 +12,7 @@ import logging
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -358,6 +358,24 @@ async def test_a_rollover_waits_for_a_spent_account_only_where_the_agent_holds_i
 
     (home / ".local/share/opencode/auth.json").write_text("{}")
     assert await reset(ProfileId("opencode"), None) is None
+
+
+async def test_a_rollover_looks_in_no_login_store_for_an_account_that_is_off() -> None:
+    """Nothing is read for an account that is off, a key included. Red if the hold looks up who
+    may spend an account before it looks at whether the account answered."""
+
+    class NeverRead:
+        label = "a key"
+
+        def read(self, entry_names: tuple[str, ...]) -> str | None:
+            raise AssertionError(f"read {entry_names}")
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        return (AccountLimits(OLLAMA, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF),)
+
+    agents = [replace(agent, key_store=NeverRead()) for agent in provider_descriptors()]
+
+    assert await rollover_limits(agents, account_limits)() == ()
 
 
 def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:

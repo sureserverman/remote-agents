@@ -363,18 +363,32 @@ def test_opencodes_flow_points_at_the_contract_every_account_shares() -> None:
     assert "[WF-LIM-001](account-limits.md)" in _wf_oc_005()
 
 
-def test_the_account_contract_says_what_each_switch_reads_in_its_own_words() -> None:
-    """WF-LIM-001 lists every switch both surfaces draw. Red if an account is added, or a label
-    changes what it says it reads and calls, and the contract is left behind."""
+def test_the_account_contract_lists_every_switch_as_it_is_declared() -> None:
+    """WF-LIM-001's table is each switch both surfaces draw: its key, its table in `config.toml`,
+    its values with the default first, and what Settings says of each. Red if an account is
+    added, or one of these changes, and the contract is left behind."""
     from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    text = _flat((_WORKFLOWS / "account-limits.md").read_text(encoding="utf-8"))
-    contract = text[text.index("## WF-LIM-001") : text.index("## WF-LIM-002")]
-    switches = [d.limits_source for d in provider_descriptors() if d.limits_source is not None]
-    for switch in (*switches, *(account.switch for account in account_descriptors())):
+    text = (_WORKFLOWS / "account-limits.md").read_text(encoding="utf-8")
+    listed = [
+        tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+        for line in text.splitlines()
+        if line.startswith("  |")
+    ][2:]
+
+    declared = []
+    agents = [(d.name, d.limits_source, "limits") for d in provider_descriptors()]
+    accounts = [(a.name, a.switch, "limit_accounts") for a in account_descriptors()]
+    for name, switch, table in agents + accounts:
+        if switch is None:
+            continue
+        assert switch.cycle[0] == switch.default, name
+        where = (name, f"`{switch.config_key}` in `[{table}]`")
         for value in switch.cycle:
-            assert switch.labels[value] in contract, (switch.title, value)
+            declared.append((*where, f'`"{value}"`', switch.labels[value]))
+            where = ("", "")
+    assert listed == declared
 
 
 def test_no_guide_says_a_switched_off_account_has_a_row() -> None:

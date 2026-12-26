@@ -336,7 +336,7 @@ on, its row reads *OpenCode limits: withheld, see Settings* while that shape has
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session
 context still comes from local token accounting, not the account route. Cursor, whose account Grok spends, meters its month as two pools, each a percent of its own pool. Its row
-comes last, under a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
+comes last. With figures it has a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
 not an empty bar, and an agent with no figure is its name and a phrase, with no bars at all.
@@ -356,8 +356,9 @@ console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.
 
 **Enter opens a row.** It shows every window, the week's beside an even spend, and when each resets, how
-old the reading is and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
+old the reading is and where it came from (`read  4m ago · via status line`), and each banked reset with its
 expiry. A closed row says nothing of them.
+A row that has only a phrase and none of these, such as *sign in to Ollama Cloud*, does not open.
 
 **The bot's Sessions block is one line per account** under `Limits`: `codex    wk ██████░░ 71% ↻
 3d  ▲14`, showing the account's fullest window. `/limits` carries the detail: the read time, each
