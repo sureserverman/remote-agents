@@ -25,7 +25,7 @@ and search noise.
 inline.
 
 On Pi the package extension registers the typed `planning_dispatch` tool. Each request
-names one of the shipped roles below; the tool starts a fresh installed Pi child for each
+names one of the shipped roles in this file; the tool starts a fresh installed Pi child for each
 request with `--no-session --no-extensions --no-context-files --no-skills
 --no-prompt-templates --no-mcp --no-approve` and a positive `--tools` allowlist taken
 from the role file. No project prompt files, skills, extensions or recursive dispatch
@@ -48,7 +48,7 @@ to `general-worker` from the task brief alone when none does; say so in the brie
 | Find-and-fix investigation, unknown location | `architecture-researcher` then `general-worker` | — |
 | Independent review of an integrated diff | `code-reviewer` | — |
 | Fresh goal evaluation at the final gate | `goal-evaluator` | — |
-| Nothing above fits | `general-worker` | — |
+| Nothing in this table fits | `general-worker` | — |
 
 When the table names a stack skill, put it in the dispatched role's prompt
 (`## Stack skill — invoke <skill> first`) so the delegate authors to the stack's

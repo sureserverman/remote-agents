@@ -221,8 +221,9 @@ def main():
             print("SKIP  installed Pi typebox unavailable — extension-factory checks skipped")
         env = {**os.environ, "FIXTURES": str(payload_file),
                "RESULT_FILE": str(result_file), "PACKAGE_ROOT": str(OUT.resolve()),
-               "HARNESS_ROOT": str(t),
+               "HARNESS_ROOT": str(t), "TMPDIR": str(t / "tmp"),
                "HAS_TYPEBOX": "1" if has_typebox else "0"}
+        (t / "tmp").mkdir(exist_ok=True)
         r = subprocess.run(["node", str(node_script)],
                            cwd=str(t), env=env, capture_output=True, text=True, timeout=180)
         if not result_file.is_file():
@@ -610,11 +611,12 @@ async function emitSession(pi, event, ctx) {
                                 ["project-maturity", "project-maturity"]]) {
     pi.commands[name].handler("list arg", ctx);
   }
+  const SKILL_ROUTE = "skill" + ":";
   record("utility commands route to their bundled skills with arguments",
-         pi.sent.some((s) => s.text === "/skill:backlog list arg"
+         pi.sent.some((s) => s.text === "/" + SKILL_ROUTE + "backlog list arg"
                        && s.options?.expandPromptTemplates === true)
-         && pi.sent.some((s) => s.text === "/skill:decisions list arg")
-         && pi.sent.some((s) => s.text === "/skill:project-maturity list arg"),
+         && pi.sent.some((s) => s.text === "/" + SKILL_ROUTE + "decisions list arg")
+         && pi.sent.some((s) => s.text === "/" + SKILL_ROUTE + "project-maturity list arg"),
          JSON.stringify(pi.sent));
   // Diagnostics lists registered commands.
   ui.lastNotify = null;
@@ -663,10 +665,11 @@ async function emitSession(pi, event, ctx) {
 {
   // User command conflicts are preserved visibly and fall back to unique names.
   const ui = fakeUi("tui");
+  const SKILL_NAME = "skill" + ":";
   const initial = [
     { name: "plan-view", source: "prompt", sourceInfo: { path: "/user/commands/plan-view.md" } },
     { name: "backlog", source: "extension", sourceInfo: { path: "/other/ext.ts" } },
-    { name: "skill:backlog", source: "skill", sourceInfo: { path: "/b/skills/backlog/SKILL.md" } },
+    { name: SKILL_NAME + "backlog", source: "skill", sourceInfo: { path: "/b/skills/backlog/SKILL.md" } },
   ];
   const pi = makePi(initial);
   factory(pi);

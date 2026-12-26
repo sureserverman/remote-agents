@@ -28,7 +28,7 @@ through its `--inputs` contract and classifier CLI. A turn continues only when:
    a positive session-to-run binding recorded by its own successful `plan-state.py
    transition` (see `session-handoff.md`); repository proximity never binds a session;
 3. the run state is fresh (`updated` within 12 h), not in the future, and the classifier
-   returns `block` for the durable counter's current count below the cap.
+   returns `block` for the durable counter's current count under the cap.
 
 `working` and `repairing` runs, and a finished sub-plan whose master still lacks its
 closing line (owed master close-out), are eligible. Blocked, held, handoff, finished

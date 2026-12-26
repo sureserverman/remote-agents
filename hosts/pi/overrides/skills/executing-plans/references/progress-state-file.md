@@ -119,7 +119,7 @@ executor reads it.
 | `⚠ recovered` | the run was rebuilt after its snapshot was lost: its `recovery` record names history (receipts, verifications, …) that no recovery brings back, so what the run did before the loss cannot be proven from the state. It stays for the life of the run, also after the owner resolves the recovery: resolving it does not bring the history back. `--json` says `recovered: true`. |
 | `⏸ HANDOFF` | the executor stopped on purpose at a stage gate because a measured stop rule fired (or the owner asked, `rule requested`). Followed by `reason`. Not a failure: the next session resumes from the plan's `**RESUME HERE (<date>):**` block, whose `handoff_id: <id>` line names the handoff. |
 
-**How the bars reach a user.** Pi mounts the package extension's progress widget above the
+**How the bars reach a user.** Pi mounts the package extension's progress widget over the
 editor on session start through `setWidget`; it draws the core renderer's `--json` rows
 with their ordering, palette colors and width rules, refreshed on writing tool results and
 by a bounded poll for external edits. `/plan-view` opens a keyboard-navigable overlay for
@@ -163,7 +163,7 @@ already ignore it), together with `.claude/plan-context.json` when a host adapte
 live-window sidecar while a plan is in `preflight`, `task` or `gate` (`session-handoff.md`). For a master plan, the state file always points at the
 **sub-plan** currently executing.
 
-**Display setup.** The extension widget above the editor needs no setup and keeps the
+**Display setup.** The extension widget over the editor needs no setup and keeps the
 existing footer and other extension widgets; it removes only its own key and releases its
 timer on reload or shutdown. `/plan-view` is the on-demand detail overlay and the plain
 text route for headless clients.

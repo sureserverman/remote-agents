@@ -246,13 +246,17 @@ def probe_connector(bin_path=None):
     binary = bin_path or _shutil.which("pi") or "pi"
     texts = []
     errors = []
-    for args in (["--help"], ["mcp", "--help"]):
-        try:
-            r = subprocess.run([binary, *args], capture_output=True, text=True, timeout=8,
-                               env={**os.environ, "TERM": "dumb"})
-            texts.append((r.stdout or "") + (r.stderr or ""))
-        except (OSError, subprocess.SubprocessError) as e:
-            errors.append(f"{' '.join(args)}: {e}")
+    # Give Pi's Node loader scratch TMPDIR/HOME so help does not leave caches in the caller's.
+    with tempfile.TemporaryDirectory(prefix="pi-connector-probe-") as scratch:
+        env = {**os.environ, "TERM": "dumb", "TMPDIR": scratch,
+               "HOME": scratch, "PI_CODING_AGENT_DIR": os.path.join(scratch, "agent")}
+        for args in (["--help"], ["mcp", "--help"]):
+            try:
+                r = subprocess.run([binary, *args], capture_output=True, text=True, timeout=8,
+                                   env=env)
+                texts.append((r.stdout or "") + (r.stderr or ""))
+            except (OSError, subprocess.SubprocessError) as e:
+                errors.append(f"{' '.join(args)}: {e}")
     out = "\n".join(texts).lower()
     servers = configured_mcp_servers()
     design_servers = [name for name in servers
