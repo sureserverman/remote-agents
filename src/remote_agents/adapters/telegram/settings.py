@@ -959,11 +959,19 @@ class SettingsScreens(ScreenActions):
     async def _set_limits(
         self, setting: LimitAccountSetting, token: str, message_id: int, value: str
     ) -> dict[str, object]:
-        """An older button that names the value to write."""
+        """An older button that names the value to write. One whose value the switch no longer
+        has, or holds already, was drawn on a row that has changed since: nothing is written,
+        because writing what is held can still move an old file on (`config._writes_of`)."""
         spec = setting.spec
+        title = escape(spec.title)
         if value not in spec.labels:
-            # A value this switch had once, or none: the page, whose rows act.
-            return _reply_arguments(await self.limits())
+            return await self._limits_unchanged(f"{title} no longer has the value that button set.")
+        try:
+            held = await setting.port.read()
+        except Exception:
+            held = None  # and the press below says that it could not be made
+        if held == value:
+            return await self._limits_unchanged(f"{title} is {escape(spec.labels[value])} already.")
         return await self._advance(
             token,
             message_id,
@@ -974,6 +982,11 @@ class SettingsScreens(ScreenActions):
             lambda landed: self.limits({setting.account: landed}),
             carried=True,
         )
+
+    async def _limits_unchanged(self, why: str) -> dict[str, object]:
+        screen = await self.limits()
+        notice = f"{why} Nothing was changed. Read the rows and press again."
+        return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
 
     async def _pairing_reply_for(
         self, action: str, entity_id: str, token: str, message_id: int

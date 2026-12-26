@@ -328,6 +328,34 @@ async def test_with_no_ollama_key_the_row_says_to_sign_in_and_nothing_is_sent(
     assert moved.requests == []
 
 
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("off", "OpenCode limits is off already. Nothing was changed."),
+        ("ollama-cloud", "OpenCode limits no longer has the value that button set."),
+    ],
+)
+async def test_an_old_opencode_button_about_ollama_cloud_changes_nothing_and_says_so(
+    moved: Moved, value: str, said: str
+) -> None:
+    """v0.97.0's row "OpenCode limits: Ollama Cloud" carried `off`. Written now, it would store
+    the account as on: the opposite of the press. Red if the file is touched, or if the page
+    comes back without a word."""
+    from remote_agents.adapters.telegram.service import build_private_bot
+
+    before = moved.config.read_text()
+    boundary = build_private_bot(7, 11, backend=moved.backend)
+    token = boundary.callbacks.create(
+        "settings.opencode_limits.set", value, 7, 11, 1, mutation=True
+    )
+
+    reply = await boundary.settings.reply_for("settings.opencode_limits.set", value, token, 1)
+
+    assert reply["text"].startswith(said), reply["text"]
+    assert "Ollama Cloud limits" in reply["text"]
+    assert moved.config.read_text() == before
+
+
 async def test_an_ollama_reading_starts_and_lifts_no_stop(moved: Moved) -> None:
     """What stops and lifts are decided from holds the agents' plans and asks no account."""
     readings = await moved.backend.limits()

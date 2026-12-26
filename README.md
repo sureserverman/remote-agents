@@ -136,9 +136,9 @@ re-registers the daemon and **restarts the running service** — and proves it, 
 exits non-zero; there is no restart to remember by hand. A service that was stopped is started,
 not restarted. Managed agent sessions keep running across it. `--version vX.Y.Z` names a tag
 explicitly, which is also how you roll back off a bad release, to 0.80.0 at the oldest. Before you go back below
-0.96.0 or 0.95.0, do what the [runbook](docs/operator-runbook.md) says under "Rolling back below" that
-version: the older release refuses a config file that holds Antigravity's settings, and one below 0.95.0
-does not know the new hooks.
+0.97.0, 0.96.0 or 0.95.0, do what the [runbook](docs/operator-runbook.md) says under "Rolling back below" that
+version. One below 0.97.0 refuses a config file with a `[limit_accounts]` table, so delete the table first. One
+below 0.96.0 refuses Antigravity's settings, and one below 0.95.0 does not know the new hooks.
 
 **Upgrading to 0.95.0 or later, run the `install-agent-hooks` line of every agent you use again**;
 the [runbook](docs/operator-runbook.md) says why.

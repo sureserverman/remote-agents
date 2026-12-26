@@ -3307,8 +3307,13 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
+**Rolling back to 0.97.0 stops the Ollama Cloud reading** once a press moved it to `[limit_accounts]`: that
+version accepts the table and reads nothing from it. To have it back there, press OpenCode's limits row until
+it shows Ollama Cloud.
+
 **Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if it has
-one. 0.98.0 writes it on the first press on the Ollama Cloud row. An older version refuses the file while it is there, even empty, and then neither the
+one. 0.98.0 writes it on a press on the Ollama Cloud row, and on the first press on OpenCode's where the file
+still said `ollama-cloud`. An older version refuses the file while it is there, even empty, and then neither the
 service nor the console starts.
 
 **Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any
