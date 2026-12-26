@@ -6,7 +6,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 | Feature | What | claude | antigravity | codex | grok | opencode | pi |
 |---|---|---|---|---|---|---|---|
 | `skills` | the skills, invocable by name | native | native | native | native | native | native |
-| `agents` | the bundled agent roles (architecture researcher, design-handoff reproducer, code reviewer) | native | equivalent | equivalent | equivalent | equivalent | equivalent |
+| `agents` | the bundled agent roles (architecture researcher, design-handoff reproducer, code reviewer) | native | equivalent | equivalent | equivalent | equivalent | absent |
 | `review-dispatch` | a review or evaluator runs as a fresh agent that sees only its brief | native | equivalent | equivalent | native | native | absent |
 | `parallel-dispatch` | Dispatch YES tasks run as concurrent agents | native | equivalent | equivalent | native | native | absent |
 | `stop-continue` | a Stop hook keeps a plan in flight running past an early end of turn | native | equivalent | equivalent | native | equivalent | absent |
@@ -30,7 +30,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 - **codex / `agents`** (equivalent): a plugin cannot ship agent roles, so an installer writes them as TOML under $CODEX_HOME/agents, at each install on the newest model of the template's tier that the account's list (models_cache.json) shows and does not ask to upgrade; Codex has no name for a tier without a version. scripts/install-agents.py says what it does with no such model, no list, or an edited role
 - **grok / `agents`** (equivalent): the three ship with no model or effort pin and run on the parent session's model, measured: under a parent pinned to grok-4.6, not the default grok-4.7, an unpinned plugin agent ran on grok-4.6. Lost: the per-agent model and effort pins core agents carry
 - **opencode / `agents`** (equivalent): no plugin manifest ships agents: the plugin's setup creates the three through ctx.agent.transform, each named by its file name, with mode subagent, a `permissions` list and no model; the server's agent list held them with no model (probe, 2.5.1). Lost: the per-agent model and effort pins core agents carry, as setup sets neither; reopen if OpenCode gains a provider-neutral per-agent model or effort setting a package can ship
-- **pi / `agents`** (equivalent): probe: test-build.py — three core roles ship as unpinned agent data with translated Pi tool names; code-reviewer declares read/grep/find/ls only; dispatch adapter arrives in Stage 2 (provisional)
+- **pi / `agents`** (absent): lost until the Stage 2 extension role catalog and child runner are built; three unpinned role definitions ship as data in agents/ with Pi tool names, and code-reviewer declares read/grep/find/ls only, but no dispatch mechanism exists yet
 - **antigravity / `review-dispatch`** (equivalent): probe: test-dispatch.py — dispatch.py builds fresh allowlisted briefs, read-only diffs and blocks missing/unsafe reviewer roles; reviewer isolation verified offline (provisional: live model reviewer not exercised)
 - **codex / `review-dispatch`** (equivalent): a review runs as an agent spawned from an installed role
 - **grok / `review-dispatch`** (native): a review is a spawn_subagent call naming planning:code-reviewer; inferred from the probe's own agent (probe:whoami), for which spawn_subagent ran and SubagentStart and SubagentStop fired

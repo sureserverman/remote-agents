@@ -84,7 +84,7 @@ def main():
               f"(orphans={orph}, problems={probs}, sites={n})")
 
     print("check-readonly-contract — a host's override of the agent carries its host's text:")
-    for host in ("grok", "opencode"):
+    for host in ("grok", "opencode", "pi"):
         body = (ro.CONTRACTS / f"read-only.{host}.md").read_text(encoding="utf-8").rstrip("\n")
         block = f"# code-reviewer\n\n{ro.OPEN}\n{body.replace('{N_SITES}', 'One')}\n{ro.CLOSE}\n"
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +97,7 @@ def main():
             ro.ROOT = root
             try:
                 good = ro.host_definition_problems(1)
-                over.write_text(block.replace("the boundary is", "the limit is"))
+                over.write_text(block.replace("**Create nothing**", "**Create anything**"))
                 bad = ro.host_definition_problems(1)
             finally:
                 ro.ROOT = old

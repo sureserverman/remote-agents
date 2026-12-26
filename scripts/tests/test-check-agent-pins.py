@@ -92,7 +92,7 @@ def cases():
     check(any("NO-FRONTMATTER" in x for x in p), "a file with no frontmatter is caught")
 
     # A host whose agent files take no model or effort field gets the inverse rule.
-    for h in ("grok", "opencode", "antigravity"):
+    for h in ("grok", "opencode", "antigravity", "pi"):
         bare = "---\nname: a\ndescription: d\n---\nbody\n"
         check(run({f"hosts/{h}/overrides/agents/a.md": bare}) == [],
               f"a {h} agent with no pins passes")
@@ -104,7 +104,7 @@ def cases():
     # rewrite (Grok) or a fork (OpenCode), so a rewrite that misses one ships a pin.
     bare = "---\nname: a\ndescription: d\n---\nbody\n"
     for rel in ("plugins/grok/planning/agents/a.md", "packages/opencode/agents/a.md",
-                "plugins/antigravity/planning/agents/a.md"):
+                "plugins/antigravity/planning/agents/a.md", "packages/pi/agents/a.md"):
         with tempfile.TemporaryDirectory() as root:
             write(root, rel, agent())
             write(root, "core/agents/a.md", agent())
@@ -166,8 +166,8 @@ def real_tree():
     _, built, _ = pins.sweep(pins.REPO_ROOT)
     hosts = {b.replace(os.sep, "/").split("/")[0] + "/" + b.replace(os.sep, "/").split("/")[1]
              for b in built}
-    check({"plugins/grok", "packages/opencode", "plugins/antigravity"} <= hosts,
-          f"the built Grok, OpenCode and Antigravity agents are read ({sorted(hosts)})")
+    check({"plugins/grok", "packages/opencode", "plugins/antigravity", "packages/pi"} <= hosts,
+          f"the built Grok, OpenCode, Antigravity and Pi agents are read ({sorted(hosts)})")
 
 
 if __name__ == "__main__":

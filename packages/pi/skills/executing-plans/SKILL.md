@@ -6,9 +6,9 @@ description: Use when you have a planning-projects plan — Standard (staged), m
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
-> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
-> pending question and stop safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+> the answer; in non-interactive mode persist the pending question and stop safely.
+> A timeout or cancellation is never consent.
 # Executing Plans
 
 Execute a plan produced by `planning-projects`. Honor the stage-gate model: tasks run through Red-Green loops, a stage's gate must pass before the next stage starts, and independent tasks are dispatched in parallel when the plan's dependency graph allows it.
@@ -458,7 +458,7 @@ Stop immediately and escalate to the user when:
 - A test cannot be run (missing fixture, unreachable service, unclear invocation)
 - **A mandated verification cannot be performed** — the code review or the demo cannot be dispatched. Reviewing the work yourself in its place, or proceeding unreviewed, is not a resolution; asking is
 - Verifying the test requires modifying shared infrastructure (production DB, live service) — see Safety rails
-- **An Outcome cannot be met as written** — a task or the demo finds it wrong (one it cannot show here is a residual, no stop). Report it (`ACTION NEEDED:`) with the evidence and the options, and record it with `plan-state.py set-blocker` (`awaiting_owner_decision`): the Stop hook reads the snapshot, not prose. Do not drop or reword it yourself: a change stands only with the owner's words quoted beside it (`owner, <date>: "<their words>"`)
+- **An Outcome cannot be met as written** — a task or the demo finds it wrong (one it cannot show here is a residual, no stop). Report it (`ACTION NEEDED:`) with the evidence and the options, and record it with `plan-state.py set-blocker` (`awaiting_owner_decision`): the recorded run state reads the snapshot, not prose. Do not drop or reword it yourself: a change stands only with the owner's words quoted beside it (`owner, <date>: "<their words>"`)
 - **The plan's premise is false** — Step 3.0, a task or the gate's demo shows that something the stage's Goal, Outcomes or Risk relies on does not hold in the real environment. Report the evidence (`ACTION NEEDED:`), what it means for the Goal, and the options you can see, and record it with `plan-state.py set-blocker` (`awaiting_owner_decision`). Building around it, or recording it as a deviation, is not a resolution: the plan is the owner's to change
 
 **Read the plan's `## Owner decisions` before you ask** — a sub-plan's, and its master's.

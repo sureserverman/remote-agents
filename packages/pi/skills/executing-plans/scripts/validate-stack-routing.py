@@ -8,16 +8,16 @@ to one of:
     Pi role name,
   - a skill this plugin ships (<plugin root>/skills/*/SKILL.md).
 
-Pi has no Claude Code general-purpose/Explore dispatch names; its table names the
-plugin's bare agent and skill roles.
+Pi has no built-in subagent types beyond the shipped roles; its table names the
+package's bare agent and skill roles.
 
 Every other `<plugin>:<name>` id, in any cell and backticked or not, must be in this
-plugin's namespace and name an agent or skill shipped here.
+package's namespace and name an agent or skill shipped here.
 
 Anything else is drift: a renamed/removed agent, a typo, or a name from another
-plugin. The table names no other plugin's agent or skill: a stack row says to
-prefer an installed agent whose description matches the stack, otherwise
-general-purpose, so the route works for a user who installs only this plugin.
+package. The table names no other package's agent or skill: a stack row says to
+prefer an installed role whose description matches the stack, otherwise run the task
+inline in the parent session, so the route works for a user who installs only this package.
 
 The plugin root is this script's own plugin (`../../..`): `core/` in the source
 tree, the installed plugin directory everywhere else. A wider root (a marketplace of
@@ -112,16 +112,14 @@ def classify_any(name, agents, skills):
     """An id in a cell whose column names neither an agent nor a skill."""
     plugin, _, bare = name.partition(":")
     if plugin != PLUGIN:
-        return "FAIL", (f"'{name}' names another plugin; route the stack to an installed "
-                        "agent whose description matches it, otherwise general-purpose")
+        return "FAIL", (f"'{name}' names another package; route the stack to a shipped "
+                        "role or run the task inline in the parent session")
     if agents.get(bare) == PLUGIN or bare in skills:
         return "OK", "agent or skill shipped by this plugin"
-    return "FAIL", f"'{name}' is in this plugin's namespace and no such agent or skill ships here"
+    return "FAIL", f"'{name}' is in this package's namespace and no such agent or skill ships here"
 
 
 def classify(name, agents, skills, want_skill):
-    if name in BUILTINS:
-        return "OK", "built-in subagent"
     if ":" in name:  # a qualified id from another plugin is not a shipped Pi role
         plugin, _, bare = name.partition(":")
         if plugin != PLUGIN:
@@ -129,10 +127,10 @@ def classify(name, agents, skills, want_skill):
                             "agent or the plugin's bare roles")
         if want_skill:
             return ("OK", "skill shipped by this plugin") if bare in skills else \
-                ("FAIL", f"'{name}' is in this plugin's namespace and no such skill ships here")
+                ("FAIL", f"'{name}' is in this package's namespace and no such skill ships here")
         if agents.get(bare) == PLUGIN:
             return "OK", "plugin agent (namespaced)"
-        return "FAIL", f"'{name}' is in this plugin's namespace and no such agent ships here"
+        return "FAIL", f"'{name}' is in this package's namespace and no such agent ships here"
     if want_skill:
         if name in skills:
             return "OK", "skill shipped by this plugin"
@@ -190,7 +188,7 @@ def main():
         return 1
     print(f"\n{total} unique references checked — {fails} FAIL, {warns} WARN")
     if fails:
-        print("\nFix each FAIL by naming an agent or skill this plugin ships, a built-in,")
+        print("\nFix each FAIL by naming an agent or skill this package ships,")
         print("or the rule: an installed agent whose description matches the stack.")
     return 1 if fails else 0
 

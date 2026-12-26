@@ -8,11 +8,19 @@
  * incompatible instead of loading a partial toolset.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync } from "node:fs";
+import { Type } from "typebox";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
+
+const ASK_OWNER_PARAMS = Type.Object({
+  question: Type.String({ description: "The question for the owner." }),
+  options: Type.Optional(Type.Array(Type.String({ description: "One answer choice." }), {
+    description: "Optional fixed choices; omit for free-form input.",
+  })),
+});
 
 export function packageRoot(): string {
   return dirname(dirname(fileURLToPath(import.meta.url)));
@@ -42,6 +50,63 @@ export default function (pi: ExtensionAPI): void {
   requireApi(pi);
   const root = packageRoot();
   const version = packageVersion(root);
+  pi.registerTool({
+    name: "ask_owner",
+    label: "Ask owner",
+    description:
+      "Ask the owner a question and wait for the answer. In a non-interactive run it persists the pending question under .claude/pending-question.json and instructs the caller to stop safely; a timeout or cancellation is never consent.",
+    parameters: ASK_OWNER_PARAMS,
+    async execute(_toolCallId, params: { question?: string; options?: string[] }, _signal, _onUpdate, ctx) {
+      const question = typeof params?.question === "string" ? params.question.trim() : "";
+      if (!question) {
+        return { content: [{ type: "text" as const, text: "No question was supplied; nothing was asked." }],
+                 details: { answered: false, error: "empty question" } };
+      }
+      const options = Array.isArray(params?.options)
+        ? params.options.filter((o: unknown): o is string => typeof o === "string" && o.trim().length > 0).map((o) => o.trim())
+        : [];
+      if (ctx.hasUI) {
+        let answer: string | undefined;
+        try {
+          answer = options.length > 0
+            ? await ctx.ui.select(question, options)
+            : await ctx.ui.input(question);
+        } catch {
+          answer = undefined;
+        }
+        if (typeof answer === "string" && answer.length > 0) {
+          return { content: [{ type: "text" as const, text: `Owner answered: ${answer}` }],
+                   details: { answered: true, answer, question, options } };
+        }
+        return {
+          content: [{ type: "text" as const,
+                      text: "Owner did not answer (cancelled or timed out). This is not consent; stop and wait for the owner." }],
+          details: { answered: false, cancelled: true, question, options },
+        };
+      }
+      const cwd = typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
+      const dir = join(cwd, ".claude");
+      const file = join(dir, "pending-question.json");
+      try {
+        mkdirSync(dir, { recursive: true });
+        const tmp = `${file}.${process.pid}.tmp`;
+        writeFileSync(tmp, `${JSON.stringify({
+          question, options, asked_at: new Date().toISOString(), status: "pending",
+        }, null, 2)}\n`, { mode: 0o600 });
+        renameSync(tmp, file);
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        return { content: [{ type: "text" as const,
+                             text: `Could not persist the owner question (${reason}). Stop and do not treat this as consent.` }],
+                 details: { answered: false, persisted: false, question, options } };
+      }
+      return {
+        content: [{ type: "text" as const,
+                    text: `No interactive UI is available. The pending owner question was saved to ${file}; stop safely and wait for the owner. A timeout or cancellation is never consent.` }],
+        details: { answered: false, persisted: true, path: file, question, options },
+      };
+    },
+  });
   pi.registerCommand("planning-diagnose", {
     description: "Show staged-planning package path, extension API and helper reachability",
     handler: async (_args, ctx) => {
@@ -53,10 +118,12 @@ export default function (pi: ExtensionAPI): void {
         "skills/executing-plans/scripts/plan-state.py",
       ];
       const missing = required.filter((rel) => !existsSync(join(root, rel)));
+      const tools = pi.getAllTools().map((t) => t.name).sort();
       const lines = [
         `package: ${root}`,
         `version: ${version}`,
         `api: ${REQUIRED_API.join(",")}`,
+        `tools: ${tools.join(",")}`,
         missing.length > 0 ? `missing: ${missing.join(", ")}` : "helpers: reachable",
       ];
       const text = lines.join("\n");

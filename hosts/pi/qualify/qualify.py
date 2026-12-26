@@ -69,6 +69,13 @@ def checkout_root(path):
     return Path(top).resolve() if r.returncode == 0 and top else Path(path).resolve()
 
 
+def under(path, root):
+    try:
+        return Path(path).resolve().is_relative_to(Path(root).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def emitted(out):
     skills = sorted(p.parent.name for p in (out / "skills").glob("*/SKILL.md"))
     agents = []
@@ -272,8 +279,9 @@ def check_built(built, bin_path):
         problems.append(f"package.json version {manifest.get('version')!r} != VERSION {version!r}")
     if "pi-package" not in (manifest.get("keywords") or []):
         problems.append("package.json keywords lack pi-package")
-    if not str((manifest.get("engines") or {}).get("pi", "")).startswith(">=1.11.0"):
-        problems.append("package.json engines does not support pi >=1.11.0")
+    if (manifest.get("engines") or {}).get("pi") != "1.11.0":
+        problems.append(f"package.json engines pi is {(manifest.get('engines') or {}).get('pi')!r}, "
+                        "want tested version 1.11.0")
     pi_manifest = manifest.get("pi") or {}
     if pi_manifest.get("extensions") != ["./src/index.ts"]:
         problems.append(f"pi.extensions is {pi_manifest.get('extensions')!r}")
@@ -437,13 +445,17 @@ def check_built(built, bin_path):
                     or f"version: {version}" not in diag:
                 problems.append(f"planning-diagnose did not report reachable helpers and "
                                 f"version {version}: {diag[-200:]!r}")
+            if "ask_owner" not in diag or "tools:" not in diag:
+                problems.append("planning-diagnose did not list the ask_owner tool")
             for rec in records:
                 if rec.get("type") == "response" and rec.get("id") == "c1":
                     for cmd in (rec.get("data") or {}).get("commands", []):
-                        if cmd.get("name") == "planning-diagnose":
-                            path = ((cmd.get("sourceInfo") or {}).get("path") or "")
-                            if not str(Path(path).resolve()).startswith(str(built)):
+                        info = cmd.get("sourceInfo") or {}
+                        if cmd.get("source") == "extension" and cmd.get("name") == "planning-diagnose":
+                            if not under(info.get("path") or "", built):
                                 problems.append("extension command origin is outside the build")
+                        if cmd.get("source") == "skill" and not under(info.get("path") or "", built):
+                            problems.append(f"skill command {cmd.get('name')} origin is outside the build")
     return problems
 
 
@@ -506,9 +518,14 @@ class Run:
         self.home.mkdir(parents=True, exist_ok=True)
         self.agent.mkdir(parents=True, exist_ok=True)
         settings_path = self.agent / "settings.json"
-        if not settings_path.exists():
-            settings_path.write_text(json.dumps({"unrelatedSetting": "keep-me",
-                                                 "theme": "dark"}) + "\n",
+        if settings_path.exists():
+            try:
+                self.expected_unrelated = json.loads(settings_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.expected_unrelated = {"unrelatedSetting": "keep-me", "theme": "dark"}
+        else:
+            self.expected_unrelated = {"unrelatedSetting": "keep-me", "theme": "dark"}
+            settings_path.write_text(json.dumps(self.expected_unrelated) + "\n",
                                      encoding="utf-8")
         self.work.mkdir(parents=True, exist_ok=True)
         repo = self.work / "inspect"
@@ -553,7 +570,8 @@ class Run:
                     if cmd.get("name") == "planning-diagnose":
                         origin = (cmd.get("sourceInfo") or {}).get("path")
         prov_ok = (proc.returncode == 0 and expected <= set(names)
-                   and origin and str(Path(origin).resolve()).startswith(str(self.plugin))
+                   and origin and under(origin, self.plugin)
+                   and "ask_owner" in diag and "tools:" in diag
                    and "helpers: reachable" in diag and "missing:" not in diag
                    and f"version: {version}" in diag)
         self.record("rpc-provenance", bool(prov_ok),
@@ -610,8 +628,9 @@ class Run:
         conf_sources = self.sources(self.settings())
         cproc, crecords = rpc(self.args.bin, self.home, self.agent, repo,
                               [{"id": "c1", "type": "get_commands"}])
-        cnames = command_names(crecords) or []
-        diag_cmds = [n for n in cnames if n and n.startswith("planning-diagnose")]
+        cstderr = cproc.stderr or ""
+        conflict_visible = (cproc.returncode != 0 and "conflicts with" in cstderr
+                            and str(self.plugin) in cstderr and str(conf_src.resolve()) in cstderr)
         conf_remove = self.remove(conf_src, cwd=repo)
         back_sources = self.sources(self.settings())
         proc2, records2 = rpc(self.args.bin, self.home, self.agent, repo,
@@ -620,14 +639,15 @@ class Run:
         conf_ok = (conf_install.returncode == 0
                    and conf_src.resolve() in conf_sources
                    and self.plugin in conf_sources
-                   and len(diag_cmds) >= 2
+                   and conflict_visible
                    and conf_remove.returncode == 0
                    and back_sources == [self.plugin]
                    and [n for n in names2 if n and n.startswith("planning-diagnose")]
                    == ["planning-diagnose"])
         self.record("conflict", conf_ok,
                     "" if conf_ok else f"install {conf_install.returncode}, sources "
-                    f"{conf_sources}, diag commands {diag_cmds}, back {back_sources}, "
+                    f"{conf_sources}, conflict visible {conflict_visible} (exit {cproc.returncode}: "
+                    f"{cstderr[-200:]!r}), back {back_sources}, "
                     f"after-register {[n for n in names2 if n and n.startswith('planning-diagnose')]}")
 
         # uninstall: remove the package, keep unrelated settings untouched
@@ -643,8 +663,7 @@ class Run:
                     "" if uninstall_ok else f"remove exit {rm.returncode}, sources "
                     f"{after_sources}, commands {unames[:4]}")
         final = self.settings()
-        keep_ok = (final.get("unrelatedSetting") == "keep-me"
-                   and final.get("theme") == "dark")
+        keep_ok = all(final.get(k) == v for k, v in self.expected_unrelated.items())
         self.record("unrelated-settings", keep_ok,
                     "" if keep_ok else "unrelated scratch settings were removed or changed")
         self.record("source-untouched", tree_hashes(self.plugin) == plugin_before,

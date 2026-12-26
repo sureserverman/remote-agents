@@ -232,32 +232,28 @@ def antigravity():
 
 
 PI_ORIGINS = {}
+_NPM_SOURCE = re.compile(
+    r"^npm:(@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*)"
+    r"(?:@[A-Za-z0-9._^~<>=*+|: -]+)?$")
 
 
-def _pi_package_path(source, agent_dir):
-    """The local package directory a Pi package source names, or None for a remote source."""
+def _pi_package_path(source, base_dir, agent_dir):
+    """The local package directory a Pi package source names, or None for a file source."""
     if source.startswith("npm:"):
-        spec = source[4:]
-        if spec.startswith("@"):
-            name, _, rest = spec.partition("/")
-            name = name + "/" + rest.split("@", 1)[0] if rest else spec
-        else:
-            name = spec.split("@", 1)[0]
-        if not name or "/" in name.strip("/").replace("@", "", 1).split("/", 1)[-1]:
-            return None
-        return (Path(agent_dir) / "npm" / "node_modules" / name)
+        m = _NPM_SOURCE.match(source)
+        if not m:
+            raise Unreadable(f"invalid npm package source {source!r}")
+        return (Path(agent_dir) / "npm" / "node_modules" / m.group(1))
     if source.startswith(("git:", "http://", "https://")):
         return None
     p = Path(os.path.expanduser(source))
     if not p.is_absolute():
-        p = Path(agent_dir) / p
+        p = Path(base_dir) / p
     return p
 
 
-def _pi_resources_disabled(pkg_dir, entry):
-    """True when settings filters disable every resource type this package ships."""
-    if entry.get("autoload") is False:
-        return True
+def _pi_resources_disabled(pkg_dir, opts):
+    """True when explicit empty filters disable every resource type the package ships."""
     try:
         manifest = json.loads((Path(pkg_dir) / "package.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -267,7 +263,6 @@ def _pi_resources_disabled(pkg_dir, entry):
     kinds = [k for k in ("skills", "extensions", "prompts", "themes")
              if isinstance(pi.get(k), list) and pi.get(k)]
     if not kinds:
-        # Conventional package layout: skills/ or extensions/ directories.
         if (Path(pkg_dir) / "skills").is_dir():
             kinds.append("skills")
         if (Path(pkg_dir) / "extensions").is_dir() or (Path(pkg_dir) / "src" / "index.ts").is_file():
@@ -275,49 +270,95 @@ def _pi_resources_disabled(pkg_dir, entry):
     if not kinds:
         return False
     for kind in kinds:
-        if kind not in entry:
+        val = opts.get(kind)
+        if not (isinstance(val, list) and len(val) == 0):
             return False
-        val = entry.get(kind)
-        if not isinstance(val, list):
-            return False
-        if not val:
-            continue
-        if any(isinstance(x, str) and not x.startswith(("-", "!")) for x in val):
-            return False
-        # Only exclusions: assume at least something remains unless every entry is
-        # a negation of the whole manifest pattern; the conservative reading keeps it loaded.
-        return False
     return True
+
+
+def _pi_project_trusted(agent_dir, cwd, global_doc):
+    """Whether Pi would load project settings/resources for cwd, from trust.json and
+    the agent defaultProjectTrust; passive, no prompt is answered or extension loaded."""
+    trust_path = Path(agent_dir) / "trust.json"
+    if trust_path.is_file():
+        try:
+            data = json.loads(trust_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Unreadable(f"{trust_path}: {e}")
+        if not isinstance(data, dict) or any(
+                v is not None and not isinstance(v, bool) for v in data.values()):
+            raise Unreadable(f"{trust_path}: not a trust map of path to true/false/null")
+        cur = Path(cwd).resolve()
+        while True:
+            for key, value in data.items():
+                try:
+                    if Path(key).resolve() == cur:
+                        if value is True:
+                            return True
+                        if value is False:
+                            return False
+                except OSError:
+                    continue
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    default = global_doc.get("defaultProjectTrust")
+    return default == "always"
+
+
+def _pi_read_settings(path):
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Unreadable(f"{path}: {e}")
+    if not isinstance(doc, dict):
+        raise Unreadable(f"{path}: not a JSON object")
+    packages = doc.get("packages", [])
+    if not isinstance(packages, list):
+        raise Unreadable(f"{path}: packages is not a list")
+    return doc, packages
 
 
 def pi():
     agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR")
                      or (_home() / ".pi" / "agent")).expanduser()
+    agent_dir = agent_dir.resolve() if agent_dir.exists() else agent_dir
     cfg = agent_dir / "settings.json"
-    if not cfg.is_file():
-        return []
-    try:
-        doc = json.loads(cfg.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise Unreadable(f"{cfg}: {e}")
-    if not isinstance(doc, dict):
-        raise Unreadable(f"{cfg}: not a JSON object")
-    packages = doc.get("packages", [])
-    if not isinstance(packages, list):
-        raise Unreadable(f"{cfg}: packages is not a list")
+    global_doc, global_packages = _pi_read_settings(cfg) if cfg.is_file() else ({}, [])
+    sources = [(agent_dir, global_packages)]
+    project_dir = Path.cwd().resolve()
+    project_settings = project_dir / ".pi" / "settings.json"
+    if project_settings.is_file() and _pi_project_trusted(agent_dir, project_dir, global_doc):
+        _pdoc, project_packages = _pi_read_settings(project_settings)
+        # Project local paths resolve from the project .pi directory.
+        sources.append((project_dir / ".pi", project_packages))
+
+    by_path = {}
+    for base_dir, packages in sources:
+        for entry in packages:
+            if isinstance(entry, str):
+                source, opts = entry, {}
+            elif isinstance(entry, dict) and isinstance(entry.get("source"), str):
+                source, opts = entry["source"], dict(entry)
+            else:
+                raise Unreadable(f"{cfg}: a packages entry is neither a source string nor an object")
+            pkg = _pi_package_path(source, base_dir, agent_dir)
+            if pkg is None:
+                continue
+            if pkg.is_file():
+                continue  # a local extension file, not a package identity
+            if not pkg.is_dir() or not os.access(pkg, os.R_OK | os.X_OK):
+                raise Unreadable(f"{cfg}: package path is unreadable: {pkg}")
+            key = pkg.resolve()
+            if key in by_path:
+                by_path[key].update(opts)
+                by_path[key]["source"] = source
+            else:
+                by_path[key] = opts
+
     out = []
-    for entry in packages:
-        if isinstance(entry, str):
-            source, opts = entry, {}
-        elif isinstance(entry, dict) and isinstance(entry.get("source"), str):
-            source, opts = entry["source"], entry
-        else:
-            raise Unreadable(f"{cfg}: a packages entry is neither a source string nor an object")
-        pkg = _pi_package_path(source, agent_dir)
-        if pkg is None:
-            raise Unreadable(f"{cfg}: cannot read package source {source!r} without loading it")
-        if not pkg.is_dir() or not os.access(pkg, os.R_OK | os.X_OK):
-            raise Unreadable(f"{cfg}: package path is unreadable: {pkg}")
+    for pkg, opts in by_path.items():
+        opts = dict(opts)
         if _pi_resources_disabled(pkg, opts):
             continue
         ident = _declared(pkg)
@@ -330,9 +371,10 @@ def pi():
                 raise Unreadable(f"{pkg}: package.json declares no package name")
             ident = f"{name}@local"
         out.append(ident)
-        PI_ORIGINS.setdefault(ident, []).append(str(pkg.resolve()))
+        origins = PI_ORIGINS.setdefault(ident, [])
+        if str(pkg) not in origins:
+            origins.append(str(pkg))
     return out
-
 
 READERS = {"claude": claude, "codex": codex, "grok": grok,
            "opencode": opencode, "antigravity": antigravity, "pi": pi}

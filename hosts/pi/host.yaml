@@ -46,11 +46,17 @@ rewrites:
 
       > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
 
-      > ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
+      > ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
 
-      > or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
+      > the answer; in non-interactive mode persist the pending question and stop safely.
 
-      > pending question and stop safely. A timeout or cancellation is never consent.'
+      > A timeout or cancellation is never consent.'
+  - glob: skills/executing-plans/SKILL.md
+    pattern: 'the Stop hook reads the snapshot, not prose'
+    replace: 'the recorded run state reads the snapshot, not prose'
+  - glob: '**/*.md'
+    pattern: 'the host''s question tool'
+    replace: 'the `ask_owner` tool'
   - glob: '**/*.md'
     pattern: \bBash\b
     replace: bash
@@ -101,8 +107,8 @@ features:
     status: native
     note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; offline only (provisional: live model use not exercised)'
   - id: agents
-    status: equivalent
-    note: 'probe: test-build.py — three core roles ship as unpinned agent data with translated Pi tool names; code-reviewer declares read/grep/find/ls only; dispatch adapter arrives in Stage 2 (provisional)'
+    status: absent
+    note: 'lost until the Stage 2 extension role catalog and child runner are built; three unpinned role definitions ship as data in agents/ with Pi tool names, and code-reviewer declares read/grep/find/ls only, but no dispatch mechanism exists yet'
   - id: review-dispatch
     status: absent
     note: 'lost until the Stage 2 extension dispatch adapter is built; the reviewer role data ships now, with no isolated child runner yet'

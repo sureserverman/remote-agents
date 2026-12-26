@@ -6,9 +6,9 @@ description: Use when redesigning an app to reproduce a Claude Design handoff pa
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
-> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
-> pending question and stop safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+> the answer; in non-interactive mode persist the pending question and stop safely.
+> A timeout or cancellation is never consent.
 # Applying a Design Handoff
 
 Redesign an existing app so it **precisely reproduces** a Claude Design *handoff pack*.

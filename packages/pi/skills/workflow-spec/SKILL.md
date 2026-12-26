@@ -6,9 +6,9 @@ description: Use to capture, audit, or refresh behavior contracts (docs/workflow
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
-> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
-> pending question and stop safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+> the answer; in non-interactive mode persist the pending question and stop safely.
+> A timeout or cancellation is never consent.
 # Workflow Spec
 
 A workflow spec is a frozen, human-readable description of what an app *does* — entry points, flows, invariants, side effects — kept in `docs/workflows/`. It exists for one reason: to detect when a change silently drops or alters a behavior. Tests cover correctness of code that exists; the workflow spec covers existence of code that should.

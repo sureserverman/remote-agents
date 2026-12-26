@@ -83,7 +83,7 @@ checkboxes: a raw `- [ ]` there would read as deferred work to the plan parser.
 ## How to ask
 
 - **One batched round**, once the draft exists: the draft is what shows which points the
-  plan reaches. Up to four questions per prompt, in the host's question tool where it has
+  plan reaches. Up to four questions per prompt, in the `ask_owner` tool where it has
   one; more questions take more prompts in the same round.
 - **Each question is multiple choice**, the recommended option first, with what each
   option makes the run do. "Other" stays open for the owner's own words.

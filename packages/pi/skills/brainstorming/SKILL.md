@@ -6,9 +6,9 @@ description: Use before any non-trivial creative or implementation work — new 
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
-> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
-> pending question and stop safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+> the answer; in non-interactive mode persist the pending question and stop safely.
+> A timeout or cancellation is never consent.
 # Brainstorming Ideas Into Designs
 
 Turn an idea into a design the user approves. The design document is the input of the next skill: `architecting-projects` when the design has a structural surface, otherwise `planning-projects`.
@@ -35,7 +35,7 @@ If you hand any of this reading to an agent, its brief says: wait on a backgroun
 ## Ask what you cannot infer
 
 - Ask only what would change the design and the repo cannot answer.
-- Batch the questions in one round, with the host's question tool.
+- Batch the questions in one round, with the `ask_owner` tool.
 - Prefer multiple choice when the answers are few.
 - When you can infer an answer, state it as an assumption for the user to confirm.
 - Stop asking when you have enough to design.

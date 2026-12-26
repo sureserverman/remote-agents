@@ -7,8 +7,8 @@ Guarantees before the loader tests mean anything:
     builds are byte-identical;
   - the installed package carries a stamped explicit pi manifest (name, version,
     engines, files, skills, one extension entry), all 11 skill names, the three core
-    roles as unpinned data with translated Pi tool names, and every helper/reference
-    they and the extension name;
+    roles as unpinned data with translated Pi tool names, and every required helper and
+    role the build needs;
   - `tests`, fixtures and excluded foreign hooks/installers are absent;
   - a missing helper, a wrong manifest version, an inherited model/effort pin, a
     missing extension entry and a missing role are caught by the built-output check;
@@ -78,23 +78,6 @@ def frontmatter(text):
     return yaml.safe_load(text[4:end]), text[end + 4:]
 
 
-def referenced_resources(text, rel_file):
-    base = os.path.dirname(rel_file)
-    found = set()
-    for m in re.finditer(r"<planning-plugin>/((?:skills|lib|hooks|references)/[A-Za-z0-9_./-]+)",
-                         text):
-        found.add(os.path.normpath(m.group(1)))
-    for m in re.finditer(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", text):
-        raw = m.group(1)
-        if raw.startswith(("http:", "https:", "mailto:", "#")):
-            continue
-        if raw.endswith((".py", ".sh", ".md")):
-            norm = os.path.normpath(os.path.join(base, raw))
-            if not norm.startswith(".."):
-                found.add(norm)
-    return {r for r in found if r.startswith(("skills/", "lib/", "hooks/", "references/"))}
-
-
 def check_built_output(out, version):
     problems = []
     manifest_path = out / "package.json"
@@ -111,8 +94,8 @@ def check_built_output(out, version):
     if "pi-package" not in (manifest.get("keywords") or []):
         problems.append("package.json keywords lack pi-package")
     engines = manifest.get("engines") or {}
-    if not isinstance(engines, dict) or not str(engines.get("pi", "")).startswith(">=1.11.0"):
-        problems.append(f"package.json engines must support pi >=1.11.0, got {engines!r}")
+    if not isinstance(engines, dict) or engines.get("pi") != "1.11.0":
+        problems.append(f"package.json engines must name tested pi 1.11.0, got {engines!r}")
     pi_manifest = manifest.get("pi") or {}
     if pi_manifest.get("extensions") != ["./src/index.ts"]:
         problems.append(f"pi.extensions is {pi_manifest.get('extensions')!r}, want ['./src/index.ts']")
@@ -296,8 +279,9 @@ def npm_pack_checks():
               f"exit {lr.returncode}, commands {commands_seen[:8]}: "
               f"{(lr.stderr or lr.stdout)[-400:]}")
         output = "\n".join(json.dumps(rec) for rec in records)
-        check("the diagnostic command reports helpers reachable",
-              "helpers: reachable" in output and "missing:" not in output,
+        check("the diagnostic command reports helpers reachable and ask_owner registered",
+              "helpers: reachable" in output and "missing:" not in output
+              and "ask_owner" in output and "tools:" in output,
               output[-600:])
 
 

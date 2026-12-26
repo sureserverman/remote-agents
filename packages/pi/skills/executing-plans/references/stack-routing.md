@@ -76,12 +76,10 @@ alone integrates, ticks, commits and hands off.
 ## Keeping this table honest
 
 Every agent and skill this table names must resolve to a role or skill this package
-ships. `../scripts/validate-stack-routing.py` checks this and fails on drift
-(renamed/removed role, typo, a name from another package).
-In the source repository it runs in CI as one of the validators `scripts/run-tests.sh`
-runs (the script is not part of the installed package); from that repository's root, run
-it with:
+ships. `<planning-plugin>/skills/executing-plans/scripts/validate-stack-routing.py` ships
+with the package, checks this table and fails on drift (renamed/removed role, typo, a
+name from another package). Run it with:
 
 ```
-python3 core/skills/executing-plans/scripts/validate-stack-routing.py
+python3 <planning-plugin>/skills/executing-plans/scripts/validate-stack-routing.py
 ```

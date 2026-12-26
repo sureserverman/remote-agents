@@ -7,7 +7,7 @@ a backlog, decisions and a maturity checklist. This is the Pi build of the plugi
 
 ## Install
 
-Pi 1.11.0 or later is the tested target. Install the built package directory locally:
+Pi 1.11.0 is the tested version; later releases are unverified. Install the built package directory locally:
 
 ```bash
 pi install <clone>/packages/pi
@@ -35,15 +35,18 @@ Pi discovers every skill in the package manifest. Each skill is invoked explicit
 
 `architecture-researcher`, `code-reviewer` and `design-handoff-reproducer` ship as
 unpinned role data with Pi tool names; `code-reviewer` declares only `read`, `grep`,
-`find` and `ls`. They run as isolated Pi children through the package's extension once
-the dispatch adapter is enabled.
+`find` and `ls`. A dispatch adapter is not built yet: until it ships, `Dispatch: YES`
+tasks run inline in the parent session and the role files are documentation data.
 
 ## Diagnostic command
 
 The package's extension entry exposes `/planning-diagnose`, which reports the package
-path, the supported extension API and whether required helpers resolve relative to the
-installed module. An incompatible Pi extension API fails loudly at load instead of
-loading a partial toolset.
+path, version, registered tools, the supported extension API and whether required helpers
+resolve relative to the installed module. It also registers the `ask_owner` tool: with an
+interactive UI it asks via `ctx.ui.select` or `ctx.ui.input` and waits for the answer; in
+a non-interactive run it persists `.claude/pending-question.json` and tells the caller to
+stop safely, never treating timeout or cancellation as consent. An incompatible Pi
+extension API fails loudly at load instead of loading a partial toolset.
 
 ## Limits
 

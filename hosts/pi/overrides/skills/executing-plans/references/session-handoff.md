@@ -9,43 +9,25 @@ taken on purpose. Every executing-plans file that mentions a fresh session cites
 
 ## The measurement
 
-`../scripts/context-usage.py` reads this session's recorded usage and reports the exact
-context in use — input, cache-read and cache-write tokens from the last main-thread turn,
-not a guess — against the limit described under The limit, the point where this host compacts, plus the
-context each `Stage N green` commit in this session cost:
+`../scripts/context-usage.py` reports the exact context in use when a trustworthy
+transcript or host sample exists — input, cache-read and cache-write tokens from the last
+main-thread turn, not a guess — against the applicable limit, plus the context each
+`Stage N green` commit in this session cost:
 
 ```
 python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
   --plan <plan path> --next-stage <N+1> [--sub-plan-boundary]
 ```
 
-**The window.** `--window N` wins. Otherwise the exact `window` from the run-bound
-Pi context sample in `.claude/plan-context.json` supplies it; the top-level Pi session
-must be positively bound by a successful state transition observed in that session
-(`.claude/plan-session-bindings.json`), match the run id, worktree, branch and revision,
-and be fresh (the sample is under 2 minutes old for context use, the binding under 12
-hours). The file is opened as a regular owner file with no links followed. Tokens come
-from that sample's exact integer `tokens` (never from a rounded percentage); the script
-decides the five stop rules, and the progress display shows the same engine figure, never
-a verdict.
+**The window.** `--window N` supplies the window. This Stage 1 Pi package build has no
+live usage adapter and reads no Pi session sample; without `--window` the window is
+unknown.
 
-**The limit.** Every percentage below is of `limit`: the tokens at which this host compacts
-this session. The verdict line prints both, and `limit_source` says where the limit came
-from; the first of these that answers wins:
-
-| `limit_source` | The limit |
-|---|---|
-| `flag` | `--limit N` |
-| `sample` | the exact measured compaction limit carried by the status-line sample (when positive and no larger than the window) |
-| `window` | the verified window from the status-line sample, or `--window N` |
-
-An unverified, stale, foreign, disabled, wrong-model, rounded-percentage-only or
-malformed sample yields `unknown`; it is never guessed from a window table or environment
-default. Pi reads the effective compaction configuration (`compaction.enabled`,
-`reserveTokens`, `keepRecentTokens` and per-model `modelOverrides`) and the active
-model's context window; when the effective compaction ceiling is known, pass it as
-`--limit` (or an exact `compaction_limit` sample field) so every threshold is measured
-against the point where Pi actually compacts.
+**The limit.** Every percentage below is of `limit`: the tokens at which the host compacts
+this session. `--limit N` supplies the limit (`limit_source: flag`); otherwise this build
+reports `unknown` and never guesses one from a table or environment default. When a
+trustworthy measurement and limit exist, the script applies the five stop rules below;
+`unknown` never stops.
 
 **When.** Once per stage gate and once per sub-plan gate, **after** the
 gate commit, **in a separate bash call**. The turn that is running is not in the transcript
@@ -54,10 +36,9 @@ not see that commit and reports the previous stage's cost. At a master plan's su
 close-out, add `--sub-plan-boundary`.
 
 **What it reads for per-stage cost.** A stage boundary is the run's `Stage N green`
-commit; the status-line sample records the exact tokens at each boundary and the cost is
-the difference from the baseline. A later reading lower than the previous resets the
-baseline for a compaction, so no cost spans one. `last_stage_cost` is the most recent
-stage's cost.
+commit; with a trustworthy sample the exact tokens at each boundary give the cost from
+the baseline, and a lower reading resets the baseline for a compaction so no cost spans
+one. Without a live usage adapter in this build, `last_stage_cost` is unknown.
 
 ## The five stop rules
 
@@ -108,13 +89,14 @@ Stated with the rules, not after them: every dispatch rule states its bound in t
 breath, because a rule without one gets over-corrected into its inverse. A stop
 rule has the same failure shape, so the same discipline applies here.
 
-- **`unknown` never stops.** A missing, stale, foreign, disabled, wrong-model or unbound status-line sample, a stage without `Scope:` — the script says `unknown`, the gate report says so, and execution continues.
+- **`unknown` never stops.** A missing or untrustworthy measurement, a stage without `Scope:` — the script says `unknown`, the gate report says so, and execution continues.
   The one exception is the owner's request (rule 1): a missing measurement does not cancel it.
 - **No rule applies before a gate.** A handoff happens at a stage or sub-plan gate, after its
   commit — never mid-stage and never mid-task.
 - **A stop without the script's `reason:` line is not a legal stop.** "Context feels large"
-  is the eyeball call this rule replaces. The Stop hook (`plan-continue-hook.md`) nudges
-  through a `RESUME HERE` block that lacks a `reason:` line.
+  is the eyeball call this rule replaces. The optional continuation guard
+  (`plan-continue-hook.md`, not shipped in this build) will nudge through a `RESUME HERE`
+  block that lacks a `reason:` line.
 
 ## After a compaction
 
@@ -127,11 +109,10 @@ build registers the hook the card arrives by itself; on any host this prints it:
 python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py
 ```
 
-- **Pi:** the package extension arms a marker on a successful `session_compact` and adds this
-  card once to the next model request for the bound top-level session, then clears the
-  marker; a foreign, held or ambiguous session gets none. Without a compaction boundary or
-  a supervisor, print it with `run-card.py --root <repo root>`; the card and resume work
-  without any supervisor.
+- **Pi:** automatic compaction recovery is not shipped in this Stage 1 build. Print the
+  card with `run-card.py --root <repo root>`; the card and resume work without any
+  supervisor. A later build adds a `session_compact` marker for the bound top-level
+  session, once per compaction.
 
 After a sub-plan's `finish` it says what its master is still owed. It prints nothing when no run is in flight and none is owed that, when the run's state has not moved for 12 hours,
 which reads as abandoned, or when the state file predates run ownership.
@@ -158,8 +139,8 @@ the owner's request. A supervisor must resolve its project directory to the same
 
    (`../scripts/handoff-envelope.py`; it prints `h-` and 20 hex characters.)
 1. First, stop every background shell, monitor and agent this run started,
-   whether or not its result was used, by its captured process-group id; the package
-   extension stops the bounded Pi child pool it started. The notes' `running:` line then
+   whether or not its result was used, by its captured process-group id. The notes'
+   `running:` line then
    reads `running: none`. Work that still has to finish is a reason not to hand off yet,
    never a reason to leave it running: a leftover keeps running after the handoff with no
    successor session able to stop it.

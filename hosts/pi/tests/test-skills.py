@@ -13,9 +13,10 @@ Checks the generated tree (packages/pi), not the sources:
     ticks, proof, review, demo, handoff and master close-out semantics retained;
   - every shipped script and reference target named by instructions exists (only the
     known illustrative example links are exempt);
-  - every skill carries the owner-question wait rule: ask with `ctx.ui.select` or
-    `ctx.ui.input`, wait for the answer, persist the pending question in non-interactive
-    runs, and never treat timeout or cancellation as consent;
+  - every skill carries the owner-question wait rule: ask with the shipped `ask_owner`
+    tool, wait for the answer, persist the pending question in non-interactive runs, and
+    never treat timeout or cancellation as consent; the installed extension lists that
+    tool in `/planning-diagnose`;
   - other hosts' tool names, Claude-only paths and unprefixed `/planning:` ids do not
     leak into the shipped instructions; the stack-routing table names the shipped roles;
   - the local design example pack validates reproducibly (including from a path with a
@@ -53,7 +54,8 @@ FORBIDDEN = (
     "AskUserQuestion", "ask_question", "run_command", "read_file", "write_file",
     "edit_file", "send_message", "invoke_subagent", "manage_subagents", "TodoWrite",
     "TaskStop", "WebSearch", "WebFetch", "search_web", "subagent_type", "planning:",
-    "/planning:", "CLAUDE_", "~/.claude", "Bash",
+    "/planning:", "CLAUDE_", "~/.claude", "Bash", "core/skills/",
+    "ctx.ui.select", "ctx.ui.input", "host's question tool",
 )
 FAILS = []
 
@@ -105,7 +107,7 @@ def resolve_targets(rel, text):
 
 
 def loader_commands():
-    """Commands reported by installed Pi for the built package, or None if pi is absent."""
+    """(commands, diagnostic text) reported by installed Pi, or None if pi is absent."""
     pi = shutil.which("pi")
     if not pi:
         return None
@@ -122,12 +124,15 @@ def loader_commands():
                "TMPDIR": str(home / "tmp"), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                "TERM": "dumb", "PI_OFFLINE": "1",
                "LANG": os.environ.get("LANG", "C.UTF-8")}
+        payload = (json.dumps({"id": "c1", "type": "get_commands"}) + "\n"
+                   + json.dumps({"id": "p1", "type": "prompt",
+                                 "message": "/planning-diagnose"}) + "\n")
         r = subprocess.run([pi, "--offline", "--no-mcp", "--mode", "rpc", "--no-session"],
-                           cwd=project, env=env, input=json.dumps(
-                               {"id": "c1", "type": "get_commands"}) + "\n",
+                           cwd=project, env=env, input=payload,
                            capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
             return ("error", r.stderr[-400:])
+        names, diag = [], ""
         for line in r.stdout.splitlines():
             try:
                 rec = json.loads(line)
@@ -135,8 +140,11 @@ def loader_commands():
                 continue
             if rec.get("type") == "response" and rec.get("id") == "c1" \
                     and rec.get("success") and isinstance(rec.get("data"), dict):
-                return [c.get("name") for c in rec["data"].get("commands", [])]
-        return []
+                names = [c.get("name") for c in rec["data"].get("commands", [])]
+            if rec.get("type") == "extension_ui_request" \
+                    and isinstance(rec.get("message"), str):
+                diag += rec["message"] + "\n"
+        return names, diag
 
 
 def main():
@@ -156,15 +164,19 @@ def main():
           and host_yaml.get("skill_load_max_lines") == LIMIT_LINES,
           f"{host_yaml.get('skill_load_max_bytes')} / {host_yaml.get('skill_load_max_lines')}")
 
-    commands = loader_commands()
-    if commands is None:
+    loaded = loader_commands()
+    if loaded is None:
         print("SKIP  pi is not installed — real loader command check skipped")
-    elif isinstance(commands, tuple):
-        check("installed pi lists commands from the built package", False, commands[1])
+    elif isinstance(loaded, tuple) and len(loaded) == 2 and loaded[0] == "error":
+        check("installed pi lists commands from the built package", False, loaded[1])
     else:
+        commands, diag = loaded
         expected = {SKILL_CMD + s for s in SKILLS} | {"planning-diagnose"}
         check("installed pi lists all 11 skill commands and planning-diagnose",
               expected <= set(commands or []), f"missing {sorted(expected - set(commands or []))}")
+        check("planning-diagnose reports the ask_owner tool registered in the extension",
+              "ask_owner" in diag and "tools:" in diag and "helpers: reachable" in diag,
+              diag[-300:] or "no extension_ui_request notify received")
 
     # Real limits: read truncation and explicit /skill:<name> expansion via the probe.
     if shutil.which("pi"):
@@ -229,6 +241,20 @@ def main():
                    "Status: [x]", "Red-Green"):
         check(f"built instructions retain {phrase!r} semantics", phrase in all_text)
 
+    # Host-specific references retain the mandatory sections.
+    required_sections = {
+        "skills/executing-plans/references/session-handoff.md":
+            ["The five stop rules", "The bounds", "On `continue`", "On `handoff`"],
+        "skills/executing-plans/references/progress-state-file.md":
+            ["Markers the bar can append", "When to call each operation"],
+        "skills/executing-plans/references/stack-routing.md":
+            ["Decision rule", "Routing table", "Keeping this table honest"],
+    }
+    for rel, headings_wanted in required_sections.items():
+        got = norm((OUT / rel).read_text())
+        miss = [h for h in headings_wanted if h not in got]
+        check(f"{rel}: mandatory sections survive the host override", not miss, repr(miss))
+
     # Script and reference targets reachable from the generated tree.
     missing = []
     for p in sorted(OUT.rglob("*.md")):
@@ -248,13 +274,15 @@ def main():
     for s in SKILLS:
         raw = (OUT / "skills" / s / "SKILL.md").read_text()
         text = norm(re.sub(r"(?m)^>[ \t]?", "", raw))
-        ok = ("ctx.ui.select" in text and "ctx.ui.input" in text
+        ok = ("ask_owner" in text
               and "wait for the answer" in text
               and "persist the pending question and stop safely" in text
               and "A timeout or cancellation is never consent." in text
-              and "AskUserQuestion" not in text)
-        check(f"skill {s}: asks with ctx.ui.select/input, waits, persists a pending "
-              "question, and refuses timeout/cancel as consent", ok)
+              and "AskUserQuestion" not in text
+              and "ctx.ui.select" not in text and "ctx.ui.input" not in text
+              and "host's question tool" not in text)
+        check(f"skill {s}: asks with the shipped ask_owner tool, waits, persists a "
+              "pending question, and refuses timeout/cancel as consent", ok)
 
     # Host/tool sweep: no other host's tools, roots or namespaced ids leak in.
     leaks = []

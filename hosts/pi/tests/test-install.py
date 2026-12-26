@@ -119,10 +119,10 @@ def main():
         rel = os.path.relpath(pkg, agent)
         write(agent / "settings.json", json.dumps({"packages": [rel]}))
 
-        def status(*args):
+        def status(*args, cwd=None):
             return subprocess.run([sys.executable, "-B", str(STATUS), "--host", "pi",
                                    *args], capture_output=True, text=True,
-                                  env=env_home(home), timeout=60)
+                                  env=env_home(home), timeout=60, cwd=cwd)
 
         r = status("--expect", IDENT)
         check("host-status resolves a settings-relative package and passes --expect",
@@ -140,8 +140,46 @@ def main():
         write(agent / "settings.json", json.dumps(
             {"packages": [{"source": rel, "autoload": False}]}))
         r = status("--expect", IDENT)
-        check("autoload false reads as not a loaded install (exit 1, missing)",
+        check("autoload false on its own is still a loaded entry, not a disable switch",
+              r.returncode == 0 and IDENT in r.stdout, r.stdout + r.stderr)
+
+        # project settings: trusted loads relative package paths; untrusted ignores them
+        project = t / "project"
+        proj_pkg = fixture_package(project / "pkgproj", IDENT)
+        write(project / ".pi" / "settings.json",
+              json.dumps({"packages": ["../pkgproj"]}))
+        write(agent / "settings.json", json.dumps({"packages": []}))
+        write(agent / "trust.json", json.dumps({str(project.resolve()): True}))
+        r = status("--expect", IDENT, cwd=project)
+        check("a trusted project settings package resolves relative to .pi and loads",
+              r.returncode == 0 and IDENT in r.stdout, r.stdout + r.stderr)
+        os.remove(agent / "trust.json")
+        write(agent / "settings.json", json.dumps({
+            "defaultProjectTrust": "never", "packages": []}))
+        r = status("--expect", IDENT, cwd=project)
+        check("an untrusted project settings package is not reported loaded (exit 1)",
               r.returncode == 1 and "missing" in r.stdout + r.stderr, r.stdout + r.stderr)
+        write(agent / "settings.json", json.dumps({"packages": [rel]}))
+
+        # the same resolved path listed twice is one package, not a duplicate copy
+        write(agent / "settings.json", json.dumps({"packages": [rel, rel]}))
+        r = status("--expect", IDENT)
+        check("the same resolved local path listed twice is one loaded package",
+              r.returncode == 0 and "loads 2 copies" not in r.stdout + r.stderr,
+              r.stdout + r.stderr)
+
+        # a local extension file is skipped, and a path-traversing npm source is refused
+        ext_file = t / "local-extension.ts"
+        write(ext_file, "export default function () {}\n")
+        write(agent / "settings.json", json.dumps({"packages": [str(ext_file), rel]}))
+        r = status("--expect", IDENT)
+        check("a local extension file in packages is skipped, not an unreadable package",
+              r.returncode == 0 and IDENT in r.stdout, r.stdout + r.stderr)
+        write(agent / "settings.json", json.dumps({"packages": ["npm:../evil"]}))
+        r = status("--expect", IDENT)
+        check("an npm source that escapes the npm package directory is refused (exit 2)",
+              r.returncode == 2 and "invalid npm" in r.stdout + r.stderr
+              and "Traceback" not in r.stderr, r.stdout + r.stderr)
 
         # duplicate copy declaring the same id
         write(agent / "settings.json", json.dumps({"packages": [rel]}))

@@ -6,9 +6,9 @@ description: Use when the user wants a plan for a project of any size. Triggers 
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
-> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
-> pending question and stop safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+> the answer; in non-interactive mode persist the pending question and stop safely.
+> A timeout or cancellation is never consent.
 # Project Planner
 
 Create detailed, staged project plans grounded in real technical research. Every task gets a test. Every test gets a Red-Green loop. Nothing moves forward until the current task is green.
@@ -44,7 +44,7 @@ Before researching or planning anything, make sure you understand what the user 
 Read the repo first.
 Then ask only what would change the plan and the repo cannot answer: scope, target environment, constraints, success criteria.
 State an inferred answer as an assumption, and do not ask it.
-Batch the questions in the host's question tool, each multiple choice with the recommended option first.
+Batch the questions in the `ask_owner` tool, each multiple choice with the recommended option first.
 The option marked Recommended is the smallest one that meets the request as the owner wrote it.
 An option that adds scope says what it adds, in tasks or stages, and carries the mark only when the request asks for it.
 Stop once you know enough not to build the wrong thing.
