@@ -511,7 +511,7 @@ def _strip_lines(said: tuple[str, ...], width: int, most: int) -> list[str]:
     return [*lines[: most - 1], f"{last}…" if cell_len(last) < width else _cut(last, width)]
 
 
-class _SettingsList(OptionList):
+class SettingsList(OptionList):
     """The rows, where a press acts only on the row the strip is about (DEC-169)."""
 
     async def _on_click(self, event: events.Click) -> None:
@@ -552,7 +552,7 @@ class SettingsScreen(ChoiceScreen):
     #: `NEVER_EMPTY` case).
     empty_state = NEVER_EMPTY
 
-    choices_list = _SettingsList
+    choices_list = SettingsList
 
     position = "SETTINGS"
     crumb = "Settings"

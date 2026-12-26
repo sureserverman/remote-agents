@@ -143,7 +143,7 @@ def _drill() -> None:
 
     # Escape in the field keeps nothing.
     _open_the_account()
-    _key("Down", "Enter")
+    _key("Enter")
     _until("then press enter")
     _tmux("send-keys", "-t", "drill:", "-l", KEY)
     time.sleep(0.5)
@@ -154,7 +154,7 @@ def _drill() -> None:
 
     # A paste of two lines is refused whole, and one of one line is taken.
     _open_the_account()
-    _key("Down", "Enter")
+    _key("Enter")
     _until("then press enter")
     for text, answer in ((f"{KEY}\nmore", "was not accepted"), (KEY, "•" * len(KEY))):
         _tmux("load-buffer", "-b", "pasted", "-", given=text)

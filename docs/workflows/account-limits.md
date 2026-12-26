@@ -103,7 +103,8 @@ whichever agent spends it. Human review is still required before these become ca
 - **Steps:**
   1. The row says `off`, or `on` and whose key is read: `on · OpenCode's key`, `on · Pi's key`, `on · own key`,
      `on · no key`.
-  2. Enter on the row opens the step and changes nothing. It lists the places a key is looked for, in order,
+  2. Enter on the row opens the step and changes nothing, and neither does a second Enter or a double click
+     that lands on the step. It lists the places a key is looked for, in order,
      and marks the one read now. Where two hold a key, the second says that it is held and not read.
   3. `Turn on` or `Turn off` writes the switch, by the rules of WF-LIM-001.
   4. `Enter a key of your own` (`Replace your own key` once there is one) opens a masked field. Enter stores

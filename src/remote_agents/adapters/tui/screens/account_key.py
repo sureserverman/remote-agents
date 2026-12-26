@@ -20,6 +20,7 @@ from textual.widgets import Input
 
 from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import HEADING, NEVER_EMPTY, ChoiceScreen
+from remote_agents.adapters.tui.screens.settings import SettingsList
 from remote_agents.application.limit_accounts import (
     ENTER_KEY,
     KEY_PLACES_TITLE,
@@ -69,6 +70,8 @@ class AccountKeyScreen(ChoiceScreen):
     empty_state = NEVER_EMPTY
     position = "ACCOUNT_KEY_STEP"
     entry_input = KeyInput
+    # The second half of a double click on the row that opened the step moves the cursor only.
+    choices_list = SettingsList
     # A key is typed here and committed by `submit`; leaving discards it.
     entry_is_a_commitment = True
 
@@ -97,7 +100,9 @@ class AccountKeyScreen(ChoiceScreen):
 
     async def _show(self, said: str | None = None, *, rest: str | None = None) -> None:
         """Read the account and draw it. `said` is what the last press did; `rest` is the row
-        the cursor goes to."""
+        the cursor goes to. Without one it goes where a repeated enter changes nothing: the
+        second press of a quick pair, or a held key, reaches this step and not the row that
+        opened it."""
         setting = self._setting
         try:
             if setting is None:
@@ -125,7 +130,7 @@ class AccountKeyScreen(ChoiceScreen):
         keys = [key for key, _ in entries] + [_BACK]
         self.show_choices(
             entries,
-            highlight=keys.index(rest if rest in keys else _SWITCH),
+            highlight=keys.index(rest if rest in keys else _ENTER),
             trailing=((_BACK, "Back"),),
         )
 

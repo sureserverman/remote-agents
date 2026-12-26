@@ -21,7 +21,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
-from remote_agents.ports.limit_account import KeyFileFault, KeyNotStored
+from remote_agents.ports.limit_account import AccountId, KeyFileFault, KeyNotStored
 
 #: Synthetic (GDEC-SEC-001).
 KEY = "key-not-real-step-000"
@@ -74,6 +74,12 @@ async def _type(app: RemoteAgentsTui, pilot, text: str) -> None:  # noqa: ANN001
     await pilot.press(*text)
 
 
+def _at(choices, row: int) -> tuple[int, int]:  # noqa: ANN001
+    """Where to click on a row, inside the list's border."""
+    region = choices.content_region
+    return (region.x - choices.region.x + 4, region.y - choices.region.y + row)
+
+
 def _field(app: RemoteAgentsTui) -> Input:
     return app.screen.query_one("#filter", Input)
 
@@ -124,6 +130,40 @@ async def test_enter_opens_the_step_and_changes_nothing(tmp_path: Path) -> None:
             "Enter a key of your own",
             "Back",
         ]
+
+
+@pytest.mark.parametrize("presses", (2, 6))
+async def test_a_repeated_enter_on_the_row_changes_nothing(tmp_path: Path, presses: int) -> None:
+    """The second press of a quick pair, and a held key, land on the step that the first opened."""
+    file = EnteredKeyFile(tmp_path / "keys" / "account-keys.json")
+    await file.owner_side().set(AccountId("ollama-cloud"), KEY)
+    account = KeyedAccount(keys=_Over(file))
+    app = _app(tmp_path, account)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _settings(app, pilot)
+        for _ in range(presses):
+            await pilot.press("enter")
+            await pilot.pause()
+        assert isinstance(app.screen, AccountKeyScreen)
+        assert account.switch.writes == []
+        assert file.source(AccountId("ollama-cloud")).read(()) == KEY
+
+
+async def test_a_double_click_on_the_row_presses_nothing_in_the_step(tmp_path: Path) -> None:
+    """Textual counts a double click by where it is, so its second half reaches the step."""
+    account = KeyedAccount(switch=FakeSwitch("off"), keys=FakeKeys({"ollama-cloud": KEY}))
+    app = _app(tmp_path, account)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _open(app, pilot)
+        choices = app.screen.query_one("#choices")
+        drawn = [option.id for option in settings_page.drawn(app)]
+        for row in ("switch", "remove"):
+            choices.highlighted = drawn.index("enter")
+            await pilot.click("#choices", offset=_at(choices, drawn.index(row)), times=2)
+            await pilot.pause()
+            assert choices.highlighted == drawn.index(row)
+        assert account.switch.writes == []
+        assert account.keys.kept == {"ollama-cloud": KEY}
 
 
 async def test_the_step_marks_the_key_that_is_read_and_the_one_that_is_not(tmp_path: Path) -> None:
