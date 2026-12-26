@@ -185,8 +185,8 @@ instead of loading a partial toolset.
   the installed Pi CLI help and configured `mcp.json` server names, reports configured
   design-named MCP candidates without treating them as an exercised connector, and does
   not fabricate a runtime tool inventory (`--help` does not enumerate tools;
-  `/planning-diagnose` reports this package's tools). Generic MCP support is not a design
-  connector and Claude Design access is not claimed.
+  `/planning-diagnose` reports this package's tools). Generic MCP support is not a design connector and
+  Claude Design access is not claimed.
 - **Headless and interface distinction:** interactive TUI mode mounts the widget and the
   keyboard-navigable `/plan-view` overlay; RPC, print and JSON modes receive plain text
   with no terminal escapes or widget. Compatibility with 5.x core plan, record, progress

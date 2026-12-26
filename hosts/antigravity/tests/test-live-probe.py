@@ -36,8 +36,8 @@ def load_probe():
 def valid_trace(sha):
     return {
         "schema": "antigravity-live-trace.v1",
-        "artifact": {"version": "5.7.0", "sha256": sha},
-        "origin": {"host": "antigravity-cli", "version": "5.7.0",
+        "artifact": {"version": "6.0.0", "sha256": sha},
+        "origin": {"host": "antigravity-cli", "version": "6.0.0",
                    "workspace": "<disposable>/project"},
         "events": [
             {"event": "planning", "source": "plan written"},
@@ -84,7 +84,7 @@ def drop(trace, kind):
 def main():
     probe = load_probe()
     sha = probe.tree_digest(OUT)
-    expected = {"version": "5.7.0", "sha256": sha}
+    expected = {"version": "6.0.0", "sha256": sha}
     good = valid_trace(sha)
     ok, problems, missing = probe.validate_trace(good, expected)
     check("a complete two-stage trace with an automatic compaction is accepted",
