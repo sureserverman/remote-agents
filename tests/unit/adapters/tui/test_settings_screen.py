@@ -1365,9 +1365,9 @@ def test_the_limits_switches_are_read_as_a_declared_backend_field_not_probed() -
     from remote_agents.application.backend import Backend
 
     declared = {field.name for field in fields(Backend)}
-    assert "limits_sources" in declared
+    assert "limit_accounts" in declared
     assert not ({"claude_limits_source", "cursor_limits_source"} & declared)
-    assert Backend(sessions=object(), projects=object()).limits_sources == {}
+    assert Backend(sessions=object(), projects=object()).limit_accounts == {}
 
 
 # --- The resume-after-limit row ---------------------------------------------------------------

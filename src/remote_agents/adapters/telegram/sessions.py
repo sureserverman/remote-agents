@@ -2160,7 +2160,7 @@ class SessionScreens(ScreenActions):
                 await self.backend.limits(),
                 profiles,
                 self.names,
-                switches=self.backend.limits_sources,
+                switches=self.backend.limit_accounts,
             )
         except Exception:
             logging.getLogger(__name__).debug("account limits read failed", exc_info=True)

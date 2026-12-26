@@ -1,7 +1,7 @@
 """Live drill: the real console's Settings draws each provider's declared rows (ARCH-10).
 
 Headless, `tests/unit/adapters/tui/test_settings_screen.py` and the frontend contract prove
-the screen draws `Backend.limits_sources` and `remote_control_defaults`. What they cannot show
+the screen draws `Backend.limit_accounts` and `remote_control_defaults`. What they cannot show
 is the real program composed the way production composes it -- `remote-agents tui` over a
 real `config.toml` -- with every declared row present and the Claude limits row wired to the
 file the selector reads.

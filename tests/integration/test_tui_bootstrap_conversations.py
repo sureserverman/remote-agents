@@ -269,15 +269,17 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "permission_failures",
         # Sub-plan1 adds the shared launch permission Settings capability.
         "permission_presets",
-        # Each provider's declared limits switch with its port (pluggable-frontends Sub-plan 2,
+        # The read both surfaces draw their limits rows from, beside `limits` (DEC-200).
+        "account_limits",
+        # Each account's declared limits switch with its port (pluggable-frontends Sub-plan 2,
         # ARCH-10), replacing the three named switches. It is on the **backend** rather than
         # on the surface -- unlike `preferences_path` two paragraphs up -- because both
         # surfaces render a row per entry. Putting it on the context would have made the phone
         # unable to reach the settings it has most reason to want, since each decides whether
         # this service reads a credential and calls out.
-        "limits_sources",
+        "limit_accounts",
         # Limit-lifecycle sub-plan 2 Task 3.2: the resume switch, drawn as a Settings row on
-        # both surfaces for `limits_sources`' reason.
+        # both surfaces for `limit_accounts`' reason.
         "resume_after_limit",
         # 2026-10-18: whether an early limits reset is told and for how long, a Settings row on
         # both surfaces for `resume_after_limit`'s reason -- it decides what this service does.

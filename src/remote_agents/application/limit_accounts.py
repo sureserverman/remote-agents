@@ -6,6 +6,7 @@ each account with its switch and hands the pairs down; a surface draws them and 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 
 from remote_agents.ports.agent_usage import AgentLimits
@@ -29,6 +30,13 @@ class LimitAccountSetting:
     def __post_init__(self) -> None:
         if (self.spec is None) != (self.port is None):
             raise ValueError("an account has a switch and its stored value, or neither")
+
+
+def switched_accounts(
+    accounts: Mapping[AccountId, LimitAccountSetting],
+) -> tuple[LimitAccountSetting, ...]:
+    """The accounts with a switch, in their order: the ones Settings has a row for."""
+    return tuple(setting for setting in accounts.values() if setting.spec is not None)
 
 
 _CARRIED = tuple(field.name for field in fields(AgentLimits) if field.name != "profile_id")

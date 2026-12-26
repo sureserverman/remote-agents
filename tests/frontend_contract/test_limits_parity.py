@@ -70,6 +70,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
+from remote_agents.ports.limit_account import AccountId
 
 PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent", "opencode", "agy"))
 
@@ -318,7 +319,7 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
     )
 
 
-#: Each provider's declared limits switch, as `Backend.limits_sources` carries it.
+#: Each provider's declared limits switch, as `Backend.limit_accounts` carries it.
 SWITCHES = declared_limits(claude=object(), cursor_agent=object(), opencode=object(), agy=object())
 
 
@@ -902,7 +903,7 @@ def test_a_one_line_row_whose_switch_would_fill_it_says_so_beside_the_agent_s_na
 
 
 def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -> None:
-    labels = SWITCHES[ProfileId("opencode")].spec.labels
+    labels = SWITCHES[AccountId("opencode")].spec.labels
     (withheld,) = _opencode_withheld()
     off = _switched_off()[1]
 
@@ -946,7 +947,7 @@ async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
         projects=object(),
         refresh_catalogue=tuple,
         limits=limits,
-        limits_sources=SWITCHES,
+        limit_accounts=SWITCHES,
     )
     bot = build_private_bot(7, 11, backend=wired, profiles=offered)
     app = RemoteAgentsTui(

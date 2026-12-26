@@ -706,7 +706,7 @@ def _settings_context() -> TuiContext:
             host_pairing=FakeHostPairingService(),
             # Every declared switch, for the rule above: production wires each one, so a
             # baseline missing one would photograph a screen no host shows.
-            limits_sources=declared_limits(
+            limit_accounts=declared_limits(
                 claude=_ClaudeLimitsSource(),
                 cursor_agent=_CursorLimitsSource(),
                 opencode=_OpenCodeLimitsSource(),

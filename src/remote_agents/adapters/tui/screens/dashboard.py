@@ -755,7 +755,7 @@ class LimitsRegion:
             entries,
             self._agent_profiles(),
             self.services.names,
-            switches=self.services.backend.limits_sources,
+            switches=self.services.backend.limit_accounts,
         )
 
     def _tick_limit_ages(self) -> None:

@@ -2312,14 +2312,15 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
 async def test_the_backend_carries_each_declared_setting_over_the_file_its_reader_reads(
     composed_home, tmp_path, monkeypatch
 ) -> None:
-    """ARCH-10: `Backend.limits_sources` holds one setting per descriptor that declares a
-    limits switch, keyed by profile id in registry order, and `remote_control_defaults` holds
-    Claude's. Each limits port writes the key the selectors read on every pass: a value written
-    through the row is what `config.read_*_limits_source` reads back. Red if the port writes
-    another file or key."""
+    """DEC-200: `Backend.limit_accounts` holds one account per agent that publishes limits, keyed
+    by account in registry order, with its switch where the vertical declares one, and
+    `remote_control_defaults` holds Claude's. Each limits port writes the key the selectors read
+    on every pass: a value written through the row is what `config.read_*_limits_source` reads
+    back. Red if the port writes another file or key."""
     from remote_agents import config as config_module
     from remote_agents.adapters.agents.registry import provider_descriptors
     from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.limit_accounts import switched_accounts
     from remote_agents.bootstrap import local_context
     from remote_agents.config import load_config
     from remote_agents.domain.models import ProfileId
@@ -2335,14 +2336,25 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
     finally:
         connection.close()
 
-    declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
-    assert list(backend.limits_sources) == declaring
-    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent", "agy"]
-    specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
-    for profile_id, setting in backend.limits_sources.items():
-        assert setting.profile_id == profile_id
-        assert setting.spec == specs[profile_id]
-    for profile_id, setting in backend.limits_sources.items():
+    accounts = [str(account) for account in backend.limit_accounts]
+    assert accounts == ["claude", "codex", "opencode", "cursor-agent", "agy"]
+    declared = {str(d.profile_id): d for d in provider_descriptors()}
+    for account, setting in backend.limit_accounts.items():
+        descriptor = declared[str(account)]
+        assert setting.account == account
+        assert (setting.name, setting.layout, setting.spec) == (
+            descriptor.name,
+            descriptor.limits_layout,
+            descriptor.limits_source,
+        )
+    switched = switched_accounts(backend.limit_accounts)
+    assert [str(setting.account) for setting in switched] == [
+        "claude",
+        "opencode",
+        "cursor-agent",
+        "agy",
+    ]
+    for setting in switched:
         spec = setting.spec
         other = next(value for value in spec.cycle if value != spec.default)
         assert await setting.port.read() == spec.default
@@ -2351,7 +2363,7 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
             config.path, spec.config_key, spec.cycle, spec.default
         )
         assert read == other, (
-            f"{profile_id}: the port wrote somewhere the config reader does not look"
+            f"{setting.account}: the port wrote somewhere the config reader does not look"
         )
         await setting.port.write(spec.default)
         assert await setting.port.read() == spec.default
@@ -2366,6 +2378,41 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
     assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
         "the Settings row and the launch must read one instance"
     )
+
+
+async def test_the_backend_answers_the_same_readings_by_account(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """Red if the account read asks other readers than `Backend.limits`, or drops one's answer."""
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.limit_accounts import agent_account
+    from remote_agents.bootstrap import local_context
+    from remote_agents.composition import backend as composition
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
+    from remote_agents.production import ProductionPaths
+
+    readings = (
+        AgentLimits(ProfileId("claude"), (UsageWindow("5h", 12.0),), live=True),
+        AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
+    )
+
+    async def read(_self):
+        return readings
+
+    monkeypatch.setattr(composition.ProfileUsageReaders, "account_limits", read)
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = local_context(config, connection, paths).backend
+    finally:
+        connection.close()
+
+    assert await backend.limits() == readings
+    assert await backend.account_limits() == tuple(map(agent_account, readings))
 
 
 async def test_the_composed_terminal_resumes_antigravity_connected(

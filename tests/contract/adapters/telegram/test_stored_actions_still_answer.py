@@ -44,8 +44,8 @@ from remote_agents.adapters.agents.opencode.limits_source import (
     LIMITS_SOURCE as OPENCODE_LIMITS_SOURCE,
 )
 from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.pane_reconnect import ReconnectOutcome
-from remote_agents.application.provider_settings import LimitsSourceSetting
 from remote_agents.application.schedule_book import ScheduleBook
 from remote_agents.application.schedule_times import next_fire
 from remote_agents.application.session_folders import FreshTarget
@@ -59,6 +59,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 from remote_agents.ports.host_pairing import RemoteRouteState
+from remote_agents.ports.limit_account import AccountId, RowLayout
 from remote_agents.ports.provider_descriptor import ComposerScreen, LimitsSourceSpec
 from remote_agents.ports.schedules import Repeat, Schedule
 from remote_agents.ports.terminal import TerminalObservation
@@ -264,8 +265,10 @@ def _world():
     )
     backend = replace(
         backend,
-        limits_sources={
-            profile: LimitsSourceSetting(profile, spec, world.switches[profile])
+        limit_accounts={
+            (account := AccountId(str(profile))): LimitAccountSetting(
+                account, str(profile), RowLayout.WINDOWS, spec, world.switches[profile]
+            )
             for profile, spec in specs.items()
         },
     )

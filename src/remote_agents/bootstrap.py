@@ -1048,7 +1048,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         hooks=_hooks_lines(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
-        limits_sources=_limits_source_lines(config),
+        limit_accounts=_limits_source_lines(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
         remote_control=_remote_control_lines(paths),

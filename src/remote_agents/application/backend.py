@@ -63,11 +63,11 @@ if TYPE_CHECKING:
         HostPairingService,
         HostRemoteControlService,
     )
+    from remote_agents.application.limit_accounts import LimitAccountSetting
     from remote_agents.application.pane_reconnect import PaneReconnect
     from remote_agents.application.permission_apply import PermissionFailureWatch
     from remote_agents.application.project_admin import ProjectCreationService
     from remote_agents.application.provider_settings import (
-        LimitsSourceSetting,
         RemoteControlDefaultSetting,
     )
     from remote_agents.application.rollover_book import RolloverBook
@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from remote_agents.application.services import SessionService
     from remote_agents.application.thread_binding import UnboundWatch
     from remote_agents.ports.early_reset_setting import EarlyResetSettingPort
+    from remote_agents.ports.limit_account import AccountId, AccountLimits
     from remote_agents.ports.restart_resume_setting import RestartResumeSettingPort
     from remote_agents.ports.resume_setting import ResumeSettingPort
     from remote_agents.ports.rollover_setting import RolloverSettingPort
@@ -232,6 +233,12 @@ class Backend:
     tail read, and neither frontend may block its event loop on the disk during a render.
     """
 
+    account_limits: Callable[[], Awaitable[tuple[AccountLimits, ...]]] | None = None
+    """Read every account's limits, keyed by account: what a surface draws (DEC-200).
+
+    `limits` above stays keyed by profile, for the limit stops and lifts of an agent's own plan.
+    """
+
     close_usage_readers: Callable[[], Awaitable[None]] | None = None
     """Reclaim what the usage readers hold open — today, Codex's `app-server` child.
 
@@ -293,14 +300,12 @@ class Backend:
     switch, each its own. Empty is a host whose providers declare none: a surface draws no row.
     """
 
-    limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)
-    """Each provider's limits switch as its vertical declares it, with the port over its
-    value, keyed by profile id in registry order (ARCH-10).
+    limit_accounts: Mapping[AccountId, LimitAccountSetting] = field(default_factory=dict)
+    """Each account whose limits are shown, in the order it is drawn, with its switch and the
+    port over its value where it has one (DEC-200).
 
-    Both Settings screens draw one row per entry, so a provider that declares a switch gets
-    its row on both surfaces with no frontend edit. Empty, not `None`, is a host that wired
-    none: a surface draws no rows rather than an unavailable one, because no provider has a
-    switch to be unavailable.
+    Both Settings screens draw one row per account with a switch, so a new one gets its row on
+    both surfaces with no frontend edit. Empty, not `None`, is a host that wired none.
     """
 
     remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting] = field(

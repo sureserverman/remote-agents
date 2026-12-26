@@ -438,7 +438,7 @@ def _declared_bot(
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=_NoSessions()))
     boundary.backend = replace(
         boundary.backend,
-        limits_sources=declared_limits(
+        limit_accounts=declared_limits(
             claude=switches["claude"],
             opencode=switches["opencode"],
             cursor_agent=switches["cursor"],

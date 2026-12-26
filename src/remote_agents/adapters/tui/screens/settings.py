@@ -136,9 +136,9 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_state_key,
     opencode_pairing_word,
 )
+from remote_agents.application.limit_accounts import LimitAccountSetting, switched_accounts
 from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
     next_choice,
     press_label,
@@ -171,6 +171,7 @@ from remote_agents.domain.remote_control import (
 )
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.limit_account import AccountId
 
 _LOG = logging.getLogger(__name__)
 
@@ -204,7 +205,7 @@ def remote_default_row(setting: RemoteControlDefaultSetting) -> str:
     return f"settings:{setting.profile_id}-remote-control-default"
 
 
-def limits_row(setting: LimitsSourceSetting) -> str:
+def limits_row(setting: LimitAccountSetting) -> str:
     """A limits switch's row id: `settings:` and its config key, dashed -- the ids the three
     switches had before the rows were declared (`settings:cursor-limits-source`), and unique
     because the `[limits]` table keys are."""
@@ -239,7 +240,7 @@ def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
         agents = (*presets.profiles, *presets.unoffered) if presets is not None else ()
         return tuple(map(permissions_row, agents))
     if kind is SettingKind.LIMITS_SOURCE:
-        return tuple(map(limits_row, backend.limits_sources.values()))
+        return tuple(map(limits_row, switched_accounts(backend.limit_accounts)))
     return (_SINGLE_ROWS[kind],)
 
 
@@ -288,7 +289,7 @@ def _enter_sets(label: str, cost: str = "") -> str:
 _OPENS_A_LIST = "Enter opens a list to pick from."
 
 
-def _limits_said(setting: LimitsSourceSetting) -> Callable[[str], _Said]:
+def _limits_said(setting: LimitAccountSetting) -> Callable[[str], _Said]:
     """A limits switch, in its vertical's words. What a value reads and calls is in its label, so
     the label of the next value is what tells the owner before the press (`press_label`)."""
     spec = setting.spec
@@ -550,7 +551,7 @@ class SettingsScreen(ChoiceScreen):
         #: One reading per declared setting, by profile id, made when the backend is first
         #: read (the screen is built before it is mounted on a backend).
         self._remote_defaults: dict[ProfileId, _Reading[RemoteControlDefault]] = {}
-        self._limits: dict[ProfileId, _Reading[str]] = {}
+        self._limits: dict[AccountId, _Reading[str]] = {}
         self._host_statuses: dict[ProfileId, _Reading[HostRemoteControlStatus]] = {}
         #: The value each stored default's row was last drawn with. A refresh reads them first and
         #: draws last, so the reading itself can be newer than the row.
@@ -673,9 +674,9 @@ class SettingsScreen(ChoiceScreen):
                 ),
             )
             await preset.refresh(partial(permissions.read, profile_id))
-        for setting in backend.limits_sources.values():
+        for setting in switched_accounts(backend.limit_accounts):
             limits = self._limits.setdefault(
-                setting.profile_id,
+                setting.account,
                 _Reading(setting.spec.title, setting.spec.row, _limits_said(setting)),
             )
             await limits.refresh(setting.port.read)
@@ -729,8 +730,8 @@ class SettingsScreen(ChoiceScreen):
                 for agent, said in (presets.unoffered if presets is not None else {}).items()
             },
             **{
-                limits_row(backend.limits_sources[agent]): reading.draw()
-                for agent, reading in self._limits.items()
+                limits_row(backend.limit_accounts[account]): reading.draw()
+                for account, reading in self._limits.items()
             },
             _RESUME_ROW: self._resume.draw(),
             _EARLY_RESET_ROW: self._early_reset.draw(),
@@ -857,9 +858,9 @@ class SettingsScreen(ChoiceScreen):
             if key == permissions_row(profile_id):
                 self.announce(said)
                 return
-        for setting in backend.limits_sources.values():
+        for setting in switched_accounts(backend.limit_accounts):
             if key == limits_row(setting):
-                await self.advance_declared_limits(setting.profile_id)
+                await self.advance_declared_limits(setting.account)
                 return
         for profile_id in backend.host_remote_controls:
             if key == host_settings_row(profile_id):
@@ -935,7 +936,7 @@ class SettingsScreen(ChoiceScreen):
             self.announce(f"{title} {_ONLY_JUST_NOW}")
         return True
 
-    async def advance_declared_limits(self, profile_id: ProfileId) -> None:
+    async def advance_declared_limits(self, account: AccountId) -> None:
         """One press on a limits row: read, write the next value, read back, say what it now
         is. One handler for every switch a vertical declares (ARCH-10).
 
@@ -950,8 +951,8 @@ class SettingsScreen(ChoiceScreen):
         `config.toml` -- so the only signal on this side is that the re-read is not what was
         asked for.
         """
-        setting = self.services.backend.limits_sources.get(profile_id)
-        reading = self._limits.get(profile_id)
+        setting = self.services.backend.limit_accounts.get(account)
+        reading = self._limits.get(account)
         if setting is None or reading is None or self.tui.busy:
             return
         spec, port = setting.spec, setting.port

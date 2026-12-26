@@ -440,7 +440,7 @@ def _bot_with_limits_source(
     claude: object | None, codex: object | None, source: object | None
 ) -> PrivateBotBoundary:
     bot = _bot(claude, codex)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(claude=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(claude=source))
     return bot
 
 
@@ -552,7 +552,7 @@ async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_un
 
 
 async def test_a_host_that_declared_no_limits_switch_draws_no_row_for_one() -> None:
-    """ARCH-10: an empty `limits_sources` is a host where no provider declares a switch, as
+    """ARCH-10: an empty `limit_accounts` is a host where no provider declares a switch, as
     Codex never has; the group draws no row and no "unavailable" line for it."""
     from limits_words import LIMITS_SOURCE_TITLE
 
@@ -755,7 +755,7 @@ async def test_a_composition_with_no_resume_setting_says_so_rather_than_hiding_t
 
 def _bot_with_cursor_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(cursor_agent=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(cursor_agent=source))
     return bot
 
 
@@ -949,7 +949,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
 
 def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(opencode=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(opencode=source))
     return bot
 
 
@@ -1313,7 +1313,7 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
             ports["permission_presets"], profiles={ProfileId("codex"): tuple(PermissionPreset)}
         )
     if limits:
-        fields["limits_sources"] = declared_limits(**limits)
+        fields["limit_accounts"] = declared_limits(**limits)
     if "host_remote_control" in ports:
         fields["host_remote_controls"] = {ProfileId("codex"): fields.pop("host_remote_control")}
     if "claude_remote_control_default" in ports:
@@ -1443,7 +1443,7 @@ _STEPPED = pytest.mark.parametrize(
 def _bot_with(field: str, value: object) -> tuple[PrivateBotBoundary, object]:
     setting = FakeLimitsSource(value) if isinstance(value, str) else FakeResumeSetting(value)
     bot = _bot(None, None)
-    wired = {"limits_sources": declared_limits(claude=setting)} if field == "claude" else None
+    wired = {"limit_accounts": declared_limits(claude=setting)} if field == "claude" else None
     bot.backend = replace(bot.backend, **(wired or {field: setting}))
     return bot, setting
 

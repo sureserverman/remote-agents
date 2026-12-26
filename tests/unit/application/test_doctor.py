@@ -721,7 +721,7 @@ def test_every_limits_switch_line_is_reported_under_its_key_and_never_moves_heal
     """One mapping, keyed by each spec's `config_key` (BL-164): the report does not know the
     switches by name, so a fourth one costs no edit here."""
     report = _healthy_production(
-        limits_sources={
+        limit_accounts={
             "claude_limits_source": "status line",
             "fourth_limits_source": "off (a fourth provider's words)",
         }

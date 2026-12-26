@@ -41,6 +41,7 @@ from remote_agents.application.host_remote_control import (
     pair_available,
     pairing_profile,
 )
+from remote_agents.application.limit_accounts import LimitAccountSetting, switched_accounts
 from remote_agents.application.permission_presets import (
     PERMISSION_EFFECT,
     PERMISSION_INHERIT_LABEL,
@@ -48,7 +49,6 @@ from remote_agents.application.permission_presets import (
     permission_label,
 )
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
     next_choice,
     press_label,
@@ -79,6 +79,7 @@ from remote_agents.domain.remote_control import (
 )
 from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.limit_account import AccountId
 
 PAIRING_TITLE = OPENCODE_PAIRING_TITLE
 
@@ -257,7 +258,7 @@ _STORED_LIMITS_ACTIONS: dict[str, _LimitsRowActions] = {
 }
 
 
-def _limits_row_actions(setting: LimitsSourceSetting) -> _LimitsRowActions:
+def _limits_row_actions(setting: LimitAccountSetting) -> _LimitsRowActions:
     """The actions a limits row mints: the stored ones for a switch v0.84.2 drew, otherwise a
     pair named by the switch's config key, which the `[limits]` table keeps unique."""
     key = setting.spec.config_key
@@ -624,7 +625,7 @@ class SettingsScreens(ScreenActions):
 
     async def limits(
         self,
-        landed: Mapping[ProfileId, str] | None = None,
+        landed: Mapping[AccountId, str] | None = None,
         early_reset: str | None = None,
     ) -> RenderedMessage:
         """One row per declared limits switch, in registry order, then the early-reset row.
@@ -633,10 +634,10 @@ class SettingsScreens(ScreenActions):
         """
         lines = [f"<b>{SECTION_TITLES[SectionKey.LIMITS]}</b>"]
         rows: list[tuple[Button, ...]] = []
-        for setting in self.backend.limits_sources.values():
+        for setting in switched_accounts(self.backend.limit_accounts):
             spec = setting.spec
             chosen = await _read_value(
-                spec.title, setting.port.read, lines, (landed or {}).get(setting.profile_id)
+                spec.title, setting.port.read, lines, (landed or {}).get(setting.account)
             )
             if chosen is not None:
                 # What the press writes, drawn before it: the button names only the value held.
@@ -910,7 +911,7 @@ class SettingsScreens(ScreenActions):
             screen = replace(screen, text=f"{notice}\n\n{screen.text}")
         return _reply_arguments(screen)
 
-    def _limits_row_callback(self, setting: LimitsSourceSetting, chosen: str) -> str:
+    def _limits_row_callback(self, setting: LimitAccountSetting, chosen: str) -> str:
         """What pressing a limits row carries, one-shot, under the switch's stored action: the
         value to write, or for an advance the value shown. No switch asks first (DEC-169)."""
         actions = _limits_row_actions(setting)
@@ -920,7 +921,7 @@ class SettingsScreens(ScreenActions):
 
     async def _limits_reply(
         self,
-        setting: LimitsSourceSetting,
+        setting: LimitAccountSetting,
         action: str,
         entity_id: str,
         token: str,
@@ -937,7 +938,7 @@ class SettingsScreens(ScreenActions):
         spec = setting.spec
 
         def draw(value: str) -> Awaitable[RenderedMessage]:
-            return self.limits({setting.profile_id: value})
+            return self.limits({setting.account: value})
 
         if action == actions.ask:
             # A question an older bot drew a button for; no switch asks now (DEC-169), so the
@@ -1076,7 +1077,7 @@ class SettingsScreens(ScreenActions):
                     holds_for=spec.holds_for,
                     by_hand=remote_control_default_by_hand(spec),
                 )
-        for setting in self.backend.limits_sources.values():
+        for setting in switched_accounts(self.backend.limit_accounts):
             reply = await self._limits_reply(setting, action, entity_id, token, message_id)
             if reply is not None:
                 return reply

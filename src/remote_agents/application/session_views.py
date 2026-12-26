@@ -70,7 +70,8 @@ from remote_agents.ports.rollover_store import (
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
 
 if TYPE_CHECKING:
-    from remote_agents.application.provider_settings import LimitsSourceSetting
+    from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.ports.limit_account import AccountId
 
 _LOG = logging.getLogger(__name__)
 
@@ -1506,13 +1507,13 @@ WITHHELD_IN_SETTINGS = "withheld, see Settings"
 """What `UNQUALIFIED` reads as beside its switch's title: another of its values may answer."""
 
 
-def _switch(entry: AgentLimits | None, setting: LimitsSourceSetting | None) -> SwitchView | None:
+def _switch(entry: AgentLimits | None, setting: LimitAccountSetting | None) -> SwitchView | None:
     """The switch that would fill this row: one that is off, or on a value that cannot answer."""
-    if entry is None or setting is None:
+    spec = setting.spec if setting is not None else None
+    if entry is None or spec is None:
         return None
     if entry.note is not LimitsNote.OFF and entry.absence is not LimitsAbsence.UNQUALIFIED:
         return None
-    spec = setting.spec
     current = entry.setting or spec.default
     return SwitchView(
         spec.title, tuple(spec.labels[value] for value in spec.cycle if value != current)
@@ -1548,7 +1549,7 @@ def limit_rows(
     profiles: Iterable[ProfileId] = (),
     names: Mapping[str, str] | None = None,
     *,
-    switches: Mapping[ProfileId, LimitsSourceSetting] | None = None,
+    switches: Mapping[AccountId, LimitAccountSetting] | None = None,
 ) -> tuple[LimitRow, ...]:
     """Each agent's windows as parts -- the decision half, shared by both surfaces.
 
@@ -1572,12 +1573,12 @@ def limit_rows(
     each surface and lower-cased here, because a row's name reads beside the lower-case agent
     of a session's identity. A profile no provider names keeps its id.
 
-    **`switches` is `Backend.limits_sources`**: with it, a row that is silent because its
+    **`switches` is `Backend.limit_accounts`**: with it, a row that is silent because its
     provider's switch is off, or on a value that cannot answer, names that switch by the title
     Settings gives it.
     """
     named = names or {}
-    settings = {str(profile): setting for profile, setting in (switches or {}).items()}
+    settings = {str(account): setting for account, setting in (switches or {}).items()}
     # Keyed by profile, which makes "one reading per profile" the contract where it used to be
     # "one row per reading". Every registered reader files under a distinct `limits_profile`, so
     # nothing collides today -- guaranteed by each reader naming the one profile its answer is

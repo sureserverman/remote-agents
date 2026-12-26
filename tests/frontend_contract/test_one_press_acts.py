@@ -60,10 +60,10 @@ from remote_agents.adapters.tui.screens.confirm import ConfirmScreen, OpenCodePa
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import PairingAction
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.pane_reconnect import ReconnectOutcome
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.provider_settings import LimitsSourceSetting
 from remote_agents.application.schedule_book import ScheduleBook
 from remote_agents.application.schedule_times import next_fire
 from remote_agents.application.session_actions import (
@@ -87,6 +87,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.ports.limit_account import AccountId, RowLayout
 from remote_agents.ports.provider_descriptor import ComposerScreen, LimitsSourceSpec
 from remote_agents.ports.schedules import Repeat, Schedule
 from remote_agents.ports.terminal import TerminalObservation
@@ -427,7 +428,7 @@ async def _session_tui(row: Row) -> Pressed:
 
 # --- Settings rows ---------------------------------------------------------------------------
 
-_EXAMPLE = ProfileId("example-agent")
+_EXAMPLE = AccountId("example-agent")
 _SPEC = LimitsSourceSpec(
     title="Example agent limits",
     row="Example agent",
@@ -471,7 +472,10 @@ def _settings_backend(*, switch=None, control=None, pairing=None):  # noqa: ANN0
     )
     if switch is not None:
         backend = replace(
-            backend, limits_sources={_EXAMPLE: LimitsSourceSetting(_EXAMPLE, _SPEC, switch)}
+            backend,
+            limit_accounts={
+                _EXAMPLE: LimitAccountSetting(_EXAMPLE, "Example", RowLayout.WINDOWS, _SPEC, switch)
+            },
         )
     return backend
 
