@@ -77,24 +77,35 @@ _UNSET: object = object()
 
 
 def declared_limits(**ports: object) -> dict:
-    """`Backend.limits_sources` as composition builds it, over the real descriptors' specs.
+    """`Backend.limit_accounts`: every agent's account, with the switches given over real specs.
 
-    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`); a
-    `None` port is left out, which is how a host that wired no such switch looks (ARCH-10).
-    Registry order, as `compose_backend` builds it.
+    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`). An agent
+    given none, or None, is an account with no switch. Registry order, as `compose_backend`
+    builds it.
     """
     from remote_agents.adapters.agents.registry import provider_descriptors
-    from remote_agents.application.provider_settings import LimitsSourceSetting
+    from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.ports.limit_account import AccountId
 
     wanted = {name.replace("_", "-"): port for name, port in ports.items()}
-    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_source is not None}
-    unknown = set(wanted) - set(declared)
+    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_layout is not None}
+    unknown = set(wanted) - {name for name, d in declared.items() if d.limits_source is not None}
     assert not unknown, f"no vertical declares a limits switch for {sorted(unknown)}"
     return {
-        d.profile_id: LimitsSourceSetting(d.profile_id, d.limits_source, wanted[name])
+        AccountId(name): LimitAccountSetting(
+            AccountId(name),
+            d.name,
+            d.limits_layout,
+            d.limits_source if wanted.get(name) is not None else None,
+            wanted.get(name),
+        )
         for name, d in declared.items()
-        if wanted.get(name) is not None
     }
+
+
+def accounts_of(*agents: str) -> dict:
+    """`Backend.limit_accounts` of a host with these agents alone, and no switch."""
+    return {account: s for account, s in declared_limits().items() if str(account) in agents}
 
 
 def with_declared_limits(backend: Backend, **ports: object) -> Backend:
@@ -103,11 +114,12 @@ def with_declared_limits(backend: Backend, **ports: object) -> Backend:
     from dataclasses import replace
 
     current = {
-        str(profile_id).replace("-", "_"): setting.port
-        for profile_id, setting in backend.limits_sources.items()
+        str(account).replace("-", "_"): setting.port
+        for account, setting in backend.limit_accounts.items()
+        if setting.port is not None
     }
     current.update(ports)
-    return replace(backend, limits_sources=declared_limits(**current))
+    return replace(backend, limit_accounts=declared_limits(**current))
 
 
 def declared_remote_defaults(**ports: object) -> dict:
@@ -154,7 +166,7 @@ def backend_for(
     pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
     host_remote_controls: object = _UNSET,
-    limits_sources: object = _UNSET,
+    limit_accounts: object = _UNSET,
     remote_control_defaults: object = _UNSET,
     auto_rollover: object | None = _UNSET,
     state_events: object | None = _UNSET,
@@ -199,7 +211,7 @@ def backend_for(
         "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
         "host_remote_controls": host_remote_controls,
-        "limits_sources": limits_sources,
+        "limit_accounts": limit_accounts,
         "remote_control_defaults": remote_control_defaults,
         "auto_rollover": auto_rollover,
         "state_events": state_events,
@@ -217,7 +229,21 @@ def backend_for(
         "registry_error": registry_error,
         "max_label_length": max_label_length,
     }
+    if limits is not _UNSET and limits is not None:
+        # What a surface draws comes from the same reading, by account, as composition wires it.
+        stated["account_limits"] = _by_account(limits)
+        if limit_accounts is _UNSET:
+            stated["limit_accounts"] = declared_limits()
     return Backend(**{name: value for name, value in stated.items() if value is not _UNSET})
+
+
+def _by_account(limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]]):
+    from remote_agents.application.limit_accounts import agent_account
+
+    async def read():
+        return tuple(map(agent_account, await limits()))
+
+    return read
 
 
 class SessionUseCaseDouble:

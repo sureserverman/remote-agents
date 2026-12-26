@@ -167,7 +167,7 @@ def production_doctor(
     liveness_meaning: LivenessMeaning | None = None,
     release: dict[str, object] | None = None,
     claude_limits: str | None = None,
-    limits_sources: Mapping[str, str] | None = None,
+    limit_accounts: Mapping[str, str] | None = None,
     schedule_zone: str | None = None,
     ui_store_ready: bool | None = None,
     console_marks: tuple[tuple[str, str, bool], ...] | None = None,
@@ -251,7 +251,7 @@ def production_doctor(
     # it calls, so the trust-boundary decision the owner made is legible from the report that
     # shows it. Never aggregated, for the reason the line above is not. Keyed by the
     # vertical's spec, so a new switch costs no edit here (BL-164).
-    for key, line in (limits_sources or {}).items():
+    for key, line in (limit_accounts or {}).items():
         report[key] = line
     # Each agent's Remote Control for this whole computer. Never aggregated: off is a choice.
     if remote_control is not None:

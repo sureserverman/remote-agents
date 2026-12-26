@@ -44,7 +44,7 @@ the form the one-liner takes, is never asked and installs nothing. Run it yourse
 remote-agents install-agent-hooks --provider claude
 ```
 
-Until it is installed, Claude's row in the `Plan limits` pane reads `no reading yet` — honest
+Until it is installed, Claude's row in the `Limits` pane reads `no reading yet` — honest
 under DEC-061, and indistinguishable from an agent that genuinely publishes nothing. The
 `claude_limits` line of `remote-agents doctor` is the artifact that tells the two apart, and it
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.97.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.98.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.97.0 bash
+  | REMOTE_AGENTS_VERSION=v0.98.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -586,7 +586,7 @@ lands where `/sessions` lands.
     a pane capture outside the owner workflow.
 
 11a. **Codex Remote Control is a different thing with the same name, and it is host-level.**
-    It appears beside `Plan limits` on both surfaces rather than on a session, because it is a
+    It appears beside `Limits` on both surfaces rather than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
     Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
@@ -737,9 +737,15 @@ another row only moves the cursor there; click again to press.
 **A press that changes nothing** and says that the row was read again means that the setting was no longer what
 the row showed, mostly because it was changed elsewhere. Read the row and press again.
 
-**The `[limit_accounts]` table in `config.toml`** is for a later release. This one accepts the table and reads
-nothing from it, so that you can come back to it. **0.97.0 is the lowest version that loads a file with a
-`[limit_accounts]` table.** Its keys are account names in lower-case letters, digits and hyphens, and its values
+**An account row** in the limits is one plan that is spent: an agent's own, or a provider's, such as Ollama
+Cloud, whichever agent spends it. An account whose switch is off has no row there; its row in Settings, under
+Usage limits, stays. What each switch reads and calls is in
+[WF-LIM-001](workflows/account-limits.md).
+
+**The `[limit_accounts]` table in `config.toml`** holds the switches of the provider accounts, `"off"` or
+`"on"`. Settings writes it on the first press, and an account it does not name is off. The agents' own switches
+stay in `[limits]`. **0.97.0 is the lowest version that loads a file with a
+`[limit_accounts]` table**, and it reads nothing from it. Its keys are account names in lower-case letters, digits and hyphens, and its values
 are text in quotes, such as `ollama-cloud = "on"`. With any other value there, `on` without quotes included, a bot
 or console that is started does not open, and `remote-agents doctor` names the key. A name that holds `token` or
 `secret` is refused, as anywhere in the file.
@@ -811,19 +817,23 @@ section is the operator summary.
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
   state, and never runs `opencode pair --remote --yes` without an owner press for that call.
-- **Opt-in account limits.** Settings **OpenCode limits** toggles
-  `limits.opencode_limits_source` (`off` default; `usage-api` and `ollama-cloud` opt-in) on
-  both surfaces; each press moves to the next value, so from `ollama-cloud` one press turns it
-  off. `ollama-cloud` shows the Ollama Cloud plan instead of OpenCode's own account (DEC-170):
-  it reads the `ollama-cloud` key OpenCode stores in `~/.local/share/opencode/auth.json`, in
-  place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
-  each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
-  ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
+- **The Ollama Cloud plan.** Settings **Ollama Cloud** toggles `ollama-cloud` in
+  `[limit_accounts]` (`off` default). On reads the `ollama-cloud` key OpenCode stores in
+  `~/.local/share/opencode/auth.json`, in place and never copied, and asks
+  `https://ollama.com/api/balance` at most once a minute in each process that shows limits (the
+  service, and each open console, keeps its own minute); `doctor` reports it on its
+  `limit_accounts.ollama-cloud` line as `on (reads the ollama-cloud key in an agent's login store and calls ollama.com)`.
   `sign in to Ollama Cloud` means OpenCode holds no `ollama-cloud` key, or
-  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
-  `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
-  `ollama-cloud`: older versions refuse that value and the service would not start. Off
-  makes zero account requests; the row reads `OpenCode limits: off in Settings`. (Whatever the
+  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the
+  row until it reads `off`, or set the key to `"off"`; its limits row then goes away. Until
+  0.97.0 this was OpenCode's switch at `ollama-cloud` (DEC-170). A file that still says so
+  reads as this account on and OpenCode's own switch off, and the first press on either row
+  moves it. Before rolling back below 0.97.0, delete the `[limit_accounts]` table, and below 0.86.0
+  also set `opencode_limits_source` to `off` if it still reads `ollama-cloud`: older versions
+  refuse each and the service would not start.
+- **Opt-in account limits.** Settings **OpenCode limits** toggles
+  `limits.opencode_limits_source` (`off` default; `usage-api` opt-in) on both surfaces. Off
+  makes zero account requests, and OpenCode then has no limits row. (Whatever the
   switch says, the shared service is asked for its model list, on this host, with its own password: that
   is where a session's context window comes from. Each process keeps the list five minutes.)
   `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
@@ -3031,10 +3041,10 @@ not require the Telegram environment file, so it starts where `serve` would refu
 uv run --locked remote-agents tui
 ```
 
-1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Grok, OpenCode and Antigravity; Pi publishes none and has no row — with the
-   window columns aligned by kind. Until their opt-in switches are on, three rows read `Grok limits: off
-   in Settings`, `OpenCode limits: off in Settings` and `Antigravity limits: off in Settings`; OpenCode's then reads `OpenCode limits:
+1. Check the `Limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud
+   and Grok; Pi publishes none and has no row — with the
+   window columns aligned by kind. Claude's and Codex's are always there. The other four are off by default, and
+   an account that is off has no row: switch it on in Settings, under Usage limits. OpenCode's row then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on
    such a row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
    `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
@@ -3065,7 +3075,7 @@ uv run --locked remote-agents tui
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off there is no `grok` row.
    `cursor-agent` runs Grok Build and nothing renews that login, so the reading lapses at the
    token's own expiry; a token past it is not sent. From then on the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
    login, stamped `Grok usage`: the month and its reset, with no `cursor`/`other` pool split.
@@ -3083,7 +3093,7 @@ uv run --locked remote-agents tui
    they come in the measured shape, the row shows the most spent one, and the opened row names it.
    `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
    lifts no limit stop.
-   The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
+   The bot's `Limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to
    `No agent limits reported.` once a read has landed and any agent reported; that sentence
@@ -3297,8 +3307,13 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if a later
-release wrote one. An older version refuses the file while it is there, even empty, and then neither the
+**Rolling back to 0.97.0 stops the Ollama Cloud reading** once a press moved it to `[limit_accounts]`: that
+version accepts the table and reads nothing from it. To have it back there, press OpenCode's limits row until
+it shows Ollama Cloud.
+
+**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if it has
+one. 0.98.0 writes it on a press on the Ollama Cloud row, and on the first press on OpenCode's where the file
+still said `ollama-cloud`. An older version refuses the file while it is there, even empty, and then neither the
 service nor the console starts.
 
 **Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any

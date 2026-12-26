@@ -7,13 +7,15 @@ same rows the reference renderer drew, built as real `LimitRow`s (with `read` an
 from __future__ import annotations
 
 import itertools
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from account_rows import MIXED_ROWS
+from backends import SessionUseCaseDouble, accounts_of, backend_for
 
 from remote_agents.adapters.telegram import sessions as sessions_module
 from remote_agents.adapters.telegram.limits_block import WIDTH, limits_block, limits_pages
@@ -27,7 +29,8 @@ from remote_agents.application.session_views import (
     LimitWindow,
 )
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote, UsageWindow
+from remote_agents.ports.limit_account import RowLayout
 
 GOLDEN = Path(__file__).parent / "golden" / "limits"
 FULL_RESET = "Full reset (Weekly + 5 hr)"
@@ -58,6 +61,7 @@ ROWS = (
             ),
         ),
     ),
+    LimitRow("opencode", (), None, None, absence="no reading yet"),
     LimitRow(
         "cursor-agent",
         (
@@ -68,8 +72,8 @@ ROWS = (
         None,
         read="40s",
         name="grok",
+        layout=RowLayout.CELLS,
     ),
-    LimitRow("opencode", (), None, None, absence="no reading yet"),
 )
 STATES = (
     LimitRow(
@@ -87,8 +91,16 @@ STATES = (
         read="12s",
         banked=BankedView(total=None, unavailable=True),
     ),
-    LimitRow("cursor-agent", (), None, None, absence="off in Settings", name="grok"),
     LimitRow("opencode", (LimitWindow("week", 22, "5d", 30, -8),), None, None, read="12s"),
+    LimitRow(
+        "cursor-agent",
+        (),
+        None,
+        None,
+        absence="sign in to grok",
+        name="grok",
+        layout=RowLayout.CELLS,
+    ),
 )
 
 READ_AT = datetime(2026, 12, 5, 22, 36, tzinfo=UTC)
@@ -126,7 +138,11 @@ def _boundary(
 
 @pytest.mark.parametrize(
     ("name", "rows"),
-    [("telegram-sessions-block", ROWS), ("telegram-sessions-block-states", STATES)],
+    [
+        ("telegram-sessions-block", ROWS),
+        ("telegram-sessions-block-states", STATES),
+        ("telegram-sessions-block-accounts", MIXED_ROWS),
+    ],
 )
 def test_the_sessions_block_is_the_golden_text(name: str, rows: tuple[LimitRow, ...]) -> None:
     assert _starred(limits_block(rows)) == "*Limits*\n" + "\n".join(
@@ -137,7 +153,11 @@ def test_the_sessions_block_is_the_golden_text(name: str, rows: tuple[LimitRow, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "rows"),
-    [("telegram-limits", ROWS), ("telegram-limits-states", STATES)],
+    [
+        ("telegram-limits", ROWS),
+        ("telegram-limits-states", STATES),
+        ("telegram-limits-accounts", MIXED_ROWS),
+    ],
 )
 async def test_the_limits_screen_is_the_golden_text(
     monkeypatch: pytest.MonkeyPatch, name: str, rows: tuple[LimitRow, ...]
@@ -181,6 +201,73 @@ def test_a_name_too_long_for_the_phone_is_cut_by_the_name_it_shows() -> None:
     # The padding is the measure: a column sized on the id leaves `grok` ten cells wide.
     assert "<code>grok  wk " in limits_block((replace(short, name="grok"),))
     assert "…" not in limits_block((replace(short, name="grok"),))
+
+
+def _phone_lines(text: str) -> list[str]:
+    return [unescape(line) for line in re.findall(r"<code>(.*?)</code>", text)]
+
+
+def test_every_line_keeps_to_the_phone_at_the_widest_figures_of_a_long_name() -> None:
+    """Red if a twelve-character account name, or a month's label, pushes a line past 34."""
+    month = LimitWindow("month", 100, "31d")
+    rows = tuple(
+        replace(
+            row,
+            windows=(
+                LimitWindow("5h", 98, "59m"),
+                LimitWindow("week", 99, "23h", 14, 85),
+                month,
+            ),
+            nearer=month,
+        )
+        if row.shown == "ollama cloud"
+        else row
+        for row in MIXED_ROWS
+    )
+    drawn = [*_phone_lines(limits_block(rows)), *_phone_lines("\n".join(limits_pages(rows)))]
+
+    assert len(limits_block(rows).split("\n")) == 1 + len(rows)
+    assert all(len(line) <= WIDTH for line in drawn), drawn
+    assert not [line for line in drawn if line.endswith("…")], drawn
+
+
+def test_a_section_for_each_row_in_order_and_the_nearer_window_on_its_own_line() -> None:
+    (page,) = limits_pages(MIXED_ROWS)
+    sections = page.split("\n\n")
+
+    assert [re.match(r"<b>(.*?)</b>", section)[1] for section in sections] == [
+        row.shown for row in MIXED_ROWS
+    ]
+    (go,) = [section for section in sections if "<b>opencode go</b>" in section]
+    assert _phone_lines(go)[-1].startswith("mo ██████░░  71%"), go
+
+
+@pytest.mark.asyncio
+async def test_an_account_whose_switch_is_off_has_no_section_and_no_line() -> None:
+    async def limits() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(ProfileId("claude"), (UsageWindow("5h", 41.0),)),
+            AgentLimits(
+                ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
+            ),
+        )
+
+    bot = build_private_bot(
+        4242,
+        99,
+        backend=backend_for(
+            sessions=SessionUseCaseDouble(),
+            catalogue=(),
+            limits=limits,
+            limit_accounts=accounts_of("claude", "cursor-agent"),
+        ),
+        profiles=(ProfileAvailability("claude", True, None),),
+    )
+
+    page = (await bot.sessions.limits_reply()).text
+    block = await bot.sessions._limit_block()
+    assert "claude" in page and "claude" in block
+    assert "grok" not in page.lower() + block.lower()
 
 
 def test_the_limits_pages_are_the_golden_sections_without_the_heading() -> None:

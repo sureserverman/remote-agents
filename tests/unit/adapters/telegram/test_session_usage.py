@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from html import unescape
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import SessionUseCaseDouble, accounts_of, backend_for
 
 from remote_agents.adapters.telegram.limits_block import WIDTH, limits_block, limits_pages
 from remote_agents.adapters.telegram.presenters import MAX_TELEGRAM_TEXT_UNITS
@@ -155,11 +155,16 @@ async def test_a_reader_that_raises_costs_the_line_and_not_the_screen() -> None:
 # --- the account block, on the screen that is about every session -------------------------
 
 
-def _account_boundary(limits: object) -> PrivateBotBoundary:
+def _account_boundary(limits: object, *accounts: str) -> PrivateBotBoundary:
     return build_private_bot(
         OWNER,
         CHAT,
-        backend=backend_for(sessions=_Launcher(), catalogue=(PROJECT,), limits=limits),
+        backend=backend_for(
+            sessions=_Launcher(),
+            catalogue=(PROJECT,),
+            limits=limits,
+            limit_accounts=accounts_of(*accounts),
+        ),
         profiles=(ProfileAvailability("claude", True, None),),
     )
 
@@ -187,7 +192,9 @@ async def test_the_sessions_screen_carries_a_group_of_lines_per_agent() -> None:
                 ProfileId("claude"), (UsageWindow("5h", 2.0),), stale_source="status-line cache"
             ),
             AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),)),
-        )
+        ),
+        "claude",
+        "codex",
     ).sessions._sessions_reply()
 
     # The `Limits` block: one `<code>` line per agent, its fullest window (R3). The per-window
@@ -208,6 +215,7 @@ async def test_an_empty_list_still_carries_the_agents_limits() -> None:
             sessions=_NoSessions(),
             catalogue=(PROJECT,),
             limits=_limits_reader(AgentLimits(ProfileId("codex"), (UsageWindow("week", 61.0),))),
+            limit_accounts=accounts_of("codex"),
         ),
         profiles=(ProfileAvailability("claude", True, None),),
     )
@@ -215,7 +223,7 @@ async def test_an_empty_list_still_carries_the_agents_limits() -> None:
     text = (await empty.sessions._sessions_reply()).text
 
     assert "Nothing is running." in text
-    assert "<code>codex   wk █████░░░ 61%</code>" in text
+    assert "<code>codex  wk █████░░░ 61%</code>" in text
 
 
 @pytest.mark.asyncio
@@ -240,7 +248,12 @@ async def test_a_limits_reader_that_raises_marks_every_agent_unreadable() -> Non
     rendered = await build_private_bot(
         OWNER,
         CHAT,
-        backend=backend_for(sessions=_Launcher(), catalogue=(PROJECT,), limits=exploding),
+        backend=backend_for(
+            sessions=_Launcher(),
+            catalogue=(PROJECT,),
+            limits=exploding,
+            limit_accounts=accounts_of("claude", "codex"),
+        ),
         profiles=(
             ProfileAvailability("claude", True, None),
             ProfileAvailability("codex", False, "not_installed"),
@@ -259,14 +272,14 @@ async def test_a_limits_reader_that_raises_marks_every_agent_unreadable() -> Non
 
 @pytest.mark.asyncio
 async def test_an_agent_that_answered_nothing_keeps_its_row_and_names_its_silence() -> None:
-    """The row set is the profile set's, as it is on the terminal (DEC-061, DEC-100).
+    """The row set is the accounts', as it is on the terminal (DEC-061, DEC-200).
 
     Reached whenever an agent answers with no windows -- Claude's borrowed cache past its
     thirty-minute fence -- and when its reader was never heard from at all.
     """
     text = (
         await _account_boundary(
-            _limits_reader(AgentLimits(ProfileId("claude"), ()))
+            _limits_reader(AgentLimits(ProfileId("claude"), ())), "claude"
         ).sessions._sessions_reply()
     ).text
 
@@ -289,6 +302,7 @@ async def test_no_heading_is_promised_when_there_is_nothing_under_it() -> None:
             limits=_limits_reader(
                 AgentLimits(ProfileId("opencode"), absence=LimitsAbsence.NOT_REPORTED)
             ),
+            limit_accounts=accounts_of("opencode"),
         ),
         profiles=(ProfileAvailability("opencode", True, None),),
     ).sessions._sessions_reply()

@@ -75,7 +75,6 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.project_catalog import CatalogProject, build_catalogue
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
 )
 from remote_agents.application.reconcile import SessionLocks
@@ -88,8 +87,8 @@ from remote_agents.application.session_views import SessionGit
 from remote_agents.application.store_watch import StoreWatch
 from remote_agents.application.thread_binding import LIVE_STATES, UnboundWatch
 from remote_agents.application.worktrees import WorktreeService
+from remote_agents.composition.limit_accounts import account_limits_reader, limit_accounts
 from remote_agents.composition.limits_source import (
-    ConfigChoiceSetting,
     ConfigEarlyResetSetting,
     ConfigPermissionSetting,
     ConfigRemoteControlDefault,
@@ -639,6 +638,7 @@ def compose_backend(
     # probing a host does and let the two drift about which providers exist. Folded from the
     # descriptors, so the registry — not a second table — decides who answers.
     provider_usage = usage_readers(descriptors)
+    read_limits = _limits_reader(provider_usage)
     # One store and one lock set for the session use case and the host one, so a host toggle
     # in flight is counted by the same drain that finishes a stop (DEC-046). Built here
     # rather than defaulted inside each service, because two services defaulting
@@ -820,20 +820,7 @@ def compose_backend(
         # file, and a row that wrote the default path would flip a switch the running process
         # never consults. The Remote Control ports are the very objects `SessionService` reads
         # at launch.
-        limits_sources={
-            descriptor.profile_id: LimitsSourceSetting(
-                descriptor.profile_id,
-                descriptor.limits_source,
-                ConfigChoiceSetting(
-                    config.path or paths.config_path,
-                    descriptor.limits_source.config_key,
-                    descriptor.limits_source.cycle,
-                    descriptor.limits_source.default,
-                ),
-            )
-            for descriptor in descriptors
-            if descriptor.limits_source is not None
-        },
+        limit_accounts=limit_accounts(config.path or paths.config_path, descriptors),
         remote_control_defaults={
             descriptor.profile_id: RemoteControlDefaultSetting(
                 descriptor.profile_id,
@@ -881,7 +868,10 @@ def compose_backend(
             else _git_summary_reader(backend_store, folders, worktrees.store, worktrees.git)
         ),
         shared_server=partial(_shares_server, runtime.servers),
-        limits=_limits_reader(provider_usage),
+        limits=read_limits,
+        account_limits=account_limits_reader(
+            config.path or paths.config_path, descriptors, read_limits
+        ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
         # The feed's own store, on the same connection: one query answers a whole listing.

@@ -2,8 +2,8 @@
 
 ARCH-10. A provider declares its Settings rows on its descriptor (`LimitsSourceSpec`,
 `RemoteControlDefaultSpec`); the composition root pairs each declaration with its live port;
-`Backend.limits_sources` and `Backend.remote_control_defaults` carry the pairs, keyed by profile
-id in registry order. A surface loops over them and draws one row each, in its own layout
+`Backend.limit_accounts` (`limit_accounts.py`) and `Backend.remote_control_defaults` carry the
+pairs, in registry order. A surface loops over them and draws one row each, in its own layout
 (DEC-043), so a provider that declares a switch gets its row on both surfaces with no frontend
 edit.
 
@@ -18,18 +18,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.limits_source import LimitsSourcePort
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
-
-
-@dataclass(frozen=True, slots=True)
-class LimitsSourceSetting:
-    """One provider's limits switch: what its vertical declared, and the port over its value."""
-
-    profile_id: ProfileId
-    spec: LimitsSourceSpec
-    port: LimitsSourcePort
 
 
 @dataclass(frozen=True, slots=True)

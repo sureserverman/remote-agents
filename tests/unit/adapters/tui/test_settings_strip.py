@@ -25,12 +25,12 @@ from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
 from remote_agents.application.permission_presets import PERMISSION_EFFECT
 from remote_agents.application.resume_setting import RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_TITLE
-from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
     RemoteControlDefault,
     RemoteControlState,
 )
+from remote_agents.ports.limit_account import AccountId
 
 ON, OFF = RemoteControlDefault.ON, RemoteControlDefault.OFF
 _DECLARED = {str(d.profile_id): d for d in provider_descriptors()}
@@ -210,7 +210,7 @@ async def test_a_click_on_another_row_says_what_it_costs_and_changes_nothing(
     app = _app(tmp_path)
     async with app.run_test(size=(80, 24)) as pilot:
         await _open(app, pilot)
-        setting = app._services.backend.limits_sources[ProfileId("opencode")]
+        setting = app._services.backend.limit_accounts[AccountId("opencode")]
         title = setting.spec.title
         await _click(app, pilot, title, times=times)
         assert settings_page.highlighted(app) == settings_page.row_id(app, title)

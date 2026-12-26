@@ -55,6 +55,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     documents = sorted(path.name for path in _WORKFLOWS.glob("*.md") if path.name != "README.md")
 
     assert documents == [
+        "account-limits.md",
         "agent-controls.md",
         "antigravity-remote-control.md",
         "ask-answers.md",
@@ -72,6 +73,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-ASK-001 through WF-ASK-003" in index
     assert "WF-AGY-001 through WF-AGY-002" in index
     assert "WF-SET-001" in index
+    assert "WF-LIM-001 through WF-LIM-002" in index
 
     assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]
     assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
@@ -81,6 +83,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
         f"WF-PROJ-{number:03d}" for number in range(1, 5)
     ]
     assert _workflow_ids(_WORKFLOWS / "settings.md") == ["WF-SET-001"]
+    assert _workflow_ids(_WORKFLOWS / "account-limits.md") == ["WF-LIM-001", "WF-LIM-002"]
     assert _workflow_ids(_WORKFLOWS / "agent-controls.md") == [
         f"WF-CTRL-{number:03d}" for number in range(1, 4)
     ]
@@ -142,11 +145,11 @@ def test_documented_doctor_install_and_limit_commands_match_the_real_sources() -
     assert "not ours" in docs["runbook"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["runbook"]
     assert "not ours" in docs["workflow"] or _OPENCODE_PLUGIN_LINES["not_ours"] in docs["workflow"]
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
     assert "`off`" in docs["workflow"] and "`usage-api`" in docs["workflow"]
     assert "limits.opencode_limits_source" in docs["workflow"]
-    assert "closed set `off`, `usage-api` or `ollama-cloud`" in docs["workflow"]
+    assert "closed set `off` or `usage-api`" in docs["workflow"]
     assert "`limits.opencode_limits_source`" in docs["compatibility"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["runbook"]
     assert OPENCODE_LIMITS_SOURCE_TITLE in docs["workflow"]
@@ -272,7 +275,7 @@ def test_documented_safe_refusal_paths_and_never_run_commands_are_pinned() -> No
     assert "no opencode stop/lift is inferred" in workflow or "no opencode stop" in workflow
     assert "zero account requests" in workflow
     assert "makes zero account requests" in runbook or "zero account requests" in runbook
-    assert "off in settings" in workflow.lower()
+    assert "the limits have no opencode row" in workflow.lower()
     assert "unqualified" in workflow
 
 
@@ -307,28 +310,42 @@ def _wf_oc_005() -> str:
     return _flat(text[start:end])
 
 
-def test_the_third_value_says_what_it_sends_where_and_what_it_never_does() -> None:
-    """DEC-170: WF-OC-005 names what `ollama-cloud` reads, the one host it calls, that the key
-    is read in place and never copied, and that no stop is inferred from its reading."""
-    from remote_agents.adapters.agents.opencode.ollama_usage import OLLAMA_CLOUD_DESCRIPTION
+def test_the_runbook_says_what_ollama_clouds_switch_sends_where_and_how_to_turn_it_off() -> None:
+    """DEC-170: what turning it on reads, the one host it calls, and that the key is read in
+    place and never copied. `doctor`'s sentence is the one the account declares."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
 
+    (account,) = [a for a in account_descriptors() if str(a.id) == "ollama-cloud"]
+    text = _flat(_RUNBOOK.read_text(encoding="utf-8"))
+    said = text[text.index("- **The Ollama Cloud plan.**") :].partition(" - **")[0]
+
+    for words in (
+        f"Settings **{account.switch.row}**",
+        "`[limit_accounts]`",
+        "`~/.local/share/opencode/auth.json`",
+        "`https://ollama.com/api/balance`",
+        "never copied",
+        "at most once a minute",
+        "`limit_accounts.ollama-cloud`",
+        f"`{account.switch.report['on']}`",
+        "To turn it off",
+        "DEC-170",
+    ):
+        assert words in said, words
+
+
+def test_opencodes_own_flow_no_longer_reads_ollama() -> None:
+    """Changed in 0.98.0 (DEC-200): the flow says where the value went, and how its file reads."""
     workflow = _wf_oc_005()
 
-    assert "`ollama-cloud`" in workflow
-    assert OPENCODE_LIMITS_SOURCE_LABELS["ollama-cloud"] in workflow
-    assert "`~/.local/share/opencode/auth.json`" in workflow
-    assert "`https://ollama.com/api/balance`" in workflow
-    assert "never copied" in workflow
-    assert "at most once a minute" in workflow
-    assert "no stop" in workflow.lower() and "ollama" in workflow.lower()
-    assert "DEC-170" in workflow
-    # The doctor's sentence for the value is the one the vertical declares.
-    assert OLLAMA_CLOUD_DESCRIPTION in _flat(_RUNBOOK.read_text(encoding="utf-8"))
+    assert "https://ollama.com" not in workflow
+    assert "account of its own since 0.98.0" in workflow
+    assert "writes that account's switch first and then this one" in workflow
 
 
-def test_the_runbook_names_the_third_value_how_to_turn_it_off_and_the_rollback_step() -> None:
-    """Older versions refuse `ollama-cloud` at `load_config`, so a rollback below 0.86.0 with
-    it set would leave the service unable to start; the runbook says so, as does WF-OC-005."""
+def test_the_documents_name_the_rollback_step_for_the_old_value_and_the_new_table() -> None:
+    """`load_config` refuses `ollama-cloud` below 0.86.0 and `[limit_accounts]` below 0.97.0, so
+    a rollback with either would leave the service unable to start."""
     runbook = _flat(_RUNBOOK.read_text(encoding="utf-8"))
     workflow = _wf_oc_005()
     compatibility = _flat(_COMPATIBILITY.read_text(encoding="utf-8"))
@@ -337,4 +354,44 @@ def test_the_runbook_names_the_third_value_how_to_turn_it_off_and_the_rollback_s
     assert "turn it off" in runbook.lower()
     for text in (runbook, workflow, compatibility):
         assert "below 0.86.0" in text, text[:80]
+        assert "below 0.97.0" in text, text[:80]
+        assert "`[limit_accounts]`" in text or "that table" in text, text[:80]
         assert "`ollama-cloud`" in text
+
+
+def test_opencodes_flow_points_at_the_contract_every_account_shares() -> None:
+    assert "[WF-LIM-001](account-limits.md)" in _wf_oc_005()
+
+
+def test_the_account_contract_lists_every_switch_as_it_is_declared() -> None:
+    """WF-LIM-001's table is each switch both surfaces draw: its key, its table in `config.toml`,
+    its values with the default first, and what Settings says of each. Red if an account is
+    added, or one of these changes, and the contract is left behind."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    text = (_WORKFLOWS / "account-limits.md").read_text(encoding="utf-8")
+    listed = [
+        tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+        for line in text.splitlines()
+        if line.startswith("  |")
+    ][2:]
+
+    declared = []
+    agents = [(d.name, d.limits_source, "limits") for d in provider_descriptors()]
+    accounts = [(a.name, a.switch, "limit_accounts") for a in account_descriptors()]
+    for name, switch, table in agents + accounts:
+        if switch is None:
+            continue
+        assert switch.cycle[0] == switch.default, name
+        where = (name, f"`{switch.config_key}` in `[{table}]`")
+        for value in switch.cycle:
+            declared.append((*where, f'`"{value}"`', switch.labels[value]))
+            where = ("", "")
+    assert listed == declared
+
+
+def test_no_guide_says_a_switched_off_account_has_a_row() -> None:
+    """Since 0.98.0 an account whose switch is off has no limits row (DEC-200)."""
+    for path in (_RUNBOOK, Path("README.md"), *_WORKFLOWS.glob("*.md")):
+        assert "off in Settings" not in _flat(path.read_text(encoding="utf-8")), path

@@ -1,7 +1,7 @@
 """Live drill: the real console's Settings draws each provider's declared rows (ARCH-10).
 
 Headless, `tests/unit/adapters/tui/test_settings_screen.py` and the frontend contract prove
-the screen draws `Backend.limits_sources` and `remote_control_defaults`. What they cannot show
+the screen draws `Backend.limit_accounts` and `remote_control_defaults`. What they cannot show
 is the real program composed the way production composes it -- `remote-agents tui` over a
 real `config.toml` -- with every declared row present and the Claude limits row wired to the
 file the selector reads.
@@ -184,13 +184,10 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
         assert await _until(changed, 15.0), "\n".join(await _capture(socket))
         assert 'claude_limits_source = "usage-api"' in config.read_text(encoding="utf-8")
 
-        # OpenCode's row walks three values since 0.86.0 (DEC-170): each press writes the next
-        # and redraws its words, and the third press is off again. Under the throwaway HOME
-        # `ollama-cloud` finds no login store, so it asks for a sign-in and sends nothing.
+        # OpenCode's row walks two values: each press writes the next and redraws its words.
         await _walk_to(socket, _OPENCODE)
         for value, words in (
             ("usage-api", "on (reads the OpenCode service"),
-            ("ollama-cloud", "Ollama Cloud (reads"),
             ("off", "off Enter sets"),
         ):
             await _key(socket, "Enter")

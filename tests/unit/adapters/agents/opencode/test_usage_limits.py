@@ -377,7 +377,6 @@ def test_the_on_switch_reports_unqualified_and_makes_no_account_call(tmp_path: P
 
 
 def test_the_product_router_withholds_unqualified_windows_from_a_reader() -> None:
-    from remote_agents.ports.agent_usage import UsageWindow
 
     class UnqualifiedApi:
         def limits(self) -> AgentLimits:
@@ -397,89 +396,10 @@ def test_the_product_router_withholds_unqualified_windows_from_a_reader() -> Non
     assert answer.stale_source == "OpenCode API"
 
 
-# --- the third value: Ollama Cloud (DEC-170, BL-168) -----------------------------------------
-
-
-class OllamaStub:
-    """Stands in for `OllamaCloudBalanceReader`, counting how often it is asked."""
-
-    def __init__(self) -> None:
-        self.asked = 0
-
-    def limits(self) -> AgentLimits:
-        self.asked += 1
-        return AgentLimits(
-            OPENCODE,
-            (UsageWindow("5h", 25.0, NOW + timedelta(hours=2)),),
-            observed_at=NOW,
-            stale_source="Ollama API",
-        )
-
-
-def test_ollama_cloud_asks_the_ollama_reader_and_never_the_opencode_service(
-    tmp_path: Path,
-) -> None:
+def test_off_asks_nobody(tmp_path: Path) -> None:
     _state(tmp_path)
     transport = Transport()
-    ollama = OllamaStub()
-    source = OpenCodeLimitsSource(
-        lambda: "ollama-cloud", _reader(tmp_path, transport), SessionStub(), ollama=ollama
-    )
-
-    answer = source.limits()
-
-    assert answer.stale_source == "Ollama API"
-    assert [window.label for window in answer.windows] == ["5h"]
-    assert ollama.asked == 1
-    assert transport.calls == []
-
-
-def test_ollama_cloud_never_reads_the_opencode_service_record() -> None:
-    """Red if `service.json` is opened: the OpenCode account reader is not asked at all."""
-
-    class Refusing:
-        def limits(self) -> AgentLimits:
-            raise AssertionError("the OpenCode account reader was asked")
-
-    source = OpenCodeLimitsSource(
-        lambda: "ollama-cloud", Refusing(), SessionStub(), ollama=OllamaStub()
-    )
-
-    assert source.limits().windows
-
-
-def test_usage_api_never_asks_the_ollama_reader(tmp_path: Path) -> None:
-    _state(tmp_path)
-    ollama = OllamaStub()
-    source = OpenCodeLimitsSource(
-        lambda: "usage-api", _reader(tmp_path, Transport()), SessionStub(), ollama=ollama
-    )
-
-    source.limits()
-
-    assert ollama.asked == 0
-
-
-def test_off_asks_neither_reader(tmp_path: Path) -> None:
-    _state(tmp_path)
-    transport = Transport()
-    ollama = OllamaStub()
-    source = OpenCodeLimitsSource(
-        lambda: "off", _reader(tmp_path, transport), SessionStub(), ollama=ollama
-    )
+    source = OpenCodeLimitsSource(lambda: "off", _reader(tmp_path, transport), SessionStub())
 
     assert source.limits().note is LimitsNote.OFF
-    assert ollama.asked == 0
     assert transport.calls == []
-
-
-def test_the_descriptor_routes_ollama_cloud_to_the_real_reader_with_its_home(
-    tmp_path: Path,
-) -> None:
-    """No store under the scratch home: the real reader asks for a sign-in and sends nothing."""
-    usage = opencode.descriptor(limits_switch=lambda: "ollama-cloud", home=tmp_path).usage
-
-    answer = usage.limits()
-
-    assert answer.stale_source == "Ollama API"
-    assert answer.note is LimitsNote.SIGN_IN

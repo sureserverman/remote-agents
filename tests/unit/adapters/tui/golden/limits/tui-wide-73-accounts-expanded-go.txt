@@ -1,0 +1,13 @@
+              5h               ↻  week                     ↻  vs pace
+claude        ██░░░░░░  16%   2h  ████┃░░░░░░░░░░░  25%   5d  ▲ 2 over
+codex         ░░░░░░░░   0%   4h  ┃░░░░░░░░░░░░░░░   0%   6d  on pace
+antigravity   ········            █████┃░░░░░░░░░░  28%   4d  ▼ 2 under
+ollama cloud  ░░░░░░░░   0%   3h  ███████████┃░░░░  68%   2d  ▼ 3 under
+opencode go   ███░░░░░  34%   1h  ████████░┃░░░░░░  48%   3d  month 71%
+  5h      34% used · resets in 1h
+  week    48% used · 57% of the week gone · 9 points under an even spend
+          · resets in 3d
+  month   71% used · resets in 12d
+  read    12s ago · via OpenCode Go API
+              Cursor pool         other pool               ↻
+grok          ██████┃░  76%       ░░░░░░░░░░░░┃░░░   0%   6d  ▼ 1 under

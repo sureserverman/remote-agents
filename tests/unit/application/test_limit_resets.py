@@ -30,11 +30,11 @@ from remote_agents.application.limit_resets import (
     EarlyReset,
     detect,
 )
-from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
+from remote_agents.ports.agent_usage import LimitsAbsence, UsageWindow
+from remote_agents.ports.limit_account import AccountId, AccountLimits
 
 NOW = datetime(2026, 9, 18, 14, 0, tzinfo=UTC)
-CLAUDE = ProfileId("claude")
+CLAUDE = AccountId("claude")
 AHEAD = NOW + timedelta(hours=3)
 """A reset instant comfortably ahead of `NOW` -- the shape every positive case needs."""
 FRESH = timedelta(hours=8)
@@ -46,7 +46,7 @@ def _reading(
     minute: int = 0,
     source: str | None = "status line",
     absence: LimitsAbsence | None = None,
-) -> AgentLimits:
+) -> AccountLimits:
     """One provider's limits reading, stamped by default the way Claude's hop stamps its own.
 
     `minute` moves `observed_at`, which every comparison needs to advance and which no case
@@ -55,7 +55,7 @@ def _reading(
     status-line hop and Codex's from the rollout when its app server could not answer
     (DEC-061, DEC-087). A case that cares about the stamp passes its own.
     """
-    return AgentLimits(
+    return AccountLimits(
         CLAUDE,
         windows,
         observed_at=NOW + timedelta(minutes=minute),
@@ -93,7 +93,7 @@ def test_the_detector_imports_only_ports_and_the_standard_library() -> None:
     `TYPE_CHECKING` import is still seen -- the form a `grep` misses is exactly the form a
     later edit reaches for. A reader imported here would let this module choose *where* the
     figures come from, which is the one thing it must not do: the source is the owner's
-    setting (DEC-087) and the notifier's `Backend.limits` is the only way in.
+    setting (DEC-087) and the notifier's `Backend.account_limits` is the only way in.
 
     `remote_agents.domain` would be legal under ARCH-02 and is swept out anyway, because the
     detector has no reason to name a domain type and a future import of one would most likely
@@ -104,7 +104,7 @@ def test_the_detector_imports_only_ports_and_the_standard_library() -> None:
         name.split(".")[0] for name in _imported_modules() if not name.startswith("remote_agents")
     }
 
-    assert internal <= {"remote_agents.ports.agent_usage"}, (
+    assert internal <= {"remote_agents.ports.agent_usage", "remote_agents.ports.limit_account"}, (
         f"the detector reaches inward: {internal}"
     )
     assert external <= set(sys.stdlib_module_names), f"the detector reaches outward: {external}"
@@ -353,13 +353,13 @@ def test_a_reading_that_declares_an_absence_is_refused_even_carrying_figures(sid
     carries no windows, so it pairs with nothing and would stay silent with the check deleted.
     Measured -- deleting it left all twenty-six cases green, which is a guard with no caller.
 
-    `AgentLimits` states that windows and an absence are exclusive and deliberately does not
+    `AccountLimits` states that windows and an absence are exclusive and deliberately does not
     validate it, because the honest failure is a reader that forgot to say which silence it
     meant and a raise there would take out a whole pane. This is the other end of that choice:
     a reading that says both things is a reader this service does not understand, and a
     percentage from a reader that has already contradicted itself is not evidence of anything.
     """
-    contradictory = AgentLimits(
+    contradictory = AccountLimits(
         CLAUDE,
         (
             _window(
@@ -413,7 +413,7 @@ def test_an_undated_reading_is_not_compared(side: str) -> None:
     in hand is the newer one -- is exactly the assumption the case above shows manufactures a
     wipe out of a late arrival.
     """
-    undated = AgentLimits(
+    undated = AccountLimits(
         CLAUDE,
         (
             _window(
@@ -476,8 +476,8 @@ def test_two_providers_readings_are_never_compared() -> None:
     """
     results = detect(
         _reading(_window("5h", 91.0)),
-        AgentLimits(
-            ProfileId("codex"),
+        AccountLimits(
+            AccountId("codex"),
             (_window("5h", 2.0, resets_in=FRESH),),
             observed_at=NOW + timedelta(minutes=5),
             stale_source="status line",
@@ -508,7 +508,7 @@ def test_mixed_awareness_stamps_are_silent_rather_than_fatal() -> None:
     naive datetime would otherwise take down the loop that calls this, on a timer, for a
     notification nobody needs.
     """
-    naive = AgentLimits(
+    naive = AccountLimits(
         CLAUDE,
         (UsageWindow("5h", 91.0, datetime(2026, 9, 18, 17, 0)),),
         observed_at=datetime(2026, 9, 18, 14, 0),
@@ -521,7 +521,7 @@ def test_mixed_awareness_stamps_are_silent_rather_than_fatal() -> None:
 def test_an_offset_aware_stamp_in_another_zone_is_compared_normally() -> None:
     """Awareness is what the comparison needs, not agreement about which zone to say it in."""
     elsewhere = timezone(timedelta(hours=2))
-    previous = AgentLimits(
+    previous = AccountLimits(
         CLAUDE,
         (UsageWindow("5h", 91.0, AHEAD.astimezone(elsewhere)),),
         observed_at=NOW.astimezone(elsewhere),
@@ -542,7 +542,7 @@ def test_the_detector_never_raises_over_the_whole_table() -> None:
     raises instead -- including the pairings no case names, which is where a guard added later
     will first go wrong.
     """
-    readings: list[AgentLimits | None] = [
+    readings: list[AccountLimits | None] = [
         None,
         _reading(),
         _reading(absence=LimitsAbsence.NO_READING),
@@ -555,8 +555,8 @@ def test_the_detector_never_raises_over_the_whole_table() -> None:
         _reading(
             _window("5h", 2.0, resets_in=FRESH), _window("week", 0.0, resets_in=FRESH), minute=5
         ),
-        AgentLimits(CLAUDE, (UsageWindow("5h", 91.0, datetime(2026, 9, 18, 17, 0)),)),
-        AgentLimits(ProfileId("codex"), (_window("week", 50.0),), observed_at=NOW),
+        AccountLimits(CLAUDE, (UsageWindow("5h", 91.0, datetime(2026, 9, 18, 17, 0)),)),
+        AccountLimits(AccountId("codex"), (_window("week", 50.0),), observed_at=NOW),
     ]
 
     for previous in readings:
@@ -587,6 +587,22 @@ def test_a_scheduled_rollover_is_silent_whatever_the_grace_is_set_to(monkeypatch
         assert limit_resets.detect(before, after, now=observed) == (), (
             f"a scheduled rollover was reported with the grace at {grace}"
         )
+
+
+def test_an_accounts_readings_are_compared_as_an_agents_are() -> None:
+    """A provider account's early reset is told too (DEC-200): the rule asks which account, and
+    never whether an agent has it."""
+    ollama, other = AccountId("ollama-cloud"), AccountId("another")
+
+    def reading(account: AccountId, percent: float, minute: int) -> AccountLimits:
+        window = _window("5h", percent, resets_in=timedelta(hours=3) if minute == 0 else FRESH)
+        at = NOW + timedelta(minutes=minute)
+        return AccountLimits(account, (window,), observed_at=at, stale_source="Ollama API")
+
+    before = reading(ollama, 91.0, 0)
+
+    assert [each.label for each in detect(before, reading(ollama, 2.0, 5), now=NOW)] == ["5h"]
+    assert detect(before, reading(other, 2.0, 5), now=NOW) == ()
 
 
 async def test_R7_limit_reset_reader_reads_the_profile_then_the_session() -> None:

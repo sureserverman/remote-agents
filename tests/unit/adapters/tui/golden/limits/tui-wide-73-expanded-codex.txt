@@ -1,12 +1,14 @@
           5h               ↻  week                     ↻  vs pace
 claude    ███░░░░░  34%   2h  ████████┃█░░░░░░  61%   3d  ▲ 8 over
 codex     █░░░░░░░  12%   4h  █████████┃██░░░░  71%   3d  ▲ 14 over
+  5h      12% used · resets in 4h
   week    71% used · 57% of the week gone · 14 points over an even spend
+          · resets in 3d
   read    40s ago
   banked  3 resets · 1 unusable now · via account API, read 2h ago
           26 Dec  Full reset (Weekly + 5 hr)
            2 Jan  Full reset (Weekly + 5 hr)   unusable now
                   1 more without details
+opencode  no reading yet
           Cursor pool         other pool               ↻
 grok      █████┃░░  62%       ███░░░░░░░┃░░░░░  18%  12d  ▲ 2 over
-opencode  no reading yet

@@ -58,5 +58,6 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         composer=PI_COMPOSER,
         trust_dialog=PI_TRUST_DIALOG,
         marks_unreported=True,
+        limits_layout=None,
         screen_check=PI_SCREEN_CHECK,
     )

@@ -28,6 +28,7 @@ from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.ports.limit_account import RowLayout
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, VerifiedProgram
 from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
@@ -123,6 +124,8 @@ def descriptor(
         # (`docs/acceptance-2026-12-21-grok-note-rollover.md`).
         note_rollover=True,
         limits_source=LIMITS_SOURCE,
+        # Its windows are pools of a month, or the one period its own usage names.
+        limits_layout=RowLayout.CELLS,
         screen_check=GROK_SCREEN_CHECK,
         # Grok Build binds F2: the console's prefix-F2 forward must reach its pane.
         reserved_keys=frozenset({"F2"}),

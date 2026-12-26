@@ -55,13 +55,11 @@ _V0842 = {
             "usage-api": (
                 "on (reads the OpenCode service, which calls opencode.ai; unqualified, so withheld)"
             ),
-            # Added in 0.86.0 (DEC-170, BL-168): OpenCode's third value.
-            "ollama-cloud": "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
         },
         # One line in the console's list since 0.97.0; the label stays whole beside it.
         "row": "OpenCode",
-        "short": {"off": "off", "usage-api": "OpenCode service", "ollama-cloud": "Ollama Cloud"},
-        "cycle": ("off", "usage-api", "ollama-cloud"),
+        "short": {"off": "off", "usage-api": "OpenCode service"},
+        "cycle": ("off", "usage-api"),
         "config": ("opencode_limits_source", "off"),
     },
     # Added in 0.95.0 with the agent.
@@ -81,7 +79,7 @@ _V0842 = {
 
 #: The values a `[limits]` switch uses for "read an account and call out" -- the config's
 #: closed sets document them so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
-_OUTBOUND = frozenset({"usage-api", "ollama-cloud", "usage-command"})
+_OUTBOUND = frozenset({"usage-api", "usage-command"})
 
 
 def _declared() -> dict[str, object]:
@@ -168,8 +166,24 @@ def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
         assert next_choice(cycle, here) == there
 
 
-def test_the_press_after_ollama_cloud_is_off() -> None:
-    assert next_choice(_declared()["opencode"].cycle, "ollama-cloud") == "off"
+def test_ollama_clouds_words_are_its_accounts_and_say_what_on_reads_and_calls() -> None:
+    """OpenCode's third value until 0.98.0 (DEC-170), an account's switch since (DEC-200)."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
+
+    (account,) = [a for a in account_descriptors() if str(a.id) == "ollama-cloud"]
+    spec = account.switch
+
+    assert (account.name, spec.title, spec.row) == (
+        "Ollama Cloud",
+        "Ollama Cloud limits",
+        "Ollama Cloud",
+    )
+    assert dict(spec.labels) == {
+        "off": "off",
+        "on": "on (reads your stored Ollama Cloud key, calls ollama.com)",
+    }
+    assert dict(spec.short) == {"off": "off", "on": "on"}
+    assert (spec.cycle, spec.config_key, spec.default) == (("off", "on"), "ollama-cloud", "off")
 
 
 @pytest.mark.parametrize("profile", list(_V0842))

@@ -1048,7 +1048,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         hooks=_hooks_lines(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
-        limits_sources=_limits_source_lines(config),
+        limit_accounts=_limits_source_lines(config),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
         remote_control=_remote_control_lines(paths),
@@ -1147,8 +1147,10 @@ def _limits_source_lines(config) -> dict[str, str]:
     One loop over the specs the verticals declare (BL-164), so a new switch is reported with no
     edit here. The value is the loaded config's, where a refused file is worth reporting; the
     sentence is the spec's own (`LimitsSourceSpec.report`), so a credential file and the host
-    it names stay spelled in the vertical that reads them.
+    it names stay spelled in the vertical that reads them. A provider account's line is under
+    `limit_accounts.<its id>`, where its switch is kept.
     """
+    from remote_agents.adapters.accounts import registry as accounts
     from remote_agents.adapters.agents.registry import provider_descriptors
 
     lines: dict[str, str] = {}
@@ -1158,6 +1160,12 @@ def _limits_source_lines(config) -> dict[str, str]:
             continue
         value = getattr(config, spec.config_key, spec.default)
         lines[spec.config_key] = spec.report.get(value, value)
+    for account in accounts.account_descriptors():
+        spec = account.switch
+        value = config.limit_accounts.get(spec.config_key)
+        lines[f"limit_accounts.{account.id}"] = spec.report[
+            value if value in spec.cycle else spec.default
+        ]
     return lines
 
 

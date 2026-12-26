@@ -381,13 +381,12 @@ failure alert remains unclaimed.
 - **Entry:** Shared Settings row **OpenCode limits** on both surfaces (Telegram
   `/settings` → Usage limits, terminal `F2` → Settings), declared as `LIMITS_SOURCE` in
   `adapters/agents/opencode/limits_source.py` (ARCH-10); preference `limits.opencode_limits_source` in `config.toml`
-  (`"off"` default, optional, closed set `off`, `usage-api` or `ollama-cloud`) through
-  `config.py`; readers `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
-  `OpenCodeAccountLimitsReader`) and `adapters/agents/opencode/ollama_usage.py`
-  (`OllamaCloudBalanceReader`, DEC-170); shared limit renderers
+  (`"off"` default, optional, closed set `off` or `usage-api`) through
+  `config.py`; reader `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
+  `OpenCodeAccountLimitsReader`); shared limit renderers
   `application/session_views.py`/`adapters/{telegram,tui}`; `doctor`'s
   `opencode_limits_source` line; opt-in live probe
-  `tests/live/test_opencode_metered_read.py` and `tests/live/test_ollama_cloud_balance.py`.
+  `tests/live/test_opencode_metered_read.py`.
 - **Preconditions:** The preference is off unless the owner turns it on. One press turns it on
   and asks nothing (DEC-169); the row draws, before the press, the label of the value the
   press sets, and the on label says what it reads, where it calls and that readings are
@@ -395,13 +394,14 @@ failure alert remains unclaimed.
   withheld)`. There is no authorized measured sample: the OD-10
   read-only check is blocked and no live receipt exists; the product gate
   `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
-  decisions. The third value, `ollama-cloud`, is labelled `Ollama Cloud (reads the Ollama key
-  OpenCode stores, calls ollama.com)` and reads the Ollama Cloud plan in place of OpenCode's
-  own account; one press from `usage-api` sets it, and the next press sets `off`.
+  decisions. The Ollama Cloud plan, the switch's third value from 0.86.0 to 0.97.0, is an
+  account of its own since 0.98.0, with its own row and its own switch (DEC-170, DEC-200). The
+  press, and what every account's switch reads, are [WF-LIM-001](account-limits.md).
 - **Steps:**
-  1. While the switch is `off`, the service makes no account request; the OpenCode row still
-     appears reading `OpenCode limits: off in Settings` beside other providers' rows, or `off in
-     Settings` beside its name in a one-line summary. Where `config.toml` cannot be read, the row
+  1. While the switch is `off`, the service makes no account request and the limits have no
+     OpenCode row; Settings keeps its row, reading `off`. A file from before 0.98.0 that says
+     `ollama-cloud` reads as `off` here and as on for the Ollama Cloud account; the first press on
+     either row writes that account's switch first and then this one. Where `config.toml` cannot be read, the row
      reads `unreadable` and no request is made either. Session
      context is a separate local read, whatever the switch says: the newest counted assistant
      token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
@@ -410,7 +410,7 @@ failure alert remains unclaimed.
   2. While the switch is on but the metered shape is unqualified, the product route returns
      `LimitsAbsence.UNQUALIFIED` (`OpenCode limits: withheld, see Settings` on both surfaces,
      with the switch's other values on the opened row and `/limits`) and makes zero account
-     requests. Turning the switch off again restores the off row and leaves other providers
+     requests. Turning the switch off again takes the row away and leaves other providers
      untouched.
   3. Once a separately authorized measured sample qualifies the shape, the account reader
      would read the running shared service's 0600 state record, require a loopback URL, verify
@@ -433,31 +433,15 @@ failure alert remains unclaimed.
      before typing, no blind retry) is unchanged; a time-controlled OpenCode replay proves one
      delivery across restart but a simulated lift is regression evidence only and cannot
      qualify a measured reading.
-  6. While the switch is `ollama-cloud` (DEC-170), the service asks neither the OpenCode
-     shared service nor opencode.ai. At each reading it opens OpenCode's login store
-     `~/.local/share/opencode/auth.json` read-only (a regular file, never a link), takes the
-     `ollama-cloud` entry's key, and sends it in one bounded, unredirected
-     `GET` to `https://ollama.com/api/balance` with `Authorization: Bearer`, at most once a
-     minute in each process that shows limits (a `429` waits for its `Retry-After`, capped at
-     an hour). A store it cannot read is not remembered, so it is opened again at the next
-     reading. The key is read in place,
-     held only for that request and never copied, logged or written anywhere. A missing entry,
-     a store that is a link, or a `401` reads `sign in to Ollama Cloud`, and the
-     first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
-     `week` windows, the monthly answer one `month` window with its period start; each is
-     marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
-     reading: it is shown, never acted on.
 - **Postconditions:** Off makes no account call; on without a qualified sample reports
   `withheld, see Settings` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
   setting, login or credential write; bounded loopback read of the limits route only when the
   shape is qualified, and of the model list whatever the switch says, both with the service's
-  recorded password;
-  with `ollama-cloud`, one bounded HTTPS request to ollama.com at most once a minute and a
-  read-only open of OpenCode's login store, which is never written.
+  recorded password.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
-  withheld; switch off → off in Settings; `data: null` → no reading/sign-in; malformed,
+  withheld; switch off → no row; `data: null` → no reading/sign-in; malformed,
   partial, denied, timeout or read fault → unreadable; stale reading dims and loses countdown;
   missing terminal/screen evidence → no OpenCode stop or lift qualification. The on label
   states the read, the call and the withheld behavior; doctor reports whether the switch is
@@ -477,9 +461,10 @@ failure alert remains unclaimed.
   session context from `opencode.db`, read-only. Shared limit policy owns the rendered words
   on both surfaces.
 - **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
-  `config.toml`) and keep other providers unchanged. Before rolling back below 0.86.0, set
-  the switch to `off` or `usage-api` (or delete the key) if it reads `ollama-cloud`: older
-  versions refuse that value and the service would not start. Before rolling the code back below
+  `config.toml`) and keep other providers unchanged. Before rolling back below 0.97.0, delete the
+  `[limit_accounts]` table, and below 0.86.0 also set the switch to `off` or `usage-api` (or
+  delete the key) if it still reads `ollama-cloud`: older versions refuse each and the service
+  would not start. Before rolling the code back below
   0.84.0, finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. The command below refuses while a
   managed session is still on the shared service or on a private server. Run

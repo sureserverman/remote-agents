@@ -143,9 +143,10 @@ from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.limit_account import AccountLimits
 from remote_agents.ports.message_relay import (
     CLAIM_ABANDONED_AFTER_FOR_MESSAGES,
     MessageRelay,
@@ -430,7 +431,7 @@ class SessionScreens(ScreenActions):
         rendered above the heading rather than below it so the owner reads what happened
         before they read the list it happened to. It reaches the empty branch too.
 
-        **Budget.** A page of eight two-line rows over the limits block of four agents at their
+        **Budget.** A page of eight two-line rows over the limits block of four accounts at their
         widest measures about 1,050 UTF-16 units against `MAX_TELEGRAM_TEXT_UNITS`, so the page
         size stays at eight.
         Every string here passes `escape()` and then `presenters._message` (DEC-014).
@@ -2129,19 +2130,18 @@ class SessionScreens(ScreenActions):
         )
 
     async def _limit_block(self) -> str:
-        """Each agent's rate-limit windows, as a monospace block under the rows.
+        """Each account's fullest window, as a monospace block under the rows.
 
         Last on the screen and separated by a blank line, because it is a statement about the
         account rather than about any row — the placement that stops a window reading as the
         spend of whichever session it happens to sit beside, which is the report this block
-        exists to answer. `limits_block` lays it out, and it carries what the terminal's limits
-        pane carries: a row per agent that publishes limits or is a switch away from it, its
-        bars, reset countdowns, pace, and its source and age (DEC-061).
+        exists to answer. `limits_block` lays it out, and it has a line for every row the
+        terminal's limits pane has (DEC-061).
 
-        **The row set is the profile set's**, as it is on the terminal: an agent that answered
-        nothing keeps its row and says which silence it is.
+        **The rows are the accounts'**, as they are on the terminal: an account that answered
+        nothing keeps its row and says which silence it is, and one that is off has none.
 
-        **A failed read shows every agent as unreadable, never a vanished block.** A block that
+        **A failed read shows every account as unreadable, never a vanished block.** A block that
         disappeared read as "no limits to report", which is a different answer. The broad
         `except` is `_usage`'s trade made again one screen up, and it matters more here:
         this block sits on the screen that is the only way to reach a session at all, so a
@@ -2152,26 +2152,19 @@ class SessionScreens(ScreenActions):
         return f"\n\n{block}" if block else ""
 
     async def _account_rows(self) -> tuple[LimitRow, ...]:
-        if self.backend.limits is None:
+        if self.backend.account_limits is None:
             return ()
-        profiles = tuple(ProfileId(profile.profile_id) for profile in self.profiles)
+        accounts = self.backend.limit_accounts
         try:
-            rows = limit_rows(
-                await self.backend.limits(),
-                profiles,
-                self.names,
-                switches=self.backend.limits_sources,
-            )
+            return limit_rows(await self.backend.account_limits(), accounts.values())
         except Exception:
             logging.getLogger(__name__).debug("account limits read failed", exc_info=True)
-            rows = limit_rows(
+            return limit_rows(
                 tuple(
-                    AgentLimits(profile, absence=LimitsAbsence.UNREADABLE) for profile in profiles
+                    AccountLimits(account, absence=LimitsAbsence.UNREADABLE) for account in accounts
                 ),
-                profiles,
-                self.names,
+                accounts.values(),
             )
-        return rows
 
     async def limits_reply(self, page: int = 1) -> RenderedMessage:
         rows = await self._account_rows()

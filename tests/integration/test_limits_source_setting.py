@@ -433,25 +433,25 @@ async def test_a_switch_no_file_states_is_its_default_and_one_nobody_can_read_is
 async def test_every_switch_writes_through_the_one_config_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build, key: str, default: str, other: str
 ) -> None:
-    """The write goes through `config.write_limits_key` under the switch's own key, and the
-    value reads back. Red if a second writer appears."""
+    """The write goes through `config.write_config_key` under the switch's own table and key, and
+    the value reads back. Red if a second writer appears."""
     from remote_agents import config
     from remote_agents.composition import limits_source
 
     calls: list[tuple] = []
-    real = config.write_limits_key
+    real = config.write_config_key
 
-    def spy(path, written_key, value):
-        calls.append((written_key, value))
-        return real(path, written_key, value)
+    def spy(path, table, written_key, value):
+        calls.append((table, written_key, value))
+        return real(path, table, written_key, value)
 
-    monkeypatch.setattr(limits_source, "write_limits_key", spy)
+    monkeypatch.setattr(limits_source, "write_config_key", spy)
     path = _config(tmp_path)
     setting = build(path)
 
     await setting.write(other)
 
-    assert calls == [(key, other)]
+    assert calls == [("limits", key, other)]
     assert await setting.read() == other
 
 
@@ -469,3 +469,16 @@ async def test_every_refused_write_leaves_the_read_back_unchanged(
 
     assert await setting.read() == default
     assert path.read_bytes() == before
+
+
+async def test_a_provider_accounts_switch_is_a_key_of_its_own_table(tmp_path: Path) -> None:
+    """The two tables never answer for each other (DEC-200)."""
+    path = _config(tmp_path)
+    account = ConfigChoiceSetting(
+        path, "some-account", ("off", "on"), "off", table="limit_accounts"
+    )
+    twin = ConfigChoiceSetting(path, "some-account", ("off", "on"), "off")
+
+    await account.write("on")
+
+    assert (await account.read(), await twin.read()) == ("on", "off")

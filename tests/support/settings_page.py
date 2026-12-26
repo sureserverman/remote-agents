@@ -16,6 +16,7 @@ from remote_agents.adapters.tui.screens import settings as screen
 from remote_agents.adapters.tui.screens.dashboard import host_settings_row
 from remote_agents.application.early_reset_setting import EARLY_RESET_TITLE
 from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
+from remote_agents.application.limit_accounts import switched_accounts
 from remote_agents.application.restart_resume_setting import RESTART_RESUME_TITLE
 from remote_agents.application.resume_setting import RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_TITLE
@@ -83,7 +84,7 @@ def _ids(app) -> dict[str, str]:  # noqa: ANN001
         PROJECT_ORDER_TITLE: "settings:project-order",
         **{s.title: screen.remote_default_row(s) for s in backend.remote_control_defaults.values()},
         **{s.spec.title: host_settings_row(p) for p, s in backend.host_remote_controls.items()},
-        **{s.spec.title: screen.limits_row(s) for s in backend.limits_sources.values()},
+        **{s.spec.title: screen.limits_row(s) for s in switched_accounts(backend.limit_accounts)},
     }
     if presets is not None:
         agents = (*presets.profiles, *presets.unoffered)

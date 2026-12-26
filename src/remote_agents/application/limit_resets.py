@@ -42,7 +42,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.agent_usage import UsageWindow
+from remote_agents.ports.limit_account import AccountLimits
 
 #: How far ahead of its published instant a wipe must be observed to count as early.
 #:
@@ -91,9 +92,9 @@ class EarlyReset:
     the answer is "the provider itself said this window ran until 17:00", and that instant is
     otherwise unreachable without the notifier reading `resets_at` for itself.
 
-    **No `profile_id`.** `detect` is asked about one provider by a caller that named it, so the
+    **No account.** `detect` is asked about one account by a caller that named it, so the
     identity is already in the caller's hand -- the same argument `AgentUsage` makes for not
-    carrying one where `AgentLimits`, which is obtained without naming a session, must.
+    carrying one where `AccountLimits`, which is obtained without naming a session, must.
     """
 
     label: str
@@ -103,8 +104,8 @@ class EarlyReset:
 
 
 def detect(
-    previous: AgentLimits | None,
-    current: AgentLimits | None,
+    previous: AccountLimits | None,
+    current: AccountLimits | None,
     *,
     now: datetime,
 ) -> tuple[EarlyReset, ...]:
@@ -125,7 +126,7 @@ def detect(
     """
     if previous is None or current is None:
         return ()
-    if previous.profile_id != current.profile_id:
+    if previous.account != current.account:
         return ()
     # An absence is a declared silence, and the two exclusive things it may not become are a
     # baseline and a conclusion (DEC-061). Checked explicitly rather than relied upon to be an

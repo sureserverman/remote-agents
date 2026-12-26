@@ -1,4 +1,4 @@
 claude   wk ████┃░░░ 61% ▲8
 codex    wk █████┃░░ 71% ▲14
-grok     mo █████┃░░ 62% ▲2
 openco…  no reading yet
+grok     mo █████┃░░ 62% ▲2

@@ -1,5 +1,6 @@
 """Closed-schema and secret-separation tests."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,9 @@ from remote_agents.config import (
     describe_schema_drift,
     load_config,
     load_secrets,
+    read_limits_choice,
     read_permission_default,
+    write_config_key,
     write_limits_key,
 )
 
@@ -1141,7 +1144,7 @@ def test_opencode_limits_source_defaults_to_off(tmp_path: Path) -> None:
     assert _read_opencode_source(path) == "off"
 
 
-@pytest.mark.parametrize("value", ["off", "usage-api", "ollama-cloud"])
+@pytest.mark.parametrize("value", ["off", "usage-api"])
 def test_opencode_limits_source_loads_each_legal_value(tmp_path: Path, value: str) -> None:
 
     path = write_config(tmp_path, example(tmp_path) + f'opencode_limits_source = "{value}"\n')
@@ -1163,14 +1166,14 @@ def test_opencode_limits_source_refuses_anything_else_by_name(tmp_path: Path, va
 
     message = str(refusal.value)
     assert "limits.opencode_limits_source" in message
-    assert '"off"' in message and '"usage-api"' in message and '"ollama-cloud"' in message
+    assert '"off" or "usage-api"' in message
     assert _read_opencode_source(path) == "off"
 
 
 def test_opencode_limits_source_is_exposed_as_a_closed_set() -> None:
     from remote_agents.config import DEFAULT_OPENCODE_LIMITS_SOURCE, OPENCODE_LIMITS_SOURCES
 
-    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api", "ollama-cloud")
+    assert OPENCODE_LIMITS_SOURCES == ("off", "usage-api")
     assert DEFAULT_OPENCODE_LIMITS_SOURCE == "off"
 
 
@@ -1776,17 +1779,20 @@ def test_read_limits_choice_is_the_one_total_reader_of_a_limits_key(tmp_path: Pa
     assert read_limits_choice(tmp_path / "absent.toml", "some_switch", ("a", "b"), "b") == "b"
 
 
-# --- [limit_accounts]: a table the next release writes and this one only accepts ----------------
+# --- [limit_accounts]: a provider account's switch, under its id ---------------------------------
 
 
-def test_a_file_with_limit_accounts_loads_and_nothing_reads_it(tmp_path: Path) -> None:
-    """The next release writes the table, and a rollback to this one has to start over it."""
+def test_a_file_with_limit_accounts_loads_whatever_accounts_it_names(tmp_path: Path) -> None:
+    """A later release may have written an account, or a value, this one does not know."""
     before = load_config(write_config(tmp_path, example(tmp_path)))
     path = write_config(
         tmp_path, example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\nx2 = "later"\n'
     )
 
-    assert load_config(path) == before
+    loaded = load_config(path)
+    assert before.limit_accounts == {}
+    assert loaded.limit_accounts == {"ollama-cloud": "on", "x2": "later"}
+    assert replace(loaded, limit_accounts={}) == before
     drift = describe_schema_drift(path)
     assert drift["readable"] is True
     assert drift["unknown"] == drift["missing"] == drift["invalid"] == []
@@ -1855,6 +1861,44 @@ def test_an_unquoted_limit_account_is_named_too(tmp_path: Path, body: str, named
     assert describe_schema_drift(path)["detail"] == said
 
 
+def test_an_accounts_switch_is_read_from_its_own_table(tmp_path: Path) -> None:
+    body = example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\nx2 = "later"\n'
+    path = write_config(tmp_path, body)
+
+    def read(account: str) -> str:
+        return read_limits_choice(path, account, ("off", "on"), "off", table="limit_accounts")
+
+    assert (read("ollama-cloud"), read("x2"), read("absent")) == ("on", "off", "off")
+    assert read_limits_choice(path, "ollama-cloud", ("off", "on"), "off") == "off"
+
+
+def test_the_one_writer_adds_the_accounts_table_and_then_its_lines(tmp_path: Path) -> None:
+    body = example(tmp_path)
+    path = write_config(tmp_path, body)
+
+    write_config_key(path, "limit_accounts", "ollama-cloud", "on")
+    write_config_key(path, "limit_accounts", "x2", "on")
+    write_config_key(path, "limit_accounts", "ollama-cloud", "off")
+
+    assert path.read_text() == body + '\n[limit_accounts]\nollama-cloud = "off"\nx2 = "on"\n'
+    assert load_config(path).limit_accounts == {"ollama-cloud": "off", "x2": "on"}
+
+
+@pytest.mark.parametrize(
+    ("account", "value"),
+    [("Ollama", "on"), ("ollama cloud", "on"), ("", "on"), ("ollama-cloud", True)],
+)
+def test_the_writer_refuses_what_the_loader_would(
+    tmp_path: Path, account: str, value: object
+) -> None:
+    path = write_config(tmp_path, example(tmp_path))
+    before = path.read_text()
+
+    with pytest.raises(ConfigError, match="limit_accounts"):
+        write_config_key(path, "limit_accounts", account, value)
+    assert path.read_text() == before
+
+
 def test_a_settings_press_keeps_the_limit_accounts_table(tmp_path: Path) -> None:
     body = example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\n'
     path = write_config(tmp_path, body)
@@ -1863,3 +1907,131 @@ def test_a_settings_press_keeps_the_limit_accounts_table(tmp_path: Path) -> None
 
     assert path.read_text().endswith('\n[limit_accounts]\nollama-cloud = "on"\n')
     assert load_config(path).claude_limits_source == "usage-api"
+
+
+# --- `opencode_limits_source = "ollama-cloud"`: a value until 0.98.0, an account since ----------
+
+_LEGACY = 'opencode_limits_source = "ollama-cloud"\n'
+
+
+def _switches(path: Path) -> tuple[str, str]:
+    """Ollama Cloud's switch and OpenCode's, as their readers and their Settings rows see them."""
+    account = read_limits_choice(path, "ollama-cloud", ("off", "on"), "off", table="limit_accounts")
+    loaded = load_config(path)
+    assert loaded.limit_accounts.get("ollama-cloud", "off") == account
+    assert loaded.opencode_limits_source == _read_opencode_source(path)
+    return account, _read_opencode_source(path)
+
+
+def test_the_moved_value_reads_as_the_account_on_and_opencode_off(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY)
+    before = path.read_bytes()
+
+    assert _switches(path) == ("on", "off")
+    assert path.read_bytes() == before
+    assert describe_schema_drift(path)["readable"] is True
+
+
+@pytest.mark.parametrize("stated", ["on", "off"])
+def test_what_the_accounts_table_states_wins_over_the_moved_value(
+    tmp_path: Path, stated: str
+) -> None:
+    """The file a stop between a press's two writes leaves."""
+    table = f'\n[limit_accounts]\nollama-cloud = "{stated}"\n'
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY + table)
+
+    assert _switches(path) == (stated, "off")
+
+
+def test_the_moved_value_turns_on_no_other_account(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY + '\n[limit_accounts]\nx2 = "on"\n')
+
+    assert load_config(path).limit_accounts == {"x2": "on", "ollama-cloud": "on"}
+    assert read_limits_choice(path, "x3", ("off", "on"), "off", table="limit_accounts") == "off"
+
+
+_ACCOUNT_PRESS = ("limit_accounts", "ollama-cloud", "off")
+_OPENCODE_PRESS = ("limits", "opencode_limits_source", "usage-api")
+
+
+@pytest.mark.parametrize(
+    ("press", "account", "after"),
+    [(_ACCOUNT_PRESS, "off", ("off", "off")), (_OPENCODE_PRESS, "on", ("on", "usage-api"))],
+)
+def test_a_press_on_either_row_writes_the_account_first_and_then_opencodes_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press, account: str, after
+) -> None:
+    """Red in the other order: a stop between the two would leave the account off unasked."""
+    from remote_agents import config
+
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY)
+    writes: list[tuple] = []
+    real = config._write_config_key_locked
+
+    def recording(target, *written):
+        writes.append(written)
+        real(target, *written)
+
+    monkeypatch.setattr(config, "_write_config_key_locked", recording)
+
+    write_config_key(path, *press)
+
+    opencode = press[2] if press == _OPENCODE_PRESS else "off"
+    assert writes == [
+        ("limit_accounts", "ollama-cloud", account),
+        ("limits", "opencode_limits_source", opencode),
+    ]
+    assert _switches(path) == after
+    assert "ollama-cloud" not in path.read_text().partition("[limit_accounts]")[0]
+
+    writes.clear()
+    write_config_key(path, *press)
+    assert writes == [press], "the value has moved; the next press is one write"
+
+
+@pytest.mark.parametrize(
+    ("press", "between"), [(_ACCOUNT_PRESS, ("off", "off")), (_OPENCODE_PRESS, ("on", "off"))]
+)
+def test_a_stop_between_the_two_writes_leaves_no_reading_nobody_chose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, press, between
+) -> None:
+    from remote_agents import config
+
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY)
+    real = config._write_config_key_locked
+    done: list[tuple] = []
+
+    def stopping(target, *written):
+        if done:
+            raise KeyboardInterrupt
+        done.append(written)
+        real(target, *written)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config, "_write_config_key_locked", stopping)
+        with pytest.raises(KeyboardInterrupt):
+            write_config_key(path, *press)
+
+    assert _LEGACY in path.read_text()
+    assert _switches(path) == between
+
+    write_config_key(path, *press)
+    assert _LEGACY not in path.read_text()
+
+
+def test_a_press_on_another_switch_leaves_the_moved_value_where_it_is(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path) + _LEGACY)
+
+    write_limits_key(path, "claude_limits_source", "usage-api")
+
+    assert _LEGACY in path.read_text() and "[limit_accounts]" not in path.read_text()
+    assert _switches(path) == ("on", "off")
+
+
+def test_nothing_writes_the_moved_value_back(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path))
+    before = path.read_bytes()
+
+    with pytest.raises(ConfigError, match="opencode_limits_source"):
+        write_limits_key(path, "opencode_limits_source", "ollama-cloud")
+    assert path.read_bytes() == before

@@ -16,6 +16,7 @@ from backends import (
     CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
+    accounts_of,
     backend_for,
     codex_host,
     declared_remote_defaults,
@@ -3052,6 +3053,7 @@ async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> N
         return await _a_weekly_window()
 
     boundary = _limits_block_boundary(_a_running_session(), claude=None, limits=counted, host=None)
+    boundary.backend = replace(boundary.backend, limit_accounts=accounts_of("codex"))
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     calls: list[str] = []
@@ -3408,16 +3410,19 @@ async def test_limits_command_opens_account_inventory_and_pages_with_no_sessions
     from dataclasses import replace
     from datetime import UTC, datetime
 
-    from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory
+    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
+    from remote_agents.ports.limit_account import AccountId, AccountLimits
 
     grants = tuple(ResetGrant(f"Group {i:03}", 1, None, True) for i in range(165))
     inventory = ResetInventory(datetime.now(UTC), "fixture", len(grants), grants, True)
 
     async def account_limits():
-        return (AgentLimits(ProfileId("codex"), inventory=inventory),)
+        return (AccountLimits(AccountId("codex"), inventory=inventory),)
 
     boundary = _boundary()
-    boundary.backend = replace(boundary.backend, limits=account_limits)
+    boundary.backend = replace(
+        boundary.backend, account_limits=account_limits, limit_accounts=accounts_of("codex")
+    )
     chat = FakeChat()
     await boundary.limits_command(chat.message_update("/limits"), None)
     board = chat.content_messages[-1]

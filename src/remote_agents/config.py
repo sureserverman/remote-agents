@@ -189,20 +189,25 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
-OPENCODE_LIMITS_SOURCES = ("off", "usage-api", "ollama-cloud")
-"""Which account OpenCode's limits row reads, if any; a closed set, never free text.
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
+"""Whether OpenCode's own account limits are read at all; a closed set, never free text.
 
 `off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
 read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
 `adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
-login; it uses the service's own existing login and local password. `ollama-cloud` reads the
-Ollama Cloud key OpenCode stores and asks Ollama for the plan's balance
-(`adapters.agents.opencode.ollama_usage`, DEC-170). Both are outbound credential-mediated
-reads and opt-in (DEC-061/087/110); the row shows one account at a time.
+login; it uses the service's own existing login and local password. It is an outbound
+credential-mediated read, and opt-in (DEC-061/087/110).
 """
 
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
+
+_MOVED_TO_ACCOUNT = ("opencode_limits_source", "ollama-cloud")
+"""The `[limits]` key and value that became an account in 0.98.0, under the same id (DEC-200).
+
+A file that states it loads: until `[limit_accounts]` states the account it reads as on, and the
+key itself reads as off. Nothing rewrites it but a press on either row (`_writes_of`).
+"""
 
 AGY_LIMITS_SOURCES = ("off", "usage-command")
 """Whether Antigravity's account limits are read at all; a closed set, never free text.
@@ -301,7 +306,7 @@ class AppConfig:
     else (DEC-088). Sub-plan 01 built the key and its writer with no caller and scrubbed this
     sentence rather than let the docstring promise a control that did not exist yet; sub-plan
     02 built the row, so it goes back. The terminal draws it as
-    `settings:claude-limits-source`, the bot as the `settings.limits_source` button, and both
+    `settings:claude-limits-source`, the bot as a button of its Usage limits page, and both
     read it back from this file afterwards rather than drawing what they asked for -- two
     surfaces are two writers (DEC-005), so the file is the only thing that knows.
     """
@@ -378,6 +383,13 @@ class AppConfig:
 
     worktree_copy: tuple[str, ...] = DEFAULT_WORKTREE_COPY
     """`[worktrees] copy`: the repo-relative files a new session worktree copies (BL-116)."""
+
+    limit_accounts: Mapping[str, str] = field(default_factory=dict)
+    """`[limit_accounts]`: a provider account's id mapped to its switch as the file states it.
+
+    An id or a value this version does not know stands as written, so that a rollback loads the
+    file; the reader of a switch takes such a value for the account's default (DEC-200). Written
+    by the account's Settings row, and read afresh on every account read."""
 
     mark_at: Mapping[str, int] = field(default_factory=dict)
     """`[rollover] mark_at`: a profile id mapped to the context percentage, 50 to 99, at or over
@@ -740,7 +752,10 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
-    _require_limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
+    limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
+    if (moved := _moved_account(raw)) is not None:
+        limit_accounts.setdefault(moved, "on")
+        limits = {**limits, _MOVED_TO_ACCOUNT[0]: DEFAULT_OPENCODE_LIMITS_SOURCE}
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -838,6 +853,7 @@ def load_config(path: Path) -> AppConfig:
         resume_interrupted=resume_interrupted,
         agy_start_connected=agy_start_connected,
         mark_at=mark_at,
+        limit_accounts=limit_accounts,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
     )
@@ -926,19 +942,31 @@ def _require_exact_keys(
         raise ConfigError(f"{name} has unknown or missing keys: {sorted(unknown | missing)}")
 
 
-def _require_limit_accounts(accounts: Mapping[str, object]) -> None:
-    """Accept `[limit_accounts]`, which the next release writes and nothing reads yet.
+def _limit_accounts(accounts: Mapping[str, object]) -> dict[str, str]:
+    """`[limit_accounts]`: each provider account's switch, under its id."""
+    return {account: _limit_account(account, value) for account, value in accounts.items()}
+
+
+def _moved_account(raw: Mapping[str, object]) -> str | None:
+    """The account whose switch this file still states as an agent's value, if it does."""
+    key, account = _MOVED_TO_ACCOUNT
+    limits = raw.get("limits")
+    return account if isinstance(limits, dict) and limits.get(key) == account else None
+
+
+def _limit_account(account: str, value: object) -> str:
+    """Admit any account's text: which values an account has is its own declaration's to say.
 
     A refusal names the key and never the value, which could be a pasted account key.
     """
-    for account, value in accounts.items():
-        if not _ACCOUNT_KEY.fullmatch(account):
-            raise ConfigError(
-                f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
-                f" {account!r}"
-            )
-        if not isinstance(value, str):
-            raise ConfigError(f"limit_accounts.{account} must be text in quotes")
+    if not _ACCOUNT_KEY.fullmatch(account):
+        raise ConfigError(
+            f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
+            f" {account!r}"
+        )
+    if not isinstance(value, str):
+        raise ConfigError(f"limit_accounts.{account} must be text in quotes")
+    return value
 
 
 def _walk_keys(value: object) -> list[str]:
@@ -1079,11 +1107,8 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
         "# for its documented read-only limits route; that service uses its own Console\n"
         "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
-        '# that login, or changes provider settings. "ollama-cloud" shows your Ollama Cloud\n'
-        "# plan instead: it reads the ollama-cloud key OpenCode keeps in\n"
-        "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
-        "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
-        "# why they are opt-in."
+        "# that login, or changes provider settings. That is a read and a call the\n"
+        "# service otherwise never makes, which is why it is opt-in."
     ),
     "agy_limits_source": (
         '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
@@ -1257,8 +1282,12 @@ def require_readable(path: Path) -> None:
         raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
-def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:
-    """One `[limits]` switch as the file states it right now, or `default` when it cannot say.
+def read_limits_choice(
+    path: Path, key: str, allowed: Collection[str], default: str, *, table: str = "limits"
+) -> str:
+    """One limits switch as the file states it right now, or `default` when it cannot say.
+
+    An agent's is a key of `[limits]`, a provider account's one of `[limit_accounts]`.
 
     Total on purpose, and lighter than `load_config`: a limits selector consults its switch on
     every account read (once a minute per surface), and a file that is missing, unreadable,
@@ -1272,8 +1301,10 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except _UNREADABLE:
         return default
-    limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get(key) if isinstance(limits, dict) else None
+    section = raw.get(table)
+    value = section.get(key) if isinstance(section, dict) else None
+    if value is None and table == "limit_accounts" and key == _moved_account(raw):
+        value = "on"
     return value if value in allowed else default
 
 
@@ -1452,7 +1483,8 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
         ):
             raise ConfigError("configuration write lock is not an owner-only regular file")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        _write_config_key_locked(target, table, key, value)
+        for write in _writes_of(target, table, key, value):
+            _write_config_key_locked(target, *write)
     except OSError as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
@@ -1460,6 +1492,32 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
     finally:
         if descriptor is not None:
             os.close(descriptor)
+
+
+def _writes_of(
+    path: Path, table: str, key: str, value: bool | str | int
+) -> tuple[tuple[str, str, bool | str | int], ...]:
+    """One press as the writes it takes: itself, and `_MOVED_TO_ACCOUNT` where the file has it.
+
+    The account's key goes first. A stop between the two then leaves a file whose account is
+    stated and whose old value still reads as off; the other order would turn the account off.
+    """
+    press = (table, key, value)
+    switch, account = _MOVED_TO_ACCOUNT
+    if press[:2] not in {("limits", switch), ("limit_accounts", account)}:
+        return (press,)
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return (press,)  # and the write says why it cannot be made
+    if _moved_account(raw) is None:
+        return (press,)
+    if table == "limit_accounts":
+        return (press, ("limits", switch, DEFAULT_OPENCODE_LIMITS_SOURCE))
+    stated = raw.get("limit_accounts")
+    if isinstance(stated, dict) and account in stated:
+        return (press,)
+    return (("limit_accounts", account, "on"), press)
 
 
 def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str | int) -> None:
@@ -1486,7 +1544,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]`, `[restart]` and `[remote_control]` are tables it may add.** Every key in them
+    **`[rollover]`, `[restart]`, `[remote_control]` and `[limit_accounts]` are tables it may
+    add.** Every key in them
     is optional (DEC-058), so a host written before one existed has no such table; the first flip
     appends the table and the key at the end of the file. `[limits]` is required, so a file
     without it is refused.
@@ -1520,6 +1579,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _REMOTE_CONTROL_KEYS:
             raise ConfigError(f"remote_control.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"remote_control.{key}"))
+    elif table == "limit_accounts":
+        rendered = _toml_value(_limit_account(key, value))
     elif table != "limits" or key not in _LIMIT_KEYS:
         raise ConfigError(f"{table}.{key} is not a key this schema writes")
     elif key == "claude_limits_source":

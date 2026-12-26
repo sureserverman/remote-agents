@@ -1,0 +1,421 @@
+"""A provider account composed as production composes it: its switch, its keys, its reading.
+
+Most tests put a stand-in account in the accounts' registry; the last section has the registered
+ones, with a recorded answer where the network is. The file, the stores and `compose_backend` are
+the real ones, in a scratch home, and no installed agent program can be found from it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import urllib.request
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from remote_agents.adapters.accounts import http, registry
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.application.backend import Backend
+from remote_agents.application.limit_stops import limit_reset_reader
+from remote_agents.application.session_views import LimitRow, limit_rows
+from remote_agents.composition.backend import compose_backend
+from remote_agents.composition.limit_accounts import rollover_limits
+from remote_agents.config import load_config
+from remote_agents.domain.models import ProfileId
+from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote, UsageWindow
+from remote_agents.ports.limit_account import (
+    AccountDescriptor,
+    AccountId,
+    AccountLimits,
+    KeySource,
+    RowLayout,
+)
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+from remote_agents.production import ProductionPaths
+
+#: Synthetic (GDEC-SEC-001).
+KEY = "key-not-real-composed-000"
+
+ACCOUNT = AccountId("stand-in")
+
+
+@dataclass
+class StandIn:
+    """An account whose reader answers one window, or raises what it is told to."""
+
+    fault: Exception | None = None
+    sources: Sequence[KeySource] = ()
+    built: int = 0
+    keys: list[str | None] = field(default_factory=list)
+
+    def reader(self, sources: Sequence[KeySource]) -> StandIn:
+        self.sources = sources
+        self.built += 1
+        return self
+
+    def limits(self) -> AccountLimits:
+        self.keys.append(next(iter(self.sources)).read(("stand-in-entry",)))
+        if self.fault is not None:
+            raise self.fault
+        return AccountLimits(
+            ACCOUNT, (UsageWindow("5h", 12.0, None),), observed_at=datetime.now(UTC)
+        )
+
+    def descriptor(self) -> AccountDescriptor:
+        return AccountDescriptor(
+            ACCOUNT,
+            "Stand In",
+            RowLayout.WINDOWS,
+            LimitsSourceSpec(
+                title="Stand In limits",
+                row="Stand In",
+                labels={"off": "off", "on": "on (reads a key, calls nobody)"},
+                short={"off": "off", "on": "on"},
+                cycle=("off", "on"),
+                config_key=str(ACCOUNT),
+                default="off",
+                report={"off": "off", "on": "on (reads a key, calls nobody)"},
+            ),
+            ("stand-in-entry",),
+            self.reader,
+        )
+
+
+@dataclass
+class Composed:
+    account: StandIn
+    config: Path
+    backend: Backend
+
+    async def readings(self) -> dict[AccountId, AccountLimits]:
+        return {entry.account: entry for entry in await self.backend.account_limits()}
+
+    async def press(self, value: str) -> None:
+        await self.backend.limit_accounts[ACCOUNT].port.write(value)
+
+
+@contextmanager
+def _home(tmp_path: Path, stored: dict[str, object], limits: str = "") -> Iterator[Callable]:
+    """A scratch home whose OpenCode store holds `stored`; yields what composes a backend in it."""
+    home = tmp_path / "home"
+    (home / "dev").mkdir(parents=True)
+    store = home / ".local" / "share" / "opencode"
+    store.mkdir(parents=True)
+    (store / "auth.json").write_text(json.dumps(stored), encoding="utf-8")
+    paths = ProductionPaths.for_home(home)
+    (home / "registry.yaml").write_text("version: 1\nprojects: []\n", encoding="utf-8")
+    path = home / "config.toml"
+    path.write_text(
+        f'[paths]\ndev_root = "{home / "dev"}"\nregistry_path = "{home / "registry.yaml"}"\n'
+        f'database_path = "{paths.database_path}"\n\n[limits]\nmax_label_length = 40\n'
+        f"project_page_size = 10\nactivity_poll_seconds = 30\n{limits}",
+        encoding="utf-8",
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        yield lambda: (path, compose_backend(load_config(path), connection, paths))
+    finally:
+        connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading every account would otherwise start the installed Codex."""
+    monkeypatch.setenv("PATH", str(tmp_path / "no-programs"))
+
+
+@pytest.fixture
+def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Composed]:
+    account = StandIn()
+    monkeypatch.setattr(registry, "account_descriptors", lambda: (account.descriptor(),))
+    with _home(tmp_path, {"stand-in-entry": {"type": "api", "key": KEY}}) as compose:
+        yield Composed(account, *compose())
+
+
+def test_provider_accounts_follow_the_agents_own_plans(composed: Composed) -> None:
+    agents = [str(d.profile_id) for d in provider_descriptors() if d.limits_layout is not None]
+
+    assert [str(account) for account in composed.backend.limit_accounts] == [*agents, "stand-in"]
+    setting = composed.backend.limit_accounts[ACCOUNT]
+    assert (setting.name, setting.layout) == ("Stand In", RowLayout.WINDOWS)
+    assert setting.spec.row == "Stand In"
+
+
+async def test_an_account_is_off_and_unasked_until_it_is_turned_on(composed: Composed) -> None:
+    assert await composed.backend.limit_accounts[ACCOUNT].port.read() == "off"
+
+    entry = (await composed.readings())[ACCOUNT]
+
+    assert (entry.absence, entry.note) == (LimitsAbsence.NOT_REPORTED, LimitsNote.OFF)
+    assert composed.account.keys == []
+    rows = limit_rows([entry], [composed.backend.limit_accounts[ACCOUNT]])
+    assert rows == ()
+
+
+async def test_a_press_is_kept_in_the_accounts_table_and_read_at_the_next_reading(
+    composed: Composed,
+) -> None:
+    before = composed.config.read_text()
+
+    await composed.press("on")
+
+    assert composed.config.read_text() == f'{before}\n[limit_accounts]\nstand-in = "on"\n'
+    assert await composed.backend.limit_accounts[ACCOUNT].port.read() == "on"
+    assert (await composed.readings())[ACCOUNT].windows[0].used_percent == 12.0
+
+    await composed.press("off")
+
+    assert composed.config.read_text() == f'{before}\n[limit_accounts]\nstand-in = "off"\n'
+    assert (await composed.readings())[ACCOUNT].note is LimitsNote.OFF
+    assert len(composed.account.keys) == composed.account.built == 1
+
+
+async def test_a_value_outside_the_cycle_reads_as_the_default_and_is_never_written(
+    composed: Composed,
+) -> None:
+    body = composed.config.read_text() + '\n[limit_accounts]\nstand-in = "later"\n'
+    composed.config.write_text(body)
+
+    assert await composed.backend.limit_accounts[ACCOUNT].port.read() == "off"
+    assert (await composed.readings())[ACCOUNT].note is LimitsNote.OFF
+
+    await composed.press("sideways")
+
+    assert composed.config.read_text() == body
+
+
+async def test_an_account_is_handed_the_store_of_every_agent_that_has_one(
+    composed: Composed,
+) -> None:
+    await composed.press("on")
+    await composed.readings()
+
+    assert [source.label for source in composed.account.sources] == ["OpenCode's key"]
+    assert composed.account.keys == [KEY]
+
+
+async def test_a_reader_that_raises_costs_its_own_row_and_no_other(
+    composed: Composed, caplog: pytest.LogCaptureFixture
+) -> None:
+    others = {k: v for k, v in (await composed.readings()).items() if k != ACCOUNT}
+    await composed.press("on")
+    composed.account.fault = RuntimeError(KEY)
+
+    with caplog.at_level(logging.DEBUG):
+        readings = await composed.readings()
+
+    assert readings.pop(ACCOUNT) == AccountLimits(ACCOUNT, absence=LimitsAbsence.UNREADABLE)
+    assert {k: (v.windows, v.absence) for k, v in readings.items()} == {
+        k: (v.windows, v.absence) for k, v in others.items()
+    }
+    assert all(KEY not in record.getMessage() for record in caplog.records)
+    assert all(record.exc_info is None for record in caplog.records if "stand-in" in record.msg)
+
+
+async def test_a_file_that_cannot_be_read_is_told_and_asks_nobody(composed: Composed) -> None:
+    await composed.press("on")
+    composed.config.write_text("not toml = = =")
+
+    entry = (await composed.readings())[ACCOUNT]
+
+    assert (entry.absence, entry.note) == (LimitsAbsence.UNREADABLE, None)
+    assert composed.account.keys == []
+
+
+async def test_a_stop_and_a_lift_never_see_a_provider_account(composed: Composed) -> None:
+    """`Backend.limits` is the agents' own plans (DEC-118)."""
+    await composed.press("on")
+
+    assert str(ACCOUNT) not in {str(entry.profile_id) for entry in await composed.backend.limits()}
+
+
+# --- Ollama Cloud, an account of its own since 0.98.0 -------------------------------------------
+
+OLLAMA = AccountId("ollama-cloud")
+OPENCODE = AccountId("opencode")
+
+#: What the owner's file said before 0.98.0 (DEC-170).
+LEGACY = 'opencode_limits_source = "ollama-cloud"\n'
+
+
+@dataclass
+class Moved:
+    """The registered accounts over a home, with a recorded answer where ollama.com is."""
+
+    config: Path
+    backend: Backend
+    requests: list[urllib.request.Request]
+
+    async def rows(self) -> dict[str, LimitRow]:
+        rows = limit_rows(await self.backend.account_limits(), self.backend.limit_accounts.values())
+        return {row.account: row for row in rows}
+
+    async def switches(self) -> tuple[str, str]:
+        accounts = self.backend.limit_accounts
+        return await accounts[OLLAMA].port.read(), await accounts[OPENCODE].port.read()
+
+
+@pytest.fixture
+def moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[Moved]:
+    stored = getattr(request, "param", {"ollama-cloud": {"type": "api", "key": KEY}})
+    requests: list[urllib.request.Request] = []
+
+    class Answer:
+        status = 200
+
+        def read(self, _amount: int) -> bytes:
+            soon = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+            section = {"remaining_percent": 75, "resets_at": soon}
+            return json.dumps({"included": {"session": section, "weekly": section}}).encode()
+
+        def close(self) -> None: ...
+
+    def answer(sent: urllib.request.Request, _timeout: float) -> Answer:
+        requests.append(sent)
+        return Answer()
+
+    monkeypatch.setattr(http, "_open", answer)
+    with _home(tmp_path, stored, LEGACY) as compose:
+        yield Moved(*compose(), requests)
+
+
+async def test_after_the_upgrade_ollama_cloud_has_its_own_row_and_opencode_none(
+    moved: Moved,
+) -> None:
+    before = moved.config.read_bytes()
+
+    rows = await moved.rows()
+
+    assert await moved.switches() == ("on", "off")
+    assert [window.percent for window in rows["ollama-cloud"].windows] == [25, 25]
+    assert rows["ollama-cloud"].name == "ollama cloud"
+    assert "opencode" not in rows
+    assert [sent.full_url for sent in moved.requests] == ["https://ollama.com/api/balance"]
+    assert moved.config.read_bytes() == before, "nothing rewrites the file but a press"
+
+
+async def test_ollama_cloud_turned_off_leaves_the_pane_and_is_asked_nothing(moved: Moved) -> None:
+    await moved.backend.limit_accounts[OLLAMA].port.write("off")
+
+    assert await moved.switches() == ("off", "off")
+    assert not {"ollama-cloud", "opencode"} & set(await moved.rows())
+    assert moved.requests == []
+
+
+async def test_opencodes_own_switch_brings_its_row_back_beside_ollama_cloud(moved: Moved) -> None:
+    await moved.backend.limit_accounts[OPENCODE].port.write("usage-api")
+
+    assert await moved.switches() == ("on", "usage-api")
+    assert {"ollama-cloud", "opencode"} <= set(await moved.rows())
+    assert len(moved.requests) == 1
+
+
+@pytest.mark.parametrize("moved", [{}], indirect=True)
+async def test_with_no_ollama_key_the_row_says_to_sign_in_and_nothing_is_sent(
+    moved: Moved,
+) -> None:
+    row = (await moved.rows())["ollama-cloud"]
+
+    assert "sign in to Ollama Cloud" in (row.absence or "")
+    assert moved.requests == []
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("off", "OpenCode limits is off already. Nothing was changed."),
+        ("ollama-cloud", "OpenCode limits no longer has the value that button set."),
+    ],
+)
+async def test_an_old_opencode_button_about_ollama_cloud_changes_nothing_and_says_so(
+    moved: Moved, value: str, said: str
+) -> None:
+    """v0.97.0's row "OpenCode limits: Ollama Cloud" carried `off`. Written now, it would store
+    the account as on: the opposite of the press. Red if the file is touched, or if the page
+    comes back without a word."""
+    from remote_agents.adapters.telegram.service import build_private_bot
+
+    before = moved.config.read_text()
+    boundary = build_private_bot(7, 11, backend=moved.backend)
+    token = boundary.callbacks.create(
+        "settings.opencode_limits.set", value, 7, 11, 1, mutation=True
+    )
+
+    reply = await boundary.settings.reply_for("settings.opencode_limits.set", value, token, 1)
+
+    assert reply["text"].startswith(said), reply["text"]
+    assert "Ollama Cloud limits" in reply["text"]
+    assert moved.config.read_text() == before
+
+
+async def test_an_ollama_reading_starts_and_lifts_no_stop(moved: Moved) -> None:
+    """What stops and lifts are decided from holds the agents' plans and asks no account."""
+    readings = await moved.backend.limits()
+
+    assert "ollama-cloud" not in {str(entry.profile_id) for entry in readings}
+    assert moved.requests == []
+
+
+async def test_a_rollover_waits_for_a_spent_account_only_where_the_agent_holds_its_key(
+    moved: Moved, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode's switch at `ollama-cloud` held an OpenCode rollover until a full window lifted.
+    The plan has a row of its own now and the hold stays: launched before the reset, the
+    successor could finish no turn. Red if the rollover pass is handed the agents' plans alone."""
+    lifts = datetime.now(UTC) + timedelta(hours=2)
+    spent = AccountLimits(OLLAMA, (UsageWindow("5h", 100.0, lifts),), observed_at=datetime.now(UTC))
+    home = moved.config.parent
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        return (AccountLimits(AccountId("claude"), absence=LimitsAbsence.NO_READING), spent)
+
+    reset = limit_reset_reader(
+        rollover_limits(provider_descriptors(opencode_home=home), account_limits), None
+    )
+
+    assert await reset(ProfileId("opencode"), None) == lifts
+    assert await reset(ProfileId("claude"), None) is None
+
+    (home / ".local/share/opencode/auth.json").write_text("{}")
+    assert await reset(ProfileId("opencode"), None) is None
+
+
+async def test_a_rollover_looks_in_no_login_store_for_an_account_that_is_off() -> None:
+    """Nothing is read for an account that is off, a key included. Red if the hold looks up who
+    may spend an account before it looks at whether the account answered."""
+
+    class NeverRead:
+        label = "a key"
+
+        def read(self, entry_names: tuple[str, ...]) -> str | None:
+            raise AssertionError(f"read {entry_names}")
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        return (AccountLimits(OLLAMA, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF),)
+
+    agents = [replace(agent, key_store=NeverRead()) for agent in provider_descriptors()]
+
+    assert await rollover_limits(agents, account_limits)() == ()
+
+
+def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:
+    """Read from the source: `serve`'s composition starts too much to build here."""
+    import ast
+    import inspect
+
+    from remote_agents.composition import service
+
+    handed = [
+        ast.unparse(call.args[0])
+        for call in ast.walk(ast.parse(inspect.getsource(service)))
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "limit_reset_reader"
+    ]
+    assert handed == ["rollover_limits(descriptors, backend.account_limits)"]

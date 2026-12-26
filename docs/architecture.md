@@ -36,8 +36,8 @@ reports zero violations.
 Two exceptions are written into the checker, and both are narrow:
 
 - **Driver adapters may also import `application` and `config`.** `DRIVER_ADAPTERS` is
-  `{"telegram", "tui"}`. The other adapter families — `agents`, `git`, `projects`,
-  `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
+  `{"telegram", "tui"}`. The other adapter families — `accounts`, `agents`, `git`,
+  `projects`, `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
   themselves. An adapter family may never import another adapter family, driver or not.
 - **The modules that may compose adapters are enumerated by name.**
   `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py", "statusline.py"}`, and the package
@@ -68,9 +68,9 @@ tests in `tests/architecture/`.
 (DEC-046), in declaration order, as derived from the type on 2026-12-18:
 `sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
 `refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
-`shared_server`, `limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`shared_server`, `limits`, `account_limits`, `close_usage_readers`, `last_words`, `mark_at`,
 `forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
-`limits_sources`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
+`limit_accounts`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
 `auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
 `unbound_watch`, `permission_failures`, `max_label_length`.
 `tests/architecture/test_frontends_share_one_backend.py` pins the count; read it there, not
@@ -132,7 +132,7 @@ any more — absence is a declared field checked as `is None`, which is what
 `tests/architecture/test_frontends_share_one_backend.py` rule 2 exists to keep true.
 
 **One field's values live in the operator's file rather than in the composition.** Each
-entry of `limits_sources` (ARCH-10) holds a `ports.limits_source` port. Claude's decides
+entry of `limit_accounts` with a switch holds a `ports.limits_source` port (DEC-200). Claude's decides
 whether the service reads the owner's Claude credential and calls Anthropic on a timer, so its
 value is
 `limits.claude_limits_source` in `config.toml` — `"status-line"` | `"usage-api"`, default
@@ -531,19 +531,21 @@ field, and no frontend edit.
   `adapters/agents/<provider>/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode,
   Cursor and Antigravity declare a limits switch. Claude declares a Remote Control default in its own
   file, and Antigravity one in `config.toml`.
-- **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
+- **Carried on `Backend`.** `limit_accounts: Mapping[AccountId, LimitAccountSetting]`
+  (`application/limit_accounts.py`), one entry per agent that publishes limits and then one per
+  provider account of `adapters/accounts/registry.py` (DEC-200), and
   `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
-  (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry
-  per declaring descriptor. A limits port is `composition/limits_source.ConfigChoiceSetting`
-  over the spec's key in the file the config was loaded from. A Remote Control port is the
+  (`application/provider_settings.py`), in registry order. `compose_backend` builds the
+  entries from the descriptors; an account whose agent declares no switch has none. A limits port is `composition/limits_source.ConfigChoiceSetting`
+  over the spec's key in the file the config was loaded from: in `[limits]` for an agent, in
+  `[limit_accounts]` for a provider account, whose package declares its spec the same way. A Remote Control port is the
   same object `SessionService` reads at launch. Empty is a host with no such switch, and
   draws no row; there is no "unavailable" row for a switch nobody declared.
 - **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
   per entry, with the spec's words, and one handler serves every limits row. The console
-  tells rows apart by profile id; the bot by the callback actions each row mints, named from
-  its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
-  switches, so a Settings message sent before the upgrade still answers; a new switch mints
-  `settings.limits.<config key>.ask` / `.set`.
+  tells rows apart by account; the bot's buttons all carry one action, `settings.limits.step`,
+  with the account and the value the row shows, so a press on an outdated message changes
+  nothing. The bot still answers the actions older versions minted for each switch.
 - **Read by the vertical's own reader through one factory.** `provider_descriptors` takes
   `limits_switch_for`, and asks it for each spec a vertical declares; composition passes
   `composition/limits_source.limits_switch_from_config(path)` once, which reads the spec's key

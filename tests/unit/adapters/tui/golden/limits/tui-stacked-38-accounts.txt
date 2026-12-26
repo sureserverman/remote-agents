@@ -1,0 +1,18 @@
+claude                        ▲ 2 over
+  5h ██░░░░░░  16%  ↻ 2h
+  wk ██┃░░░░░  25%  ↻ 5d
+codex                          on pace
+  5h ░░░░░░░░   0%  ↻ 4h
+  wk ┃░░░░░░░   0%  ↻ 6d
+antigravity                  ▼ 2 under
+  wk ██┃░░░░░  28%  ↻ 4d
+ollama cloud                 ▼ 3 under
+  5h ░░░░░░░░   0%  ↻ 3h
+  wk ██████┃░  68%  ↻ 2d
+opencode go                  ▼ 9 under
+  5h    ███░░░░░  34%  ↻ 1h
+  wk    ████░┃░░  48%  ↻ 3d
+  month ██████░░  71%  ↻ 12d
+grok                         ▼ 1 under
+  Cursor ██████┃░  76%
+  other  ░░░░░░┃░   0%  ↻ 6d

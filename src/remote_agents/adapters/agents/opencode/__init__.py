@@ -6,8 +6,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
-from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
@@ -100,7 +100,7 @@ def _runtime() -> ProviderRuntime:
 def _usage(
     limits_switch: Callable[[], str] | None, home: Path | None
 ) -> OpenCodeUsageReader | OpenCodeLimitsSource:
-    """The local reader alone, or the owner's opt-in account readers in front of it.
+    """The local reader alone, or the owner's opt-in account reader in front of it.
 
     A caller that names no home gets no model windows: the reader would otherwise ask the
     service of whoever runs it.
@@ -108,12 +108,7 @@ def _usage(
     constant = OpenCodeUsageReader(windows=None if home is None else ModelWindows(home=home))
     if limits_switch is None:
         return constant
-    return OpenCodeLimitsSource(
-        limits_switch,
-        OpenCodeAccountLimitsReader(home=home),
-        constant,
-        ollama=OllamaCloudBalanceReader(home=home),
-    )
+    return OpenCodeLimitsSource(limits_switch, OpenCodeAccountLimitsReader(home=home), constant)
 
 
 def descriptor(
@@ -175,9 +170,10 @@ def descriptor(
         hooks="opencode",
         runtime=_runtime(),
         activity=HOOK_LICENCE,
+        limits_source=LIMITS_SOURCE,
+        key_store=OpenCodeKeyStore(home if home is not None else Path.home()),
         # tmux's spelling, not Textual's: this set is handed to `tmux bind-key`/`send-keys`,
         # which knows `F2` and not `f2`.
-        limits_source=LIMITS_SOURCE,
         reserved_keys=frozenset({"F2"}),
         # Measured on 1.18.30 and 1.18.32 (`docs/acceptance-2026-09-22-composer-states.md`,
         # captures in `tests/fixtures/panes/opencode/`). The composer is the `┃` box closed by

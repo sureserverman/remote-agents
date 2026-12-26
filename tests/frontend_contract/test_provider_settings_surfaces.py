@@ -1,7 +1,7 @@
 """Both Settings screens draw what a vertical declares, for an agent neither of them names.
 
 ARCH-10: a provider's Settings rows are declared on its descriptor and reach both surfaces
-through `Backend.limits_sources` and `Backend.remote_control_defaults`. The proof that no
+through `Backend.limit_accounts` and `Backend.remote_control_defaults`. The proof that no
 screen still lists its rows by name is a profile id no frontend has ever seen, with its own
 title and labels: each surface must offer its row, show its words, and write the next value
 to its port on one press, asking nothing first (DEC-169), then show the new value's words.
@@ -27,19 +27,21 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
 )
 from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_LABELS
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.limit_account import AccountId, RowLayout
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 
 OWNER, CHAT = 7, 11
 
 #: A profile id no frontend, vertical or test fixture names anywhere else.
 UNKNOWN = ProfileId("example-agent")
+ACCOUNT = AccountId("example-agent")
 
 SPEC = LimitsSourceSpec(
     title="Example agent limits",
@@ -103,7 +105,9 @@ def _backend(switch: _Switch, stored: _StoredDefault):
     )
     return replace(
         backend,
-        limits_sources={UNKNOWN: LimitsSourceSetting(UNKNOWN, SPEC, switch)},
+        limit_accounts={
+            ACCOUNT: LimitAccountSetting(ACCOUNT, "Example", RowLayout.WINDOWS, SPEC, switch)
+        },
         remote_control_defaults={
             UNKNOWN: RemoteControlDefaultSetting(UNKNOWN, REMOTE_SPEC, stored)
         },
@@ -238,7 +242,7 @@ async def test_a_stored_default_no_frontend_names_gets_its_row_and_its_press(
     assert stored.writes == [RemoteControlDefault.PROVIDER_DEFAULT], f"{surface}: {stored.writes}"
 
 
-# --- A switch with three values: OpenCode's, since 0.86.0 (DEC-170) ---------------------------
+# --- A real switch from end to end of its cycle: OpenCode's -----------------------------------
 
 
 def _opencode_spec() -> LimitsSourceSpec:
@@ -249,16 +253,17 @@ def _opencode_spec() -> LimitsSourceSpec:
 
 @pytest.mark.parametrize("start", _opencode_spec().cycle)
 @pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
-async def test_opencode_s_three_values_each_move_on_one_press_to_the_next(
+async def test_opencode_s_values_each_move_on_one_press_to_the_next(
     surface, drive, start: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red if a surface still walks two values: from `usage-api` it would write `off`."""
+    """Red if a surface walks a value the switch no longer has: Ollama Cloud was its third until
+    0.98.0 (DEC-200)."""
     import sys
 
     from remote_agents.application.provider_settings import next_choice
 
     spec = _opencode_spec()
-    assert len(spec.cycle) == 3, spec.cycle
+    assert spec.cycle == ("off", "usage-api")
     monkeypatch.setattr(sys.modules[__name__], "SPEC", spec)
     switch = _Switch(start)
 

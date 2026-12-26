@@ -115,6 +115,10 @@ import typing
 #: It moved 29 -> 30 on 2026-12-23 by the plan `2026-12-23-pi-and-antigravity-sub-01-pi-plan.md`
 #: (Stage 3 gate), which grew the flags: `marks_unreported` says whether a row tells the owner that
 #: none of our hooks are in the agent's settings. Pi's does, and no other agent's yet.
+#: It moved 31 -> 32 on 2026-12-26 by the plan
+#: `2026-12-26-settings-and-limits-redesign-sub-02-limit-accounts-plan.md` (Task 3.2), which grew
+#: the capability half: `key_store` reads one provider's key from the agent's own login store, for
+#: the accounts the composition hands it to. A real `None`: an agent whose store holds no such key.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -139,11 +143,15 @@ _CAPABILITY_FIELDS = (
     "confirm_resume",
     "runtime",
     "limits_source",
+    "key_store",
     "remote_control_default",
     "program",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")
+#: `limits_layout` answers for an agent that says nothing (the fixed grid), and `None` is another
+#: answer: an agent that publishes no account limits has no row to lay out (DEC-200).
+_DEFAULTED_FIELDS = ("limits_layout",)
 
 
 def _descriptor_fields() -> tuple[str, ...]:
@@ -164,6 +172,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         + len(_CAPABILITY_FIELDS)
         + len(_RESERVATION_FIELDS)
         + len(_FLAG_FIELDS)
+        + len(_DEFAULTED_FIELDS)
     )
     assert len(fields) == expected, (
         f"`ProviderDescriptor` now declares {len(fields)} fields, not {expected}. That may "
@@ -176,7 +185,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         "required field declared after a defaulted one is a dataclass the interpreter refuses"
     )
     assert set(fields[len(_IDENTITY_FIELDS) :]) == set(
-        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS
+        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS + _DEFAULTED_FIELDS
     )
 
 

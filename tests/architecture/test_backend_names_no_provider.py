@@ -1,7 +1,8 @@
 """No `Backend` field is named for a provider (ARCH-10).
 
 A capability one provider has is declared on that provider's descriptor and reaches the
-surfaces through a field keyed by profile id (`limits_sources`, `remote_control_defaults`), so
+surfaces through a field keyed by profile or account (`remote_control_defaults`,
+`limit_accounts`), so
 adding a provider adds entries, never fields. A field named for one provider is the shape this
 replaced: `claude_remote_control_default` and three `*_limits_source` ports, each needing a
 frontend edit to draw.
@@ -52,7 +53,7 @@ def test_no_backend_field_is_named_for_a_provider() -> None:
 
     assert named == [], (
         f"{named} name a provider. Declare the capability on the provider's descriptor and "
-        "carry it in a field keyed by profile id, as `limits_sources` does (ARCH-10)."
+        "carry it in a field keyed by profile id, as `remote_control_defaults` is (ARCH-10)."
     )
 
 
@@ -63,7 +64,7 @@ def test_a_fifth_provider_s_name_is_checked_the_day_it_registers() -> None:
     names = _provider_names((*provider_descriptors(), fifth))
 
     assert _named_for_a_provider(
-        ["example_agent_limits_source", "ex_hooks", "limits_sources", "next_example"], names
+        ["example_agent_limits_source", "ex_hooks", "limit_accounts", "next_example"], names
     ) == ["example_agent_limits_source", "ex_hooks"]
 
 

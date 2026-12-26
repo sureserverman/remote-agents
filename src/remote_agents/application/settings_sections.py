@@ -16,6 +16,7 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from remote_agents.application.backend import Backend
+from remote_agents.application.limit_accounts import switched_accounts
 from remote_agents.application.permission_presets import PERMISSION_TITLE
 
 
@@ -92,7 +93,8 @@ def settings_sections(backend: Backend) -> tuple[SettingsSection, ...]:
         SettingsSection(
             SectionKey.LIMITS,
             (SettingKind.LIMITS_SOURCE, SettingKind.EARLY_RESET),
-            wired=bool(backend.limits_sources) or backend.early_reset_notice is not None,
+            wired=bool(switched_accounts(backend.limit_accounts))
+            or backend.early_reset_notice is not None,
         ),
         SettingsSection(
             SectionKey.RECOVERY,

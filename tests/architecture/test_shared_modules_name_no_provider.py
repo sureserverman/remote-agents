@@ -32,7 +32,8 @@ curated tables by profile, and DEC-070 kept those tables where they are; this ru
 deciding behaviour by comparing a name, not about naming a row.
 
 The names come from the registry rather than a word list, so a fifth provider is covered the day
-its descriptor lands.
+its descriptor lands. A provider account's id is a name by the same rule, from the accounts'
+registry (DEC-200), and its package is the one place that may compare it.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor", "pi", "agy")
 #: checked against.
 #: `_TOP_LEVEL_KEYS` and `_OPTIONAL_TOP_LEVEL_KEYS` are the config file's section names, and
 #: `[codex]` is one: a key `load_config` checks the file against, not a provider decision.
+#: `_MOVED_TO_ACCOUNT` is the one switch value a file from before 0.98.0 may hold that is an
+#: account now: read as that account, which only the loader can do.
 #: The three `adapters/tmux/profiles.py` entries are rows of DEC-070's curated launch tables
 #: (ARCH-02), keyed by profile like `_READINESS_MARKERS` beside them, and each has one row
 #: today: OpenCode's private session, Claude's pre-trust line, Codex's handshake marker.
@@ -66,6 +69,7 @@ _ALLOWED = frozenset(
         ("config.py", "MARK_AT_PROFILES"),
         ("config.py", "_TOP_LEVEL_KEYS"),
         ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
+        ("config.py", "_MOVED_TO_ACCOUNT"),
         ("adapters/tmux/profiles.py", "_PRIVATE_SESSIONS"),
         ("adapters/tmux/profiles.py", "_PRE_TRUST_SCREENS"),
         ("adapters/tmux/profiles.py", "_HANDSHAKE_MARKERS"),
@@ -88,9 +92,10 @@ _ALLOWED_FUNCTIONS = frozenset(
 
 
 def _provider_names() -> frozenset[str]:
+    from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    names: set[str] = set()
+    names: set[str] = {str(account.id) for account in account_descriptors()}
     for descriptor in provider_descriptors():
         names.add(str(descriptor.profile_id))
         if isinstance(descriptor.hooks, str):
@@ -102,7 +107,9 @@ def _provider_names() -> frozenset[str]:
 
 def _is_vertical(relative: pathlib.Path) -> bool:
     parts = relative.parts
-    return len(parts) > 3 and parts[:2] == ("adapters", "agents") and parts[2] in _VERTICALS
+    if len(parts) <= 3 or parts[0] != "adapters":
+        return False
+    return parts[1] == "accounts" or (parts[1] == "agents" and parts[2] in _VERTICALS)
 
 
 def _allowed_nodes(relative: str, tree: ast.Module) -> set[int]:

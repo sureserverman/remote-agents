@@ -31,8 +31,9 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.agent_usage import UsageWindow
 from remote_agents.ports.expiring_notices import ExpiringNotice
+from remote_agents.ports.limit_account import AccountId, AccountLimits
 from remote_agents.ports.rollover_store import Rollover
 
 START = datetime(2026, 10, 18, 12, 0, tzinfo=UTC)
@@ -71,10 +72,10 @@ class _Clock:
         return self.now
 
 
-def _limits(percent: float, *, at: datetime, resets: datetime) -> tuple[AgentLimits, ...]:
+def _limits(percent: float, *, at: datetime, resets: datetime) -> tuple[AccountLimits, ...]:
     return (
-        AgentLimits(
-            ProfileId("codex"),
+        AccountLimits(
+            AccountId("codex"),
             (UsageWindow("5h", percent, resets),),
             observed_at=at,
             stale_source=None,
