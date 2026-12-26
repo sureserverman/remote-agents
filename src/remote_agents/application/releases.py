@@ -29,10 +29,22 @@ approximately — a tag this cannot parse is one no automatic upgrade should eve
 "newest" is meaningless over refs that do not order.
 """
 
+OLDEST_RELEASE = "v0.80.0"
+"""The oldest release this tool may install or roll back to (DEC-185).
+
+Below 0.80.0 the store layout is one this release cannot open, so an upgrade to an older tag
+would leave the owner with a daemon that cannot start.
+"""
+
 
 def is_release_tag(ref: str) -> bool:
     """Whether a ref is a pinned release tag this project would install unattended."""
     return TAG_PATTERN.match(ref) is not None
+
+
+def older_than_floor(tag: str) -> bool:
+    """Whether `tag` is a release older than the oldest one this tool may install (DEC-185)."""
+    return release_order(tag) < release_order(OLDEST_RELEASE)
 
 
 def release_order(tag: str) -> tuple[int, int, int]:

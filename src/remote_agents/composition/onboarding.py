@@ -36,8 +36,10 @@ from remote_agents.application.dependencies import (
     render_remediation,
 )
 from remote_agents.application.releases import (
+    OLDEST_RELEASE,
     is_release_tag,
     newest_release,
+    older_than_floor,
     release_status,
     upgrade_available,
 )
@@ -959,6 +961,13 @@ def _run_upgrade(arguments) -> int:
             print(
                 f"'{target}' is not a release tag. This tool installs from pinned tags "
                 "so that two hosts bootstrapped an hour apart run the same code.",
+                file=sys.stderr,
+            )
+            return 2
+        if older_than_floor(target):
+            print(
+                f"'{target}' is older than {OLDEST_RELEASE}. This tool refuses to install a "
+                "release whose store it cannot open.",
                 file=sys.stderr,
             )
             return 2
