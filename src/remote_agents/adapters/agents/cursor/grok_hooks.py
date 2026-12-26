@@ -114,6 +114,9 @@ HOOK_LICENCE = HookLicence(
     limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
+    # Measured 2026-12-26 (docs/acceptance-hook-terminal-sessions.md): the pane's hooks share
+    # its terminal session across `/new`; a command-started Grok has another.
+    keeps_its_terminal=True,
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason", "notificationType"),
 )

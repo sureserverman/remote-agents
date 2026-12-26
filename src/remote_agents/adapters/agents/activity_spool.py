@@ -325,10 +325,22 @@ def spool_agent_event(
         edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
             starter = owner if isinstance(owner, str) else None
+            previous_owner = None
+            if found is not None and found.keeps_its_terminal:
+                try:
+                    previous_owner = turns.owner(session_id)
+                except Exception:
+                    previous_owner = None
             if found.keeps_its_terminal:
                 turns.start(session_id, owner=starter, terminal=terminal())
             else:
                 turns.start(session_id, owner=starter)
+            takeover = (
+                found is not None
+                and found.keeps_its_terminal
+                and previous_owner is not None
+                and previous_owner != starter
+            )
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
@@ -343,8 +355,14 @@ def spool_agent_event(
                     # start itself (Claude's, Codex's). One that names events takes it from
                     # the event the licence lists -- so a provider whose turn can be lost
                     # *before* it finishes still leaves a recovery handle, which is what the
-                    # first-turn loss was missing (repair 2.3).
-                    if not found.conversation_events or event in found.conversation_events:
+                    # first-turn loss was missing (repair 2.3). One that keeps its terminal
+                    # may take the marker over on this start after losing the earlier turn;
+                    # its conversation mark must follow that takeover (Grok's `/new`).
+                    if (
+                        not found.conversation_events
+                        or event in found.conversation_events
+                        or takeover
+                    ):
                         conversations = FileConversationMarks(activity_directory)
                         conversations.record(session_id, agent)
             except Exception:
