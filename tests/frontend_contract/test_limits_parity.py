@@ -38,6 +38,7 @@ from html import unescape
 from pathlib import Path
 
 import pytest
+from account_rows import MIXED_ROWS, agent_rows
 from backends import SessionUseCaseDouble, backend_for, declared_limits
 from surfaces import surface_pairs
 from textual.widgets import OptionList
@@ -57,7 +58,6 @@ from remote_agents.application.session_views import (
     LimitWindow,
     countdown,
     is_pooled,
-    limit_rows,
     pace_cell,
     percent_gauge,
     summary_window,
@@ -67,6 +67,8 @@ from remote_agents.ports.agent_usage import (
     AgentLimits,
     LimitsAbsence,
     LimitsNote,
+    ResetGrant,
+    ResetInventory,
     UsagePart,
     UsageWindow,
 )
@@ -76,7 +78,12 @@ PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent",
 
 #: What each surface calls a provider's window kind. The label is a surface's word, so the
 #: contract accepts either spelling and asks only that the window's line is named.
-_KINDS = {"week": r"(?:wk|week)", "day": r"(?:1d|day)"}
+_KINDS = {
+    "week": r"(?:wk|week)",
+    "day": r"(?:1d|day)",
+    "month": r"(?:mo|month)",
+    "monthly": r"(?:mo|monthly)",
+}
 
 
 def _kind(label: str) -> str:
@@ -90,7 +97,7 @@ def _in(delta: timedelta) -> datetime:
 
 def _readings() -> tuple[LimitRow, ...]:
     """Three live rows: two windows with a paced week, a week alone, and a pooled month."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("claude"),
@@ -134,7 +141,7 @@ def _month(percent: float, cursor: float, other: float) -> UsageWindow:
 
 def _on_pace() -> tuple[LimitRow, ...]:
     """A week exactly where an even spend would be, beside a daily window ahead of its own."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("codex"),
@@ -152,7 +159,7 @@ def _on_pace() -> tuple[LimitRow, ...]:
 def _stale() -> tuple[LimitRow, ...]:
     """Two readings two hours old: each is dated, and draws no countdown and no pace."""
     observed = datetime.now(UTC) - timedelta(hours=2, minutes=5)
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("codex"),
@@ -168,7 +175,7 @@ def _stale() -> tuple[LimitRow, ...]:
 
 def _pools_beside() -> tuple[LimitRow, ...]:
     """A pooled window beside another: `limit_rows` places nothing, so it is laid out by kind."""
-    return limit_rows(
+    return agent_rows(
         (_cursor(_month(73.0, 62.0, 18.0), UsageWindow("week", 26.0)),),
         (ProfileId("cursor-agent"),),
     )
@@ -177,7 +184,7 @@ def _pools_beside() -> tuple[LimitRow, ...]:
 def _cursor_paced() -> tuple[LimitRow, ...]:
     """Cursor's month with its cycle start: both pools paced, the Cursor pool's in the slot."""
     resets = _in(timedelta(days=25))
-    return limit_rows(
+    return agent_rows(
         (
             _cursor(
                 UsageWindow(
@@ -193,7 +200,7 @@ def _cursor_paced() -> tuple[LimitRow, ...]:
     )
 
 
-def _antigravity(*, on: bool, signed_in: bool = True) -> tuple[LimitRow, ...]:
+def _antigravity(*, on: bool = True, signed_in: bool = True) -> tuple[LimitRow, ...]:
     """Antigravity's row as its own reader answers it, among the others' readings."""
     usage = Path(__file__).parents[1] / "provider_contract" / "fixtures" / "agy" / "usage.json"
     document = json.loads(usage.read_text())
@@ -203,12 +210,12 @@ def _antigravity(*, on: bool, signed_in: bool = True) -> tuple[LimitRow, ...]:
     reader = AgyUsageReader(locate=lambda: "/agy", run=lambda *_: said)
     source = AgyLimitsSource(lambda: "usage-command" if on else "off", reader)
     codex = AgentLimits(ProfileId("codex"), (UsageWindow("week", 20.0, _in(timedelta(days=1))),))
-    return limit_rows((codex, source.limits()), PROFILES, switches=SWITCHES)
+    return agent_rows((codex, source.limits()), PROFILES, switches=SWITCHES)
 
 
 def _absences() -> tuple[LimitRow, ...]:
     """Every silence a row can have, and one provider that has no row at all."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
             AgentLimits(
@@ -223,7 +230,7 @@ def _absences() -> tuple[LimitRow, ...]:
 def _cursor_through_grok() -> tuple[LimitRow, ...]:
     """After the Grok switch, once the Cursor login is unusable (DEC-160): Grok's own month,
     with no pool split, named as `Grok usage`, so neither surface passes it off as Cursor's."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("cursor-agent"),
@@ -237,7 +244,7 @@ def _cursor_through_grok() -> tuple[LimitRow, ...]:
 
 def _grok_unreadable() -> tuple[LimitRow, ...]:
     """Grok's usage could not be read (signed out, timed out, partial): unreadable, no bar."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("cursor-agent"),
@@ -251,7 +258,7 @@ def _grok_unreadable() -> tuple[LimitRow, ...]:
 
 def _spent() -> tuple[LimitRow, ...]:
     """A five-hour window at its limit beside a paced week: `full`, and no pace in the slot."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("codex"),
@@ -275,7 +282,7 @@ def _opencode_windows() -> tuple[UsageWindow, ...]:
 
 
 def _opencode_account() -> tuple[LimitRow, ...]:
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("opencode"),
@@ -291,7 +298,7 @@ def _opencode_account() -> tuple[LimitRow, ...]:
 
 def _opencode_stale() -> tuple[LimitRow, ...]:
     observed = datetime.now(UTC) - timedelta(hours=2, minutes=5)
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("opencode"),
@@ -306,7 +313,7 @@ def _opencode_stale() -> tuple[LimitRow, ...]:
 
 
 def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
             AgentLimits(
@@ -323,18 +330,6 @@ def _opencode_off_beside_unknown() -> tuple[LimitRow, ...]:
 SWITCHES = declared_limits(claude=object(), cursor_agent=object(), opencode=object(), agy=object())
 
 
-def _switched_off() -> tuple[LimitRow, ...]:
-    """Every provider whose switch can be off, with it off."""
-    return limit_rows(
-        tuple(
-            AgentLimits(ProfileId(name), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF)
-            for name in ("cursor-agent", "opencode", "agy")
-        ),
-        (ProfileId("cursor-agent"), ProfileId("opencode"), ProfileId("agy")),
-        switches=SWITCHES,
-    )
-
-
 def _opencode_withheld() -> tuple[LimitRow, ...]:
     """The switch on the value this host cannot read: what the shipped source answers."""
 
@@ -345,12 +340,12 @@ def _opencode_withheld() -> tuple[LimitRow, ...]:
         def read(self, _query: object) -> None: ...
 
     source = OpenCodeLimitsSource(lambda: "usage-api", OpenCodeAccountLimitsReader(), Never())
-    return limit_rows((source.limits(),), (ProfileId("opencode"),), switches=SWITCHES)
+    return agent_rows((source.limits(),), (ProfileId("opencode"),), switches=SWITCHES)
 
 
 def _ollama(*windows: UsageWindow) -> tuple[LimitRow, ...]:
     """OpenCode's row through its third value (DEC-170): the Ollama Cloud plan, not live."""
-    return limit_rows(
+    return agent_rows(
         (
             AgentLimits(
                 ProfileId("opencode"),
@@ -380,6 +375,36 @@ def _opencode_through_ollama_monthly() -> tuple[LimitRow, ...]:
             27.5,
             _in(timedelta(days=10)),
             starts_at=_in(timedelta(days=-20)),
+        ),
+    )
+
+
+def _one_of_each() -> tuple[LimitRow, ...]:
+    """A fixed row with a note, one whose month is nearer its limit than its two columns, a
+    silent one, and a pooled one read between them."""
+    now = datetime.now(UTC)
+    grants = (ResetGrant("Weekly", 2, now + timedelta(days=20), True),)
+    return agent_rows(
+        (
+            AgentLimits(
+                ProfileId("claude"),
+                (
+                    UsageWindow("5h", 34.0, _in(timedelta(hours=2))),
+                    UsageWindow("week", 61.0, _in(timedelta(days=3))),
+                ),
+                inventory=ResetInventory(now, "usage API", 2, grants, True),
+            ),
+            _cursor(_month(76.0, 76.0, 4.0)),
+            AgentLimits(
+                ProfileId("codex"),
+                (
+                    UsageWindow("5h", 12.0, _in(timedelta(hours=1))),
+                    UsageWindow("week", 48.0, _in(timedelta(days=4))),
+                    UsageWindow("month", 71.0, _in(timedelta(days=12))),
+                ),
+                reports_reset_inventory=True,
+            ),
+            AgentLimits(ProfileId("agy"), absence=LimitsAbsence.NO_READING),
         ),
     )
 
@@ -415,19 +440,19 @@ def _telegram_groups(rows: tuple[LimitRow, ...]) -> dict[str, str]:
 def _tui(rows: tuple[LimitRow, ...], width: int) -> str:
     """The pane closed, then once with each row it can open opened."""
     renders = [limit_rows_content(rows, width)] + [
-        limit_rows_content(rows, width, expanded=row.profile) for row in rows if openable(row)
+        limit_rows_content(rows, width, expanded=row.account) for row in rows if openable(row)
     ]
     return "\n".join(content.plain for contents in renders for content in contents)
 
 
-def _owner(text: str, profiles: list[str]) -> str | None:
-    """The agent a terminal line starts with: its whole name, or the name cut with `…`."""
-    for profile in sorted(profiles, key=len, reverse=True):
-        if re.match(rf"{re.escape(profile)}(?: |$)", text):
-            return profile
-        cut = re.match(r"(\S+)…", text)
-        if cut and profile.startswith(cut.group(1)):
-            return profile
+def _owner(text: str, names: list[str]) -> str | None:
+    """The account a line starts with: its whole name, or the name cut with `…`."""
+    for name in sorted(names, key=len, reverse=True):
+        if re.match(rf"{re.escape(name)}(?: |$)", text):
+            return name
+        cut = re.match(r"(\S[^…]*)…", text)
+        if cut and name.startswith(cut.group(1)):
+            return name
     return None
 
 
@@ -440,10 +465,10 @@ def _tui_groups(rows: tuple[LimitRow, ...], width: int) -> dict[str, str]:
     except the wide table's column headers, which are indented past the name column and name
     no agent.
     """
-    profiles = [row.profile for row in rows]
-    groups: dict[str, list[str]] = {profile: [] for profile in profiles}
+    accounts = {row.shown: row.account for row in rows}
+    groups: dict[str, list[str]] = {account: [] for account in accounts.values()}
     renders = [limit_rows_lines(rows, width)] + [
-        limit_rows_lines(rows, width, expanded=row.profile) for row in rows if openable(row)
+        limit_rows_lines(rows, width, expanded=row.account) for row in rows if openable(row)
     ]
     for lines in renders:
         current: str | None = None
@@ -452,7 +477,7 @@ def _tui_groups(rows: tuple[LimitRow, ...], width: int) -> dict[str, str]:
             if line.block is not None:
                 groups[line.block].append(text)
                 continue
-            owner = line.profile or _owner(text, profiles)
+            owner = line.account or accounts.get(_owner(text, list(accounts)) or "")
             if owner is not None:
                 current = owner
             elif text.startswith("    "):
@@ -486,22 +511,37 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
 
     for row in rows:
         if row.absence:
-            yield row.profile, f"{row.absence!r}", both(_wrapped(row.absence))
+            yield row.account, f"{row.absence!r}", both(_wrapped(row.absence))
         if row.switch is not None:
             for label in row.switch.others:
-                yield row.profile, f"could be {label}", both(_wrapped(label))
+                yield row.account, f"could be {label}", both(_wrapped(label))
         # DEC-061 names where a number came from; an absence has no number, and the terminal
         # opens only a row with a reading (R12). The bot may still name the failed source.
         if row.borrowed is not None and row.windows:
-            yield row.profile, f"via {row.borrowed}", both(re.escape(f"via {row.borrowed}"))
+            yield row.account, f"via {row.borrowed}", both(_wrapped(f"via {row.borrowed}"))
         if row.stale_for is not None:
-            yield row.profile, f"as of {row.stale_for}", both(re.escape(f"as of {row.stale_for}"))
+            yield row.account, f"as of {row.stale_for}", both(re.escape(f"as of {row.stale_for}"))
+        if row.banked is not None:
+            held = row.banked.total
+            said = "unavailable" if row.banked.unavailable else f"{held} resets"
+            yield (
+                row.account,
+                f"banked: {said}",
+                {
+                    "telegram": "Banked resets unavailable"
+                    if row.banked.unavailable
+                    else "No banked resets"
+                    if held == 0
+                    else rf"{held} banked reset",
+                    "tui": rf"banked\s+{re.escape(said)}",
+                },
+            )
         pooled = is_pooled(row)
         for window in row.windows:
             where = window.label if window.name is None else f"{window.name} pool"
             label = _kind(window.label) if window.name is None else re.escape(window.name)
             yield (
-                row.profile,
+                row.account,
                 f"{where}: label, bar and {window.percent}%",
                 {
                     "telegram": (
@@ -515,7 +555,7 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                 # The bot says a pooled row's one shared reset on its name line (DEC-117); the
                 # pane's wide table puts it under the header's `↻`, its stacked layout after `↻ `.
                 yield (
-                    row.profile,
+                    row.account,
                     f"{where}: resets in {left}",
                     {
                         "telegram": re.escape(f"resets in {left}" if pooled else f"↻ {left}"),
@@ -530,18 +570,17 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                 arrow = "▲" if window.pace_delta > 0 else "▼"
                 said = f"pace {arrow} {abs(window.pace_delta)}"
                 points = rf"{arrow} {abs(window.pace_delta)}\b"
-            # The terminal words the pace of the row's one pace cell -- in its slot, or in the
-            # opened row when `■ at limit` holds the slot (R9) -- and every other paced cell is
-            # its tick alone.
+            # The terminal words the pace of the row's one pace cell in its slot, and of every
+            # paced window in the opened row.
             if window.pace_delta == 0:
                 worded = "on pace"
             else:
                 over = "over" if window.pace_delta > 0 else "under"
                 worded = rf"(?:{points}|\b{abs(window.pace_delta)} points {over}\b)"
             yield (
-                row.profile,
+                row.account,
                 f"{where}: {said}",
-                {"telegram": points, "tui": worded if window == pace_cell(row) else "┃"},
+                {"telegram": points, "tui": worded},
             )
 
 
@@ -559,15 +598,16 @@ def _missing(
     drawn = rows if drawn is None else drawn
     if surface != "telegram":
         sections = _tui_groups(drawn, width)
-        absent = [f"{row.profile}: its row" for row in rows if not sections.get(row.profile)]
+        absent = [f"{row.account}: its row" for row in rows if not sections.get(row.account)]
         return absent + [
             f"{profile}: {name}"
             for profile, name, patterns in _facts(rows)
             if re.search(patterns[surface], sections.get(profile, "")) is None
         ]
-    groups = _telegram_groups(drawn)
-    absent = [f"{row.profile}: its row" for row in rows if row.profile not in groups]
-    profiles = [row.profile for row in rows]
+    accounts = {row.shown: row.account for row in drawn}
+    groups = {accounts.get(name, name): text for name, text in _telegram_groups(drawn).items()}
+    absent = [f"{row.account}: its row" for row in rows if row.account not in groups]
+    profiles = [row.account for row in rows]
     extra = [f"{name}: a row nothing asked for" for name in groups if name not in profiles]
     return (
         absent
@@ -592,14 +632,13 @@ SCENARIOS = {
     "grok unreadable": _grok_unreadable,
     "opencode account": _opencode_account,
     "opencode stale": _opencode_stale,
-    "opencode off beside other": _opencode_off_beside_unknown,
-    "switched off": _switched_off,
-    "antigravity": partial(_antigravity, on=True),
-    "antigravity off": partial(_antigravity, on=False),
-    "antigravity signed out": partial(_antigravity, on=True, signed_in=False),
+    "antigravity": _antigravity,
+    "antigravity signed out": partial(_antigravity, signed_in=False),
     "opencode withheld": _opencode_withheld,
     "opencode through ollama, legacy": _opencode_through_ollama_legacy,
     "opencode through ollama, monthly": _opencode_through_ollama_monthly,
+    "one of each": _one_of_each,
+    "six accounts": lambda: MIXED_ROWS,
 }
 
 #: The terminal's stacked layout and its one-line layout. The bot has one layout, so the width
@@ -632,8 +671,6 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
     for kind in (
         "'no reading yet'",
         "'unreadable'",
-        "'off in Settings'",
-        "'Grok limits: off in Settings'",
         "'OpenCode limits: withheld, see Settings'",
         "opencode: could be Ollama Cloud",
         "resets in",
@@ -656,6 +693,9 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "opencode: as of 2h",
         "rolling: label, bar and 12%",
         "Console budget: label, bar and 25%",
+        "month: label, bar and 71%",
+        "claude: banked: 2 resets",
+        "codex: banked: unavailable",
     ):
         assert any(kind in name for name in names), f"no scenario carries: {kind}"
 
@@ -684,12 +724,12 @@ def test_limits_parity_the_terminal_does_not_let_one_agent_s_fact_stand_in_for_a
     """The terminal's half is agent-scoped too: a source drawn only on another agent's lines
     is reported missing (red if the terminal half still searches the whole render)."""
     rows = _readings()
-    assert [row.borrowed for row in rows if row.profile == "cursor-agent"] == ["Cursor API"]
+    assert [row.borrowed for row in rows if row.account == "cursor-agent"] == ["Cursor API"]
     swapped = tuple(
         replace(row, borrowed="Cursor API")
-        if row.profile == "claude"
+        if row.account == "claude"
         else replace(row, borrowed=None)
-        if row.profile == "cursor-agent"
+        if row.account == "cursor-agent"
         else row
         for row in rows
     )
@@ -723,15 +763,40 @@ def test_limits_parity_neither_surface_says_what_the_other_withholds(
     )
     assert re.search(r"(?<!\w)(?:1h|2d|10d|5d)(?!\w)", opencode_stale) is None
     off = render(_opencode_off_beside_unknown(), width)
-    assert "opencode" in off and "off in Settings" in off
+    assert "opencode" not in off and "off in Settings" not in off, "an account that is off"
     assert "codex" in off and "unreadable" in off
+    assert "agy" not in render(_antigravity(on=False), width)
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+def test_limits_parity_every_view_keeps_the_rows_in_the_one_order(scenario: str) -> None:
+    """The order is `limit_rows`': red if a renderer moves a row, or draws one the other lacks."""
+    rows = SCENARIOS[scenario]()
+    names = [row.shown for row in rows]
+
+    assert list(_telegram_groups(rows)) == names
+    for width in WIDTHS:
+        lines = [line.content.plain for line in limit_rows_lines(rows, width)]
+        assert [owner for line in lines if (owner := _owner(line, names))] == names, lines
+    for surface in ("telegram", "tui"):
+        lines = _summary_lines(rows, surface)
+        assert [_owner(line, names) for line in lines] == names, lines
+
+
+def test_limits_parity_the_nearer_window_is_in_the_resting_pane_and_on_the_phone() -> None:
+    rows = _one_of_each()
+    drawn = {line.account: line.content.plain for line in limit_rows_lines(rows, 73)}
+
+    assert drawn["codex"].rstrip().endswith("month 71%"), drawn
+    assert re.search(r"(?m)^mo +█+░+ +71%", _telegram_groups(rows)["codex"])
 
 
 @pytest.mark.parametrize("surface, render", SURFACES)
 @pytest.mark.parametrize("width", WIDTHS)
-@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("scenario", [name for name in SCENARIOS if name != "six accounts"])
 def test_limits_parity_no_reading_draws_no_bar(scenario: str, width: int, surface: str, render):
-    """An unpublished window and an agent with no figure are never an empty bar (R8)."""
+    """An unpublished window and an agent with no figure are never an empty bar (R8). The six
+    accounts are left out: two of them really have spent nothing."""
     text = render(SCENARIOS[scenario](), width)
 
     assert re.search(rf"(?<![█░┃]){percent_gauge(0)}(?![█░┃])", text) is None, text
@@ -766,9 +831,9 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
         if shown is None:
             assert row.absence_beside_name and row.absence_beside_name[:5] in line, line
             continue
-        assert re.search(_figure(shown), line), (row.profile, line)
+        assert re.search(_figure(shown), line), (row.account, line)
         others = [w for w in row.windows if w is not shown and w.percent != shown.percent]
-        assert not any(re.search(_figure(w), line) for w in others), (row.profile, line)
+        assert not any(re.search(_figure(w), line) for w in others), (row.account, line)
         if row.stale_for is not None:
             assert f"as of {row.stale_for}" in line and percent_gauge(shown.percent) not in line
             continue
@@ -778,15 +843,13 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
         elif paced is shown:
             delta = shown.pace_delta
             mark = "=" if delta == 0 else f"{'▲' if delta > 0 else '▼'}{abs(delta)}"
-            assert line.rstrip().endswith(mark), (row.profile, line)
+            assert line.rstrip().endswith(mark), (row.account, line)
         else:
-            assert re.search("[▲▼=■]", line) is None, (row.profile, line)
+            assert re.search("[▲▼=■]", line) is None, (row.account, line)
 
 
 def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkeypatch):
     import time
-
-    from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
 
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
@@ -802,7 +865,7 @@ def test_banked_inventory_groups_reach_both_surfaces_even_without_windows(monkey
             ResetGrant("Session", 1, None, False),
         )
         inventory = ResetInventory(today - timedelta(days=2), "usage API", 7, grants, False)
-        rows = limit_rows((AgentLimits(ProfileId("claude"), inventory=inventory),))
+        rows = agent_rows((AgentLimits(ProfileId("claude"), inventory=inventory),))
         pages = limits_pages(rows, budget=150)
         assert len(pages) > 1
         assert all(len(page.encode("utf-16-le")) // 2 <= 150 for page in pages)
@@ -826,7 +889,6 @@ def _every_state(profile: ProfileId) -> tuple[AgentLimits, ...]:
         AgentLimits(profile, windows, stale_source="Cursor API"),
         AgentLimits(profile, windows, stale_source="Cursor API", observed_at=old),
         AgentLimits(profile, reports_reset_inventory=True, absence=LimitsAbsence.NO_READING),
-        AgentLimits(profile, absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF),
         AgentLimits(profile, absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN),
         *(
             AgentLimits(profile, absence=absence)
@@ -841,12 +903,12 @@ def test_no_limits_text_calls_an_agent_by_its_stored_id_where_it_has_a_name(
     profile: ProfileId,
 ) -> None:
     """Every state, every layout, both surfaces, with the names the providers declare (red if
-    either renderer prints `row.profile`). `cursor-agent` runs Grok, and the owner reads that.
+    either renderer prints `row.account`). `cursor-agent` runs Grok, and the owner reads that.
     Only the two one-line forms cut a name longer than their column, with `…`."""
     names = profile_names()
     name = names[str(profile)].lower()
     for reading in _every_state(profile):
-        rows = limit_rows((reading,), (profile,), names)
+        rows = agent_rows((reading,), (profile,), names)
         drawn = {
             "terminal": "\n".join(_tui(rows, width) for width in WIDTHS),
             "terminal, compact": "\n".join(_summary_lines(rows, "tui")),
@@ -865,7 +927,7 @@ def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
     signed_out = AgentLimits(
         ProfileId("cursor-agent"), absence=LimitsAbsence.UNREADABLE, note=LimitsNote.SIGN_IN
     )
-    rows = limit_rows((signed_out,), (ProfileId("cursor-agent"),), profile_names())
+    rows = agent_rows((signed_out,), (ProfileId("cursor-agent"),), profile_names())
     (spec,) = (
         descriptor.limits_source
         for descriptor in provider_descriptors()
@@ -882,7 +944,7 @@ def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path
     """The row is OpenCode's and the login is not: "sign in to opencode" sent the owner wrong."""
     opencode = ProfileId("opencode")
     missing = OllamaCloudBalanceReader(home=tmp_path).limits()
-    rows = limit_rows((missing,), (opencode,), profile_names())
+    rows = agent_rows((missing,), (opencode,), profile_names())
 
     for drawn in (_tui(rows, 120), _telegram(rows, 0)):
         assert "sign in to Ollama Cloud" in drawn
@@ -891,25 +953,20 @@ def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path
 
 def test_a_one_line_row_whose_switch_would_fill_it_says_so_beside_the_agent_s_name() -> None:
     """At 80 columns with a scroll bar the console's line has 25 cells (red if the switch's title
-    comes first: the cut then takes the one word that says it is off)."""
-    off, withheld = _switched_off(), _opencode_withheld()
-    for rows, said in ((off, "off in Settings"), (withheld, "withheld, see")):
-        console = [line.content.plain for line in limit_rows_lines(rows, 25, compact=True)]
-        bot = _plain(limits_block(rows)).splitlines()[1:]
-        for lines in (console, bot):
-            assert len(lines) == len(rows)
-            for row, line in zip(rows, lines, strict=True):
-                assert said in line and line[:4] == row.shown[:4].ljust(4), line
+    comes first: the cut then takes the word that says what is wrong)."""
+    rows = _opencode_withheld()
+    (console,) = [line.content.plain for line in limit_rows_lines(rows, 25, compact=True)]
+    (bot,) = _plain(limits_block(rows)).splitlines()[1:]
+    for line in (console, bot):
+        assert "withheld, see" in line and line.startswith("open"), line
 
 
 def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -> None:
     labels = SWITCHES[AccountId("opencode")].spec.labels
     (withheld,) = _opencode_withheld()
-    off = _switched_off()[1]
 
-    assert withheld.switch is not None and off.switch is not None
+    assert withheld.switch is not None
     assert withheld.switch.others == (labels["off"], labels["ollama-cloud"])
-    assert off.switch.others == (labels["usage-api"], labels["ollama-cloud"])
 
 
 @pytest.mark.parametrize(
@@ -922,13 +979,13 @@ def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -
 )
 def test_a_silence_no_switch_would_end_points_at_none(absence, note) -> None:
     reading = AgentLimits(ProfileId("opencode"), absence=absence, note=note)
-    (row,) = limit_rows((reading,), (ProfileId("opencode"),), switches=SWITCHES)
+    (row,) = agent_rows((reading,), (ProfileId("opencode"),), switches=SWITCHES)
 
     assert row.switch is None and "Settings" not in (row.absence or "")
 
 
 async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
-    """Red if a surface builds its rows without them: the row then says only `off in Settings`."""
+    """Red if a surface builds its rows without them, or draws an account that is off."""
     from remote_agents.adapters.telegram.service import build_private_bot
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
@@ -936,8 +993,9 @@ async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
 
     async def limits() -> tuple[AgentLimits, ...]:
         return (
+            AgentLimits(ProfileId("opencode"), absence=LimitsAbsence.UNQUALIFIED),
             AgentLimits(
-                ProfileId("opencode"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
+                ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
             ),
         )
 
@@ -954,7 +1012,8 @@ async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
         TuiContext(backend=wired, profiles=offered, attach_argv=lambda _id: ("tmux",))
     )
 
-    assert "OpenCode limits: off in Settings" in _plain((await bot.sessions.limits_reply()).text)
+    phone = _plain((await bot.sessions.limits_reply()).text)
+    assert "OpenCode limits: withheld, see Settings" in phone and "grok" not in phone.lower()
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause()
         pane = app.screen.query_one("#limits-pane", OptionList)
@@ -962,7 +1021,8 @@ async def test_both_surfaces_hand_their_switches_to_the_rows() -> None:
         for redraw in (lambda: None, app.screen._tick_limit_ages):
             redraw()
             drawn = " ".join(" ".join(str(o.prompt) for o in pane.options).split())
-            assert "OpenCode limits: off in Settings" in drawn, drawn
+            assert "OpenCode limits: withheld, see Settings" in drawn, drawn
+            assert "grok" not in drawn.lower(), drawn
 
 
 def test_the_bot_names_the_source_that_could_not_be_read() -> None:
