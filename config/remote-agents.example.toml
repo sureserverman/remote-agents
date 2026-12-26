@@ -49,6 +49,15 @@ agy_limits_source = "off"
 # deletes itself: "off", "1h" (the default) or "6h". Settings on either surface writes this key.
 # early_reset_notice = "1h"
 
+[limit_accounts]
+# Limits of provider accounts that no agent's own plan covers, one key per account, "off" (the
+# default) or "on". Settings on either surface writes them. Versions below 0.97.0 refuse a file
+# with this table: delete it before going back to one.
+#
+# Ollama Cloud. "on" lets the service and the console each read the key OpenCode stores for it in
+# ~/.local/share/opencode/auth.json and call https://ollama.com/api/balance, at most once a minute.
+ollama-cloud = "off"
+
 [rollover]
 # Whether the service rolls a session over on its own when the session's workflow hands off. It
 # launches a fresh session in the same project and profile, asks it to adopt the handoff, and

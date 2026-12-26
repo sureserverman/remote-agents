@@ -737,9 +737,15 @@ another row only moves the cursor there; click again to press.
 **A press that changes nothing** and says that the row was read again means that the setting was no longer what
 the row showed, mostly because it was changed elsewhere. Read the row and press again.
 
-**The `[limit_accounts]` table in `config.toml`** is for a later release. This one accepts the table and reads
-nothing from it, so that you can come back to it. **0.97.0 is the lowest version that loads a file with a
-`[limit_accounts]` table.** Its keys are account names in lower-case letters, digits and hyphens, and its values
+**An account row** in the limits is one plan that is spent: an agent's own, or a provider's, such as Ollama
+Cloud, whichever agent spends it. An account whose switch is off has no row there; its row in Settings, under
+Usage limits, stays. What each switch reads and calls is in
+[WF-LIM-001](workflows/account-limits.md).
+
+**The `[limit_accounts]` table in `config.toml`** holds the switches of the provider accounts, `"off"` or
+`"on"`. Settings writes it on the first press, and an account it does not name is off. The agents' own switches
+stay in `[limits]`. **0.97.0 is the lowest version that loads a file with a
+`[limit_accounts]` table**, and it reads nothing from it. Its keys are account names in lower-case letters, digits and hyphens, and its values
 are text in quotes, such as `ollama-cloud = "on"`. With any other value there, `on` without quotes included, a bot
 or console that is started does not open, and `remote-agents doctor` names the key. A name that holds `token` or
 `secret` is refused, as anywhere in the file.
@@ -3035,10 +3041,10 @@ not require the Telegram environment file, so it starts where `serve` would refu
 uv run --locked remote-agents tui
 ```
 
-1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Grok, OpenCode and Antigravity; Pi publishes none and has no row — with the
-   window columns aligned by kind. Until their opt-in switches are on, three rows read `Grok limits: off
-   in Settings`, `OpenCode limits: off in Settings` and `Antigravity limits: off in Settings`; OpenCode's then reads `OpenCode limits:
+1. Check the `Plan limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud
+   and Grok; Pi publishes none and has no row — with the
+   window columns aligned by kind. Claude's and Codex's are always there. The other four are off by default, and
+   an account that is off has no row: switch it on in Settings, under Usage limits. OpenCode's row then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on
    such a row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
    `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
@@ -3069,7 +3075,7 @@ uv run --locked remote-agents tui
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, the `grok` row reads `Grok limits: off in Settings`.
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off there is no `grok` row.
    `cursor-agent` runs Grok Build and nothing renews that login, so the reading lapses at the
    token's own expiry; a token past it is not sent. From then on the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
    login, stamped `Grok usage`: the month and its reset, with no `cursor`/`other` pool split.
@@ -3301,8 +3307,8 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if a later
-release wrote one. An older version refuses the file while it is there, even empty, and then neither the
+**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if it has
+one. 0.98.0 writes it on the first press on the Ollama Cloud row. An older version refuses the file while it is there, even empty, and then neither the
 service nor the console starts.
 
 **Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any

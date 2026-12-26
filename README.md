@@ -326,16 +326,17 @@ a block on the bot's Sessions screen, and a limits pane on the `tui` dashboard b
 sessions and notifications panes. The three-pane console does not carry that pane — its panes
 are separate processes and the dashboard is not one of them.
 
-**The terminal's pane carries one row per agent it has a limits reader for** — today Claude,
-Codex, Grok, OpenCode and Antigravity. Pi publishes no limits, so it has no row. Until their switches are
-on, the rows of Grok, OpenCode and Antigravity name the switch: *Grok limits: off in Settings*, or just
-*off in Settings* beside the agent's name in a one-line summary. Antigravity's asks its own command, `agy usage --json`, which uses your own login
-and the network. With OpenCode's switch
-on its own account the row reads *OpenCode limits: withheld, see Settings* while that shape has no
+**The terminal's pane carries one row per account.** That is an agent's own plan — Claude, Codex,
+OpenCode, Antigravity and Grok — or the plan of a provider, today Ollama Cloud, whichever agent spends it.
+Pi publishes no limits, so it has no row. Codex and Claude are always read. The others are off until you
+switch them on in Settings, and an account that is off has no row. Antigravity's asks its own command,
+`agy usage --json`, which uses your own login and the network. Ollama Cloud's asks ollama.com with the key
+OpenCode stores for it. With OpenCode's switch
+on, its row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session
 context still comes from local token accounting, not the account route. Cursor, whose account Grok spends, meters its month as two pools, each a percent of its own pool. Its row
-gets a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
+comes last, under a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
 not an empty bar, and an agent with no figure is its name and a phrase, with no bars at all.
@@ -348,24 +349,23 @@ says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agen
 of its own with the same words at its end. A five-hour window has no pace, and neither does a
 stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
-stale: that row's bars dim and lose their countdown. Where the dashboard's limits region has too
+stale: that row's bars dim and lose their countdown. A window with no column of its own is named there,
+`month 71%`, when it is nearer its limit than the two drawn. Where the dashboard's limits region has too
 few rows for the layout its width selects, it shows one line per agent instead, and so does the
 console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.
 
-**Enter opens a row.** It shows the week's figures beside an even spend, in a small window also every
-window and when it resets, how old the reading is
-and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
-expiry. Closed, banked resets are one line per agent: `codex · 3 banked resets · next expires
-in 21d · 1 unusable`.
+**Enter opens a row.** It shows every window, the week's beside an even spend, and when each resets, how
+old the reading is and where it came from (`read  4m ago · via status-line cache`), and each banked reset with its
+expiry. A closed row says nothing of them.
 
-**The bot's Sessions block is one line per agent** under `Limits`: `codex    wk ██████░░ 71% ↻
-3d  ▲14`, showing the agent's fullest window. `/limits` carries the detail: the read time, each
-window on its own line with `↻` and pace words, the source on the agent's name line, and banked
+**The bot's Sessions block is one line per account** under `Limits`: `codex    wk ██████░░ 71% ↻
+3d  ▲14`, showing the account's fullest window. `/limits` carries the detail: the read time, each
+window on its own line with `↻` and pace words, the source on the account's name line, and banked
 resets as plain text. The bot has no `┃` tick, no `expected` figure and no colour. A read that
-fails marks every agent *unreadable* instead of removing the block.
+fails marks every account *unreadable* instead of removing the block.
 
-A reporting agent with no figure keeps its row and says which silence it is rather than
+An account that is on and has no figure keeps its row and says which silence it is rather than
 leaving a blank: *no reading yet* (it does publish limits and none was found — including a
 Claude cache older than its freshness bound, and an agent still answering) or *unreadable* (the read
 itself failed, or `config.toml` cannot be read, so nobody knows whether its switch is on). Those

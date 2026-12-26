@@ -55,6 +55,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     documents = sorted(path.name for path in _WORKFLOWS.glob("*.md") if path.name != "README.md")
 
     assert documents == [
+        "account-limits.md",
         "agent-controls.md",
         "antigravity-remote-control.md",
         "ask-answers.md",
@@ -72,6 +73,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-ASK-001 through WF-ASK-003" in index
     assert "WF-AGY-001 through WF-AGY-002" in index
     assert "WF-SET-001" in index
+    assert "WF-LIM-001 through WF-LIM-002" in index
 
     assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]
     assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
@@ -81,6 +83,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
         f"WF-PROJ-{number:03d}" for number in range(1, 5)
     ]
     assert _workflow_ids(_WORKFLOWS / "settings.md") == ["WF-SET-001"]
+    assert _workflow_ids(_WORKFLOWS / "account-limits.md") == ["WF-LIM-001", "WF-LIM-002"]
     assert _workflow_ids(_WORKFLOWS / "agent-controls.md") == [
         f"WF-CTRL-{number:03d}" for number in range(1, 4)
     ]
@@ -354,3 +357,27 @@ def test_the_documents_name_the_rollback_step_for_the_old_value_and_the_new_tabl
         assert "below 0.97.0" in text, text[:80]
         assert "`[limit_accounts]`" in text or "that table" in text, text[:80]
         assert "`ollama-cloud`" in text
+
+
+def test_opencodes_flow_points_at_the_contract_every_account_shares() -> None:
+    assert "[WF-LIM-001](account-limits.md)" in _wf_oc_005()
+
+
+def test_the_account_contract_says_what_each_switch_reads_in_its_own_words() -> None:
+    """WF-LIM-001 lists every switch both surfaces draw. Red if an account is added, or a label
+    changes what it says it reads and calls, and the contract is left behind."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    text = _flat((_WORKFLOWS / "account-limits.md").read_text(encoding="utf-8"))
+    contract = text[text.index("## WF-LIM-001") : text.index("## WF-LIM-002")]
+    switches = [d.limits_source for d in provider_descriptors() if d.limits_source is not None]
+    for switch in (*switches, *(account.switch for account in account_descriptors())):
+        for value in switch.cycle:
+            assert switch.labels[value] in contract, (switch.title, value)
+
+
+def test_no_guide_says_a_switched_off_account_has_a_row() -> None:
+    """Since 0.98.0 an account whose switch is off has no limits row (DEC-200)."""
+    for path in (_RUNBOOK, Path("README.md"), *_WORKFLOWS.glob("*.md")):
+        assert "off in Settings" not in _flat(path.read_text(encoding="utf-8")), path

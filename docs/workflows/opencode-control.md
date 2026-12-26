@@ -395,7 +395,8 @@ failure alert remains unclaimed.
   read-only check is blocked and no live receipt exists; the product gate
   `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
   decisions. The Ollama Cloud plan, the switch's third value from 0.86.0 to 0.97.0, is an
-  account of its own since 0.98.0, with its own row and its own switch (DEC-170, DEC-200).
+  account of its own since 0.98.0, with its own row and its own switch (DEC-170, DEC-200). The
+  press, and what every account's switch reads, are [WF-LIM-001](account-limits.md).
 - **Steps:**
   1. While the switch is `off`, the service makes no account request and the limits have no
      OpenCode row; Settings keeps its row, reading `off`. A file from before 0.98.0 that says
