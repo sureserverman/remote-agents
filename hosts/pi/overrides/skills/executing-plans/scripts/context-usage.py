@@ -14,7 +14,8 @@ a guessed number is never used. A sample counts only when:
     state, whose receipts include a successful transition for that run id;
   - it is fresh (under 2 minutes old, at most 60 s in the future); disabled, null or
     invalidated samples are refused;
-  - `--model` or PI_MODEL/PI_PLAN_SESSION_ID, when given, matches its model/session.
+  - `--model` or PI_PROVIDER/PI_MODEL, and PI_PLAN_SESSION_ID, when given, match its
+    model/session. The sample's model is `provider/id`; PI_MODEL is the bare id.
 
 The entry's `limit` is the effective compaction trigger (window - reserveTokens) when
 auto-compaction is enabled; `--limit N` wins as `flag`, then an exact sample `limit`
@@ -373,6 +374,8 @@ def pick(store, root, env, model_arg=None, now=None):
         candidates = sessions
     env_session = env.get("PI_PLAN_SESSION_ID") or env.get("PI_SESSION_ID")
     expected_model = model_arg or env.get("PI_MODEL") or env.get("PI_PROVIDER_MODEL")
+    if not model_arg and env.get("PI_PROVIDER") and env.get("PI_MODEL"):
+        expected_model = f"{env['PI_PROVIDER']}/{env['PI_MODEL']}"
     reasons = []
     valid = []
     for sid, e in candidates.items():
@@ -429,7 +432,7 @@ def pick(store, root, env, model_arg=None, now=None):
         if e.get("usage_source") not in ("actual", "estimated"):
             reasons.append(("invalid", f"session {sid}: usage source is missing or not actual/estimated"))
             continue
-        if expected_model and e["model"] != expected_model:
+        if expected_model and expected_model not in (e["model"], e.get("model_id")):
             reasons.append(("model", f"session {sid}: sample model {e['model']!r} != current {expected_model!r}"))
             continue
         valid.append((sid, e, age))

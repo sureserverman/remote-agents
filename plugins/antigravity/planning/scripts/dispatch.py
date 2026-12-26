@@ -7,13 +7,14 @@ child ids. These helpers keep the offline rules testable and give the parent one
 to prepare reviewer input without leaking its transcript:
 
   dispatch.py brief --role ROLE --task TEXT [--diff FILE] [--scopes A,B] [--parent-json FILE]
-  dispatch.py diff --repo DIR --base REV --head REV [--max-bytes N]
+  dispatch.py diff --repo DIR --base REV --head REV [--path PATH ...] [--max-bytes N]
   dispatch.py check-review [--root PLUGIN]
   dispatch.py scopes A B [C ...]
 
 `brief` builds a fresh child payload from allowlisted fields only; any extra parent
 field (including a canary or transcript) is dropped. `diff` runs read-only git diff in
-the parent and bounds the bytes. `check-review` exits 2 when the shipped reviewer role
+the parent. A diff over the limit is refused (exit 2) by both, never cut: a reviewer
+that saw part of a diff can approve the defect in the rest. `check-review` exits 2 when the shipped reviewer role
 is missing or declares any write, edit or command tool (required review is blocked,
 never replaced by self-review). `scopes` exits 1 on overlapping scopes. The WorkerPool
 class starts every command in its own process group, reports overlap, and stops every
@@ -108,15 +109,24 @@ def require_review_isolated(root=DEFAULT_ROOT):
     return role
 
 
+def require_whole_diff(size, limit, unit):
+    if size > limit:
+        raise DispatchError(
+            f"the diff is {size} {unit}, over the {limit} limit, and is never cut: split it "
+            "with `diff --path PATH ...` and send one review request per part")
+
+
 def make_brief(role, task, *, diff="", scopes=None, files=None, stage_goal="",
                decisions="", stack_skill="", parent=None, root=DEFAULT_ROOT):
     """A fresh child brief; only allowlisted fields are copied, never parent extras."""
     tools = role_tools(role, root)
+    diff = str(diff)
+    require_whole_diff(len(diff), MAX_BRIEF, "characters")
     clean = {
         "role": role,
         "tools": list(tools),
         "task": str(task)[:20000],
-        "diff": str(diff)[:MAX_BRIEF],
+        "diff": diff,
         "scopes": list(scopes or []),
         "files": list(files or []),
         "stage_goal": str(stage_goal)[:4000],
@@ -132,23 +142,19 @@ def make_brief(role, task, *, diff="", scopes=None, files=None, stage_goal="",
     return clean
 
 
-def read_only_diff(repo, base, head, max_bytes=60000):
-    """Bounded `git diff base head` in the parent; read-only flags and no shell."""
+def read_only_diff(repo, base, head, max_bytes=60000, paths=()):
+    """The whole `git diff base head [-- paths]`, or DispatchError; read-only, no shell."""
     for ref in (base, head):
         if not isinstance(ref, str) or not ref or ref.startswith("-") or "\x00" in ref:
             raise DispatchError(f"bad revision {ref!r}")
     r = subprocess.run(
         ["git", "-C", str(repo), "diff", "--no-ext-diff", "--no-color", "--unified=3",
-         base, head, "--"],
+         base, head, "--", *paths],
         capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise DispatchError(f"git diff {base} {head} exited {r.returncode}: {r.stderr.strip()[:200]}")
-    data = r.stdout
-    if len(data.encode("utf-8")) > max_bytes:
-        cut = data[:max_bytes]
-        nl = cut.rfind("\n")
-        data = (cut[:nl] if nl > 0 else cut) + "\n[diff truncated at byte limit]\n"
-    return data
+    require_whole_diff(len(r.stdout.encode("utf-8")), max_bytes, "bytes")
+    return r.stdout
 
 
 def scopes_disjoint(scopes):
@@ -281,6 +287,7 @@ def main(argv=None):
     d.add_argument("--repo", required=True)
     d.add_argument("--base", required=True)
     d.add_argument("--head", required=True)
+    d.add_argument("--path", action="append", default=[])
     d.add_argument("--max-bytes", type=int, default=60000)
     c = sub.add_parser("check-review")
     c.add_argument("--root", default=str(DEFAULT_ROOT))
@@ -298,7 +305,7 @@ def main(argv=None):
             print(json.dumps(brief, indent=2))
             return 0
         if a.cmd == "diff":
-            sys.stdout.write(read_only_diff(a.repo, a.base, a.head, a.max_bytes))
+            sys.stdout.write(read_only_diff(a.repo, a.base, a.head, a.max_bytes, a.path))
             return 0
         if a.cmd == "check-review":
             require_review_isolated(a.root)

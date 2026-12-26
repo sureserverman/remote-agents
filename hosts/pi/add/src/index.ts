@@ -524,6 +524,7 @@ export default function (pi: ExtensionAPI): void {
           root,
           cwd,
           signal,
+          model: ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
           concurrency: params?.concurrency,
           timeoutMs: params?.timeout_ms,
         });

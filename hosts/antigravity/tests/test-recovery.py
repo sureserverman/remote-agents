@@ -33,6 +33,7 @@ REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 OUT = REPO / "plugins" / "antigravity" / "planning"
 HOOKS = OUT / "hooks.json"
 HOOK = OUT / "scripts" / "run-card-hook.py"
+FIXTURE = HERE.parent / "fixtures" / "agy-1.6.4-hooks.json"
 CAPTURE = OUT / "scripts" / "usage-capture.py"
 PLAN_STATE = OUT / "skills" / "executing-plans" / "scripts" / "plan-state.py"
 RUN_CARD = OUT / "skills" / "executing-plans" / "scripts" / "run-card.py"
@@ -162,6 +163,29 @@ def main():
 
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
+        # The transcript agy 1.6.4 really wrote around a /compact turn.
+        real = json.loads(FIXTURE.read_text())
+        live = t / "live"
+        make_repo(live)
+        bind(live)
+
+        def host_payload(lines):
+            return {**real["pre_invocation"], "conversationId": "conv-1",
+                    "rootConversationId": "conv-1", "cwd": str(live),
+                    "workspacePaths": [str(live)], "transcriptPath": str(transcript(live, lines))}
+        before, after = real["transcript_before_compaction"], real["transcript_after_compaction"]
+        rc, out, err = run_hook(host_payload(before), OUT / "scripts")
+        check("the real transcript before the compaction gets no card", out == {}, (out, err))
+        rc, out, err = run_hook(host_payload(after), OUT / "scripts")
+        check("the real CHECKPOINT step injects the run card",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), (out, err))
+        rc, out, _ = run_hook(host_payload(after + before[-1:]), OUT / "scripts")
+        check("later steps after the same CHECKPOINT inject no second card", out == {}, out)
+        again = [s for s in after if s["type"] == "CHECKPOINT"]
+        rc, out, _ = run_hook(host_payload(after + again), OUT / "scripts")
+        check("a second CHECKPOINT injects the card once more",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
+
         repo = t / "repo"
         state = make_repo(repo)
         bind(repo)

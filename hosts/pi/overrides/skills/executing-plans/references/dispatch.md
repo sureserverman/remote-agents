@@ -99,12 +99,15 @@ gate runs the stage-scope command once. Then back to `../SKILL.md` § Step 3.4.
   --no-approve` and a positive `--tools` allowlist from its role file. Its prompt comes on
   stdin with only the role brief fields; the parent transcript or a canary never enters.
   Project prompt files, skills, extensions and recursive dispatch are unavailable. The
-  parent's provider and model are inherited; no model or effort pin is passed.
+  parent's current provider and model are passed on; no role pins a model or effort. A
+  provider that only an extension registers is not available to a child, and its dispatch
+  fails with Pi's error.
 - **Reviewer isolation.** `code-reviewer` declares only `read`, `grep`, `find` and `ls`.
   It cannot write, edit or run a command, so it cannot change the target tree or execute
   project code. The parent prepares a read-only diff (for example with `git diff --no-ext-diff
-  --no-color --unified=3 <base> <head> --`) and passes it in the request's `diff` field. If
-  the shipped reviewer is missing or declares any write, edit or shell tool, required review
+  --no-color --unified=3 <base> <head> --`) and passes it in the request's `diff` field. A diff
+  over 80000 characters is refused, never cut: split it by path (`-- <path>...`) and send one
+  review request per part, so that every part is reviewed. If the shipped reviewer is missing or declares any write, edit or shell tool, required review
   is blocked and reported — never replaced by self-review.
 - **Fresh and independent.** Every review is a new child process and a fresh brief; no
   prior review, failed attempt or sibling result is reused. Keep required reviews fresh and

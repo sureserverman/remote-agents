@@ -99,7 +99,9 @@ gate runs the stage-scope command once. Then back to `stage-execution.md` § Ste
   it cannot write, edit or run a command, so it cannot change the target tree or execute
   project code. The parent prepares the diff read-only with
   `python3 <planning-plugin>/scripts/dispatch.py diff --repo <repo> --base <base> --head
-  <head>` and puts it in the brief. Before dispatch run
+  <head>` and puts it in the brief. A diff over 60000 bytes is refused, never cut: add
+  `--path <path>` (repeatable) and send one review per part, so that every part is
+  reviewed. Before dispatch run
   `python3 <planning-plugin>/scripts/dispatch.py check-review`; if it exits non-zero the
   shipped reviewer is missing or has a write/command tool, so the required review is
   blocked and reported — never replaced by self-review.

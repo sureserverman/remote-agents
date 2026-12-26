@@ -130,6 +130,11 @@ async function main() {
          args[args.indexOf("--tools") + 1] === "read,grep,find,ls" &&
          !args.includes("--model") && !args.includes("--approve"),
          JSON.stringify(args));
+  const withModel = mod.buildPiArgs("code-reviewer", mod.roleTools("code-reviewer", ROOT),
+    { provider: "openrouter", id: "org/name:high" });
+  record("buildPiArgs passes the parent's provider and model as they are",
+         withModel[withModel.indexOf("--provider") + 1] === "openrouter" &&
+         withModel[withModel.indexOf("--model") + 1] === "org/name:high", JSON.stringify(withModel));
   let deniedArgs = false;
   try { mod.buildPiArgs("code-reviewer", ["read", "grep", "find", "ls", "write"]); }
   catch (e) { deniedArgs = /read\/grep\/find\/ls only|read-only/.test(e.message); }
@@ -175,6 +180,17 @@ async function main() {
          prompt.includes(ROOT) && prompt.includes("# code-reviewer") && prompt.includes("seeded text"),
          prompt.slice(0, 300));
 
+  // A diff reaches the reviewer whole or not at all.
+  const full = "x".repeat(mod.MAX_BRIEF);
+  record("a diff exactly at the limit is passed whole",
+         mod.makeBrief("code-reviewer", "Review.", { diff: full, root: ROOT }).diff === full);
+  let oversize = "";
+  try { mod.makeBrief("code-reviewer", "Review.", { diff: full + "y", root: ROOT }); }
+  catch (e) { oversize = e instanceof mod.DispatchError ? e.message : `wrong error ${e}`; }
+  record("a diff over the limit is refused with its size, the limit and what to do",
+         oversize.includes(String(mod.MAX_BRIEF + 1)) && oversize.includes(String(mod.MAX_BRIEF)) &&
+         oversize.includes("split"), oversize);
+
   // Read-only diff, seeded finding, target unchanged, attempted write denied.
   const repo = join(scratch, "repo");
   mkdirSync(repo);
@@ -192,6 +208,10 @@ async function main() {
   const diff = mod.readOnlyDiff(repo, base, head);
   record("readOnlyDiff carries the seeded defect from the range",
          diff.includes("SEEDED-DEFECT") && diff.includes("return a + b + 1"), diff.slice(0, 200));
+  let cutDiff = "";
+  try { mod.readOnlyDiff(repo, base, head, 40); } catch (e) { cutDiff = String(e.message); }
+  record("readOnlyDiff refuses a range over its limit instead of cutting it",
+         cutDiff.includes("split"), cutDiff);
   record("readOnlyDiff excludes untracked files", !diff.includes("CANARY-UNTRACKED-77"));
   record("read-only diff preparation leaves the target tree unchanged",
          JSON.stringify(treeDigest(repo)) === JSON.stringify(digestBefore));

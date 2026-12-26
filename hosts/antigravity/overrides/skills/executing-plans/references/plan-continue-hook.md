@@ -14,7 +14,8 @@ every other case returns `{"decision": "allow"}`. It always exits 0 and fails op
 - **Normal termination only:** `terminationReason` must be `NO_TOOL_CALL`. Cancellations
   (`USER_CANCELED`), host limits (`MAX_INVOCATIONS`, `MAX_FORCED_INVOCATIONS`,
   `MAX_TOKEN_BUDGET_EXCEEDED`), errors (`ERROR`) and terminal/custom hook reasons stand.
-  A non-empty `error` also refuses. The installed `agy 1.6.4` hook contract documents
+  A non-empty `error` also refuses, and so does `fullyIdle: false`: a background task is
+  still running, and the host sends another Stop after it ends. The installed `agy 1.6.4` hook contract documents
   these exact camelCase spellings (`continuationActive` is true after a Stop hook forced
   another turn; `executionNum`, `fullyIdle` and `terminationReason` are in the Stop
   payload; `PreInvocation` sends `invocationNum` and `initialNumSteps`; `PostToolUse`

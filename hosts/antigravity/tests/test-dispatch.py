@@ -164,6 +164,32 @@ def main():
         diff = d.read_only_diff(repo, base, head)
         check("read_only_diff carries the seeded defect from the range",
               "SEEDED-DEFECT" in diff and "return a + b + 1" in diff, diff[:200])
+        # A diff reaches the reviewer whole or not at all, by function and by command.
+        def refusal(fn):
+            try:
+                fn()
+            except d.DispatchError as e:
+                return str(e)
+            return "not refused"
+        full = "x" * d.MAX_BRIEF
+        check("a diff exactly at the limit is passed whole",
+              d.make_brief("code-reviewer", "Review.", diff=full, root=OUT)["diff"] == full)
+        why = refusal(lambda: d.make_brief("code-reviewer", "Review.", diff=full + "y", root=OUT))
+        check("a diff over the limit is refused with its size, the limit and what to do",
+              str(d.MAX_BRIEF + 1) in why and str(d.MAX_BRIEF) in why and "split" in why, why)
+        why = refusal(lambda: d.read_only_diff(repo, base, head, 40))
+        check("read_only_diff refuses a range over its limit instead of cutting it",
+              "split" in why, why)
+        cmd = [sys.executable, "-B", str(DISPATCH_PATH), "diff", "--repo", str(repo),
+               "--base", base, "--head", head]
+        r = subprocess.run([*cmd, "--max-bytes", "40"], capture_output=True, text=True, timeout=30)
+        check("the diff command prints no partial diff and exits 2",
+              r.returncode == 2 and r.stdout == "" and "--path" in r.stderr, (r.stdout, r.stderr))
+        r = subprocess.run([*cmd, "--path", "app.py"], capture_output=True, text=True, timeout=30)
+        r2 = subprocess.run([*cmd, "--path", "other.py"], capture_output=True, text=True, timeout=30)
+        check("--path limits the diff to one part of the change",
+              "SEEDED-DEFECT" in r.stdout and r2.returncode == 0 and r2.stdout == "",
+              (r.stderr, r2.stdout, r2.stderr))
         check("read_only_diff excludes the untracked canary",
               "CANARY-UNTRACKED-77" not in diff)
         after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()

@@ -35,6 +35,7 @@ REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 OUT = REPO / "plugins" / "antigravity" / "planning"
 HOOKS = OUT / "hooks.json"
 HOOK = OUT / "scripts" / "plan-continue.py"
+FIXTURE = HERE.parent / "fixtures" / "agy-1.6.4-hooks.json"
 CAPTURE = OUT / "scripts" / "usage-capture.py"
 PLAN_STATE = OUT / "skills" / "executing-plans" / "scripts" / "plan-state.py"
 BIND = OUT / "scripts" / "session-bind.py"
@@ -127,6 +128,17 @@ def hook_payload(repo, conversation="conv-1", reason="NO_TOOL_CALL", exec_num=1,
     return p
 
 
+def host_payload(repo, name):
+    """A Stop payload agy 1.6.4 really sent, with its own transcript, moved onto `repo`."""
+    real = json.loads(FIXTURE.read_text())
+    lines = real["transcript_background_running" if name == "stop_background_running"
+                 else "transcript_after_compaction"]
+    path = repo / "transcript_full.jsonl"
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    return {**real[name], "conversationId": "conv-1", "rootConversationId": "conv-1",
+            "cwd": str(repo), "workspacePaths": [str(repo)], "transcriptPath": str(path)}
+
+
 def run_hook(payload, cwd, env=None, raw=None, timeout=30):
     e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     for k in list(e):
@@ -174,6 +186,19 @@ def main():
 
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
+        # 0. Real agy stops: work still running stands, the later idle stop continues.
+        live = t / "live"
+        make_repo(live)
+        capture(live)
+        on = {"ANTIGRAVITY_PLAN_CONTINUE": "1"}
+        rc, out, err = run_hook(host_payload(live, "stop_background_running"), OUT / "scripts", on)
+        check("a real stop with background work still running is allowed and not counted",
+              rc == 0 and out == {"decision": "allow"}
+              and not (live / ".claude" / "plan-continue-count.json").exists(), (out, err))
+        rc, out, err = run_hook(host_payload(live, "stop_idle"), OUT / "scripts", on)
+        check("the real idle stop that follows continues", out.get("decision") == "continue",
+              (out, err))
+
         # 1. Eligible early stop continues once; replay does not double; cap bounds loop.
         repo = t / "repo"
         make_repo(repo)

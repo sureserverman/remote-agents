@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve()
 REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 OUT = REPO / "packages" / "pi"
 TELEMETRY = OUT / "src" / "telemetry.ts"
+FIXTURE = HERE.parent / "fixtures" / "pi-1.11.0-session.json"
 CU = OUT / "skills" / "executing-plans" / "scripts" / "context-usage.py"
 CORE_CU = REPO / "core" / "skills" / "executing-plans" / "scripts" / "context-usage.py"
 FAILS = []
@@ -161,7 +162,7 @@ def read_store(repo):
 
 def cu(repo, *args, env=None):
     e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    for k in ("PI_MODEL", "PI_PROVIDER_MODEL", "PI_PLAN_SESSION_ID", "PI_SESSION_ID",
+    for k in ("PI_MODEL", "PI_PROVIDER", "PI_PROVIDER_MODEL", "PI_PLAN_SESSION_ID", "PI_SESSION_ID",
               "PLANNING_SUPERVISOR_ID_CMD"):
         e.pop(k, None)
     e.update(env or {})
@@ -715,6 +716,21 @@ def python_checks():
         rc, doc, _ = cu(repo, env={"PI_MODEL": "other-model"})
         check("wrong PI_MODEL is unknown", doc.get("verdict") == "unknown"
               and "model" in doc.get("reason", ""), doc)
+        # What Pi 1.11.0 really gives a bash command, beside the sample it wrote.
+        real = json.loads(FIXTURE.read_text())
+        host_env, fields = real["bash_tool_env"], real["sample_model_fields"]
+        write_store(repo, store(repo, {"sess-1": entry(repo, **fields)}))
+        rc, doc, _ = cu(repo, env=host_env)
+        check("Pi's own PI_PROVIDER and PI_MODEL match the sample of the same session",
+              doc.get("verdict") == "continue" and doc.get("now") == 500, doc)
+        rc, doc, _ = cu(repo, "--model", fields["model_id"])
+        check("a bare --model id matches the sample", doc.get("verdict") == "continue", doc)
+        for label, change in (("model", {"PI_MODEL": "switched"}),
+                              ("provider", {"PI_PROVIDER": "switched"})):
+            rc, doc, _ = cu(repo, env={**host_env, **change})
+            check(f"a sample from before a {label} switch is unknown",
+                  doc.get("verdict") == "unknown" and "switched" in doc.get("reason", ""), doc)
+        write_store(repo, store(repo, {"sess-1": entry(repo, tokens=600, limit=800)}))
         rc, doc, _ = cu(repo, env={"PI_PLAN_SESSION_ID": "other-session"})
         check("a foreign driving session is unknown", doc.get("verdict") == "unknown"
               and "session" in doc.get("reason", ""), doc)

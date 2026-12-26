@@ -12,6 +12,8 @@ AGY_PLAN_CONTINUE=1) and optional ANTIGRAVITY_PLAN_CONTINUE_MAX.
 Installed Stop payload spellings this adapter keys on:
   - `terminationReason`: only `NO_TOOL_CALL` is a normal turn end; every cancellation,
     host limit, error and terminal/custom reason stands.
+  - `fullyIdle`: false while a background task still runs. The host wakes the agent when it
+    ends and sends another Stop, so this one stands.
   - `continuationActive`: recorded in the replay signature; the durable counter, not this flag, bounds the loop.
   - `error` non-empty refuses.
   - `conversationId` / optional `rootConversationId`: must match a top-level bound
@@ -215,6 +217,8 @@ def main():
     if payload.get("terminationReason") != "NO_TOOL_CALL":
         return allow()
     if payload.get("error"):
+        return allow()
+    if payload.get("fullyIdle") is False:
         return allow()
     for k in ("pendingApproval", "pending_approval", "awaitingApproval", "awaiting_approval",
               "isSubagent", "is_subagent"):

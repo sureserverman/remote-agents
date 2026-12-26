@@ -39,7 +39,8 @@ CLASSIFIER = PLUGIN_ROOT / "hooks" / "plan_continue_classify.py"
 sys.path.insert(0, str(HERE))
 import session_binding as sb  # noqa: E402
 
-COMPACTION_TYPES = {"compaction", "context_compaction", "compaction_summary",
+# agy 1.6.4 writes a compaction, manual or automatic, as a step of type CHECKPOINT.
+COMPACTION_TYPES = {"checkpoint", "compaction", "context_compaction", "compaction_summary",
                     "summary", "context_summary", "context_compressed"}
 RECOVERY_STATE = ".claude/plan-recovery.json"
 MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024

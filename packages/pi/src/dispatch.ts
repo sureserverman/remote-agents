@@ -9,6 +9,7 @@
  * A child is the installed Pi binary spawned by argv with:
  *   --mode json --print --no-session --no-extensions --no-context-files
  *   --no-skills --no-prompt-templates --no-mcp --no-approve --tools <role tools>
+ *   --provider <parent's> --model <parent's>
  * Its prompt is written to stdin; stdout is strict JSONL events and stderr is
  * captured for diagnostics. Children never commit, touch files outside their
  * scope, or load project prompt files, skills, extensions or MCP servers.
@@ -124,7 +125,11 @@ export type WorkerSpec = {
   timeoutMs?: number;
 };
 
+/** The parent session's model, as Pi's `ctx.model` names it. */
+export type ParentModel = { provider: string; id: string };
+
 export type DispatchOptions = {
+  model?: ParentModel;
   root?: string;
   cwd?: string;
   concurrency?: number;
@@ -344,6 +349,15 @@ export function checkDispatch(
   return { allowed: denied.length === 0, denied, role, tools: allowedTools };
 }
 
+/** A reviewer must see the whole diff or not be started: a cut one can hide the defect. */
+function requireWholeDiff(size: number, limit: number, unit: string): void {
+  if (size <= limit) return;
+  throw new DispatchError(
+    `the diff is ${size} ${unit}, over the ${limit} limit, and is never cut: split it by path ` +
+      "and send one review request per part",
+  );
+}
+
 export function makeBrief(
   role: string,
   task: string,
@@ -368,11 +382,13 @@ export function makeBrief(
     throw new DispatchError("parent context must be a JSON object when given");
   }
   const instructions = selected.body.replaceAll("<planning-plugin>", root);
+  const diff = String(options.diff ?? "");
+  requireWholeDiff(diff.length, MAX_BRIEF, "characters");
   return {
     role: selected.name,
     tools: [...selected.tools],
     task: String(task).slice(0, 20000),
-    diff: String(options.diff ?? "").slice(0, MAX_BRIEF),
+    diff,
     scopes: (options.scopes ?? []).map((scope) => String(scope)),
     files: (options.files ?? []).map((file) => String(file)),
     stage_goal: String(options.stage_goal ?? "").slice(0, 4000),
@@ -425,13 +441,8 @@ export function readOnlyDiff(
       `git diff ${base} ${head} exited ${result.status}: ${String(result.stderr || "").trim().slice(0, 200)}`,
     );
   }
-  let data = String(result.stdout || "");
-  if (Buffer.byteLength(data, "utf8") > maxBytes) {
-    let cut = Buffer.from(data, "utf8").subarray(0, maxBytes).toString("utf8");
-    const newline = cut.lastIndexOf("\n");
-    if (newline > 0) cut = cut.slice(0, newline);
-    data = cut + "\n[diff truncated at byte limit]\n";
-  }
+  const data = String(result.stdout || "");
+  requireWholeDiff(Buffer.byteLength(data, "utf8"), maxBytes, "bytes");
   return data;
 }
 
@@ -460,7 +471,7 @@ export function scopesDisjoint(scopes: string[]): Array<[string, string]> {
   return conflicts;
 }
 
-export function buildPiArgs(role: string, tools: string[]): string[] {
+export function buildPiArgs(role: string, tools: string[], model?: ParentModel): string[] {
   if (!Array.isArray(tools) || tools.length === 0) {
     throw new DispatchError(`role ${JSON.stringify(role)} has no tools`);
   }
@@ -492,6 +503,7 @@ export function buildPiArgs(role: string, tools: string[]): string[] {
     "--no-approve",
     "--tools",
     cleaned.join(","),
+    ...(model ? ["--provider", model.provider, "--model", model.id] : []),
   ];
 }
 
@@ -1056,7 +1068,7 @@ export function makeWorkerSpec(
   });
   const prompt = renderPrompt(brief);
   const pi = resolvePiCommand();
-  const args = [...pi.args, ...buildPiArgs(request.role, role.tools)];
+  const args = [...pi.args, ...buildPiArgs(request.role, role.tools, options.model)];
   return {
     id: `worker-${index + 1}`,
     role: request.role,

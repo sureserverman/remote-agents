@@ -148,7 +148,7 @@ instead of loading a partial toolset.
   `/planning-diagnose` reports the loaded package path, version and helper
   reachability, and an incompatible extension API fails loudly at load.
 - **Model selection:** no role definition pins a model or effort level. Dispatched
-  children inherit the parent's provider/model; no model or effort pin is passed.
+  children get the parent's current provider/model; no model or effort pin is passed.
   Existing host-managed sign-in is used in place; credentials are never copied,
   exported or logged.
 - **Continuation opt-in:** the `agent_before_settle` adapter is opt-in with
