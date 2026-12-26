@@ -6,9 +6,9 @@ description: Use when the user wants a plan for a project of any size. Triggers 
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`; an owner question uses the extension UI when it is
-> available, and a non-interactive run persists the pending question and stops
-> safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
+> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
+> pending question and stop safely. A timeout or cancellation is never consent.
 # Project Planner
 
 Create detailed, staged project plans grounded in real technical research. Every task gets a test. Every test gets a Red-Green loop. Nothing moves forward until the current task is green.
@@ -146,7 +146,7 @@ Before writing a single task, gather the technical facts. Plans built on assumpt
 
 ### Online sources
 
-Use WebSearch / WebFetch to pull documentation for every technology in scope: API formats, SDK
+Use `bash` (for example `curl`) or any web-fetch tool the session exposes to pull documentation for every technology in scope: API formats, SDK
 methods and config schemas; version-specific behavior — don't assume, check, since a method
 that exists in v3 may not exist in v2; known limitations, gotchas, deprecations and breaking
 changes; community patterns.

@@ -17,12 +17,12 @@ while implementing, not just after.
 
 ## Driver — MCP first, headless script fallback
 
-- **In the skill session (Claude Code):** prefer a **Playwright MCP** server, if one is
-  installed — navigate, set viewport, and screenshot through its tools. If none is
-  loaded, tell the user one can be enabled, then fall back to the headless script.
-- **In the `design-handoff-reproducer` subagent (bash only, no MCP):** always use the
+- **In the skill session:** prefer a **Playwright MCP** server if one is installed; if
+  none is loaded, fall back to the headless script.
+- **In the `design-handoff-reproducer` role child (`bash` only, no MCP):** always use the
   headless-script path via `npx playwright` (see below). It has `bash`, so it can serve,
   render, and screenshot without the MCP.
+
 
 ## Recipe
 

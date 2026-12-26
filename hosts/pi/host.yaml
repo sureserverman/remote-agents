@@ -36,9 +36,6 @@ rewrites:
   - glob: '**/*.md'
     pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
     replace: \1
-  - glob: '**/*.md'
-    pattern: /planning:([a-z][a-z0-9-]*)
-    replace: /\1
   - glob: skills/*/SKILL.md
     pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
     replace: '\1
@@ -49,20 +46,56 @@ rewrites:
 
       > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
 
-      > ship as data in `agents/`; an owner question uses the extension UI when it is
+      > ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
 
-      > available, and a non-interactive run persists the pending question and stops
+      > or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
 
-      > safely. A timeout or cancellation is never consent.'
+      > pending question and stop safely. A timeout or cancellation is never consent.'
   - glob: '**/*.md'
     pattern: \bBash\b
     replace: bash
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+    replace: |
+      ## Delegation
+
+      Keep input detection, normalization, the inventory, the fidelity map, the
+      reconciliation report, and its sign-off in this session — that's where the judgment
+      lives. Delegate through the package's role agents (`design-handoff-reproducer`):
+
+      - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
+        browser stacks it renders each slice with Playwright and follows the mock as it builds.
+      - **Platform best-practice** → an installed skill for the target stack where the session
+        has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
+        ships no per-surface UI agent, so there is none to brief.
+      - **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
+        rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
+        never the implementation diff or this transcript.
+
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+    replace: |
+      - **In the skill session:** prefer a **Playwright MCP** server if one is installed; if
+        none is loaded, fall back to the headless script.
+      - **In the `design-handoff-reproducer` role child (`bash` only, no MCP):** always use the
+        headless-script path via `npx playwright` (see below). It has `bash`, so it can serve,
+        render, and screenshot without the MCP.
+
+  - glob: skills/planning-projects/SKILL.md
+    pattern: 'Use WebSearch / WebFetch to pull documentation'
+    replace: 'Use `bash` (for example `curl`) or any web-fetch tool the session exposes to pull documentation'
+
+  - glob: skills/executing-plans/SKILL.md
+    pattern: 'When this session has a task-list tool \(`TodoWrite` or the like\), mirror the plan in it: one task per stage, sub-items per task, the current stage `in_progress` only when Preflight passes\. The plan''s `Status:` fields and the execution state are the record either way\.'
+    replace: 'Pi has no built-in task-list tool: the plan''s `Status:` fields and the execution state are the record.'
+
 exclude:
   - hooks/plan-continue.sh
   - hooks/run-card.sh
   - skills/executing-plans/scripts/statusline-install.py
   - skills/executing-plans/scripts/statusline-install-grok.py
   - skills/executing-plans/scripts/statusline-chain.sh
+
 features:
   - id: skills
     status: native

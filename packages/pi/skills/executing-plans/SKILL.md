@@ -6,9 +6,9 @@ description: Use when you have a planning-projects plan — Standard (staged), m
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`; an owner question uses the extension UI when it is
-> available, and a non-interactive run persists the pending question and stops
-> safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
+> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
+> pending question and stop safely. A timeout or cancellation is never consent.
 # Executing Plans
 
 Execute a plan produced by `planning-projects`. Honor the stage-gate model: tasks run through Red-Green loops, a stage's gate must pass before the next stage starts, and independent tasks are dispatched in parallel when the plan's dependency graph allows it.
@@ -200,7 +200,7 @@ These bind every fix in a run: a red test, a review finding, a failed gate, some
    decisions** — treat its absence as *"not recorded"*, never *"none apply"*, and run the
    Preflight scan.
 
-When this session has a task-list tool (`TodoWrite` or the like), mirror the plan in it: one task per stage, sub-items per task, the current stage `in_progress` only when Preflight passes. The plan's `Status:` fields and the execution state are the record either way.
+Pi has no built-in task-list tool: the plan's `Status:` fields and the execution state are the record.
 
 ## Phase 2 — Preflight
 

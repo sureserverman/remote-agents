@@ -6,9 +6,9 @@ description: Use to bring a plan written by an earlier version of this plugin up
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`; an owner question uses the extension UI when it is
-> available, and a non-interactive run persists the pending question and stops
-> safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
+> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
+> pending question and stop safely. A timeout or cancellation is never consent.
 # Migrating Plans
 
 Bring an old plan to today's format without losing a line of its history. A script reads

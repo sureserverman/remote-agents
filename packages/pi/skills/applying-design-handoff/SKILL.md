@@ -6,9 +6,9 @@ description: Use when redesigning an app to reproduce a Claude Design handoff pa
 > On Pi, `<planning-plugin>` is this package's installed folder: the folder that
 > holds `package.json` and `skills/`. In a shell command use its absolute path,
 > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
-> ship as data in `agents/`; an owner question uses the extension UI when it is
-> available, and a non-interactive run persists the pending question and stops
-> safely. A timeout or cancellation is never consent.
+> ship as data in `agents/`. Ask the owner with the extension UI (`ctx.ui.select`
+> or `ctx.ui.input`) and wait for the answer; in non-interactive mode persist the
+> pending question and stop safely. A timeout or cancellation is never consent.
 # Applying a Design Handoff
 
 Redesign an existing app so it **precisely reproduces** a Claude Design *handoff pack*.
@@ -239,17 +239,14 @@ exists — say so explicitly rather than skipping silently.
       platform capture on native) — mock rendered alongside where the pack carries one.
 - [ ] Fidelity verify loop run (separate evaluator, ≥85, max 3 iterations) or skip stated.
 
-## Delegation (Claude Code only)
-
-> **Skip this section unless you are Claude Code.** The Agent tool with
-> `subagent_type:` is a Claude Code feature; other hosts run the workflow inline.
+## Delegation
 
 Keep input detection, normalization, the inventory, the fidelity map, the
 reconciliation report, and its sign-off in this session — that's where the judgment
-lives. Delegate:
+lives. Delegate through the package's role agents (`design-handoff-reproducer`):
 
-- **Code reproduction** → `design-handoff-reproducer` (sonnet) per spec slice;
-  on browser stacks it renders each slice with Playwright and follows the mock as it builds.
+- **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
+  browser stacks it renders each slice with Playwright and follows the mock as it builds.
 - **Platform best-practice** → an installed skill for the target stack where the session
   has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
   ships no per-surface UI agent, so there is none to brief.
