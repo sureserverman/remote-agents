@@ -560,7 +560,9 @@ class ConsolePort(Protocol):
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]
     ) -> None:
-        """Re-apply the console layout on every client attach and resize. Raises; logged."""
+        """Re-apply the console layout on every client attach and resize. Raises; logged.
+
+        Between those, a mouse drag may not change the heights of the column's panes."""
         ...
 
     async def publish_session_selected(self, selected: bool | None) -> None:

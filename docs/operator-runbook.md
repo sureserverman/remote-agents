@@ -2946,6 +2946,12 @@ is in (copy-mode from the wheel, or view-mode showing a binding's output) before
 that pane, so a message, a stop or a rollover can drop you out of a scroll-back. Before that, keys
 went to the mode, and a stop's `/exit` hung there and froze the bot until it was killed.
 
+**The borders between Sessions, Limits and Feed do not drag.** A drag there used to leave the
+sessions list squeezed until the next terminal resize, because the limits pane fits its own height
+and tmux gives the rows it does not need to the feed (BL-199). The border beside the projects pane
+still drags, and so do borders in an agent's own session. The binding, `MouseDrag1Border`, is
+installed with the layout hooks, so a running console gets it on the next surface start.
+
 **The console is one window of four panes** — projects left, and on the right sessions, limits,
 then feed — and it shows an agent by **exchanging** that agent's pane into the left slot. The
 projects surface goes to live in the agent's own window until it is swapped back (DEC-040),
@@ -2979,7 +2985,8 @@ hand anyway, press `F12` first to bring the projects surface back.
 the window back in its proportions afterwards — including its own projects surface, which is
 split back in beside the sessions pane. "On the next start" is literal: nothing watches the
 panes, so a pane that dies mid-session stays dead until `remote-agents` runs again. An ordinary
-start does *not* resize anything, so a layout you adjusted by hand survives.
+start does *not* resize anything, so a layout you adjusted by hand survives until the terminal is
+next resized or attached, which puts the proportions back.
 
 **Upgrading an already-running console, which is the surface-side half of every deploy.** A
 console is a tmux session, so it outlives the code that built it: after deploying a new version,

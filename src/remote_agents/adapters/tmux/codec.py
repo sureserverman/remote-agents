@@ -1623,6 +1623,28 @@ def console_layout_hook_args(
     )
 
 
+def console_border_drag_args() -> tuple[str, ...]:
+    """Return the argv that stops a mouse drag from changing the console column's heights.
+
+    With the console's `mouse on`, tmux's own binding makes any border a handle. A drag of the
+    border under Sessions gave its rows to the limits pane, which fits itself to its table, and
+    tmux then handed the rest to the feed: the sessions list stayed squeezed until the next
+    window resize (BL-199). Refused at the press rather than put right at the release, because
+    the release is a different event for each place the pointer can be let go (tmux 3.4,
+    2026-12-26: a border, a pane, the status bar).
+
+    A mouse binding is the whole server's, so it names what it refuses. `-t =` is the pane the
+    drag began on, and only the console's right-hand column is `pane_at_right`: the border
+    beside the projects pane, and every border in another session, keep tmux's `resize-pane -M`.
+    It takes no key from an agent (DEC-093): a border is in no pane.
+    """
+    in_the_column = f"#{{&&:#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}},#{{pane_at_right}}}}"
+    return (
+        "bind-key", "-T", "root", "MouseDrag1Border",
+        "if-shell", "-F", "-t", "=", in_the_column, "", "resize-pane -M",
+    )  # fmt: skip
+
+
 def split_console_pane_args(
     target_pane: str,
     command: tuple[str, ...],
