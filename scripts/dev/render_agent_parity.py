@@ -263,10 +263,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-183",
         "staged-planning cannot write a handoff under Pi yet.",
     ),
-    ("Roll over with a note", ("pi",)): (
-        "BL-183",
-        "Pi has not been measured writing a note, or going on from one.",
-    ),
     ("Reach it from its maker's own app", ("pi",)): (
         "DEC-193",
         "Pi has no such app.",

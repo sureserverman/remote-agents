@@ -1,8 +1,9 @@
 """Which providers may roll over with a note is each vertical's declared fact (DEC-122).
 
 Claude, Codex and Grok (`cursor-agent`) were each measured writing a note where asked and
-carrying on from one, and OpenCode carrying on from one. Grok's and OpenCode's flags are read
-against their own records' verdicts.
+carrying on from one, OpenCode carrying on from one, and Pi reading one and adopting the
+rollover on its finished turn. Grok's, OpenCode's and Pi's flags are read against their own
+records' verdicts.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ _DOCS = Path(__file__).resolve().parents[2] / "docs"
 _RECORDS = {
     "cursor-agent": _DOCS / "acceptance-2026-12-21-grok-note-rollover.md",
     "opencode": _DOCS / "acceptance-2026-12-21-opencode-note-rollover.md",
+    "pi": _DOCS / "acceptance-pi-note-rollover.md",
 }
 
 
@@ -30,7 +32,7 @@ def test_only_the_measured_agents_declare_the_note_rollover() -> None:
         "codex": True,
         "opencode": True,
         "cursor-agent": True,
-        "pi": False,
+        "pi": True,
         "agy": False,
     }
 
@@ -68,4 +70,5 @@ def test_the_composition_offers_the_note_rollover_on_the_declared_profiles() -> 
         ProfileId("codex"),
         ProfileId("opencode"),
         ProfileId("cursor-agent"),
+        ProfileId("pi"),
     }
