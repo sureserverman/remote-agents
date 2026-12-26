@@ -125,29 +125,28 @@ def descriptor(
         remote_control_default=REMOTE_CONTROL_DEFAULT,
         hooks="claude",
         activity=HOOK_LICENCE,
-        # **Carried from 2.1.263, not measured** -- and the acceptance document
-        # (`docs/acceptance-2026-09-09-trust-dialogs.md` §5) is labelled as the one section
-        # that is not a measurement, because this host sets `permissions.defaultMode: "auto"`
-        # and 2.1.266 raises no dialog under it at all. Eighteen launches produced nothing to
-        # read. On a host that does ask, this is the first thing to re-measure; until then the
-        # parser's failing closed is what stands between a moved wording and a wrong keypress.
+        # **Measured on Claude Code 2.1.358 (2026-12-26)**, in a throwaway home: 2.1.358
+        # reworded the dialog and dropped the "Accessing workspace:" and "Quick safety check"
+        # lines (`docs/acceptance-2026-09-09-trust-dialogs.md` §10; capture in
+        # `tests/fixtures/panes/claude/dialog_trust.txt`). The old 2.1.263-wording dialog is
+        # no longer recognised, which is the safe direction: it fails closed rather than
+        # matching on a question it no longer asks.
         #
-        # Claude is also the one agent that rests its cursor on the **negative**, which is why
-        # this project reads the rows off the capture instead of sending a bare Enter: on this
-        # dialog a bare Enter answers "No, exit" and the agent leaves.
+        # The options are still unnumbered and the cursor still rests on the **negative**,
+        # which is why this project reads the rows off the capture instead of sending a bare
+        # Enter: on this dialog a bare Enter answers "No, exit" and the agent leaves.
         trust_dialog=TrustDialog(
-            question="Is this a project you created or one you trust?",
+            question="Trust this folder?",
             affirmative="Yes, I trust this folder",
             negative="No, exit",
             cursor="❯",
             # **Not the affirmative.** An identifier that restates an answer is two markers
             # dressed as three: any screen carrying the question and the answer — a file of
             # this project's own fixtures, displayed in a pane — satisfies both at once.
-            # `Quick safety check` is the sentence the dialog opens with and is no answer,
-            # so it is a third string a screen has to carry independently. Carried from
-            # 2.1.263 with the rest of this declaration; if a later version drops the phrase
-            # the parser stops recognising the dialog, which is the safe direction.
-            identifies_by="Quick safety check",
+            # The line 2.1.358 prints above the options is no answer, so it is a third string
+            # a screen has to carry independently. If a later version drops the phrase the
+            # parser stops recognising the dialog, which is the safe direction.
+            identifies_by="Files here can run code without asking.",
         ),
         # Measured on 2.1.280 (`docs/acceptance-2026-09-22-composer-states.md`, captures in
         # `tests/fixtures/panes/claude/`). The composer is the `❯ ` line between two full-width

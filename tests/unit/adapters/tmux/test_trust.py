@@ -7,19 +7,36 @@ from remote_agents.adapters.tmux.trust import classify_trust_capture, plan_trust
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.provider_descriptor import TrustDialog
 
-# The dialog Claude Code 2.1.263 actually draws, captured from a real pane at 120 columns.
-# Kept whole rather than trimmed to the matched markers: a classifier tuned to a fragment of
-# the thing it classifies is only tested against its own assumptions.
+# The dialog Claude Code 2.1.358 actually draws, captured from a real pane at 80 columns on
+# 2026-12-26 (`tests/fixtures/panes/claude/dialog_trust.txt`). Kept whole rather than trimmed
+# to the matched markers: a classifier tuned to a fragment of the thing it classifies is only
+# tested against its own assumptions.
 #
-# One line is not verbatim: the workspace path was replaced with a synthetic one before this
-# repository was published, because the original named an unrelated project of the author's.
-# Neither the classifier nor the key planner reads that line, so the substitution costs the
-# fixture nothing it was testing.
+# One line is not verbatim: the workspace path was replaced with a synthetic one of the same
+# length, so the boxed two-row path layout is the one measured.
 #
 # **Note what changed from the dialog this module was first written against** (kept below as
-# `_LEGACY_PROMPT`): the options are unnumbered, "No, exit" comes first, and the cursor rests
-# on it. That is the whole defect — a fixed Enter answers *no* here.
+# `_PREVIOUS_PROMPT`): 2.1.358 reworded the question to "Trust this folder?", dropped the
+# "Accessing workspace:" and "Quick safety check" lines, and prints "Files here can run code
+# without asking." above the options. The options are still unnumbered, "No, exit" comes
+# first, and the cursor rests on it — a fixed Enter answers *no* here.
 _REAL_PROMPT = """
+────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/user/dev/example/sample-project-with-a-rather-long-folder-name-for-the
+ │ -trust-capture
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+"""
+
+#: The dialog wording 2.1.263 drew, kept as the test that a moved wording fails closed.
+_PREVIOUS_PROMPT = """
 ────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
 
@@ -39,34 +56,24 @@ _REAL_PROMPT = """
  Enter to confirm · Esc to cancel
 """
 
-# The dialog as it stood when this module was written: numbered, affirmative first, and
-# pre-selected. Retained because a host in the field may still be running it, and because the
-# planner's claim is that it reads *either* layout rather than that it swapped one fixed
-# assumption for another.
-_LEGACY_PROMPT = """
-────────────────────────────────────────────────────────────────────────────────
- Accessing workspace:
-
- /home/user/dev/example/sample-project
-
- Quick safety check: Is this a project you created or one you trust? (Like your
- own code, a well-known open source project, or work from your team). If not,
- take a moment to review what's in this folder first.
-
- Claude Code'll be able to read, edit, and execute files here.
-
- Security guide
-
- ❯ 1. Yes, I trust this folder
-   2. No, exit
-
- Enter to confirm · Esc to cancel
-"""
+#: The same 2.1.358 capture with the cursor resting on "Yes, I trust this folder".
+_ON_YES = _REAL_PROMPT.replace(
+    " ❯ No, exit\n   Yes, I trust this folder",
+    "   No, exit\n ❯ Yes, I trust this folder",
+)
+assert _ON_YES != _REAL_PROMPT and "❯ Yes, I trust this folder" in _ON_YES
 
 
 def test_the_real_dialog_is_recognised() -> None:
     assert classify_trust_capture(_REAL_PROMPT, _dialog("claude")) is TrustState.AWAITING
-    assert classify_trust_capture(_LEGACY_PROMPT, _dialog("claude")) is TrustState.AWAITING
+    assert classify_trust_capture(_ON_YES, _dialog("claude")) is TrustState.AWAITING
+
+
+def test_the_previous_wording_is_no_longer_recognised_and_fails_closed() -> None:
+    """The declaration is the measured 2.1.358 words; the 2.1.263 dialog matches nothing."""
+    assert classify_trust_capture(_PREVIOUS_PROMPT, _dialog("claude")) is TrustState.UNKNOWN
+    assert plan_trust_keys(_PREVIOUS_PROMPT, _dialog("claude")) is None
+    assert plan_trust_keys(_PREVIOUS_PROMPT, _dialog("claude"), accept=False) is None
 
 
 def test_classification_fails_closed_for_ordinary_output() -> None:
@@ -82,10 +89,7 @@ def test_either_marker_alone_is_not_enough() -> None:
     talking *about* the trust prompt be reported as blocked *on* it, and the owner would be
     offered a button that sends Enter into a working agent.
     """
-    assert (
-        classify_trust_capture("Is this a project you created or one you trust?", _dialog("claude"))
-        is TrustState.UNKNOWN
-    )
+    assert classify_trust_capture("Trust this folder?", _dialog("claude")) is TrustState.UNKNOWN
     assert (
         classify_trust_capture("Yes, I trust this folder", _dialog("claude")) is TrustState.UNKNOWN
     )
@@ -99,8 +103,9 @@ def test_the_affirmative_option_must_follow_the_question() -> None:
     dialog being on screen, and the pane is what the button acts on.
     """
     reversed_order = (
+        " Files here can run code without asking.\n"
         "Yes, I trust this folder\n...much earlier output...\n"
-        "Is this a project you created or one you trust?"
+        "Trust this folder?"
     )
 
     assert classify_trust_capture(reversed_order, _dialog("claude")) is TrustState.UNKNOWN
@@ -116,13 +121,8 @@ def test_the_answer_walks_down_to_yes_when_the_cursor_rests_on_no() -> None:
 
 
 def test_the_answer_is_a_bare_confirm_when_the_cursor_already_rests_on_yes() -> None:
-    """The legacy layout still gets exactly the keys it always got.
-
-    Not a nicety: the planner's argument is that it reads the screen rather than that the
-    right answer is now "one down". A host on the older dialog must not be walked past the
-    option it is already sitting on.
-    """
-    assert plan_trust_keys(_LEGACY_PROMPT, _dialog("claude")) == ("Enter",)
+    """The planner reads where the cursor is rather than assuming it is always on "No, exit"."""
+    assert plan_trust_keys(_ON_YES, _dialog("claude")) == ("Enter",)
 
 
 def test_the_answer_walks_up_when_yes_sits_above_the_cursor() -> None:
@@ -186,26 +186,26 @@ def test_no_keys_are_planned_when_two_rows_offer_to_trust_the_folder() -> None:
 def test_declining_walks_to_the_negative_option_by_the_same_rule() -> None:
     """The other answer to the same question, planned the same way.
 
-    The cursor rests on "No, exit" in the dialog Claude Code 2.1.263 draws, so declining it is
+    The cursor rests on "No, exit" in the dialog Claude Code 2.1.358 draws, so declining it is
     a bare confirm — and that is exactly the keypress the accept path had to stop sending.
     Both plans come off one capture, so they cannot disagree about where the cursor is.
     """
     assert plan_trust_keys(_REAL_PROMPT, _dialog("claude"), accept=False) == ("Enter",)
 
 
-def test_declining_the_legacy_layout_walks_down_instead() -> None:
+def test_declining_when_the_cursor_rests_on_yes_walks_up_instead() -> None:
     """Direction is computed for the decline exactly as it is for the accept.
 
-    The legacy dialog puts the affirmative first and rests on it, so the two answers swap
-    which one needs the arrow — which is the property that makes a *fixed* decline sequence
-    as wrong as the fixed Enter this module already removed once.
+    With the cursor on the affirmative the two answers swap which one needs the arrow — which
+    is the property that makes a *fixed* decline sequence as wrong as the fixed Enter this
+    module already removed once.
     """
-    assert plan_trust_keys(_LEGACY_PROMPT, _dialog("claude"), accept=False) == ("Down", "Enter")
+    assert plan_trust_keys(_ON_YES, _dialog("claude"), accept=False) == ("Up", "Enter")
 
 
 def test_the_two_answers_differ_only_in_how_far_the_cursor_travels() -> None:
     """Same block, same cursor, same confirm — one row apart, whichever way round it is."""
-    for prompt in (_REAL_PROMPT, _LEGACY_PROMPT):
+    for prompt in (_REAL_PROMPT, _ON_YES):
         accept = plan_trust_keys(prompt, _dialog("claude"))
         decline = plan_trust_keys(prompt, _dialog("claude"), accept=False)
 
@@ -380,7 +380,7 @@ def test_one_row_carrying_both_answers_plans_nothing() -> None:
     assert plan_trust_keys(side_by_side, _dialog("codex"), accept=False) is None
 
 
-@pytest.mark.parametrize("width", [80, 40, 32])
+@pytest.mark.parametrize("width", [80, 40, 24])
 @pytest.mark.parametrize("profile", ["claude", "codex"])
 def test_a_question_broken_at_a_word_by_a_narrow_pane_is_still_asked(profile, width) -> None:
     """Drawn anew at the width, as an agent does. The console's pane is 39 on a terminal of 66."""
@@ -393,7 +393,7 @@ def test_a_question_broken_at_a_word_by_a_narrow_pane_is_still_asked(profile, wi
     narrow = "\n".join(rows)
     dialog = _dialog(profile)
     phrases = (dialog.question, dialog.affirmative, dialog.negative)
-    assert width != 32 or any(phrase not in narrow for phrase in phrases)
+    assert width != 24 or any(phrase not in narrow for phrase in phrases)
 
     assert classify_trust_capture(narrow, dialog) is TrustState.AWAITING
     for accept in (True, False):
@@ -401,6 +401,6 @@ def test_a_question_broken_at_a_word_by_a_narrow_pane_is_still_asked(profile, wi
         assert wide is not None and plan_trust_keys(narrow, dialog, accept=accept) == wide
 
 
-def test_words_on_two_sides_of_a_blank_row_are_not_the_question() -> None:
-    apart = _REAL_PROMPT.replace("Quick safety check", "Quick safety\n\n check")
+def test_words_on_two_sides_of_a_blank_row_are_not_the_identifier() -> None:
+    apart = _REAL_PROMPT.replace("without asking", "without\n\n asking")
     assert classify_trust_capture(apart, _dialog("claude")) is TrustState.UNKNOWN

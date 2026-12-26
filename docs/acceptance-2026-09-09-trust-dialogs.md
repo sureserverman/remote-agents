@@ -338,3 +338,43 @@ directory on this host, pane 160x40, the owner's `CODEX_HOME`, and left unanswer
   model line) before the dialog, so `_TRUST_SETTLE_SECONDS["codex"]` is 0.3 s, up from 0.1.
 
 With this, codex and cursor-agent no longer share a question; §6's cross-check stays the guard.
+
+---
+
+## Section 10 — claude 2.1.358 redrew its dialog (2026-12-26)
+
+`Claude Code 2.1.358` no longer draws the 2.1.263 wording section 5 carried. Captured into a
+never-asked directory in a throwaway home (login bound read-only, `permissions.defaultMode:
+"auto"`, pane 80x24, `TERM=xterm-256color`), left unanswered. This is now
+`tests/fixtures/panes/claude/dialog_trust.txt` (the workspace path is synthetic, same length):
+
+```
+
+────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/user/dev/example/sample-project-with-a-rather-long-folder-name-for-the
+ │ -trust-capture
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+```
+
+- **question** `Trust this folder?` — the same words Codex 0.158.0 uses, so the identifier is
+  what keeps the two apart. **affirmative** `Yes, I trust this folder`, **negative** `No, exit`,
+  **cursor** `❯` U+276F, still resting on the negative; still unnumbered.
+- **identifies_by** `Files here can run code without asking.` — the line 2.1.358 prints above
+  the options, and no other agent's capture carries it. At a longer path it draws the path in
+  a `│` box, wrapped over two rows; at 120 columns the same line reads
+  `Files here can run code without asking. Learn more`.
+- The `Accessing workspace:` line and the `Quick safety check` sentence are gone. The 2.1.263
+  dialog (section 5) is no longer recognised; it fails closed (`UNKNOWN`, no keys planned).
+- The old `_PRE_TRUST_SCREENS` readiness blocker for Claude stays as it is: it is a readiness
+  fact, not a dialog wording, and the dialog itself is now recognised by the classifier.
+
+The cross-check in section 6 still holds: `Files here can run code without asking.` appears in
+no other agent's capture, and no other declared identifier appears in Claude's.
