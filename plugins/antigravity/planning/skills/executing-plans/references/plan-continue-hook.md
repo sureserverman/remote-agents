@@ -26,8 +26,8 @@ every other case returns `{"decision": "allow"}`. It always exits 0 and fails op
   branch by `.claude/plan-session-bindings.json`, written only when the `PostToolUse`
   `session-bind` hook observes this conversation's own successful `plan-state.py`
   transition (never by cwd proximity), and it must have a fresh top-level sample in
-  `.claude/plan-context.json` (written by `scripts/usage-capture.py --write` from the
-  opt-in statusLine command; under 12 hours). Two conversations bound to one run are
+  `.claude/plan-context.json` (written internally by the installed
+  `scripts/statusline.py` command through `scripts/usage-capture.py`; under 12 hours). Two conversations bound to one run are
   ambiguous and refused. The hook process cwd is the plugin folder; only the payload's
   `cwd` and the gathered run root identify the project.
 - **Decision logic:** the adapter calls `hooks/plan_continue_classify.py` through its

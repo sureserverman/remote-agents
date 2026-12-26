@@ -144,8 +144,8 @@ def atomic_write(path, doc, mode=None):
                 pass
 
 
-def plan_change(path, chain=False):
-    target, data, existed = read_settings(path)
+def plan_change(path, chain=False, as_json=False):
+    target, data, existed = read_settings(path, as_json)
     if not RENDERER.is_file():
         return {"ok": False, "error": "renderer statusline.py is missing"}, target
     state = read_state(target)
@@ -192,8 +192,16 @@ def plan_change(path, chain=False):
             "state": state}, target
 
 
+def is_exact_ours(entry):
+    if not isinstance(entry, dict) or entry.get("type") != "command":
+        return False
+    if not isinstance(entry.get("command"), str):
+        return False
+    return entry == desired_entry(base_from_entry(entry))
+
+
 def apply_install(path, chain=False, json_out=False):
-    plan, target = plan_change(path, chain)
+    plan, target = plan_change(path, chain, json_out)
     if not plan.get("ok"):
         die(plan.get("error", "refused"), 2, json_out, plan)
     action = plan["action"]
@@ -203,18 +211,42 @@ def apply_install(path, chain=False, json_out=False):
         else:
             print(f"statusline already installed in {target}")
         return
-    _, data, _ = read_settings(path)
+    _, data, _ = read_settings(path, json_out)
+    if data.get("statusLine") != plan.get("current"):
+        die("settings changed while planning; no change written", 2, json_out)
     old_mode = None
     try:
         old_mode = target.stat().st_mode & 0o777
     except OSError:
         pass
-    data["statusLine"] = plan["desired"]
-    atomic_write(target, data, old_mode)
+    sp = state_path(target)
+    old_state_bytes = None
+    if sp.is_file() and not sp.is_symlink():
+        try:
+            old_state_bytes = sp.read_bytes()
+        except OSError:
+            old_state_bytes = None
     state = {"schema": SCHEMA, "installed": plan["desired"],
              "previous": plan.get("previous") if action == "chain" else
                          (plan["state"] or {}).get("previous")}
-    atomic_write(state_path(target), state, 0o600)
+    try:
+        atomic_write(sp, state, 0o600)
+    except OSError as e:
+        die(f"cannot write statusline state; settings unchanged: {e}", 3, json_out)
+    data["statusLine"] = plan["desired"]
+    try:
+        atomic_write(target, data, old_mode)
+    except OSError as e:
+        try:
+            if old_state_bytes is not None:
+                tmp = Path(str(sp) + ".restore")
+                tmp.write_bytes(old_state_bytes)
+                os.replace(tmp, sp)
+            elif sp.exists():
+                sp.unlink()
+        except OSError:
+            pass
+        die(f"cannot write settings; previous state restored: {e}", 3, json_out)
     if json_out:
         print(json.dumps({"ok": True, "action": action, "target": str(target),
                           "statusLine": plan["desired"]}, sort_keys=True))
@@ -233,10 +265,16 @@ def remove(path, json_out=False):
     state = read_state(target)
     current = data.get("statusLine")
     installed = state.get("installed") if isinstance(state, dict) else None
+    ours = (installed is not None and current == installed) or \
+        (state is None and is_exact_ours(current))
     if current is None:
         action, changed = "absent", False
-    elif (installed is not None and current == installed) or contains_our_renderer(current):
+    elif ours:
         previous = state.get("previous") if isinstance(state, dict) else None
+        if previous is None and is_exact_ours(current):
+            base = base_from_entry(current)
+            if base:
+                previous = {"type": "command", "command": base}
         if previous is not None:
             data["statusLine"] = previous
             action = "restored"
@@ -299,7 +337,7 @@ def main(argv=None):
     elif args.remove:
         remove(path, args.json)
     elif args.preview:
-        plan, _ = plan_change(path, args.chain)
+        plan, _ = plan_change(path, args.chain, args.json)
         if args.json:
             print(json.dumps(plan, sort_keys=True))
         else:

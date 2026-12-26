@@ -45,7 +45,8 @@ atexit.register(shutil.rmtree, tempfile.tempdir, ignore_errors=True)
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 BUILDS = [REPO / "plugins/claude/planning", REPO / "plugins/codex/planning",
-          REPO / "plugins/grok/planning", REPO / "packages/opencode"]
+          REPO / "plugins/grok/planning", REPO / "packages/opencode",
+          REPO / "plugins/antigravity/planning"]
 SKILLS = ("executing-plans", "planning-projects")
 
 WRAPPER = r'''

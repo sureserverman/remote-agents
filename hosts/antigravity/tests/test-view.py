@@ -4,6 +4,7 @@
     python3 hosts/antigravity/tests/test-view.py
 """
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -109,6 +110,16 @@ def main():
         check(f"{p.name} ships in the built plugin", p.is_file(), str(p))
     if FAILS:
         return 1
+    suite_tmp = Path(tempfile.mkdtemp(prefix="view-suite-"))
+    os.environ["TMPDIR"] = str(suite_tmp)
+    try:
+        return run_cases()
+    finally:
+        os.environ.pop("TMPDIR", None)
+        shutil.rmtree(suite_tmp, ignore_errors=True)
+
+
+def run_cases():
 
     # 1. Row snapshots: 0/2, 1/2, 2/2 and blocked state.
     with tempfile.TemporaryDirectory() as t:
@@ -286,6 +297,29 @@ def main():
               r.returncode == 0 and json.loads(r.stdout).get("action") == "kept-edited"
               and after.get("statusLine", {}).get("command") == "echo my-own-new-bar"
               and after.get("unrelated") is True, (r.stdout, after))
+        # a later edit to the installed command is retained on removal.
+        edit = t / "edit.json"
+        inst(["--install", "--settings", str(edit), "--json"])
+        d = json.loads(edit.read_text())
+        cmd = d["statusLine"]["command"]
+        d["statusLine"]["command"] = cmd + " --max-lines 4"
+        edit.write_text(json.dumps(d))
+        r = inst(["--remove", "--settings", str(edit), "--json"])
+        check("remove retains a later edit to our own installed command",
+              r.returncode == 0 and json.loads(r.stdout).get("action") == "kept-edited"
+              and "--max-lines 4" in json.loads(edit.read_text())["statusLine"]["command"],
+              (r.stdout, edit.read_text()))
+        # state-write failure leaves a custom chained command untouched.
+        fail_state = t / "statefail"
+        fail_state.mkdir()
+        sf_settings = fail_state / "settings.json"
+        custom_sf = {"statusLine": {"type": "command", "command": "echo user-custom"}}
+        sf_settings.write_text(json.dumps(custom_sf))
+        (fail_state / "planning-statusline-state.json").mkdir()
+        r = inst(["--install", "--chain", "--settings", str(sf_settings), "--json"])
+        check("a state-write failure preserves the custom command and settings",
+              r.returncode != 0 and json.loads(sf_settings.read_text()) == custom_sf,
+              (r.returncode, r.stdout, sf_settings.read_text()))
         # duplicate bar base refused.
         dup = t / "dup.json"
         dup.write_text(json.dumps({"statusLine": {
@@ -324,6 +358,47 @@ def main():
             check("unreadable settings fails safely and preserves content",
                   r.returncode != 0 and json.loads(unread.read_text()) == {"keep": 1},
                   (r.returncode, r.stdout))
+
+    # 4. Capture is bounded even when its child hangs.
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        spec = importlib.util.spec_from_file_location("antigravity_statusline", STATUS)
+        sl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sl)
+        slow = t / "slow-capture.py"
+        slow.write_text("import time\ntime.sleep(5)\n")
+        sl.USAGE_CAPTURE = slow
+        start = time.monotonic()
+        sl._capture(b"{}")
+        elapsed = time.monotonic() - start
+        check("a hung capture child is bounded (under 2 s)", elapsed < 2.0, elapsed)
+        # plan-view from a subdirectory resolves the same run and prints task/stage detail.
+        sub = t / "repoplan" / "nested"
+        prep, _ = make_repo(t / "repoplan")
+        sub.mkdir()
+        v = subprocess.run([sys.executable, "-B", str(VIEW), "--cwd", str(prep), "--json"],
+                           capture_output=True, text=True, timeout=15)
+        check("plan-view JSON from the repo reports the pinned group and stages",
+              v.returncode == 0 and json.loads(v.stdout).get("model", {}).get("groups"),
+              v.stdout[:300])
+        v2 = subprocess.run([sys.executable, "-B", str(VIEW), "--cwd", str(sub)],
+                            capture_output=True, text=True, timeout=15)
+        check("plan-view from a subdirectory still prints the run detail",
+              "task: 1.1 task1" in ANSI.sub("", v2.stdout), v2.stdout[:300])
+        # FIFO state file cannot hang plan-view.
+        fifo_repo = t / "fifo-repo"
+        (fifo_repo / ".claude").mkdir(parents=True)
+        os.mkfifo(fifo_repo / ".claude" / "plan-progress.json")
+        t0 = time.monotonic()
+        vf = subprocess.run([sys.executable, "-B", str(VIEW), "--cwd", str(fifo_repo)],
+                            capture_output=True, text=True, timeout=8)
+        check("a FIFO state file does not hang plan-view",
+              vf.returncode == 0 and time.monotonic() - t0 < 5, vf.stdout[:200])
+        readme_txt = (OUT / "README.md").read_text(encoding="utf-8")
+        check("README names statusline.py as the statusLine command, not usage-capture --write",
+              "scripts/statusline.py" in readme_txt
+              and "usage-capture.py --write` must run from the statusLine" not in readme_txt
+              and "do not configure `usage-capture.py" in readme_txt)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

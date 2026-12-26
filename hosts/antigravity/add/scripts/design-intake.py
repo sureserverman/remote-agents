@@ -53,15 +53,21 @@ def sha256_file(path):
 def validate_pack(path):
     if not VALIDATOR.is_file():
         raise IntakeError("pack validator is missing from the plugin")
-    r = subprocess.run([sys.executable, "-B", str(VALIDATOR), str(path)],
-                       capture_output=True, text=True, timeout=30,
-                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    try:
+        r = subprocess.run([sys.executable, "-B", str(VALIDATOR), str(path)],
+                           capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    except (OSError, subprocess.SubprocessError) as e:
+        raise IntakeError(f"pack validator could not run: {e}")
     if r.returncode != 0:
         raise IntakeError("not a usable local design pack: " + (r.stderr or r.stdout).strip()[:300])
     try:
-        return json.loads(r.stdout)
+        doc = json.loads(r.stdout)
     except ValueError:
         raise IntakeError("pack validator output was not JSON")
+    if not isinstance(doc, dict) or not isinstance(doc.get("root"), str):
+        raise IntakeError("pack validator did not name a pack root")
+    return doc
 
 
 def read_manifest(pack):
@@ -132,8 +138,13 @@ def check_declared(pack, manifest, files):
                 p = pack / rel
                 if not p.is_file():
                     raise IntakeError(f"missing snapshot file: {rel}")
-                actual = sha256_file(p)
-                if isinstance(digest, str) and digest != actual:
+                if not isinstance(digest, str) or not digest.strip():
+                    raise IntakeError(f"malformed snapshot digest for {rel}")
+                try:
+                    actual = sha256_file(p)
+                except OSError as e:
+                    raise IntakeError(f"cannot read snapshot file {rel}: {e}")
+                if digest != actual:
                     raise IntakeError(f"mismatched snapshot for {rel}")
 
 
@@ -145,44 +156,80 @@ def intake(source, dest):
     if dst.exists():
         raise IntakeError("destination exists; refusing to overwrite a pack")
     report = validate_pack(src)
-    files = collect(src)
-    _mname, manifest = read_manifest(src)
-    check_declared(src, manifest, files)
-    hashes = {rel: sha256_file(src / rel) for rel in files}
+    try:
+        root = Path(report["root"]).resolve(strict=True)
+    except (OSError, RuntimeError) as e:
+        raise IntakeError(f"pack root cannot be resolved: {e}")
+    if not root.is_dir() or not (root == src or src in root.parents):
+        raise IntakeError("pack root is not within the given source directory")
+    files = collect(root)
+    _mname, manifest = read_manifest(root)
+    check_declared(root, manifest, files)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".design-intake-", dir=str(dst.parent)))
     try:
+        hashes = {}
         for rel in files:
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src / rel, target)
+            try:
+                shutil.copyfile(root / rel, target)
+                source_hash = sha256_file(root / rel)
+                copied_hash = sha256_file(target)
+            except OSError as e:
+                raise IntakeError(f"cannot copy {rel}: {e}")
+            if source_hash != copied_hash:
+                raise IntakeError(f"source changed while importing {rel}")
+            hashes[rel] = copied_hash
             os.chmod(target, 0o444)
+        validated = {k: v for k, v in report.items() if k != "root"}
         meta = {
             "schema": "antigravity-design-intake.v1",
             "source_kind": "local-read-only-pack",
             "connector": None,
             "imported": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "snapshot": {"files": hashes},
-            "validated": report,
+            "validated": validated,
         }
         mp = tmp / "handoff-import.json"
         mp.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.chmod(mp, 0o444)
         validate_pack(tmp)
         os.replace(tmp, dst)
-    except Exception:
+    except IntakeError:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+    except Exception as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise IntakeError(f"import failed: {type(e).__name__}: {e}")
     return {"ok": True, "source_kind": "local-read-only-pack", "dest": str(dst),
-            "files": len(files), "connector": None, "manifest": report}
+            "files": len(files), "connector": None, "manifest": validated}
 
 
-def probe_connector():
-    return {"ok": True, "connector": None, "claimed": False,
-            "reason": "agy 1.6.4 exposes no documented read-only design connector tool; "
-                      "local pack intake is the only supported route (generic MCP support "
-                      "is not a design connector and Claude Design is not claimed)"}
-
+def probe_connector(bin_path=None):
+    """Scan the installed host CLI's help surface for a documented design connector."""
+    import shutil as _shutil
+    binary = bin_path or _shutil.which("agy") or "agy"
+    try:
+        r = subprocess.run([binary, "--help"], capture_output=True, text=True, timeout=8,
+                           env={**os.environ, "TERM": "dumb"})
+        out = (r.stdout or "") + (r.stderr or "")
+        if r.returncode != 0 or not out.strip():
+            raise OSError(f"exit {r.returncode}")
+        words = sorted({w for w in ("design", "figma", "connector", "claude design")
+                        if w in out.lower()})
+        return {"ok": True, "connector": None, "claimed": False,
+                "method": "installed agy --help CLI surface scan",
+                "matched_help_terms": words,
+                "reason": "no design connector command or tool route appears in the installed "
+                          "agy 1.6.4 CLI help/plugin surface; generic MCP support is not a "
+                          "design connector and Claude Design is not claimed"}
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": True, "connector": None, "claimed": False,
+                "method": "installed agy --help CLI surface scan",
+                "unavailable": str(e),
+                "reason": "host CLI help surface could not be scanned; no design connector is "
+                          "claimed and only local pack intake is available"}
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

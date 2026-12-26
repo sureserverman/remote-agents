@@ -98,6 +98,17 @@ def main():
         "live-verified everywhere; probe: test-view.py")
     check("an unsupported live claim fails",
           any("unsupported live claim" in p for p in q.validate_claim_rows(claim, ids, OUT, REPO)))
+    near = copy.deepcopy(rows)
+    next(r for r in near if r["id"] == "review-dispatch")["note"] = (
+        "provisional: live model dispatch verified working in agy 1.6.4; probe: test-dispatch.py")
+    check("a near-synonym live assertion still fails",
+          any("unsupported live claim" in p for p in q.validate_claim_rows(near, ids, OUT, REPO)))
+    deadnote = copy.deepcopy(rows)
+    next(r for r in deadnote if r["id"] == "statusline")["note"] = (
+        "offline provisional; probe: test-view.py,test-missing.py")
+    check("a dead probe filename in the note fails",
+          any("dead probe referenced in note" in p
+              for p in q.validate_claim_rows(deadnote, ids, OUT, REPO)))
     unqualified = copy.deepcopy(rows)
     next(r for r in unqualified if r["id"] == "design-sync")["note"] = (
         "works fully; probe: test-claims.py")
@@ -117,6 +128,9 @@ def main():
     check("README never claims Claude Design access from generic MCP support",
           "Claude Design access is not claimed" in readme
           and "not a design connector" in readme)
+    check("qualify docs-claim scan accepts the README and rejects a live assertion",
+          q.validate_docs_claims(OUT) == []
+          and q.BANNED_CLAIMS.search("provisional: live dispatch working now") is not None)
 
     # 3. Local design-pack intake.
     with tempfile.TemporaryDirectory() as t:
@@ -140,6 +154,33 @@ def main():
                    dest]).returncode == 0)
         check("the source pack was not modified",
               (good / "tokens.json").is_file() and (good / "handoff.json").is_file())
+        check("import metadata contains no absolute source path",
+              "/tmp" not in json.dumps(meta) and str(good) not in json.dumps(meta), meta)
+        # Nested documented layout: pack under handoff/ under a parent directory.
+        parent = t / "parent"
+        nested = parent / "handoff"
+        make_pack(nested)
+        (parent / "outside.txt").write_text("not part of the pack")
+        nested_dest = t / "nested-import"
+        r = run([INTAKE, "--source", parent, "--dest", nested_dest, "--json"])
+        check("a nested handoff/ pack imports only its own root files",
+              r.returncode == 0 and (nested_dest / "tokens.json").is_file()
+              and not (nested_dest / "outside.txt").exists(), (r.stdout, r.stderr))
+        bad_nested_parent = t / "bad-parent"
+        make_pack(bad_nested_parent / "handoff", missing_asset=True)
+        r = run([INTAKE, "--source", bad_nested_parent,
+                 "--dest", t / "bad-nested-dest", "--json"])
+        check("a nested pack still enforces missing assets and snapshot checks",
+              r.returncode != 0 and not (t / "bad-nested-dest").exists()
+              and "missing declared asset" in r.stdout, r.stdout)
+        malformed = make_pack(t / "malformed-snap")
+        mdoc = json.loads((malformed / "handoff.json").read_text())
+        mdoc["snapshot"]["files"]["components/button.json"] = None
+        (malformed / "handoff.json").write_text(json.dumps(mdoc))
+        r = run([INTAKE, "--source", malformed, "--dest", t / "malformed-dest", "--json"])
+        check("a non-string snapshot digest is rejected",
+              r.returncode != 0 and not (t / "malformed-dest").exists()
+              and "malformed snapshot digest" in r.stdout, r.stdout)
 
         missing_dest = t / "missing-dest"
         r = run([INTAKE, "--source", make_pack(t / "missing", missing_asset=True),
@@ -178,10 +219,11 @@ def main():
 
         r = run([INTAKE, "--probe-connector", "--json"])
         conn = json.loads(r.stdout) if r.stdout.strip() else {}
-        check("connector probe reports none without claiming Claude Design",
+        check("connector probe scans the CLI surface and does not claim Claude Design",
               r.returncode == 0 and conn.get("connector") is None
-              and conn.get("claimed") is False and "Claude Design is not claimed" in conn.get("reason", ""),
-              conn)
+              and conn.get("claimed") is False
+              and "CLI surface scan" in conn.get("method", "")
+              and "Claude Design is not claimed" in conn.get("reason", ""), conn)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

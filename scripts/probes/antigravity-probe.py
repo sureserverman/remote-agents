@@ -299,6 +299,13 @@ def validate_trace(trace, expected=None):
 
     Pure function: never invokes a model or a paid call.
     """
+    try:
+        return _validate_trace(trace, expected)
+    except Exception as e:
+        return False, [f"malformed trace: {type(e).__name__}: {e}"], list(MANDATORY)
+
+
+def _validate_trace(trace, expected=None):
     problems, missing = [], []
     if not isinstance(trace, dict) or trace.get("schema") != LIVE_SCHEMA:
         return False, ["trace schema is not " + LIVE_SCHEMA], list(MANDATORY)
@@ -313,7 +320,7 @@ def validate_trace(trace, expected=None):
             problems.append("stale origin: artifact version differs from the built/installed version")
         if art.get("sha256") != expected.get("sha256"):
             problems.append("stale origin: artifact sha256 differs from the built artifact")
-        if origin.get("version") not in (None, expected.get("version")):
+        if origin.get("version") != expected.get("version"):
             problems.append("stale origin: trace origin version differs")
     if origin.get("host") != "antigravity-cli":
         problems.append("origin host is not antigravity-cli")
@@ -326,11 +333,12 @@ def validate_trace(trace, expected=None):
     for e in events:
         if isinstance(e, dict) and isinstance(e.get("event"), str):
             by_kind.setdefault(e["event"], []).append(e)
+    required = {}
     for name in MANDATORY:
-        if name == "tick" and len(by_kind.get("tick", [])) >= 2:
-            continue
-        if name not in by_kind:
-            missing.append(name)
+        required[name] = required.get(name, 0) + 1
+    for name, need in required.items():
+        if len(by_kind.get(name, [])) < need:
+            missing.append(name if need == 1 else f"{name} (need {need}, got {len(by_kind.get(name, []))})")
     if missing:
         problems.append("missing mandatory event(s): " + ", ".join(sorted(set(missing))))
 
@@ -370,7 +378,8 @@ def validate_trace(trace, expected=None):
             if before and after:
                 seen_before.add(before)
                 seen_after.add(after)
-        if not ({t.get("task") for t in ticks[:2]} >= {"1.1", "1.2"}):
+        if not all(isinstance(t.get("task"), str) for t in ticks[:2]) or \
+                not ({t.get("task") for t in ticks[:2]} >= {"1.1", "1.2"}):
             problems.append("separate task ticks 1.1 and 1.2 were not both observed")
         if ticks[0].get("bar_after") != ticks[1].get("bar_before"):
             problems.append("progress rows are not contiguous across separate ticks")
@@ -394,7 +403,8 @@ def validate_trace(trace, expected=None):
     if by_kind.get("overlap"):
         o = one("overlap")
         workers = o.get("workers")
-        if not isinstance(workers, list) or len(set(workers)) < 2:
+        if (not isinstance(workers, list) or not all(isinstance(w, str) for w in workers)
+                or len(set(workers)) < 2):
             problems.append("leaked worker: overlap did not record two distinct workers")
         if o.get("disjoint") is not True or o.get("joined") is not True or o.get("cancelled") is not True:
             problems.append("leaked worker: workers were not disjoint, joined and cancelled")
@@ -435,12 +445,12 @@ def live_gate(trace, expected, invoke):
 
 
 def probe_live(bin_path, timeout, source, redact_home):
-    """Bounded live qualification report.
+    """Bounded live-qualification preflight; never claims a live exercise ran.
 
-    Runs the synthetic trace gate and checks preconditions. A real paid run is only
-    attempted when ANTIGRAVITY_LIVE_HOME names a separate already signed-in scratch
-    profile (never the user's real home and never copied credentials) plus
-    ANTIGRAVITY_LIVE_ALLOW=1; otherwise it reports the exact blocked precondition.
+    The paid model run, tmux capture, IDE loader check and connector check require a
+    human-authorized scratch profile/window; this function only reports whether the
+    preconditions exist and always returns status "blocked" until an actual live driver
+    is run, with exit status non-zero from main. No credential is read or copied.
     """
     built = Path(source) if source else BUILT_DEFAULT
     if not built.is_dir() or not (built / "plugin.json").is_file():
@@ -448,49 +458,48 @@ def probe_live(bin_path, timeout, source, redact_home):
     try:
         shown_path = "<repo>/" + str(built.resolve().relative_to(REPO_ROOT.resolve()))
     except ValueError:
-        shown_path = "<home>/" + str(built.resolve().relative_to(Path.home().resolve())) \
-            if str(built.resolve()).startswith(str(Path.home().resolve()) + "/") else "<plugin>"
-    out = {"case": "live", "schema": LIVE_SCHEMA, "artifact": {
+        shown_path = "<plugin>"
+    out = {"case": "live", "schema": LIVE_SCHEMA, "attempted_live": False,
+           "live_exercise": "not-run", "artifact": {
         "path": shown_path,
         "version": json.loads((built / "plugin.json").read_text()).get("version"),
         "sha256": tree_digest(built)}, "checks": {}, "status": "blocked", "reasons": []}
+    ver_home = Path(tempfile.mkdtemp(prefix="agy-live-"))
     try:
-        version = run(bin_path, ["--version"], Path(tempfile.mkdtemp(prefix="agy-live-")), timeout).strip()
-        out["checks"]["bin"] = {"version": version, "ok": True}
-    except ProbeError as e:
-        out["checks"]["bin"] = {"ok": False, "error": str(e)}
-        out["reasons"].append("agy binary unavailable")
-        return finish(out, str(Path.home()), redact_home)
+        try:
+            version = run(bin_path, ["--version"], ver_home, timeout).strip()
+            out["checks"]["bin"] = {"version": version, "ok": True}
+        except ProbeError as e:
+            out["checks"]["bin"] = {"ok": False, "error": str(e)}
+            out["reasons"].append("agy binary unavailable")
+            return finish(out, str(Path.home()), redact_home)
+    finally:
+        shutil.rmtree(ver_home, ignore_errors=True)
     out["checks"]["tmux"] = {"available": bool(shutil.which("tmux"))}
     if not shutil.which("tmux"):
         out["reasons"].append("tmux is unavailable for the interactive capture")
-    real_home = Path.home().resolve()
     live_home = os.environ.get("ANTIGRAVITY_LIVE_HOME")
     allowed = os.environ.get("ANTIGRAVITY_LIVE_ALLOW") == "1"
     if not live_home or not allowed:
         out["reasons"].append(
-            "no separate already signed-in scratch profile: set ANTIGRAVITY_LIVE_HOME to a "
-            "disposable signed-in home (never the user's real home or copied credentials) and "
-            "ANTIGRAVITY_LIVE_ALLOW=1 for the bounded paid run")
+            "live exercise was not run: requires a human-authorized separate signed-in "
+            "scratch profile (ANTIGRAVITY_LIVE_HOME, never the real home or copied "
+            "credentials) and ANTIGRAVITY_LIVE_ALLOW=1, plus tmux and an interactive "
+            "approval surface; this stage only performed offline checks")
     else:
         lh = Path(live_home).resolve()
+        real_home = Path.home().resolve()
         if lh == real_home:
             out["reasons"].append("refused: ANTIGRAVITY_LIVE_HOME is the user's real home, not a scratch profile")
         elif not (lh / ".gemini" / "antigravity-cli").is_dir():
             out["reasons"].append("refused: ANTIGRAVITY_LIVE_HOME is not an initialized Antigravity scratch profile")
+        elif not (lh / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified").is_file():
+            out["reasons"].append("refused: scratch profile has no existing host-managed sign-in; refusing to create/copy one")
         else:
-            out["checks"]["scratch_home"] = {"separate": True, "signed_in_marker":
-                (lh / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified").is_file()}
-            if not out["checks"]["scratch_home"]["signed_in_marker"]:
-                out["reasons"].append("scratch profile has no existing host-managed sign-in; refusing to create/copy one")
-            else:
-                out["status"] = "ready"
-                out["notes"] = [
-                    "paid exercise is time-boxed to 15 minutes and uses only the scratch profile above",
-                    "run the two-stage plan, capture the 14 mandatory events in a trace, then pass it to --trace for validation",
-                ]
-    if out["status"] != "ready" and not out["reasons"]:
-        out["reasons"].append("live qualification preconditions were not met")
+            out["reasons"].append(
+                "preflight prerequisites exist, but the paid two-stage exercise is still "
+                "not run here: run the bounded 15-minute scratch-profile exercise and "
+                "record the trace before claiming live qualification")
     return finish(out, str(Path.home()), redact_home)
 
 
@@ -501,7 +510,6 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--source", help="validate this package directory instead of fixtures")
     ap.add_argument("--trace", help="analyze a recorded live trace (JSON) without any paid call")
-    ap.add_argument("--project", help="disposable project directory for a live run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     if args.case not in ("loader", "live"):
@@ -511,8 +519,10 @@ def main(argv=None):
             try:
                 trace = json.loads(Path(args.trace).read_text(encoding="utf-8"))
                 built = Path(args.source) if args.source else BUILT_DEFAULT
+                if not (built / "plugin.json").is_file():
+                    raise ProbeError(f"wrong source: {built} is not a built plugin")
                 expected = {"version": json.loads((built / "plugin.json").read_text()).get("version"),
-                            "sha256": tree_digest(built)} if (built / "plugin.json").is_file() else None
+                            "sha256": tree_digest(built)}
                 ok, problems, missing = validate_trace(trace, expected)
             except (OSError, ValueError) as e:
                 print(f"antigravity-probe: {e}", file=sys.stderr)
@@ -531,7 +541,7 @@ def main(argv=None):
             print(f"antigravity-probe: live {result.get('status')} — "
                   f"version={result.get('artifact', {}).get('version')} "
                   f"reasons={' | '.join(result.get('reasons', []))}")
-        return 0
+        return 0 if result.get("status") == "passed" else 1
     try:
         result = probe_loader(args.bin, args.timeout, args.source, True)
     except ProbeError as e:

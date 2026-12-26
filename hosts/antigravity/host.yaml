@@ -4,85 +4,85 @@ probe_script: scripts/probes/antigravity-probe.py
 probe_date: '2026-12-26'
 skill_load_max_bytes: 24000
 rewrites:
-- glob: '**/*.md'
-  pattern: \$\{CLAUDE_PLUGIN_ROOT\}
-  replace: <planning-plugin>
-- glob: '**/*.md'
-  pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
-  replace: \1
-- glob: '**/*.md'
-  pattern: /planning:([a-z][a-z0-9-]*)
-  replace: /\1
-- glob: references/handoff-protocol.md
-  pattern: \(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)
-  replace: (on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)
-- glob: skills/*/SKILL.md
-  pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
-  replace: '\1
+  - glob: '**/*.md'
+    pattern: \$\{CLAUDE_PLUGIN_ROOT\}
+    replace: <planning-plugin>
+  - glob: '**/*.md'
+    pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
+    replace: \1
+  - glob: '**/*.md'
+    pattern: /planning:([a-z][a-z0-9-]*)
+    replace: /\1
+  - glob: references/handoff-protocol.md
+    pattern: \(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)
+    replace: (on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)
+  - glob: skills/*/SKILL.md
+    pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
+    replace: '\1
 
-    > On Antigravity, `<planning-plugin>` is this plugin''s installed folder: the folder
+      > On Antigravity, `<planning-plugin>` is this plugin''s installed folder: the folder
 
-    > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
+      > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
 
-    > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
+      > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
 
-    > quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+      > quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
 
-    > persist the pending question and stop safely. A timeout or cancellation is never
+      > persist the pending question and stop safely. A timeout or cancellation is never
 
-    > consent.'
-- glob: '**/*.md'
-  pattern: \bBash\b
-  replace: run_command
-- glob: skills/applying-design-handoff/SKILL.md
-  pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
-  replace: "## Delegation\n\nKeep input detection, normalization, the inventory, the fidelity map, the\nreconciliation report, and its sign-off in this session — that's where the judgment\nlives. Delegate with `invoke_subagent`:\n\n- **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on\n  browser stacks it renders each slice with Playwright and follows the mock as it builds.\n- **Platform best-practice** → an installed skill for the target stack where the session\n  has one; elsewhere the reproducer's own standard-components-first judgment. The plugin\n  ships no per-surface UI agent, so there is none to brief.\n- **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the\n  rubric, and the **Playwright captures** (implementation ± the pack's reference render) —\n  never the implementation diff or this transcript."
-- glob: skills/applying-design-handoff/references/playwright-capture.md
-  pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
-  replace: "- **In the skill session:** prefer a **Playwright MCP** server if one is installed; if\n  none is loaded, fall back to the headless script.\n- **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always\n  use the headless-script path via `npx playwright` (see below). It has `run_command`,\n  so it can serve, render, and screenshot without the MCP."
+      > consent.'
+  - glob: '**/*.md'
+    pattern: \bBash\b
+    replace: run_command
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+    replace: "## Delegation\n\nKeep input detection, normalization, the inventory, the fidelity map, the\nreconciliation report, and its sign-off in this session — that's where the judgment\nlives. Delegate with `invoke_subagent`:\n\n- **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on\n  browser stacks it renders each slice with Playwright and follows the mock as it builds.\n- **Platform best-practice** → an installed skill for the target stack where the session\n  has one; elsewhere the reproducer's own standard-components-first judgment. The plugin\n  ships no per-surface UI agent, so there is none to brief.\n- **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the\n  rubric, and the **Playwright captures** (implementation ± the pack's reference render) —\n  never the implementation diff or this transcript."
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+    replace: "- **In the skill session:** prefer a **Playwright MCP** server if one is installed; if\n  none is loaded, fall back to the headless script.\n- **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always\n  use the headless-script path via `npx playwright` (see below). It has `run_command`,\n  so it can serve, render, and screenshot without the MCP."
 exclude:
-- hooks/plan-continue.sh
-- hooks/run-card.sh
-- skills/executing-plans/scripts/statusline-install.py
-- skills/executing-plans/scripts/statusline-install-grok.py
-- skills/executing-plans/scripts/statusline-chain.sh
+  - hooks/plan-continue.sh
+  - hooks/run-card.sh
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
 features:
-- id: skills
-  status: native
-  note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; offline only'
-- id: agents
-  status: equivalent
-  note: 'probe: test-loader.py,test-dispatch.py — five agents ship with explicit tool arrays, subagent/mainAgent flags and excludeDefaultComponents; reviewer only read_file+send_message; no model/effort pins (provisional: live model dispatch not exercised)'
-- id: review-dispatch
-  status: equivalent
-  note: 'probe: test-dispatch.py — dispatch.py builds fresh allowlisted briefs, read-only diffs and blocks missing/unsafe reviewer roles; reviewer isolation verified offline (provisional: live model reviewer not exercised)'
-- id: parallel-dispatch
-  status: equivalent
-  note: 'probe: test-dispatch.py — WorkerPool overlaps two children, reports ids and cancels on cancel/handoff; overlapping scopes refused (provisional: live subagent overlap not exercised)'
-- id: stop-continue
-  status: equivalent
-  note: 'probe: test-continue.py,test-usage.py — root hooks.json Stop adapter with opt-in env, classifier, session-bound transition ownership, durable 0600 counter and replay guard; offline tests pass (provisional: live signed-in Antigravity Stop payload/behavior blocked)'
-- id: handoff-envelope
-  status: native
-  note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline'
-- id: plan-progress
-  status: native
-  note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered'
-- id: statusline
-  status: equivalent
-  note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output while capturing usage; offline tests pass (provisional: live Antigravity statusLine UI blocked)'
-- id: band-pane-mod
-  status: absent
-  note: 'probe: test-view.py — lost: no in-client panel or band contribution is documented for agy 1.6.4; plan-view.py provides a static stage/task/agent detail dump without interactive navigation or live worker focus'
-- id: design-sync
-  status: equivalent
-  note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset checks; probe of host tool inventory shows no documented read-only design connector, so no connector or Claude Design access is claimed (connector live test unavailable)'
-- id: context-usage
-  status: equivalent
-  note: 'probe: test-usage.py — statusLine sample stores exact input+cache tokens and window with run/session/revision/branch/model checks; context-usage override returns unknown for unsafe/stale/foreign/disabled data and keeps core thresholds/limit_source (provisional: live compaction-ceiling calibration blocked)'
-- id: run-card
-  status: equivalent
-  note: 'probe: test-recovery.py — PreInvocation adapter injects core run-card once after an explicit transcript/locator boundary in a bound session, records private recovery state, suppresses foreign/held/stale/ambiguous and supports manual fallback (provisional: live compaction payload blocked)'
-- id: commands
-  status: equivalent
-  note: 'probe: test-view.py — statusLine setup is a bundled script; utility routes use the existing bundled /backlog, /decisions and /project-maturity skills without shadowing user commands; offline statusline setup tested (provisional: live prompt/UI invocation blocked)'
+  - id: skills
+    status: native
+    note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; offline only (provisional: live behavior unverified)'
+  - id: agents
+    status: equivalent
+    note: 'probe: test-loader.py,test-dispatch.py — five agents ship with explicit tool arrays, subagent/mainAgent flags and excludeDefaultComponents; reviewer only read_file+send_message; no model/effort pins (provisional: live model dispatch not exercised)'
+  - id: review-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — dispatch.py builds fresh allowlisted briefs, read-only diffs and blocks missing/unsafe reviewer roles; reviewer isolation verified offline (provisional: live model reviewer not exercised)'
+  - id: parallel-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — WorkerPool overlaps two children, reports ids and cancels on cancel/handoff; overlapping scopes refused (provisional: live subagent overlap not exercised)'
+  - id: stop-continue
+    status: equivalent
+    note: 'probe: test-continue.py,test-usage.py — root hooks.json Stop adapter with opt-in env, classifier, session-bound transition ownership, durable 0600 counter and replay guard; offline tests pass (provisional: live signed-in Antigravity Stop payload/behavior blocked)'
+  - id: handoff-envelope
+    status: native
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline (provisional: live behavior unverified)'
+  - id: plan-progress
+    status: native
+    note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered (provisional: live behavior unverified)'
+  - id: statusline
+    status: equivalent
+    note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output while capturing usage; offline tests pass (provisional: live Antigravity statusLine UI blocked)'
+  - id: band-pane-mod
+    status: absent
+    note: 'probe: test-view.py — lost: no in-client panel or band contribution is documented for agy 1.6.4; plan-view.py provides a static stage/task/agent detail dump without interactive navigation or live worker focus'
+  - id: design-sync
+    status: equivalent
+    note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset checks; installed agy --help CLI surface scan shows no design connector command, so no connector or Claude Design access is claimed (connector live test unavailable)'
+  - id: context-usage
+    status: equivalent
+    note: 'probe: test-usage.py — statusLine sample stores exact input+cache tokens and window with run/session/revision/branch/model checks; context-usage override returns unknown for unsafe/stale/foreign/disabled data and keeps core thresholds/limit_source (provisional: live compaction-ceiling calibration blocked)'
+  - id: run-card
+    status: equivalent
+    note: 'probe: test-recovery.py — PreInvocation adapter injects core run-card once after an explicit transcript/locator boundary in a bound session, records private recovery state, suppresses foreign/held/stale/ambiguous and supports manual fallback (provisional: live compaction payload blocked)'
+  - id: commands
+    status: equivalent
+    note: 'probe: test-view.py — statusLine setup is a bundled script; utility routes use the existing bundled /backlog, /decisions and /project-maturity skills without shadowing user commands; offline statusline setup tested (provisional: live prompt/UI invocation blocked)'

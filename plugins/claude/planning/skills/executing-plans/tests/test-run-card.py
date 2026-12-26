@@ -403,7 +403,8 @@ def main():
                   f"--max-chars {limit} holds ({len(text)})")
             bad = [ln for ln in call_lines(text) if refused(ln)]
             check(not bad, f"and no call in it is cut ({bad[:1]})")
-        text = f.card("--max-chars", "1200").stdout
+        full = f.card(room=()).stdout
+        text = f.card("--max-chars", str(max(60, len(full) - 40))).stdout
         check(re.search(r"^Left out: .*After a gate's commit", text, re.M) and str(SCRIPTS) in text,
               "a card that dropped a call names it and the scripts' folder")
         # The card holds the root's path and the scripts' own. The two together are at most 240

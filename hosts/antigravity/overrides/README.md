@@ -48,8 +48,12 @@ conversation only when it observes that session's own successful `plan-state.py`
 transition; the opt-in statusLine command must run
 `python3 <planning-plugin>/scripts/usage-capture.py --write` so the bound sample carries
 fresh `current_usage`/`context_window` numbers (a rounded `used_percentage` is never
-used). Until those two pieces are wired, the continuation and recovery hooks fail open
-(allow / no card), while manual `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
+used). The statusLine command installed by the setup script is
+`python3 <planning-plugin>/scripts/statusline.py`; it records that sample internally by
+calling the sibling `scripts/usage-capture.py` (do not configure `usage-capture.py
+--write` as a separate statusLine command, because it prints JSON status rather than the
+plan bar). Until those two pieces are wired, the continuation and recovery hooks fail
+open (allow / no card), while manual `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
 and `context-usage.py --limit` remain explicit fallbacks.
 
 ## Recovery
@@ -84,8 +88,9 @@ same stdin before the core `plan-progress.py` rows, and `--remove` restores it. 
 that already runs `plan-progress.py` is refused as a duplicate bar. The installer follows
 a regular symlinked settings file, preserves every unrelated key, is idempotent, leaves
 later user edits to `statusLine` untouched on removal, and refuses malformed/unreadable
-settings without changing them. The same command records the run-bound context sample
-through `scripts/usage-capture.py --write`.
+settings without changing them. The installed `scripts/statusline.py` command records
+the run-bound context sample internally through `scripts/usage-capture.py`; it is not
+a separate `usage-capture.py --write` statusLine entry.
 
 `python3 <planning-plugin>/scripts/plan-view.py [--cwd <repo>] [--json]` prints the
 current rows plus stage, task and agent detail. Antigravity 1.6.4 documents no in-client
@@ -109,8 +114,10 @@ as pending review/trust by Antigravity; approve it only for the package you inst
   in the host environment; optional `ANTIGRAVITY_PLAN_CONTINUE_MAX` (default 3). Until
   the statusLine command and the `session-bind` hook have observed a transition, the
   lifecycle hooks fail open (allow/no card).
-- **Usage availability:** `scripts/usage-capture.py --write` must run from the statusLine
-  command to provide live context samples. Without a fresh, bound, exact sample the
+- **Usage availability:** install the statusLine command with `statusline-install.py`
+  (it runs `scripts/statusline.py`, which records the sample through
+  `scripts/usage-capture.py`); a separate `usage-capture.py --write` command only writes
+  the sample and does not render the bar. Without a fresh, bound, exact sample the
   context verdict is `unknown`; `--limit` and manual `run-card.py --root <repo>` remain
   explicit fallbacks. `context_window_size` is raw capacity, not the active
   auto-compaction ceiling; pass the measured `--limit` or exact `compaction_limit` when
@@ -126,8 +133,8 @@ as pending review/trust by Antigravity; approve it only for the package you inst
 - **Local design packs:** `python3 <planning-plugin>/scripts/design-intake.py --source
   <local-pack> --dest <new-pack>` validates the pack read-only, refuses symlinks,
   missing declared assets, denied access and mismatched snapshots, copies files
-  read-only and records snapshot metadata. `--probe-connector` reports that no
-  documented read-only design connector exists in agy 1.6.4; generic MCP support is
+  read-only and records snapshot metadata. `--probe-connector` scans the installed `agy --help` CLI surface and reports
+  that no design connector command is exposed in agy 1.6.4; generic MCP support is
   not a design connector and Claude Design access is not claimed.
 - **Roadmap/live status:** offline tests cover the adapters; live signed-in provider,
   statusLine/UI and connector behavior remain provisional/blocked until exercised in an

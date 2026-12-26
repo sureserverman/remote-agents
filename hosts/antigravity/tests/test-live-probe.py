@@ -68,8 +68,14 @@ def valid_trace(sha):
 def drop(trace, kind):
     t = copy.deepcopy(trace)
     if kind == "tick":
-        t["events"] = [e for e in t["events"] if e.get("event") != "tick"][:-1] + [
-            {"event": "tick", "task": "1.1", "bar_before": "0/2", "bar_after": "1/2"}]
+        removed = False
+        kept = []
+        for e in t["events"]:
+            if e.get("event") == "tick" and not removed:
+                removed = True
+                continue
+            kept.append(e)
+        t["events"] = kept
     else:
         t["events"] = [e for e in t["events"] if e.get("event") != kind]
     return t
@@ -86,7 +92,20 @@ def main():
 
     for kind in probe.MANDATORY:
         ok, problems, missing = probe.validate_trace(drop(good, kind), expected)
-        check(f"missing mandatory event is rejected: {kind}", not ok, (problems, missing))
+        check(f"missing mandatory event is rejected: {kind}",
+              not ok and any(kind in str(x) for x in missing + problems), (problems, missing))
+    one_tick = copy.deepcopy(good)
+    one_tick["events"] = [e for e in one_tick["events"] if e.get("event") != "tick"]
+    one_tick["events"].append({"event": "tick", "task": "1.1",
+                               "bar_before": "0/2", "bar_after": "1/2"})
+    ok, problems, missing = probe.validate_trace(one_tick, expected)
+    check("a trace with only one tick is rejected naming the second tick",
+          not ok and any("tick" in str(x) for x in missing + problems), (problems, missing))
+    malformed = copy.deepcopy(good)
+    malformed["events"][9]["workers"] = [["unhashable"]]
+    ok, problems, _ = probe.validate_trace(malformed, expected)
+    check("malformed unhashable trace fields are rejected without crashing",
+          not ok and problems, problems)
 
     mutations = [
         ("forged success (GREEN without RED)", lambda t: t["events"][3].update(after_red="other")),
@@ -133,11 +152,12 @@ def main():
         report = {}
     text = json.dumps(report)
     home = str(Path.home())
-    check("live case emits a sanitized JSON report with artifact metadata",
-          r.returncode == 0 and report.get("schema") == "antigravity-live-trace.v1"
+    check("live case emits a sanitized JSON report and blocks honestly (non-zero)",
+          r.returncode != 0 and report.get("schema") == "antigravity-live-trace.v1"
           and report.get("artifact", {}).get("version")
           and len(report.get("artifact", {}).get("sha256", "")) == 64
-          and report.get("status") in ("blocked", "ready"), (r.stdout[:400], r.stderr))
+          and report.get("status") == "blocked" and report.get("attempted_live") is False
+          and report.get("live_exercise") == "not-run", (r.returncode, r.stdout[:400], r.stderr))
     check("live report never prints the real home path or credential contents",
           home not in text and "oauth-token" not in text.lower()
           and "Authorization" not in text, text[:400])

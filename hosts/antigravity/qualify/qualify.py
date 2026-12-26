@@ -83,7 +83,7 @@ def emitted(out):
     if (out / "hooks.json").is_file():
         try:
             doc = json.loads((out / "hooks.json").read_text(encoding="utf-8"))
-            hooks = sorted(k for k in doc if isinstance(doc, dict))
+            hooks = sorted(doc.keys()) if isinstance(doc, dict) else ["<malformed hooks.json>"]
         except ValueError:
             hooks = ["<malformed hooks.json>"]
     return sk, agents, hooks
@@ -191,7 +191,52 @@ FEATURE_COMPONENTS = {
 LIVE_UNVERIFIED = {"review-dispatch", "parallel-dispatch", "stop-continue",
                    "statusline", "design-sync", "context-usage", "run-card",
                    "commands", "agents"}
-BANNED_CLAIMS = re.compile(r"\b(live-verified|certified live|works live|fully verified live)\b", re.I)
+BANNED_CLAIMS = re.compile(
+    r"\b(live[- ]?(?:verified|confirmed|proven|certified|validated)"
+    r"|(?:verified|confirmed|proven|certified|validated)\s+live"
+    r"|works\s+live"
+    r"|live\b[^.;]{0,60}\b(?:verified|confirmed|proven|certified|validated|working|works|passed))\b",
+    re.I)
+
+
+def _probe_files(repo):
+    out = set()
+    for rel in FEATURE_PROBES.values():
+        out.update(Path(x).name for x in rel)
+    for d in ("hosts/antigravity/tests", "scripts/tests", "scripts/probes"):
+        base = Path(repo) / d
+        if base.is_dir():
+            out.update(x.name for x in base.iterdir() if x.is_file())
+    return out
+
+
+def _check_probe_tokens(fid, note, repo):
+    problems = []
+    if "probe:" not in note:
+        return [f"feature {fid}: positive claim lacks a probe: reference"]
+    tail = note.split("probe:", 1)[1]
+    for sep in (" — ", " - ", ";"):
+        if sep in tail:
+            tail = tail.split(sep, 1)[0]
+    tokens = [t.strip() for t in tail.split(",") if t.strip()]
+    if not tokens:
+        return [f"feature {fid}: probe: reference names no probe"]
+    known = _probe_files(repo)
+    allowed = {Path(x).name for x in FEATURE_PROBES.get(fid, [])}
+    matched = False
+    for tok in tokens:
+        tok = tok.split()[0].strip("`'\"")
+        if "/" in tok:
+            ok = (Path(repo) / tok).is_file()
+        else:
+            ok = tok in known
+        if not ok:
+            problems.append(f"feature {fid}: dead probe referenced in note: {tok}")
+        if tok in allowed:
+            matched = True
+    if not matched:
+        problems.append(f"feature {fid}: probe reference does not name a file from its probe coverage")
+    return problems
 
 
 def validate_claim_rows(rows, ids, built, repo, probes=None):
@@ -222,8 +267,7 @@ def validate_claim_rows(rows, ids, built, repo, probes=None):
             for rel in probes[fid]:
                 if not (Path(repo) / rel).is_file():
                     problems.append(f"feature {fid}: probe file is missing: {rel}")
-            if "probe:" not in note:
-                problems.append(f"feature {fid}: positive claim lacks a probe: reference")
+            problems.extend(_check_probe_tokens(fid, note, repo))
         for rel in FEATURE_COMPONENTS.get(fid, []):
             if not (Path(built) / rel).is_file():
                 problems.append(f"feature {fid}: required component missing: {rel}")
@@ -236,6 +280,22 @@ def validate_claim_rows(rows, ids, built, repo, probes=None):
                 r"\b(provisional|unverified|blocked|not exercised|offline|unavailable)\b",
                 note, re.I):
             problems.append(f"feature {fid}: live behavior must stay qualified/provisional")
+    return problems
+
+
+def validate_docs_claims(built):
+    problems = []
+    readme = Path(built) / "README.md"
+    try:
+        text = readme.read_text(encoding="utf-8")
+    except OSError as e:
+        return [f"README.md cannot be read: {e}"]
+    if BANNED_CLAIMS.search(text):
+        problems.append("README.md carries an unsupported live claim")
+    if "usage-capture.py --write` must run from the statusLine" in text:
+        problems.append("README.md contradicts the installed statusline.py command")
+    if "Claude Design access" in text and "not claimed" not in text:
+        problems.append("README.md claims Claude Design access")
     return problems
 
 
@@ -253,6 +313,7 @@ def check_built(built, bin_path):
     ids = [f["id"] for f in features.get("features", [])]
     rows = host.get("features", [])
     problems.extend(validate_claim_rows(rows, ids, built, REPO))
+    problems.extend(validate_docs_claims(built))
 
     manifest_path = built / "plugin.json"
     try:

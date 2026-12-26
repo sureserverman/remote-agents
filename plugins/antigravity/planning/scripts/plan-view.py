@@ -9,6 +9,7 @@ panel. Exit 0 with an empty view when no plan is in flight.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,13 +22,16 @@ MISSING_UI = ("Antigravity 1.6.4 has no documented plugin panel/band contributio
               "this static view loses interactive navigation and live worker focus.")
 
 
-def read_json(path):
-    try:
-        with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
-        return doc if isinstance(doc, dict) else None
-    except (OSError, ValueError):
-        return None
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def safe_text(value, limit=200):
+    if not isinstance(value, str):
+        return ""
+    text = ANSI.sub("", value)
+    text = CONTROL.sub(" ", text)
+    return " ".join(text.split())[:limit]
 
 
 def collect(cwd):
@@ -47,29 +51,42 @@ def collect(cwd):
         lines = t.stdout.decode("utf-8", "replace").splitlines() if t.returncode == 0 else []
     except Exception:
         lines = []
-    state = read_json(os.path.join(cwd, ".claude", "plan-progress.json"))
     return {"schema": "antigravity-plan-view.v1", "cwd": cwd, "model": model,
-            "lines": lines, "state": state, "interactive": False, "missing": MISSING_UI}
+            "lines": lines, "interactive": False, "missing": MISSING_UI}
 
 
 def text_view(doc):
-    groups = doc.get("model", {}).get("groups")
+    model = doc.get("model") or {}
+    groups = model.get("groups") if isinstance(model.get("groups"), list) else []
     lines = list(doc.get("lines") or [])
-    if not lines:
+    if not lines or not groups:
         return "no plan in flight"
-    state = doc.get("state") or {}
-    detail = doc.get("model", {}).get("detail")
-    detail = detail if isinstance(detail, dict) else {}
+    pinned = next((g for g in groups if isinstance(g, dict) and g.get("role") == "pinned"),
+                  groups[0] if isinstance(groups[0], dict) else {})
+    detail = model.get("detail") if isinstance(model.get("detail"), dict) else {}
     lines.append("")
-    lines.append(f"stage: {state.get('stage', '?')} phase: {state.get('phase', '?')}")
-    task = state.get("task", "?")
-    desc = state.get("task_desc", "") or ""
-    lines.append(f"task: {task} {desc}".rstrip())
+    lines.append(f"stage: {safe_text(str(pinned.get('stage', '?')))} "
+                 f"phase: {safe_text(str(pinned.get('phase', '?')))}")
+    task = safe_text(str(pinned.get("task", "?")))
+    title = ""
+    for stage in detail.get("stages") if isinstance(detail.get("stages"), list) else []:
+        if isinstance(stage, dict):
+            for row in stage.get("tasks") if isinstance(stage.get("tasks"), list) else []:
+                if isinstance(row, dict) and str(row.get("id")) == task:
+                    title = safe_text(str(row.get("title", "")))
+    lines.append(f"task: {task} {title}".rstrip())
     lines.append("agent: not recorded in plan-state; Antigravity subagents live in its "
                  "separate subagent list (use manage_subagents)")
     for stage in detail.get("stages") if isinstance(detail.get("stages"), list) else []:
-        if isinstance(stage, dict):
-            lines.append(f"  stage {stage.get('number', '?')}: {stage.get('name', '')}")
+        if not isinstance(stage, dict):
+            continue
+        lines.append(f"  stage {safe_text(str(stage.get('number', '?')))}: "
+                     f"{safe_text(str(stage.get('name', '')))}")
+        for row in stage.get("tasks") if isinstance(stage.get("tasks"), list) else []:
+            if isinstance(row, dict):
+                lines.append(f"    task {safe_text(str(row.get('id', '?')))} "
+                             f"[{safe_text(str(row.get('status', '?')))}] "
+                             f"{safe_text(str(row.get('title', '')))}".rstrip())
     lines.append(f"interactivity: {doc.get('missing')}")
     return "\n".join(lines)
 def main(argv=None):

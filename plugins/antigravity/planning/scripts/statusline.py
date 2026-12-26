@@ -21,16 +21,24 @@ PLAN_PROGRESS = PLUGIN / "skills" / "executing-plans" / "scripts" / "plan-progre
 USAGE_CAPTURE = HERE / "usage-capture.py"
 MAX_STDIN = 256 * 1024
 BASE_TIMEOUT = 1.5
-BAR_TIMEOUT = 2.5
+CAPTURE_TIMEOUT = 1.0
 
 
-def _capture(raw_payload):
+def _timeout(name, default):
     try:
-        spec = importlib.util.spec_from_file_location("antigravity_usage_capture",
-                                                      USAGE_CAPTURE)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.record(raw_payload)
+        value = float(os.environ.get(name, default))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _capture(raw):
+    try:
+        subprocess.run([sys.executable, "-B", str(USAGE_CAPTURE), "--write"],
+                       input=raw, capture_output=True,
+                       timeout=_timeout("ANTIGRAVITY_STATUSLINE_CAPTURE_TIMEOUT",
+                                        CAPTURE_TIMEOUT),
+                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     except Exception:
         pass
 
@@ -99,7 +107,6 @@ def main(argv=None):
     if not isinstance(payload, dict):
         payload = {}
     cwd = _cwd(payload)
-    _capture(payload)
     pieces = []
     base = args.base.strip()
     if base:
@@ -107,10 +114,12 @@ def main(argv=None):
         if base_out:
             pieces.append(base_out)
     if "plan-progress.py" not in base and "statusline.py" not in base:
-        bar = _run([sys.executable, "-B", str(PLAN_PROGRESS)], raw, cwd, BAR_TIMEOUT)
+        bar_timeout = _timeout("ANTIGRAVITY_STATUSLINE_BAR_TIMEOUT", 5.0)
+        bar = _run([sys.executable, "-B", str(PLAN_PROGRESS)], raw, cwd, bar_timeout)
         if bar:
             pieces.append(bar)
     text = _bound("\n".join(pieces), max(0, args.max_lines), max(0, args.max_bytes))
+    _capture(raw)
     if text:
         sys.stdout.write(text + "\n")
     return 0
