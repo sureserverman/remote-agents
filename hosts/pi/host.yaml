@@ -171,7 +171,7 @@ features:
     note: 'probe: test-continue.py — opt-in agent_before_settle adapter uses core classifier --inputs, positive session-to-run binding, durable per-run/key 0600 counter, sanitized custom_message and fails open on abort/stale/pending/malformed/timeout/counter-write failure; repairing and owed master close-out continue (provisional: live provider continuation not exercised)'
   - id: handoff-envelope
     status: native
-    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py,scripts/tests/test-host-interchange.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, and cross-host crossings involving this build cover same-root and v2 destination adoption with refusal paths (provisional: live behavior unverified)'
   - id: plan-progress
     status: native
     note: 'probe: test-view.py,test-build.py — core plan-state.py and plan-progress.py ship unchanged in the package; the Pi widget/plan-view read plan-progress.py --json ordering, palette colors and width rules (provisional: live visual behavior unverified)'

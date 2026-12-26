@@ -64,7 +64,7 @@ features:
     note: 'probe: test-continue.py,test-usage.py — root hooks.json Stop adapter with opt-in env, classifier, session-bound transition ownership, durable 0600 counter and replay guard; offline tests pass (provisional: live signed-in Antigravity Stop payload/behavior blocked)'
   - id: handoff-envelope
     status: native
-    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline (provisional: live behavior unverified)'
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py,scripts/tests/test-host-interchange.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline, and cross-host crossings involving this build cover same-root and v2 destination adoption with refusal paths (provisional: live behavior unverified)'
   - id: plan-progress
     status: native
     note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered (provisional: live behavior unverified)'
