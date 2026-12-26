@@ -61,6 +61,11 @@ agy_limits_source = "off"
 # https://ollama.com/api/balance, at most once a minute.
 ollama-cloud = "off"
 
+# OpenRouter: the free requests used today and the credit. "on" lets the service and the console each
+# read that key and call https://openrouter.ai/api/v1/key and https://openrouter.ai/api/v1/credits, at
+# most once a minute. Neither call sends a prompt.
+openrouter = "off"
+
 [rollover]
 # Whether the service rolls a session over on its own when the session's workflow hands off. It
 # launches a fresh session in the same project and profile, asks it to adopt the handoff, and

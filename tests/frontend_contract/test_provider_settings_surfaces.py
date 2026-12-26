@@ -22,6 +22,7 @@ from backends import SessionUseCaseDouble, backend_for
 from keyed_accounts import FakeKeys, FakeSwitch, KeyedAccount
 from surfaces import surface_pairs
 
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -288,7 +289,7 @@ async def _telegram_word(account: KeyedAccount) -> str:
     title = account.setting.spec.title
     labels = [unmarked(unpadded(b.text)) for row in screen.keyboard for b in row]
     said = _plain(screen.text)
-    assert "entered in the console: Settings, Usage limits, Ollama Cloud." in said
+    assert f"entered in the console: Settings, Usage limits, {account.setting.name}." in said
     return next(label for label in labels if label.startswith(title)).removeprefix(f"{title}: ")
 
 
@@ -309,17 +310,19 @@ KEYED = surface_pairs(telegram=_telegram_word, tui=_tui_word)
 
 
 @pytest.mark.parametrize(("surface", "drive"), KEYED, ids=[name for name, _ in KEYED])
+@pytest.mark.parametrize("id", [str(account.id) for account in account_descriptors()])
 @pytest.mark.parametrize(
-    ("switch", "agents", "kept", "word"),
+    ("switch", "agents", "own", "word"),
     [
-        ("off", ("Pi's key",), {}, "off"),
-        ("on", ("Pi's key",), {"ollama-cloud": "k"}, "on · Pi's key"),
-        ("on", (), {"ollama-cloud": "k"}, "on · own key"),
-        ("on", (), {}, "on · no key"),
+        ("off", ("Pi's key",), False, "off"),
+        ("on", ("Pi's key",), True, "on · Pi's key"),
+        ("on", (), True, "on · own key"),
+        ("on", (), False, "on · no key"),
     ],
 )
 async def test_both_surfaces_say_whose_key_an_account_uses(
-    surface, drive, switch: str, agents: tuple[str, ...], kept: dict[str, str], word: str
+    surface, drive, id: str, switch: str, agents: tuple[str, ...], own: bool, word: str
 ) -> None:
-    account = KeyedAccount(switch=FakeSwitch(switch), agents=agents, keys=FakeKeys(kept))
+    keys = FakeKeys({id: "k"} if own else {})
+    account = KeyedAccount(id, FakeSwitch(switch), keys, agents)
     assert await drive(account) == word, surface

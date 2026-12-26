@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
@@ -16,13 +18,23 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from html import unescape
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from fake_telegram import FakeChat
+from loopback_http import LoopbackServer
+from textual.widgets import OptionList
 
 from remote_agents.adapters.accounts import http, registry
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import LimitsPaneScreen
+from remote_agents.adapters.tui.screens.settings import SettingsScreen, limits_row
 from remote_agents.application.backend import Backend
 from remote_agents.application.limit_accounts import KeysHeld
 from remote_agents.application.limit_stops import limit_reset_reader
@@ -507,3 +519,128 @@ def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:
         if isinstance(call, ast.Call) and ast.unparse(call.func) == "limit_reset_reader"
     ]
     assert handed == ["rollover_limits(descriptors, backend.account_limits)"]
+
+
+# --- A key of the owner's own, both surfaces, and a host on this machine ----------------------
+
+ROUTER = AccountId("openrouter")
+
+
+class _Host(BaseHTTPRequestHandler):
+    """OpenRouter's documented answers, with figures no fixture has."""
+
+    seen: list[str] = []
+    answers = {
+        "/openrouter.ai/api/v1/key": {
+            "usage": 4.25,
+            "usage_daily": 0.5,
+            "usage_monthly": 3.75,
+            "free_model_daily_requests": {"used": 250, "limit": 1000, "remaining": 750},
+        },
+        "/openrouter.ai/api/v1/credits": {"total_credits": 25, "total_usage": 4.25},
+    }
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.seen.append(self.path)
+        body = json.dumps({"data": self.answers[self.path]}).encode()
+        allowed = self.headers["Authorization"] == f"Bearer {KEY}"
+        self.send_response(200 if allowed else 401)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None: ...
+
+
+@pytest.fixture
+def host(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The readers' own opener, sent to a server on this machine; yields what it was asked."""
+    _Host.seen = []
+    server = LoopbackServer(("127.0.0.1", 0), _Host)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    real = http._open
+
+    def here(request: urllib.request.Request, timeout: float) -> object:
+        address = f"http://127.0.0.1:{server.server_port}/{request.host}{request.selector}"
+        sent = urllib.request.Request(address, headers=request.headers)
+        for name, value in request.unredirected_hdrs.items():
+            sent.add_unredirected_header(name, value)
+        return real(sent, timeout)
+
+    monkeypatch.setattr(http, "_open", here)
+    yield _Host.seen
+    server.shutdown()
+    server.server_close()
+
+
+async def _pane(backend: Backend, preferences: Path) -> list[str]:
+    """The console's limits pane, drawn by the real screen at the owner's 73 cells."""
+    app = RemoteAgentsTui(TuiContext(backend, (), lambda _id: (), preferences_path=preferences))
+    async with app.run_test(size=(77, 30)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        for _ in range(200):  # the accounts are asked beside the screen
+            await pilot.pause(0.02)
+            drawn = [str(pane.get_option_at_index(at).prompt) for at in range(pane.option_count)]
+            if any("no key found" in line for line in drawn):  # Ollama Cloud's, on with no key
+                return drawn
+        raise AssertionError(f"the pane drew no reading: {drawn}")
+
+
+async def _limits(backend: Backend) -> str:
+    """The bot's `/limits`, as text."""
+    chat = FakeChat()
+    await build_private_bot(7, 11, backend=backend).limits_command(
+        chat.message_update("/limits"), None
+    )
+    return unescape(re.sub(r"<[^>]+>", "", "\n".join(m.text for m in chat.bot_messages)))
+
+
+async def _switch_in_the_console(backend: Backend, preferences: Path) -> None:
+    """Settings, the account's row, and the row of its step that turns it on or off."""
+    app = RemoteAgentsTui(TuiContext(backend, (), lambda _id: (), preferences_path=preferences))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(SettingsScreen(limits_row(backend.limit_accounts[ROUTER])))
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        choices.highlighted = choices.get_option_index("switch")
+        await pilot.press("enter")
+        await pilot.pause()
+
+
+async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces_and_off_is_silent(
+    tmp_path: Path, host: list[str]
+) -> None:
+    """Red if either surface draws another figure, or an account that is off is asked."""
+    limits = '\n[limit_accounts]\nollama-cloud = "on"\n'
+    preferences = tmp_path / "preferences.json"
+    with _home(tmp_path, {}, limits) as compose:
+        config, backend = compose()
+        await backend.limit_accounts[ROUTER].keys.set(ROUTER, KEY)
+        assert "openrouter" not in "\n".join(await _pane(backend, preferences))
+        assert "openrouter" not in await _limits(backend) and host == []
+
+        await _switch_in_the_console(backend, preferences)
+
+        assert 'openrouter = "on"' in config.read_text(encoding="utf-8")
+        *_, header, row = await _pane(backend, preferences)
+        assert header.split() == ["free", "today", "↻", "credit"], header
+        assert row.split()[:3] == ["openrouter", "██░░░░░░", "25%"], row
+        assert row.rstrip().endswith("$20.75 left of $25"), row
+        said = (await _limits(backend)).split("\n\n")[-1]
+        assert "openrouter · via OpenRouter API · own key" in said, said
+        assert "free today ██░░░░░░  25%" in said
+        assert "250 of 1,000 free requests used today · 750 left" in said
+        assert "credit: $20.75 left of $25 · $4.25 spent" in said
+        assert "today: $0.50 spent" in said and "month: $3.75 spent" in said
+        assert host == list(_Host.answers), "two calls, and one reading a minute"
+
+        await _switch_in_the_console(backend, preferences)
+        asked = len(host)
+
+        assert 'openrouter = "off"' in config.read_text(encoding="utf-8")
+        assert "openrouter" not in "\n".join(await _pane(backend, preferences))
+        assert "openrouter" not in await _limits(backend)
+        assert len(host) == asked
