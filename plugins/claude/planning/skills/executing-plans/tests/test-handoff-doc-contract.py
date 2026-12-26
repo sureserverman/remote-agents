@@ -115,6 +115,7 @@ for path in copies:
 BUILT = [ROOT / 'plugins' / h / 'planning/skills/executing-plans/references/session-handoff.md'
          for h in ('claude', 'codex', 'grok', 'antigravity')]
 BUILT.append(ROOT / 'packages/opencode/skills/executing-plans/references/session-handoff.md')
+BUILT.append(ROOT / 'packages/pi/skills/executing-plans/references/session-handoff.md')
 for path in BUILT:
     rel = path.relative_to(ROOT)
     on = section(path.read_text(), '## On `handoff`') or ''

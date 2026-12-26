@@ -299,8 +299,11 @@ def npm_pack_checks():
     if not npm:
         print("SKIP  npm unavailable — package packing not measured")
         return
+    # npm 11 enables Node's module compile cache and writes node-compile-cache under
+    # TMPDIR; keep the runner's per-check TMPDIR clean.
+    env = {**os.environ, "NODE_DISABLE_COMPILE_CACHE": "1"}
     r = subprocess.run([npm, "pack", "--dry-run", "--json"], cwd=OUT,
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, env=env)
     listing = []
     if r.returncode == 0:
         try:
@@ -322,7 +325,7 @@ def npm_pack_checks():
         dest = Path(t) / "packed"
         dest.mkdir()
         pr = subprocess.run([npm, "pack", "--pack-destination", str(dest), "--json"],
-                            cwd=OUT, capture_output=True, text=True, timeout=60)
+                            cwd=OUT, capture_output=True, text=True, timeout=60, env=env)
         if pr.returncode != 0:
             check("npm pack writes a tarball", False, (pr.stderr or pr.stdout)[-500:])
             return

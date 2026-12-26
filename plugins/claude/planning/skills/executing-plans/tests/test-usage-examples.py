@@ -46,7 +46,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 BUILDS = [REPO / "plugins/claude/planning", REPO / "plugins/codex/planning",
           REPO / "plugins/grok/planning", REPO / "packages/opencode",
-          REPO / "plugins/antigravity/planning"]
+          REPO / "plugins/antigravity/planning", REPO / "packages/pi"]
 SKILLS = ("executing-plans", "planning-projects")
 
 WRAPPER = r'''
