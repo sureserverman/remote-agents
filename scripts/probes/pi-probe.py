@@ -1,0 +1,720 @@
+#!/usr/bin/env python3
+"""Measure the Pi package loader and extension protocol without a login or model.
+
+  python3 scripts/probes/pi-probe.py --case loader [--json]
+
+The loader case builds miniature Pi packages in a throwaway HOME and records what
+`pi 1.11.0` actually resolves:
+  - a local package in agent settings loads its explicit `pi` manifest: skills
+    listed as `skill:<name>`, extension commands listed with their source paths, and
+    extension-registered tools visible from `pi.getAllTools()` at session_start;
+  - RPC commands are correlated by request ID;
+  - project packages in `.pi/settings.json` load only with `--approve` (not with
+    `--no-approve`), and a package resource filter disables one skill while keeping
+    the rest;
+  - two packages shipping the same skill name collide: the first wins, the loser is
+    reported in the interactive startup warnings (not in RPC `get_commands`);
+  - `/reload` in an interactive session re-runs the extension factory once, emits
+    session_start reason "reload", and keeps one registration of each command;
+  - a broken extension is reported by `pi list` while the package still shows, and
+    RPC startup fails with the extension error instead of silently omitting it;
+  - the installed read tool truncates at 51200 bytes or 2000 lines with the sentinel
+    past the limit dropped, while explicit `/skill:name` expansion carries a body past
+    51200 bytes in full;
+  - an unavailable binary, timeout, empty response and wrong source are refusals.
+
+Only redacted component lists, size boundaries and diagnostics are printed. Scratch
+paths are replaced by <home> and no credential is read.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+SENTINEL_WITHIN = "FINAL-INSTRUCTION-WITHIN"
+SENTINEL_PAST = "FINAL-INSTRUCTION-PAST"
+TAIL_SENTINEL = "BIG-TAIL-SENTINEL"
+
+
+class ProbeError(Exception):
+    """A measured refusal; exit 1 and never a traceback."""
+
+
+def base_env(home, agent_dir=None, extra=None):
+    env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+           "TERM": "dumb", "LANG": os.environ.get("LANG", "C.UTF-8"),
+           "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
+           "PI_OFFLINE": "1",
+           "TMPDIR": str(Path(home) / "tmp")}
+    os.makedirs(env["TMPDIR"], exist_ok=True)
+    if agent_dir is not None:
+        env["PI_CODING_AGENT_DIR"] = str(agent_dir)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def run(bin_path, args, home, timeout, cwd=None, input_text=None, agent_dir=None,
+        expect=True, check=True):
+    try:
+        r = subprocess.run([str(bin_path), *args], cwd=str(cwd or home),
+                           env=base_env(home, agent_dir), input=input_text,
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ProbeError(f"timeout after {timeout}s running `{Path(bin_path).name} "
+                         f"{' '.join(args[:2])}`")
+    except OSError as e:
+        raise ProbeError(f"cannot run `{bin_path}`: {e}")
+    if check and r.returncode != 0:
+        detail = (r.stderr or r.stdout).strip().splitlines()
+        raise ProbeError(f"`{Path(bin_path).name} {' '.join(args[:2])}` exited "
+                         f"{r.returncode}" + (f": {detail[-1][:300]}" if detail else ""))
+    if expect and not r.stdout.strip():
+        raise ProbeError(f"empty response from `{Path(bin_path).name} "
+                         f"{' '.join(args[:2])}`")
+    return r
+
+
+def rpc(bin_path, home, agent_dir, project, commands, timeout, extra_args=()):
+    """Run an offline RPC session, sending JSONL commands and returning responses."""
+    payload = "".join(json.dumps(c) + "\n" for c in commands)
+    args = ["--offline", "--no-mcp", "--mode", "rpc", "--no-session", *extra_args]
+    r = run(bin_path, args, home, timeout, cwd=project, input_text=payload,
+            agent_dir=agent_dir, expect=False, check=False)
+    responses, events = {}, []
+    for line in r.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("type") == "response" and "id" in rec:
+            responses[rec["id"]] = rec
+        else:
+            events.append(rec)
+    return r, responses, events
+
+
+def write_agent(agent_dir, settings):
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    (agent_dir / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+def skill_text(name, description, body):
+    return f"---\nname: {name}\ndescription: {description}\n---\n{body}\n"
+
+
+def make_package(root, name, skills, extension=None):
+    root.mkdir(parents=True, exist_ok=True)
+    for sname, (desc, body) in skills.items():
+        d = root / "skills" / sname
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(skill_text(sname, desc, body), encoding="utf-8")
+    manifest = {"name": name, "version": "1.0.0", "keywords": ["pi-package"],
+                "pi": {"skills": ["./skills"]}}
+    if extension is not None:
+        d = root / "ext"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.ts").write_text(extension, encoding="utf-8")
+        manifest["pi"]["extensions"] = ["./ext/index.ts"]
+    (root / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def registering_extension(log_path, command="probe-hello", tool="probe_tool"):
+    return f"""import type {{ ExtensionAPI }} from "@earendil-works/pi-coding-agent";
+import {{ Type }} from "typebox";
+import fs from "node:fs";
+const LOG = {json.dumps(str(log_path))};
+export default function (pi: ExtensionAPI) {{
+  pi.registerCommand({json.dumps(command)}, {{
+    description: "probe extension command",
+    handler: async () => {{}},
+  }});
+  pi.registerTool({{
+    name: {json.dumps(tool)},
+    label: "Probe Tool",
+    description: "probe tool",
+    parameters: Type.Object({{}}),
+    async execute() {{ return {{ content: [], details: {{}} }}; }},
+  }});
+  pi.on("session_start", async (event) => {{
+    fs.writeFileSync(LOG, JSON.stringify({{
+      reason: event.reason,
+      tools: pi.getAllTools().map((t: any) => t.name).sort(),
+      commands: pi.getCommands().map((c: any) => c.name).sort(),
+    }}));
+  }});
+}}
+"""
+
+
+def aborting_extension(log_path):
+    return f"""import type {{ ExtensionAPI }} from "@earendil-works/pi-coding-agent";
+import fs from "node:fs";
+const LOG = {json.dumps(str(log_path))};
+export default function (pi: ExtensionAPI) {{
+  pi.on("before_agent_start", async (event, ctx) => {{
+    const prompt = event.prompt ?? "";
+    fs.writeFileSync(LOG, JSON.stringify({{
+      messageType: event.messageType,
+      length: prompt.length,
+      hasTail: prompt.includes({json.dumps(TAIL_SENTINEL)}),
+      hasExtra: prompt.includes("EXTRA-ARG"),
+      hasSkillTag: prompt.includes("<skill"),
+    }}));
+    ctx.abort();
+  }});
+}}
+"""
+
+
+def command_summary(responses, cid="c1"):
+    rec = responses.get(cid)
+    if not isinstance(rec, dict) or not rec.get("success"):
+        return None
+    data = rec.get("data")
+    return data.get("commands") if isinstance(data, dict) else None
+
+
+def names(commands, source=None):
+    out = []
+    for c in commands or []:
+        if source is None or c.get("source") == source:
+            out.append(c.get("name"))
+    return sorted(x for x in out if isinstance(x, str))
+
+
+def package_extension_names(commands):
+    out = []
+    for c in commands or []:
+        if c.get("source") != "extension":
+            continue
+        info = c.get("sourceInfo") or {}
+        if info.get("origin") == "package":
+            out.append(c.get("name"))
+    return sorted(x for x in out if isinstance(x, str))
+
+
+def skill_sources(commands):
+    out = {}
+    for c in commands or []:
+        if c.get("source") == "skill":
+            info = c.get("sourceInfo") or {}
+            out[c.get("name")] = {"path": info.get("path"), "source": info.get("source")}
+    return out
+
+
+def command_sources(commands):
+    out = {}
+    for c in commands or []:
+        if c.get("source") != "extension":
+            continue
+        info = c.get("sourceInfo") or {}
+        if info.get("origin") != "package":
+            continue
+        out[c.get("name")] = {"path": info.get("path"), "source": info.get("source")}
+    return out
+
+
+def tmux_available():
+    return bool(shutil.which("tmux"))
+
+
+def tmux_start(session, home, agent_dir, project, bin_path, wait_text, timeout):
+    kick = Path(home) / f"{session}.sh"
+    kick.write_text(
+        "#!/bin/sh\n"
+        f"cd {shlex.quote(str(project))} || exit 1\n"
+        f"export HOME={shlex.quote(str(home))}\n"
+        f"export PI_CODING_AGENT_DIR={shlex.quote(str(agent_dir))}\n"
+        f"export TMPDIR={shlex.quote(str(Path(home) / 'tmp'))}\n"
+        "export PI_OFFLINE=1 TERM=xterm-256color\n"
+        f"exec {shlex.quote(str(bin_path))} --offline --no-mcp --tui-mode regular\n",
+        encoding="utf-8")
+    kick.chmod(0o755)
+    if subprocess.run(["tmux", "kill-session", "-t", session],
+                      capture_output=True).returncode == 0:
+        pass
+    r = subprocess.run(["tmux", "new-session", "-d", "-s", session, "-x", "140",
+                        "-y", "40", str(kick)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ProbeError(f"tmux could not start a session: {r.stderr.strip()[:200]}")
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        cap = subprocess.run(["tmux", "capture-pane", "-p", "-t", session],
+                             capture_output=True, text=True)
+        last = cap.stdout
+        if wait_text and wait_text in last:
+            return last
+        time.sleep(0.2)
+    return last
+
+
+def tmux_send(session, text):
+    subprocess.run(["tmux", "send-keys", "-t", session, text, "Enter"], check=True)
+
+
+def tmux_stop(session):
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-c"], capture_output=True)
+    time.sleep(0.3)
+    subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+
+
+def parse_commands(commands, label):
+    if not isinstance(commands, list):
+        raise ProbeError(f"{label}: get_commands returned no commands list")
+    return commands
+
+
+def find_pi_package(bin_path):
+    p = Path(bin_path)
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    for parent in [p, *p.parents]:
+        manifest = parent / "package.json"
+        if manifest.is_file():
+            try:
+                doc = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if doc.get("name") == "@earendil-works/pi-coding-agent":
+                return parent
+    raise ProbeError(f"cannot locate the installed Pi package from {bin_path}")
+
+
+def measure_read_limits(bin_path, home, timeout):
+    pkg = find_pi_package(bin_path)
+    index = pkg / "dist" / "index.js"
+    node = shutil.which("node")
+    if not index.is_file() or not node:
+        result = {"error": "installed node_modules package or node is unavailable"}
+        if not index.is_file():
+            result["detail"] = "dist/index.js not found"
+        else:
+            result["detail"] = "node not on PATH"
+        return result
+    script = r"""
+const mod = await import(process.argv[2]);
+const maxB = mod.DEFAULT_MAX_BYTES, maxL = mod.DEFAULT_MAX_LINES;
+const check = (content, sentinel) => {
+  const r = mod.truncateHead(content);
+  return { truncated: r.truncated, by: r.truncatedBy,
+           loaded: r.content.includes(sentinel) };
+};
+const lineB = (n, sentinel) => {
+  const lines = Array.from({ length: n - 1 }, () => "x");
+  lines.push(sentinel);
+  return lines.join("\n") + "\n";
+};
+const byteB = (count, sentinel) => ("x".repeat(99) + "\n").repeat(count) + sentinel + "\n";
+const out = {
+  max_bytes: maxB, max_lines: maxL,
+  bytes_within: check(byteB(Math.floor((maxB - 200) / 100), "S1"), "S1"),
+  bytes_past: check(byteB(Math.floor((maxB + 2000) / 100), "S2"), "S2"),
+  lines_within: check(lineB(maxL - 1, "L1"), "L1"),
+  lines_past: check(lineB(maxL + 1, "L2"), "L2"),
+};
+console.log(JSON.stringify(out));
+"""
+    try:
+        r = subprocess.run([node, "--input-type=module", "-", str(index)],
+                           input=script, capture_output=True, text=True, timeout=timeout,
+                           env=base_env(home))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"error": f"read-limit measurement failed: {type(e).__name__}"}
+    if r.returncode != 0:
+        return {"error": "read-limit measurement exited non-zero",
+                "detail": (r.stderr or "").strip()[-200:]}
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"error": "read-limit measurement did not print JSON"}
+
+
+def sanitize(out, home):
+    text = json.dumps(out, sort_keys=True)
+    text = text.replace(str(home), "<home>")
+    cleaned = json.loads(text)
+    cleaned["redacted"] = str(home) not in json.dumps(cleaned)
+    return cleaned
+
+
+def probe_loader(bin_path, timeout, source, redact_home):
+    home = Path(tempfile.mkdtemp(prefix="pi-probe-"))
+    out = {"case": "loader", "bin": Path(bin_path).name}
+    try:
+        version = run(bin_path, ["--version"], home, timeout).stdout.strip()
+        out["version"] = version
+        os.makedirs(home / "tmp", exist_ok=True)
+
+        if source is not None:
+            src = Path(source)
+            if not src.is_dir() or not (src / "package.json").is_file():
+                raise ProbeError(f"wrong source: {src} is not a directory with package.json")
+            try:
+                manifest = json.loads((src / "package.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                raise ProbeError(f"wrong source: package.json cannot be read: {e}")
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("name"), str):
+                raise ProbeError("wrong source: package.json must be an object with a name")
+            agent = home / "source-agent"
+            project = home / "source-project"
+            project.mkdir()
+            write_agent(agent, {"defaultProjectTrust": "never", "packages": [str(src)]})
+            r, resp, _ = rpc(bin_path, home, agent, project,
+                             [{"id": "c1", "type": "get_commands"}], timeout)
+            commands = parse_commands(command_summary(resp), "source") if r.returncode == 0 else []
+            out["source"] = {"name": manifest.get("name"),
+                             "skills": names(commands, "skill"),
+                             "extension_commands": package_extension_names(commands),
+                             "rpc_rc": r.returncode}
+            return finish(out, home, redact_home)
+
+        # 1. Local package: manifest skills + extension command and tool.
+        marker = home / "marker.json"
+        pkg = make_package(home / "fixtures" / "pkg-mini", "probe-mini",
+                           {"one": ("first skill", "ONE-BODY")},
+                           registering_extension(marker))
+        agent = home / "agent-mini"
+        project = home / "project-mini"
+        project.mkdir()
+        write_agent(agent, {"defaultProjectTrust": "never", "packages": [str(pkg)]})
+        r, resp, _ = rpc(bin_path, home, agent, project,
+                         [{"id": "c1", "type": "get_commands"},
+                          {"id": "c2", "type": "get_state"}], timeout)
+        if r.returncode != 0:
+            raise ProbeError(f"local package RPC failed with exit {r.returncode}: "
+                             f"{(r.stderr or r.stdout).strip()[-200:]}")
+        commands = parse_commands(command_summary(resp, "c1"), "local package")
+        sk = skill_sources(commands)
+        cm = command_sources(commands)
+        state = resp.get("c2", {}).get("data") if resp.get("c2", {}).get("success") else {}
+        record = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
+        out["components"] = {
+            "skills": names(commands, "skill"),
+            "extension_commands": package_extension_names(commands),
+            "skill_paths": {k: v.get("path") for k, v in sk.items()},
+            "extension_paths": {k: v.get("path") for k, v in cm.items()},
+            "tools_at_session_start": record.get("tools", []),
+            "commands_at_session_start": record.get("commands", []),
+            "session_start_reason": record.get("reason"),
+            "rpc_state_session_id": bool(state.get("sessionId")),
+        }
+        out["local_package"] = {
+            "source_matches_local_path": all(
+                v.get("source") == str(pkg) for v in cm.values()) and bool(cm),
+            "skill_listed": "skill:one" in names(commands, "skill"),
+            "extension_command_listed": "probe-hello" in package_extension_names(commands),
+            "extension_tool_visible": "probe_tool" in record.get("tools", []),
+            "uses_request_ids": bool(resp.get("c1", {}).get("id") == "c1"
+                                     and resp.get("c2", {}).get("id") == "c2"),
+            "stdout_records_by_id": sorted(resp),
+        }
+        out["rpc_commands"] = sorted(
+            c.get("name") for c in commands if isinstance(c.get("name"), str))
+
+        # 2. Project trust gates a project package in .pi/settings.json.
+        proj2 = home / "project-trust"
+        (proj2 / ".pi").mkdir(parents=True)
+        pkg_trust = make_package(proj2 / "pkg", "probe-trust",
+                                 {"one": ("trust skill", "TRUST-BODY")})
+        (proj2 / ".pi" / "settings.json").write_text(
+            json.dumps({"packages": ["../pkg"]}), encoding="utf-8")
+        agent2 = home / "agent-trust"
+        write_agent(agent2, {"defaultProjectTrust": "never"})
+        trust = {}
+        for label, flag in (("no_approve", "--no-approve"), ("approve", "--approve")):
+            rr, resp2, _ = rpc(bin_path, home, agent2, proj2,
+                               [{"id": "c1", "type": "get_commands"}], timeout,
+                               extra_args=(flag,))
+            cs = command_summary(resp2) if rr.returncode == 0 else []
+            trust[label] = names(cs, "skill") if cs is not None else []
+        out["trust"] = {
+            "no_approve_skills": trust["no_approve"],
+            "approve_skills": trust["approve"],
+            "gated": trust["no_approve"] == [] and trust["approve"] == ["skill:one"],
+        }
+
+        # 3. Disabled resource: a package filter excluding one skill path.
+        pkg_dis = make_package(
+            home / "fixtures" / "pkg-filter", "probe-filter",
+            {"one": ("first skill", "ONE-BODY"), "two": ("second skill", "TWO-BODY")},
+            registering_extension(home / "filter-marker.json", "probe-filter"))
+        agent3 = home / "agent-filter"
+        project3 = home / "project-filter"
+        project3.mkdir()
+        write_agent(agent3, {"defaultProjectTrust": "never", "packages": [
+            {"source": str(pkg_dis), "skills": ["-skills/one/SKILL.md"]}]})
+        r3, resp3, _ = rpc(bin_path, home, agent3, project3,
+                           [{"id": "c1", "type": "get_commands"}], timeout)
+        cs3 = command_summary(resp3) if r3.returncode == 0 else []
+        out["disabled"] = {
+            "skills": names(cs3, "skill"),
+            "extension_commands": package_extension_names(cs3),
+            "disabled_absent": "skill:one" not in names(cs3, "skill"),
+            "other_kept": "skill:two" in names(cs3, "skill")
+                         and "probe-filter" in package_extension_names(cs3),
+        }
+
+        # 4. Collision order between two packages, plus interactive warning surface.
+        pkg_a = make_package(home / "fixtures" / "pkgA", "probe-a",
+                             {"one": ("from A", "A-BODY")},
+                             registering_extension(home / "a-marker.json", "probe-a",
+                                                   "probe_tool_a"))
+        pkg_b = make_package(home / "fixtures" / "pkgB", "probe-b",
+                             {"one": ("from B", "B-BODY")},
+                             registering_extension(home / "b-marker.json", "probe-b",
+                                                   "probe_tool_b"))
+        agent4 = home / "agent-collide"
+        project4 = home / "project-collide"
+        project4.mkdir()
+        write_agent(agent4, {"defaultProjectTrust": "never",
+                             "packages": [str(pkg_a), str(pkg_b)]})
+        r4, resp4, _ = rpc(bin_path, home, agent4, project4,
+                           [{"id": "c1", "type": "get_commands"}], timeout)
+        cs4 = command_summary(resp4) if r4.returncode == 0 else []
+        collision = {"winner": None, "loser": None, "warning_visible": None,
+                     "skill_commands": names(cs4, "skill"),
+                     "rpc_rc": r4.returncode}
+        if isinstance(cs4, list):
+            for c in cs4:
+                if c.get("source") == "skill" and c.get("name") == "skill:one":
+                    p = (c.get("sourceInfo") or {}).get("path", "")
+                    if "pkgA" in p:
+                        collision["winner"] = "A"
+                        collision["loser"] = "B"
+                    elif "pkgB" in p:
+                        collision["winner"] = "B"
+                        collision["loser"] = "A"
+        if tmux_available():
+            session = "pi-probe-" + uuid.uuid4().hex[:8]
+            try:
+                screen = tmux_start(session, home, agent4, project4, bin_path,
+                                    "[Skill warnings]", timeout)
+                collision["interactive_warning"] = (
+                    '"one" collision' in screen and "pkgA" in screen
+                    and "pkgB" in screen and "skipped" in screen)
+                collision["warning_visible"] = collision["interactive_warning"]
+            finally:
+                tmux_stop(session)
+        else:
+            collision["unmeasured"] = "tmux unavailable; collision warning surface not captured"
+        out["collision"] = collision
+
+        # 5. Reload keeps one registration and adds a new skill on disk.
+        log_reload = home / "reload-log.jsonl"
+        reload_ext = f"""import type {{ ExtensionAPI }} from "@earendil-works/pi-coding-agent";
+import fs from "node:fs";
+let n = 0;
+const LOG = {json.dumps(str(log_reload))};
+export default function (pi: ExtensionAPI) {{
+  n++;
+  fs.appendFileSync(LOG, JSON.stringify({{ event: "factory", n }}) + "\\n");
+  pi.registerCommand("probe-reload", {{
+    description: "reload probe", handler: async () => {{}},
+  }});
+  pi.on("session_start", async (event) => {{
+    fs.appendFileSync(LOG, JSON.stringify({{
+      event: "session_start", reason: event.reason,
+      commands: pi.getCommands().map((c: any) => c.name).sort(),
+    }}) + "\\n");
+  }});
+}}
+"""
+        pkg_reload = make_package(home / "fixtures" / "pkg-reload", "probe-reload",
+                                  {"one": ("startup skill", "ONE-BODY")}, reload_ext)
+        agent5 = home / "agent-reload"
+        project5 = home / "project-reload"
+        project5.mkdir()
+        write_agent(agent5, {"defaultProjectTrust": "never", "packages": [str(pkg_reload)]})
+        reload_out = {"interactive": False}
+        if tmux_available():
+            session = "pi-probe-" + uuid.uuid4().hex[:8]
+            try:
+                screen0 = tmux_start(session, home, agent5, project5, bin_path,
+                                     "one", timeout)
+                reload_out["interactive"] = "\n[Skills]" in ("\n" + screen0) or \
+                    "[Skills]" in screen0
+                # Add a skill while Pi is running; reload should discover it.
+                new = pkg_reload / "skills" / "two"
+                new.mkdir(parents=True)
+                (new / "SKILL.md").write_text(
+                    skill_text("two", "added after start", "TWO-BODY"), encoding="utf-8")
+                tmux_send(session, "/reload")
+                deadline = time.time() + timeout
+                screen1 = screen0
+                while time.time() < deadline:
+                    cap = subprocess.run(["tmux", "capture-pane", "-p", "-t", session],
+                                         capture_output=True, text=True)
+                    screen1 = cap.stdout
+                    if "two" in screen1 and "Reloaded" in screen1:
+                        break
+                    time.sleep(0.2)
+                reload_out["skill_added_after_reload_seen"] = "two" in screen1
+                reload_out["reload_text_seen"] = "Reloaded" in screen1
+            finally:
+                tmux_stop(session)
+            records = []
+            if log_reload.is_file():
+                for line in log_reload.read_text(encoding="utf-8").splitlines():
+                    try:
+                        records.append(json.loads(line))
+                    except ValueError:
+                        pass
+            starts = [x for x in records if x.get("event") == "session_start"]
+            factories = [x for x in records if x.get("event") == "factory"]
+            cmd_lists = [x.get("commands") for x in starts]
+            reload_out.update({
+                "factory_loads": len(factories),
+                "session_reasons": [x.get("reason") for x in starts],
+                "commands_per_session": cmd_lists,
+                "single_registration_after_reload": (
+                    len(starts) >= 2
+                    and all(c.count("probe-reload") == 1 for c in cmd_lists)
+                    and all(len(c) == len(set(c)) for c in cmd_lists)),
+            })
+        else:
+            reload_out["unmeasured"] = "tmux unavailable; interactive reload not captured"
+        out["reload"] = reload_out
+
+        # 6. Broken extension: pi list still shows the package; RPC fails visibly.
+        pkg_bad = make_package(
+            home / "fixtures" / "pkg-broken", "probe-broken",
+            {"one": ("broken pkg skill", "ONE-BODY")},
+            """import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+export default function (_pi: ExtensionAPI) {
+  throw new Error("deliberate probe extension failure");
+}
+""")
+        agent6 = home / "agent-broken"
+        project6 = home / "project-broken"
+        (project6 / ".pi").mkdir(parents=True)
+        (project6 / ".pi" / "settings.json").write_text("{}", encoding="utf-8")
+        write_agent(agent6, {"defaultProjectTrust": "never", "packages": [str(pkg_bad)]})
+        lst = run(bin_path, ["list"], home, timeout, cwd=project6, agent_dir=agent6,
+                  expect=False, check=False)
+        r6, resp6, _ = rpc(bin_path, home, agent6, project6,
+                           [{"id": "c1", "type": "get_commands"}], timeout)
+        err_text = ((lst.stderr or "") + "\n" + (r6.stderr or ""))
+        cs6 = command_summary(resp6)
+        out["extension_error"] = {
+            "pi_list_rc": lst.returncode,
+            "pi_list_shows_package": str(pkg_bad) in (lst.stdout or ""),
+            "pi_list_warns": "Failed to load extension" in (lst.stderr or ""),
+            "rpc_rc": r6.returncode,
+            "rpc_detected": (r6.returncode != 0
+                             and "Failed to load extension" in (r6.stderr or "")),
+            "rpc_loaded_skill": bool(cs6 and "skill:one" in names(cs6, "skill")),
+            "error_names_failure": "deliberate probe extension failure" in err_text,
+        }
+
+        # 7. Read tool truncation vs explicit /skill:name expansion.
+        out["read_limits"] = measure_read_limits(bin_path, home, timeout)
+        big_body = "a" * 52000 + "\n" + TAIL_SENTINEL
+        exp_log = home / "expansion-log.json"
+        pkg_exp = make_package(home / "fixtures" / "pkg-expand", "probe-expand",
+                               {"big": ("large body", big_body)},
+                               aborting_extension(exp_log))
+        agent7 = home / "agent-expand"
+        project7 = home / "project-expand"
+        project7.mkdir()
+        write_agent(agent7, {"defaultProjectTrust": "never", "packages": [str(pkg_exp)],
+                             "defaultModel": "dummy", "defaultProvider": "probe"})
+        (agent7 / "models.json").write_text(json.dumps({"providers": {"probe": {
+            "baseUrl": "http://127.0.0.1:18080/v1", "apiKey": "x",
+            "api": "openai-completions",
+            "models": [{"id": "dummy", "name": "Dummy",
+                        "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                                 "cacheWrite": 0},
+                        "contextWindow": 128000, "maxTokens": 4096}]}}}),
+            encoding="utf-8")
+        r7, _resp7, _ = rpc(bin_path, home, agent7, project7,
+                            [{"id": "p1", "type": "prompt",
+                              "message": "/skill:big EXTRA-ARG"}], timeout,
+                            extra_args=("--model", "probe/dummy"))
+        expansion = {"rpc_rc": r7.returncode, "hook_ran": exp_log.is_file()}
+        if exp_log.is_file():
+            try:
+                info = json.loads(exp_log.read_text(encoding="utf-8"))
+                expansion.update({
+                    "message_type": info.get("messageType"),
+                    "expanded_length": info.get("length"),
+                    "carries_tail_past_read_limit": info.get("hasTail"),
+                    "extra_arg_present": info.get("hasExtra"),
+                    "skill_tag_present": info.get("hasSkillTag"),
+                })
+            except ValueError:
+                expansion["error"] = "extension log was not JSON"
+        else:
+            expansion["error"] = "before_agent_start hook did not run"
+        out["expansion"] = expansion
+
+        # 8. Interactive vs RPC surfaces measured.
+        out["surfaces"] = {
+            "rpc_commands_listed": out["rpc_commands"],
+            "rpc_reload_listed": "reload" in out["rpc_commands"],
+            "interactive_reload_supported": bool(out["reload"].get("reload_text_seen")),
+            "interactive_collision_warning_visible": bool(collision.get("warning_visible")),
+            "rpc_collision_warning_visible": any(
+                "collision" in line for line in (r.stderr or "").splitlines()),
+            "rpc_lists_skill_and_extension_commands": bool(
+                "skill:one" in out["rpc_commands"] and "probe-hello" in out["rpc_commands"]),
+        }
+        out["unmeasured"] = {
+            "model_behavior": "requires a signed-in provider and a bounded live run",
+        }
+        return finish(out, home, redact_home)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def finish(out, home, redact_home):
+    if redact_home:
+        return sanitize(out, home)
+    out["redacted"] = False
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--case", required=True, help="loader")
+    ap.add_argument("--bin", default=shutil.which("pi") or "pi")
+    ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--source", help="measure this package directory instead of fixtures")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    if args.case != "loader":
+        ap.error(f"unknown case {args.case!r}; choose loader")
+    try:
+        result = probe_loader(args.bin, args.timeout, args.source, True)
+    except ProbeError as e:
+        print(f"pi-probe: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        comp = result.get("components", {})
+        print(f"pi-probe: pi {result.get('version')} — "
+              f"skills={comp.get('skills')} commands={comp.get('extension_commands')} "
+              f"tools={len(comp.get('tools_at_session_start', []))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
