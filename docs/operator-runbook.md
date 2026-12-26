@@ -715,6 +715,33 @@ arrive after its turn ends. The automated drill is
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest tests/live/test_prompt_relay.py -q -ra`, on a
 scratch tmux server. It spends a few short agent turns, so a plain run skips it.
 
+## Settings
+
+Settings is `/settings` on the bot and `F2` or `,` in the console. Both have the same sections, in the same
+order. The contract is [WF-SET-001](workflows/settings.md).
+
+| Section | What it holds |
+|---|---|
+| **Remote Control** | Whether new sessions of an agent start connected, whether this computer can be reached from an agent's app, and OpenCode's pairing. |
+| **Launch permissions** | What each agent may do without asking, for the sessions started from now on. |
+| **Usage limits** | Where each agent's limits are read from, and how long an early reset notice stays. |
+| **Recovery** | Whether a session resumes after a limit lifts and after a restart, and whether one rolls over on a handoff. |
+| **This terminal** | The console's theme and project order. The bot does not have this section. |
+
+**In the console every setting is one line**, a short title and a short value. Move to a row and read the strip
+under the list. It names the setting in full, says what its value means, and says after `Enter sets:` what a
+press will do, with what that reads, calls or costs. Enter then acts at once. A click on another row only moves
+the cursor there; click again to press.
+
+**A press that changes nothing** and says that the row was read again means that the setting was changed
+elsewhere since the row was drawn. Read the row and press again.
+
+**The `[limit_accounts]` table in `config.toml`** is for a later release. This one accepts the table and reads
+nothing from it, so that you can come back to it. **0.97.0 is the lowest version that loads a file with a
+`[limit_accounts]` table.** Its keys are account names in lower-case letters, digits and hyphens, and its values
+are text in quotes, such as `ollama-cloud = "on"`. With any other value there, a bot or console that is started
+does not open, and `remote-agents doctor` names the key.
+
 ## OpenCode 2 control
 
 The full workflow contracts are in
@@ -826,8 +853,8 @@ section is the operator summary.
 
 ## Antigravity Remote Control
 
-Two settings, both under Settings → **Remote Control** on the bot and in Settings on the console, and
-both off until you turn them on. The contracts are
+Two settings, both under **Remote Control** in [Settings](#settings), and both off until you turn them on. The
+console's rows call them **Antigravity · this computer** and **Antigravity · new sessions**. The contracts are
 [WF-AGY-001 and WF-AGY-002](workflows/antigravity-remote-control.md), and what was measured is in the
 [record](acceptance-agy-remote-control.md).
 
@@ -3032,7 +3059,7 @@ uv run --locked remote-agents tui
    Claude stop still waits for its reset or a new period. Cursor's usage API lifts early by the
    same 95% rule.
    Cursor's usage is opt-in the same way and off by default: `cursor_limits_source` under
-   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface; the row says first what that press sets) and
+   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface, which says first what that press sets) and
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
@@ -3267,6 +3294,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if a later
+release wrote one. An older version refuses the file while it is there, even empty, and then neither the
+service nor the console starts.
 
 **Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any
 line that starts with `remote_control`. An older version refuses the file while one is there, even empty or

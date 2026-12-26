@@ -266,7 +266,8 @@ the message field stays in place and reads **Sessions · Limits / Projects / Set
 **New session**, then the earlier sessions of every agent, newest first. Pressing an earlier one
 resumes it at once. An agent that does not answer in time is named on a line of its own, and the
 rest is listed. `/launch` and `/resume` still work, and open Projects.
-Settings groups machine-wide controls under **Remote Control**, **Usage limits** and **Recovery**.
+Settings groups machine-wide controls under **Remote Control**, **Launch permissions**, **Usage
+limits** and **Recovery**, on the bot and in the console, which adds **This terminal**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
 **Launch permissions** lists the agents, and each opens its default picker. The agents under New

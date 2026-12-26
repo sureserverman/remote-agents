@@ -1,0 +1,57 @@
+# Settings
+
+The contract for how Settings is laid out and how one press changes a setting. What a single setting
+does is in the contract that owns it. Human review is still required before this becomes canonical.
+
+## WF-SET-001 — Change a setting
+
+- **Entry:** Bot: `/settings`, or `Settings` on the keyboard. Console: `F2` or `,`.
+- **Preconditions:** none. A setting this host has nothing for reads `unavailable`.
+- **Steps:**
+  1. Settings is in five sections, in this order: Remote Control, Launch permissions, Usage limits,
+     Recovery, This terminal. The bot draws a button for each of the first four, and a section opens on a
+     page of its own. The console draws all five on one screen, each under a heading. This terminal holds
+     the theme and the project order of one console, so the bot has none of it.
+  2. On the console every setting is one line: a short title and a short value, the values in one column.
+     The cursor steps over the headings, and a click on one does nothing.
+  3. Under the console's list a strip speaks of the row the cursor is on: the setting's full title and the
+     full words of its value, then `Enter sets:` with the full words of the next value. Those words say what
+     a value reads and where it calls. What a press costs is there too. A row whose press asks which way
+     says both ways. On the bot the pages of Remote Control and Usage limits say above the buttons what a
+     press does where it reads, calls or opens something. A button itself shows the value held.
+  4. One press acts and nothing is asked after it. On the console that is Enter, or a click on the row the
+     cursor is on. A click on another row only moves the cursor there, so that the strip is read first.
+     Three kinds of row open a list to pick from instead: launch permissions, OpenCode's pairing, and a
+     switch of this computer where more than one direction is open.
+  5. On the console the press reads the stored value again and writes only where that is the value the row
+     showed. On the bot a button carries either the value it showed, under the same rule, or the value that
+     its page said it sets, and then it writes that one. Both read back and draw what is now held.
+- **Postconditions:** The row shows what was read after the press, never what was asked for.
+- **Side effects:** One write, to the place the setting lives in: this project's `config.toml`, the agent's
+  own file or daemon, or this terminal's own preferences.
+- **Refusals:**
+  - The stored value is not the one shown, since the other surface or an editor changed it: nothing is
+    written, the row is drawn again, and the owner presses again. A bot button that names the value it
+    sets writes that value. One that a version before 0.96.1 sent names none and still steps on.
+  - The console takes no press for two seconds on a row that was just drawn anew with another value, and
+    says so. Quick presses on a row that nobody else changed are all taken, except on a switch of this
+    computer and on a start-connected default that has a cost, which wait two seconds after each result.
+  - A value that cannot be read: the row says `Could not read`, or `Last known:` with the last value read.
+    It never shows a value that nothing measured.
+  - The write fails: the answer says what the setting still is, or that the change could not be confirmed.
+- **Invariants:**
+  - Both surfaces put a setting under the same section, and neither leaves one out except This terminal.
+  - What a press costs is on the screen before the press (DEC-169). The strip is four lines high and grows
+    for a row with more to say, up to half the terminal. Past that it ends in `…`.
+  - The full title in the strip is the name the bot and the other contracts use. The short title is only
+    the console's row: `Antigravity · this computer` is `Antigravity Remote Control`.
+- **The rows other contracts own:** Antigravity's two, [WF-AGY-001 and
+  WF-AGY-002](antigravity-remote-control.md). OpenCode's pairing and its limits,
+  [WF-OC-004 and WF-OC-005](opencode-control.md). Launch permissions,
+  [WF-CTRL-001](agent-controls.md).
+- **See also:** DEC-007, DEC-043, DEC-169, DEC-199.
+- **Last verified:** 2026-12-26 on branch `settings-sections`, by
+  `tests/frontend_contract/test_settings_sections.py`,
+  `tests/frontend_contract/test_one_press_acts.py`,
+  `tests/unit/adapters/tui/test_settings_screen.py`, `tests/unit/adapters/tui/test_settings_strip.py`
+  and `tests/live/test_provider_settings_live.py`.
