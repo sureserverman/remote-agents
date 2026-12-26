@@ -16,6 +16,7 @@ import pytest
 import settings_page
 from backends import SessionUseCaseDouble, backend_for, declared_remote_defaults
 from surfaces import surface_pairs
+from tui_feedback import status as drawn_status
 
 from remote_agents.adapters.agents.agy.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.claude.remote_control_default import (
@@ -293,6 +294,20 @@ async def test_a_press_over_a_broken_file_never_says_what_it_holds(surface, tmp_
     assert "agy_start_connected = true" in path.read_text()
     assert "still off" not in after and f"{TITLE} is now" not in after
     assert "could not be confirmed" in after
+
+
+async def test_the_console_bar_does_not_keep_an_on_that_a_broken_file_ended(tmp_path) -> None:
+    """No session starts connected while the file is broken, so the bar may not go on saying it."""
+    path = _file(tmp_path, ON)
+    async with Console(path) as shown:
+        await shown.pilot.pause()
+        assert "agy on" in drawn_status(shown.app)
+        path.write_text(path.read_text() + "broken = = 1\n")
+        await shown.app.screen._reload_remote_control_defaults()
+        shown.app.screen._draw_limits()
+        await shown.pilot.pause()
+        assert "agy on" not in drawn_status(shown.app)
+        assert "agy unavailable" in drawn_status(shown.app)
 
 
 @pytest.mark.parametrize("then", ["a press", "a refresh"])

@@ -47,7 +47,8 @@ does is in the contract that owns it. Human review is still required before this
   - A value that cannot be read: the console's row says `Could not read`, or `Last known:` with the last
     value read. The bot's page says that it could not be read, and draws no button for it. While
     `config.toml` is broken this holds for every setting kept in it, and what acts on one takes its own
-    safe answer: no rollover starts, no session starts connected, and an early reset is told for an hour.
+    safe answer: no rollover starts on its own, no session starts connected, and an early reset is told for
+    an hour.
   - `config.toml` writes the setting's table on one line or its key as `table.key`: nothing is written, and
     the log says that the file needs a `[table]` line with one key on each line. A key in quotes is written.
   - The write fails: the answer says what the setting still is, or that the change could not be confirmed.

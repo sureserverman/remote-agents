@@ -109,7 +109,8 @@ failure alert remains unclaimed.
      kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
      question detail into the same activity pipeline. A `session.model.selected` that names another
      model records `model_changed` with both names, and with both providers where the provider
-     changed. It is one line in the console's Feed, whoever or whatever made the change. The bot
+     changed. For the first model a session is given it has the new name alone. It is one line in
+     the console's Feed, whoever or whatever made the change. The bot
      does not send it, and a question, a limit stop or a paused turn stands as it did before.
   3. On launch, OpenCode 2 runs on its shared background service, started when it is stopped:
      the pane is `opencode --session <id>`, and a 0600 binding names the session's conversation.
