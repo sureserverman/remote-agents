@@ -150,6 +150,11 @@ ROWS = (
     Row("Answer its folder-trust question", ("trust_dialog",), _has("trust_dialog")),
     Row("See how full its context is", ("usage", "context_screen"), _context),
     Row("See its account's limits", ("usage", "limits_source"), _limits),
+    Row(
+        "A provider's key it stores can fill that provider's own limits row",
+        ("key_store",),
+        _has("key_store"),
+    ),
     Row("A usage limit is read off its screen", ("limit_screen",), _has("limit_screen")),
     Row("Roll a plan over to a fresh session", ("adopt_template",), _has("adopt_template")),
     Row("Roll over with a note", ("note_rollover",), _has("note_rollover")),
@@ -209,6 +214,13 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Answer its folder-trust question", ("opencode",)): (
         "DEC-079",
         "OpenCode asks no such question.",
+    ),
+    (
+        "A provider's key it stores can fill that provider's own limits row",
+        ("claude", "codex", "cursor-agent", "pi", "agy"),
+    ): (
+        "DEC-200",
+        "Only OpenCode's stored keys are read. Each agent's own plan has a row whatever it stores.",
     ),
     ("A usage limit is read off its screen", ("opencode",)): (
         "DEC-107",

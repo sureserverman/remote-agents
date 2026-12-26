@@ -539,7 +539,7 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
-  `off|usage-api|ollama-cloud`, with a shared Settings row that acts on one press and says
+  `off|usage-api`, with a shared Settings row that acts on one press and says
   first what the press sets (DEC-169). Off makes no limits
   request; on currently reads `OpenCode limits: withheld, see Settings` and still makes none
   because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
@@ -549,9 +549,11 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   would only ask the already-running shared service's loopback read-only limits route, never
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
-  regression evidence only. `ollama-cloud` reads the Ollama Cloud plan with the key OpenCode
-  stores, from ollama.com, at most once a minute (DEC-170); before rolling back below 0.86.0,
-  turn it off or delete the key, because older versions refuse `ollama-cloud`. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
+  regression evidence only. The Ollama Cloud plan is an account of its own since
+  0.98.0 (DEC-200): its switch is in `[limit_accounts]`, and it reads the key OpenCode stores and
+  calls ollama.com at most once a minute (DEC-170). Before rolling back below 0.97.0, delete that
+  table, and below 0.86.0 also turn OpenCode's switch off if it still reads `ollama-cloud`, because older
+  versions refuse each. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source`

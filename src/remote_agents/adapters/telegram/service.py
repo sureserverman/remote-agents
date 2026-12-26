@@ -150,6 +150,7 @@ from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
 from remote_agents.ports.host_pairing import PairingFailure
+from remote_agents.ports.limit_account import AccountId
 from remote_agents.ports.message_relay import (
     MessageRelay,
     RelayOutcome,
@@ -2536,6 +2537,10 @@ class PrivateBotBoundary:
     def _provider_name(self, profile_id: str) -> str:
         return self.names.get(profile_id, "Unavailable")
 
+    def _account_name(self, account: str) -> str:
+        setting = self.backend.limit_accounts.get(AccountId(account))
+        return self._provider_name(account) if setting is None else setting.name
+
     def _message(
         self,
         text: str,
@@ -2645,7 +2650,7 @@ def build_private_bot(
             asks=bot.backend.sessions,
         )
     )
-    if bot.backend.limits is not None:
+    if bot.backend.account_limits is not None:
         object.__setattr__(
             bot,
             "limit_reset_notifier",
@@ -2653,11 +2658,11 @@ def build_private_bot(
                 # The one argumentless read both surfaces share, handed over rather than
                 # reached for: the notifier cannot choose a source, so the owner's Settings
                 # choice and DEC-087's opt-in stay the only things that decide one.
-                limits=bot.backend.limits,
+                limits=bot.backend.account_limits,
                 view=bot.view,
                 # The existing naming site, passed in. The notifier is forbidden to spell a
                 # provider name of its own, and a test over its AST holds that.
-                name_for=bot._provider_name,  # noqa: SLF001 -- the bot's own names
+                name_for=bot._account_name,  # noqa: SLF001 -- the bot's own names
                 flood=bot.flood,
                 # The owner's choice, read on every pass: off, or how long a message stays.
                 choice=(

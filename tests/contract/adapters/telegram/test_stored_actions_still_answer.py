@@ -343,7 +343,9 @@ STORED: tuple[Stored, ...] = (
     Stored("settings.limits_source", "off", True, "act", "limits"),
     Stored("settings.limits.claude_limits_source.set", "usage-api", True, "act", "limits"),
     Stored("settings.cursor_limits.set", "usage-api", True, "act", "limits"),
-    Stored("settings.opencode_limits.set", "ollama-cloud", True, "act", "limits"),
+    Stored("settings.opencode_limits.set", "usage-api", True, "act", "limits"),
+    # The value left the switch in 0.98.0 (DEC-200): the page it opens has the account's own row.
+    Stored("settings.opencode_limits.set", "ollama-cloud", True, "redraw", "limits"),
     Stored("settings.limits.example_agent_limits_source.set", "on", True, "act", "limits"),
     # A schedule: the question opener redraws; its answer deletes once.
     Stored("schedules.delete", "s1", False, "redraw", "delete"),

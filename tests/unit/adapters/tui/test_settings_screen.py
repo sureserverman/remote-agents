@@ -1618,8 +1618,7 @@ async def test_turning_opencode_limits_on_is_one_press_that_writes_usage_api_onc
 async def test_turning_opencode_limits_off_asks_nothing(tmp_path: Path) -> None:
     from limits_words import OPENCODE_LIMITS_SOURCE_SHORT, OPENCODE_LIMITS_SOURCE_TITLE
 
-    # `ollama-cloud` is the last value since 0.86.0 (DEC-170); the press after it is off.
-    port = FakeCursorLimitsSource("ollama-cloud")
+    port = FakeCursorLimitsSource("usage-api")
     app = _opencode_app(tmp_path, port)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -1637,8 +1636,7 @@ def test_the_opencode_limits_words_cover_the_closed_set() -> None:
 
     assert set(OPENCODE_LIMITS_SOURCE_LABELS) == set(OPENCODE_LIMITS_SOURCES)
     assert next_opencode_limits_source("off") == "usage-api"
-    assert next_opencode_limits_source("usage-api") == "ollama-cloud"
-    assert next_opencode_limits_source("ollama-cloud") == "off"
+    assert next_opencode_limits_source("usage-api") == "off"
     assert next_opencode_limits_source("carrier-pigeon") == DEFAULT_OPENCODE_LIMITS_SOURCE
 
 

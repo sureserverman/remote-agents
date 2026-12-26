@@ -184,13 +184,10 @@ async def test_the_real_console_settings_draws_and_writes_the_declared_rows(
         assert await _until(changed, 15.0), "\n".join(await _capture(socket))
         assert 'claude_limits_source = "usage-api"' in config.read_text(encoding="utf-8")
 
-        # OpenCode's row walks three values since 0.86.0 (DEC-170): each press writes the next
-        # and redraws its words, and the third press is off again. Under the throwaway HOME
-        # `ollama-cloud` finds no login store, so it asks for a sign-in and sends nothing.
+        # OpenCode's row walks two values: each press writes the next and redraws its words.
         await _walk_to(socket, _OPENCODE)
         for value, words in (
             ("usage-api", "on (reads the OpenCode service"),
-            ("ollama-cloud", "Ollama Cloud (reads"),
             ("off", "off Enter sets"),
         ):
             await _key(socket, "Enter")

@@ -962,9 +962,8 @@ class SettingsScreens(ScreenActions):
         """An older button that names the value to write."""
         spec = setting.spec
         if value not in spec.labels:
-            return _reply_arguments(
-                self._message(f"That {escape(spec.title)} request is incomplete.")
-            )
+            # A value this switch had once, or none: the page, whose rows act.
+            return _reply_arguments(await self.limits())
         return await self._advance(
             token,
             message_id,

@@ -45,10 +45,6 @@ _LOG = logging.getLogger(__name__)
 #: The one literal that opts OpenCode's account reading in; every other value is off.
 USAGE_API = "usage-api"
 
-#: The switch value that reads the Ollama Cloud plan in place of OpenCode's own account
-#: (DEC-170); `ollama_usage.OllamaCloudBalanceReader` answers it.
-OLLAMA_CLOUD = "ollama-cloud"
-
 #: Whether an authorized OD-10 measured sample has qualified the metered shape.
 #:
 #: Still false: the OD-10 probe was blocked and no live receipt exists. While false, the product
@@ -355,9 +351,8 @@ class SessionReader(Protocol):
 class OpenCodeLimitsSource:
     """Route the account read by the owner's default-off switch; sessions stay local.
 
-    `usage-api` asks OpenCode's own account, through its shared service; `ollama-cloud` asks
-    the Ollama Cloud plan instead (DEC-170), and never the service. Each value reaches only
-    its own reader, and every other value is off.
+    `usage-api` asks OpenCode's own account, through its shared service. Every other value is
+    off.
     """
 
     profiles = frozenset({ProfileId("opencode")})
@@ -368,13 +363,10 @@ class OpenCodeLimitsSource:
         read_switch: Callable[[], str],
         api_reader: LimitsReader,
         session_reader: SessionReader,
-        *,
-        ollama: LimitsReader | None = None,
     ) -> None:
         self._read_switch = read_switch
         self._api = api_reader
         self._sessions = session_reader
-        self._ollama = ollama
 
     def read(self, query: UsageQuery) -> AgentUsage | None:
         return self._sessions.read(query)
@@ -384,8 +376,6 @@ class OpenCodeLimitsSource:
             chosen = self._read_switch()
         except Exception:  # noqa: BLE001 -- nothing is asked, and "off" would state what nobody read
             return AgentLimits(self.limits_profile, absence=LimitsAbsence.UNREADABLE)
-        if isinstance(chosen, str) and chosen == OLLAMA_CLOUD and self._ollama is not None:
-            return self._ollama.limits()
         if isinstance(chosen, str) and chosen == USAGE_API:
             answer = self._api.limits()
             if not answer.qualified:

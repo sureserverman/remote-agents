@@ -45,6 +45,7 @@ from textual.widgets import OptionList, TextArea
 from tui_feedback import status as _status
 from tui_positions import position
 
+from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -525,7 +526,7 @@ async def test_the_real_console_draws_a_row_for_each_account_that_is_on(tmp_path
                 return None
             left = lines[top].index("─ Limits")
             pane = [line[left:].split() for line in lines[top + 1 :]]
-            known = ("claude", "codex", "antigravity", "opencode", "grok")
+            known = {name.lower() for name in profile_names().values()}
             names = [words[0] for words in pane if words and words[0] in known]
             return names if "grok" in names else None
 

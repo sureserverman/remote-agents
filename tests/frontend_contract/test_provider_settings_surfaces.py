@@ -242,7 +242,7 @@ async def test_a_stored_default_no_frontend_names_gets_its_row_and_its_press(
     assert stored.writes == [RemoteControlDefault.PROVIDER_DEFAULT], f"{surface}: {stored.writes}"
 
 
-# --- A switch with three values: OpenCode's, since 0.86.0 (DEC-170) ---------------------------
+# --- A real switch from end to end of its cycle: OpenCode's -----------------------------------
 
 
 def _opencode_spec() -> LimitsSourceSpec:
@@ -253,16 +253,17 @@ def _opencode_spec() -> LimitsSourceSpec:
 
 @pytest.mark.parametrize("start", _opencode_spec().cycle)
 @pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
-async def test_opencode_s_three_values_each_move_on_one_press_to_the_next(
+async def test_opencode_s_values_each_move_on_one_press_to_the_next(
     surface, drive, start: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red if a surface still walks two values: from `usage-api` it would write `off`."""
+    """Red if a surface walks a value the switch no longer has: Ollama Cloud was its third until
+    0.98.0 (DEC-200)."""
     import sys
 
     from remote_agents.application.provider_settings import next_choice
 
     spec = _opencode_spec()
-    assert len(spec.cycle) == 3, spec.cycle
+    assert spec.cycle == ("off", "usage-api")
     monkeypatch.setattr(sys.modules[__name__], "SPEC", spec)
     switch = _Switch(start)
 

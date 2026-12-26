@@ -1,25 +1,28 @@
 """A provider account composed as production composes it: its switch, its keys, its reading.
 
-The account is a stand-in put in the accounts' registry, so nothing here asks a provider; the
-file, the stores and `compose_backend` are the real ones, in a scratch home.
+Most tests put a stand-in account in the accounts' registry; the last section has the registered
+ones, with a recorded answer where the network is. The file, the stores and `compose_backend` are
+the real ones, in a scratch home, and no installed agent program can be found from it.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator, Sequence
+import urllib.request
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.accounts import registry
+from remote_agents.adapters.accounts import http, registry
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.application.backend import Backend
-from remote_agents.application.session_views import limit_rows
+from remote_agents.application.session_views import LimitRow, limit_rows
 from remote_agents.composition.backend import compose_backend
 from remote_agents.config import load_config
 from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote, UsageWindow
@@ -94,31 +97,42 @@ class Composed:
         await self.backend.limit_accounts[ACCOUNT].port.write(value)
 
 
-@pytest.fixture
-def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Composed]:
+@contextmanager
+def _home(tmp_path: Path, stored: dict[str, object], limits: str = "") -> Iterator[Callable]:
+    """A scratch home whose OpenCode store holds `stored`; yields what composes a backend in it."""
     home = tmp_path / "home"
     (home / "dev").mkdir(parents=True)
     store = home / ".local" / "share" / "opencode"
     store.mkdir(parents=True)
-    (store / "auth.json").write_text(
-        json.dumps({"stand-in-entry": {"type": "api", "key": KEY}}), encoding="utf-8"
-    )
+    (store / "auth.json").write_text(json.dumps(stored), encoding="utf-8")
     paths = ProductionPaths.for_home(home)
     (home / "registry.yaml").write_text("version: 1\nprojects: []\n", encoding="utf-8")
     path = home / "config.toml"
     path.write_text(
         f'[paths]\ndev_root = "{home / "dev"}"\nregistry_path = "{home / "registry.yaml"}"\n'
         f'database_path = "{paths.database_path}"\n\n[limits]\nmax_label_length = 40\n'
-        "project_page_size = 10\nactivity_poll_seconds = 30\n",
+        f"project_page_size = 10\nactivity_poll_seconds = 30\n{limits}",
         encoding="utf-8",
     )
-    account = StandIn()
-    monkeypatch.setattr(registry, "account_descriptors", lambda: (account.descriptor(),))
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
-        yield Composed(account, path, compose_backend(load_config(path), connection, paths))
+        yield lambda: (path, compose_backend(load_config(path), connection, paths))
     finally:
         connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading every account would otherwise start the installed Codex."""
+    monkeypatch.setenv("PATH", str(tmp_path / "no-programs"))
+
+
+@pytest.fixture
+def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Composed]:
+    account = StandIn()
+    monkeypatch.setattr(registry, "account_descriptors", lambda: (account.descriptor(),))
+    with _home(tmp_path, {"stand-in-entry": {"type": "api", "key": KEY}}) as compose:
+        yield Composed(account, *compose())
 
 
 def test_provider_accounts_follow_the_agents_own_plans(composed: Composed) -> None:
@@ -216,3 +230,104 @@ async def test_a_stop_and_a_lift_never_see_a_provider_account(composed: Composed
     await composed.press("on")
 
     assert str(ACCOUNT) not in {str(entry.profile_id) for entry in await composed.backend.limits()}
+
+
+# --- Ollama Cloud, an account of its own since 0.98.0 -------------------------------------------
+
+OLLAMA = AccountId("ollama-cloud")
+OPENCODE = AccountId("opencode")
+
+#: What the owner's file said before 0.98.0 (DEC-170).
+LEGACY = 'opencode_limits_source = "ollama-cloud"\n'
+
+
+@dataclass
+class Moved:
+    """The registered accounts over a home, with a recorded answer where ollama.com is."""
+
+    config: Path
+    backend: Backend
+    requests: list[urllib.request.Request]
+
+    async def rows(self) -> dict[str, LimitRow]:
+        rows = limit_rows(await self.backend.account_limits(), self.backend.limit_accounts.values())
+        return {row.account: row for row in rows}
+
+    async def switches(self) -> tuple[str, str]:
+        accounts = self.backend.limit_accounts
+        return await accounts[OLLAMA].port.read(), await accounts[OPENCODE].port.read()
+
+
+@pytest.fixture
+def moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[Moved]:
+    stored = getattr(request, "param", {"ollama-cloud": {"type": "api", "key": KEY}})
+    requests: list[urllib.request.Request] = []
+
+    class Answer:
+        status = 200
+
+        def read(self, _amount: int) -> bytes:
+            soon = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+            section = {"remaining_percent": 75, "resets_at": soon}
+            return json.dumps({"included": {"session": section, "weekly": section}}).encode()
+
+        def close(self) -> None: ...
+
+    def answer(sent: urllib.request.Request, _timeout: float) -> Answer:
+        requests.append(sent)
+        return Answer()
+
+    monkeypatch.setattr(http, "_open", answer)
+    with _home(tmp_path, stored, LEGACY) as compose:
+        yield Moved(*compose(), requests)
+
+
+async def test_after_the_upgrade_ollama_cloud_has_its_own_row_and_opencode_none(
+    moved: Moved,
+) -> None:
+    before = moved.config.read_bytes()
+
+    rows = await moved.rows()
+
+    assert await moved.switches() == ("on", "off")
+    assert [window.percent for window in rows["ollama-cloud"].windows] == [25, 25]
+    assert rows["ollama-cloud"].name == "ollama cloud"
+    assert "opencode" not in rows
+    assert [sent.full_url for sent in moved.requests] == ["https://ollama.com/api/balance"]
+    assert moved.config.read_bytes() == before, "nothing rewrites the file but a press"
+
+
+async def test_ollama_cloud_turned_off_leaves_the_pane_and_is_asked_nothing(moved: Moved) -> None:
+    await moved.backend.limit_accounts[OLLAMA].port.write("off")
+
+    assert await moved.switches() == ("off", "off")
+    assert not {"ollama-cloud", "opencode"} & set(await moved.rows())
+    assert moved.requests == []
+
+
+async def test_opencodes_own_switch_brings_its_row_back_beside_ollama_cloud(moved: Moved) -> None:
+    await moved.backend.limit_accounts[OPENCODE].port.write("usage-api")
+
+    assert await moved.switches() == ("on", "usage-api")
+    assert {"ollama-cloud", "opencode"} <= set(await moved.rows())
+    assert len(moved.requests) == 1
+
+
+@pytest.mark.parametrize("moved", [{}], indirect=True)
+async def test_with_no_ollama_key_the_row_says_to_sign_in_and_nothing_is_sent(
+    moved: Moved,
+) -> None:
+    row = (await moved.rows())["ollama-cloud"]
+
+    assert "sign in to Ollama Cloud" in (row.absence or "")
+    assert moved.requests == []
+
+
+async def test_an_ollama_reading_starts_and_lifts_no_stop(moved: Moved) -> None:
+    """What stops and lifts are decided from holds the agents' plans and asks no account."""
+    readings = await moved.backend.limits()
+
+    assert "ollama-cloud" not in {str(entry.profile_id) for entry in readings}
+    assert moved.requests == []

@@ -904,7 +904,7 @@ async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> Non
     )
 
     assert not [call for call in source.calls if call.startswith("write")]
-    assert "incomplete" in str(reply["text"])
+    assert "<b>Usage limits</b>" in str(reply["text"]), "the page, whose rows act"
 
 
 async def test_a_refused_cursor_limits_write_says_so() -> None:
@@ -1433,7 +1433,7 @@ _STEPPED = pytest.mark.parametrize(
     [
         ("claude", "limits", "settings.limits.step", "status-line", "usage-api"),
         ("cursor_agent", "limits", "settings.limits.step", "usage-api", "off"),
-        ("opencode", "limits", "settings.limits.step", "off", "ollama-cloud"),
+        ("opencode", "limits", "settings.limits.step", "off", "usage-api"),
         ("early_reset_notice", "limits", "settings.early_reset", "off", "1h"),
         ("resume_after_limit", "recovery", "settings.resume_after_limit", False, True),
         ("resume_interrupted", "recovery", "settings.resume_interrupted", True, False),

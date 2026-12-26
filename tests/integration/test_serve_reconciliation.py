@@ -653,11 +653,12 @@ class _RecordingView:
 
 
 def _limits_reading(percent: float, at: datetime):
-    from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+    from remote_agents.ports.agent_usage import UsageWindow
+    from remote_agents.ports.limit_account import AccountId, AccountLimits
 
     return (
-        AgentLimits(
-            ProfileId("claude"),
+        AccountLimits(
+            AccountId("claude"),
             (UsageWindow("5h", percent, at + timedelta(hours=4)),),
             observed_at=at,
             stale_source="usage API",

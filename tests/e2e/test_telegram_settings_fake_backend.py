@@ -490,11 +490,11 @@ async def test_every_limits_row_mints_one_action_with_its_account_and_the_value_
     is still answered (the next test, and `test_stored_actions_still_answer`)."""
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    boundary, _switches, _ = _declared_bot(cursor="usage-api", opencode="ollama-cloud")
+    boundary, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
-    shown = {"cursor-agent": "usage-api", "opencode": "ollama-cloud"}
+    shown = {"cursor-agent": "usage-api", "opencode": "usage-api"}
     assert [entry for entry in limits if entry[0].startswith("settings.limits")] == [
         (
             "settings.limits.step",

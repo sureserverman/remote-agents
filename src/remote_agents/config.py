@@ -189,20 +189,25 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
-OPENCODE_LIMITS_SOURCES = ("off", "usage-api", "ollama-cloud")
-"""Which account OpenCode's limits row reads, if any; a closed set, never free text.
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
+"""Whether OpenCode's own account limits are read at all; a closed set, never free text.
 
 `off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
 read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
 `adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
-login; it uses the service's own existing login and local password. `ollama-cloud` reads the
-Ollama Cloud key OpenCode stores and asks Ollama for the plan's balance
-(`adapters.agents.opencode.ollama_usage`, DEC-170). Both are outbound credential-mediated
-reads and opt-in (DEC-061/087/110); the row shows one account at a time.
+login; it uses the service's own existing login and local password. It is an outbound
+credential-mediated read, and opt-in (DEC-061/087/110).
 """
 
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
+
+_MOVED_TO_ACCOUNT = ("opencode_limits_source", "ollama-cloud")
+"""The `[limits]` key and value that became an account in 0.98.0, under the same id (DEC-200).
+
+A file that states it loads: until `[limit_accounts]` states the account it reads as on, and the
+key itself reads as off. Nothing rewrites it but a press on either row (`_writes_of`).
+"""
 
 AGY_LIMITS_SOURCES = ("off", "usage-command")
 """Whether Antigravity's account limits are read at all; a closed set, never free text.
@@ -748,6 +753,9 @@ def load_config(path: Path) -> AppConfig:
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
     limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
+    if (moved := _moved_account(raw)) is not None:
+        limit_accounts.setdefault(moved, "on")
+        limits = {**limits, _MOVED_TO_ACCOUNT[0]: DEFAULT_OPENCODE_LIMITS_SOURCE}
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -939,6 +947,13 @@ def _limit_accounts(accounts: Mapping[str, object]) -> dict[str, str]:
     return {account: _limit_account(account, value) for account, value in accounts.items()}
 
 
+def _moved_account(raw: Mapping[str, object]) -> str | None:
+    """The account whose switch this file still states as an agent's value, if it does."""
+    key, account = _MOVED_TO_ACCOUNT
+    limits = raw.get("limits")
+    return account if isinstance(limits, dict) and limits.get(key) == account else None
+
+
 def _limit_account(account: str, value: object) -> str:
     """Admit any account's text: which values an account has is its own declaration's to say.
 
@@ -1092,11 +1107,8 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
         "# for its documented read-only limits route; that service uses its own Console\n"
         "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
-        '# that login, or changes provider settings. "ollama-cloud" shows your Ollama Cloud\n'
-        "# plan instead: it reads the ollama-cloud key OpenCode keeps in\n"
-        "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
-        "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
-        "# why they are opt-in."
+        "# that login, or changes provider settings. That is a read and a call the\n"
+        "# service otherwise never makes, which is why it is opt-in."
     ),
     "agy_limits_source": (
         '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
@@ -1291,6 +1303,8 @@ def read_limits_choice(
         return default
     section = raw.get(table)
     value = section.get(key) if isinstance(section, dict) else None
+    if value is None and table == "limit_accounts" and key == _moved_account(raw):
+        value = "on"
     return value if value in allowed else default
 
 
@@ -1469,7 +1483,8 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
         ):
             raise ConfigError("configuration write lock is not an owner-only regular file")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        _write_config_key_locked(target, table, key, value)
+        for write in _writes_of(target, table, key, value):
+            _write_config_key_locked(target, *write)
     except OSError as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
@@ -1477,6 +1492,32 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
     finally:
         if descriptor is not None:
             os.close(descriptor)
+
+
+def _writes_of(
+    path: Path, table: str, key: str, value: bool | str | int
+) -> tuple[tuple[str, str, bool | str | int], ...]:
+    """One press as the writes it takes: itself, and `_MOVED_TO_ACCOUNT` where the file has it.
+
+    The account's key goes first. A stop between the two then leaves a file whose account is
+    stated and whose old value still reads as off; the other order would turn the account off.
+    """
+    press = (table, key, value)
+    switch, account = _MOVED_TO_ACCOUNT
+    if press[:2] not in {("limits", switch), ("limit_accounts", account)}:
+        return (press,)
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return (press,)  # and the write says why it cannot be made
+    if _moved_account(raw) is None:
+        return (press,)
+    if table == "limit_accounts":
+        return (press, ("limits", switch, DEFAULT_OPENCODE_LIMITS_SOURCE))
+    stated = raw.get("limit_accounts")
+    if isinstance(stated, dict) and account in stated:
+        return (press,)
+    return (("limit_accounts", account, "on"), press)
 
 
 def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str | int) -> None:

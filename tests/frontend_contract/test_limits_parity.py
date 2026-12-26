@@ -43,9 +43,10 @@ from backends import SessionUseCaseDouble, backend_for, declared_limits
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.accounts.ollama_cloud import OllamaCloudReader
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.agents.agy.limits_source import AgyLimitsSource
 from remote_agents.adapters.agents.agy.usage import AgyUsageReader
-from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeAccountLimitsReader,
     OpenCodeLimitsSource,
@@ -53,11 +54,13 @@ from remote_agents.adapters.agents.opencode.usage import (
 from remote_agents.adapters.agents.registry import profile_names, provider_descriptors
 from remote_agents.adapters.telegram.limits_block import limits_block, limits_pages
 from remote_agents.adapters.tui.rows import limit_rows_content, limit_rows_lines, openable
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.session_views import (
     LimitRow,
     LimitWindow,
     countdown,
     is_pooled,
+    limit_rows,
     pace_cell,
     percent_gauge,
     summary_window,
@@ -72,7 +75,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import AccountId
+from remote_agents.ports.limit_account import AccountId, AccountLimits
 
 PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent", "opencode", "agy"))
 
@@ -344,22 +347,28 @@ def _opencode_withheld() -> tuple[LimitRow, ...]:
 
 
 def _ollama(*windows: UsageWindow) -> tuple[LimitRow, ...]:
-    """OpenCode's row through its third value (DEC-170): the Ollama Cloud plan, not live."""
-    return agent_rows(
-        (
-            AgentLimits(
-                ProfileId("opencode"),
-                windows,
-                observed_at=datetime.now(UTC),
-                stale_source="Ollama API",
-                live=False,
-            ),
-        ),
-        (ProfileId("opencode"),),
+    """The Ollama Cloud account's own row (DEC-200), not live."""
+    return _account_row(
+        AccountLimits(
+            AccountId("ollama-cloud"),
+            windows,
+            observed_at=datetime.now(UTC),
+            stale_source="Ollama API",
+        )
     )
 
 
-def _opencode_through_ollama_legacy() -> tuple[LimitRow, ...]:
+def _account_row(reading: AccountLimits) -> tuple[LimitRow, ...]:
+    """The row a composition draws for a registered provider account."""
+    (setting,) = [
+        LimitAccountSetting(a.id, a.name, a.layout, a.switch, object())
+        for a in account_descriptors()
+        if a.id == reading.account
+    ]
+    return limit_rows((reading,), (setting,))
+
+
+def _ollama_legacy() -> tuple[LimitRow, ...]:
     """The shape the owner's account answered on 2026-12-19: session and weekly limits."""
     return _ollama(
         UsageWindow("5h", 54.51, _in(timedelta(hours=1))),
@@ -367,7 +376,7 @@ def _opencode_through_ollama_legacy() -> tuple[LimitRow, ...]:
     )
 
 
-def _opencode_through_ollama_monthly() -> tuple[LimitRow, ...]:
+def _ollama_monthly() -> tuple[LimitRow, ...]:
     """Ollama's documented monthly allowance: one month, paced over its own period."""
     return _ollama(
         UsageWindow(
@@ -635,8 +644,8 @@ SCENARIOS = {
     "antigravity": _antigravity,
     "antigravity signed out": partial(_antigravity, signed_in=False),
     "opencode withheld": _opencode_withheld,
-    "opencode through ollama, legacy": _opencode_through_ollama_legacy,
-    "opencode through ollama, monthly": _opencode_through_ollama_monthly,
+    "ollama cloud, legacy": _ollama_legacy,
+    "ollama cloud, monthly": _ollama_monthly,
     "one of each": _one_of_each,
     "six accounts": lambda: MIXED_ROWS,
 }
@@ -672,7 +681,7 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "'no reading yet'",
         "'unreadable'",
         "'OpenCode limits: withheld, see Settings'",
-        "opencode: could be Ollama Cloud",
+        "opencode: could be off",
         "resets in",
         "week: pace ▲",
         "week: pace ▼",
@@ -940,11 +949,9 @@ def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
     assert "calls Cursor" in spec.labels["usage-api"], "the on label still names whose server"
 
 
-def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode(tmp_path: Path) -> None:
-    """The row is OpenCode's and the login is not: "sign in to opencode" sent the owner wrong."""
-    opencode = ProfileId("opencode")
-    missing = OllamaCloudBalanceReader(home=tmp_path).limits()
-    rows = agent_rows((missing,), (opencode,), profile_names())
+def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode() -> None:
+    """ "sign in to opencode" sent the owner wrong."""
+    rows = _account_row(OllamaCloudReader(()).limits())
 
     for drawn in (_tui(rows, 120), _telegram(rows, 0)):
         assert "sign in to Ollama Cloud" in drawn
@@ -966,7 +973,7 @@ def test_the_opened_row_lists_what_else_the_switch_can_be_and_not_what_it_is() -
     (withheld,) = _opencode_withheld()
 
     assert withheld.switch is not None
-    assert withheld.switch.others == (labels["off"], labels["ollama-cloud"])
+    assert withheld.switch.others == (labels["off"],)
 
 
 @pytest.mark.parametrize(

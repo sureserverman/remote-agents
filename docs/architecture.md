@@ -532,11 +532,13 @@ field, and no frontend edit.
   Cursor and Antigravity declare a limits switch. Claude declares a Remote Control default in its own
   file, and Antigravity one in `config.toml`.
 - **Carried on `Backend`.** `limit_accounts: Mapping[AccountId, LimitAccountSetting]`
-  (`application/limit_accounts.py`), one entry per agent that publishes limits, and
+  (`application/limit_accounts.py`), one entry per agent that publishes limits and then one per
+  provider account of `adapters/accounts/registry.py` (DEC-200), and
   `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
   (`application/provider_settings.py`), in registry order. `compose_backend` builds the
   entries from the descriptors; an account whose agent declares no switch has none. A limits port is `composition/limits_source.ConfigChoiceSetting`
-  over the spec's key in the file the config was loaded from. A Remote Control port is the
+  over the spec's key in the file the config was loaded from: in `[limits]` for an agent, in
+  `[limit_accounts]` for a provider account, whose package declares its spec the same way. A Remote Control port is the
   same object `SessionService` reads at launch. Empty is a host with no such switch, and
   draws no row; there is no "unavailable" row for a switch nobody declared.
 - **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row

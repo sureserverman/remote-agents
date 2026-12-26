@@ -55,6 +55,8 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor", "pi", "agy")
 #: checked against.
 #: `_TOP_LEVEL_KEYS` and `_OPTIONAL_TOP_LEVEL_KEYS` are the config file's section names, and
 #: `[codex]` is one: a key `load_config` checks the file against, not a provider decision.
+#: `_MOVED_TO_ACCOUNT` is the one switch value a file from before 0.98.0 may hold that is an
+#: account now: read as that account, which only the loader can do.
 #: The three `adapters/tmux/profiles.py` entries are rows of DEC-070's curated launch tables
 #: (ARCH-02), keyed by profile like `_READINESS_MARKERS` beside them, and each has one row
 #: today: OpenCode's private session, Claude's pre-trust line, Codex's handshake marker.
@@ -67,6 +69,7 @@ _ALLOWED = frozenset(
         ("config.py", "MARK_AT_PROFILES"),
         ("config.py", "_TOP_LEVEL_KEYS"),
         ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
+        ("config.py", "_MOVED_TO_ACCOUNT"),
         ("adapters/tmux/profiles.py", "_PRIVATE_SESSIONS"),
         ("adapters/tmux/profiles.py", "_PRE_TRUST_SCREENS"),
         ("adapters/tmux/profiles.py", "_HANDSHAKE_MARKERS"),

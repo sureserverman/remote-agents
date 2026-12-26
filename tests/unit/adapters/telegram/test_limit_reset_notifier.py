@@ -19,8 +19,8 @@ from datetime import UTC, datetime, timedelta
 
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.limit_reset_notifications import LimitResetNotifier
-from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.agent_usage import UsageWindow
+from remote_agents.ports.limit_account import AccountId, AccountLimits
 
 _START = datetime(2026, 9, 18, 12, 0, tzinfo=UTC)
 
@@ -52,10 +52,10 @@ class _View:
         return 100 + len(self.sent)
 
 
-def _limits(profile: str, *windows: tuple[str, float, int], at: datetime) -> AgentLimits:
+def _limits(profile: str, *windows: tuple[str, float, int], at: datetime) -> AccountLimits:
     """One provider's reading. Each window is (label, used_percent, hours until it resets)."""
-    return AgentLimits(
-        ProfileId(profile),
+    return AccountLimits(
+        AccountId(profile),
         tuple(
             UsageWindow(label, percent, at + timedelta(hours=hours))
             for label, percent, hours in windows
@@ -353,3 +353,45 @@ async def test_the_notifier_says_in_the_journal_that_it_took_a_baseline(caplog) 
     assert any("codex" in line for line in first)
     assert second == first, "the baseline line repeated on a later pass"
     assert view.sent == [], "a baseline pass must report nothing"
+
+
+async def test_the_bot_is_told_an_ollama_cloud_reset_under_the_accounts_own_name() -> None:
+    """Red if the bot's watch is handed the agents' readings alone: the plan is an account and no
+    agent's (DEC-200), and its early reset was told while it was a value of OpenCode's switch."""
+    from dataclasses import replace
+
+    from backends import backend_for
+
+    from remote_agents.adapters.accounts.registry import account_descriptors
+    from remote_agents.adapters.telegram.service import build_private_bot
+    from remote_agents.application.limit_accounts import LimitAccountSetting
+
+    start = datetime.now(UTC)
+    readings = iter(
+        [
+            (_limits("ollama-cloud", ("5h", 91, 3), at=start),),
+            (_limits("ollama-cloud", ("5h", 2, 5), at=start + timedelta(minutes=10)),),
+        ]
+    )
+
+    async def account_limits():
+        return next(readings)
+
+    async def limits():
+        return ()
+
+    accounts = {
+        a.id: LimitAccountSetting(a.id, a.name, a.layout, a.switch, object())
+        for a in account_descriptors()
+    }
+    backend = replace(
+        backend_for(), limits=limits, account_limits=account_limits, limit_accounts=accounts
+    )
+    view = _View()
+    bot = build_private_bot(7, 11, view=view, backend=backend)
+    bot.limit_reset_notifier.attach(object())
+
+    await bot.limit_reset_notifier.pass_once()
+    await bot.limit_reset_notifier.pass_once()
+
+    assert view.sent == ["Ollama Cloud limits were reset early — 5h 91% → 2%"]
