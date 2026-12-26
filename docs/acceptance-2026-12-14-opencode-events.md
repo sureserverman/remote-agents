@@ -36,8 +36,11 @@ Each admitted event's payload, and what the plugin sends:
 | `form.created` | `data.form.{id, sessionID, title, metadata, fields}` | `form.created`, `session_id`, `detail` (first field's description, else title) |
 | `session.model.selected` (2.6.7, added 2026-12-26) | `data.sessionID`, `data.model.{id, providerID, variant}`, `data.previous` (the same three) | `session.model.selected`, `session_id`, `detail` (both models' names) |
 
-The last row was read from the program of 2.6.7 and from the `model-switched` rows it had stored on
-this host, not from a live event. It also fires when only `variant` changed, and then nothing is sent.
+The last row was measured on 2026-12-26 on 2.6.7: a private server in a throwaway home without a
+network, and four presses of its own route `POST /api/session/<id>/model`. The first carried no
+`previous`, because the session had named no model yet, and gives a line with the new name alone. It
+also fires when only `variant` changed, and then nothing is sent. OpenCode loads a folder's plugins
+with its first turn there, so a model chosen before that is not reported.
 
 **Ownership across an adopted engine** (review repair): the server process outlives the pane
 that started it, so its inherited session variable names the wrong owner after a resume. Every
