@@ -218,21 +218,26 @@ def derive_builds():
             problems.append(f"hosts/{host}/host.yaml: out {out!r} is not a safe relative path")
             continue
         full = REPO / rel
-        try:
-            resolved = full.resolve(strict=True)
-        except OSError:
+        lexical = os.path.normpath(os.path.join(str(REPO), out))
+        if not os.path.lexists(lexical):
             problems.append(f"host {host}: output {out!r} does not exist (missing build)")
             continue
-        if full.is_symlink() or resolved != full.resolve():
+        resolved = os.path.realpath(lexical)
+        if resolved != lexical:
             problems.append(f"host {host}: output {out!r} goes through a symlink")
             continue
-        if not resolved.is_dir():
+        if not os.path.isdir(resolved):
             problems.append(f"host {host}: output {out!r} is not a directory")
             continue
-        if top not in resolved.parents:
+        if top not in Path(resolved).parents:
             problems.append(f"host {host}: output {out!r} is outside the repository toplevel")
             continue
         builds[host] = full
+    for i, a in enumerate(sorted(builds)):
+        for b in sorted(builds)[i + 1:]:
+            pa, pb = str(builds[a]), str(builds[b])
+            if pa == pb or pa.startswith(pb + os.sep) or pb.startswith(pa + os.sep):
+                problems.append(f"hosts {a} and {b} outputs overlap: {pa!r}, {pb!r}")
     names, required = set(builds), set(REQUIRED_HOSTS)
     for missing in sorted(required - names):
         problems.append(f"required host {missing!r} has no build under hosts/{missing}/host.yaml")
@@ -606,22 +611,27 @@ def records_check():
     eplans.mkdir(parents=True)
     ename = "2026-12-12-resolved"
     eplan = write(eplans / f"{ename}-plan.md", std_plan(ename))
+    xname = "2026-12-10-external"
+    xplan = write(eplans / f"{xname}-plan.md", std_plan(xname))
     config = TMP / "records" / "config.yaml"
     config.write_text(
         "records_resolver: "
         + json.dumps([PYTHON, str(RESOLVER_FIXTURE), str(ext)]) + "\n",
         encoding="utf-8")
     renv = base_env({"STAGED_PLANNING_CONFIG": str(config)})
-    rev, err = start_run("pi", resolved, str(eplan))
+    rev, err = start_run("pi", resolved, str(eplan), env=renv)
     check("resolved records: built writer starts a run", err is None, err or "")
     render_scenario("resolved external records home", resolved,
-                    [group_oracle(ename, eplan, tail_spans=BASE_TAIL_SPANS)],
+                    [group_oracle(ename, eplan, tail_spans=BASE_TAIL_SPANS),
+                     group_oracle(xname, xplan, role="other", done=1, total=2,
+                                  stage=None, stage_count=None, task=None,
+                                  phase=None, tail="")],
                     detail_oracle(eplan, ename),
                     env=renv,
-                    expected_details={plan_id(eplan): detail_oracle(eplan, ename)},
-                    text_contains=("1/2 (50%)", "T1.2"),
+                    expected_details={plan_id(eplan): detail_oracle(eplan, ename),
+                                      plan_id(xplan): detail_oracle(xplan, xname)},
+                    text_contains=("1/2 (50%)", "T1.2", xname),
                     text_missing=(decoy_name,))
-    return local, renv
 
 
 def state_scenarios_check():
@@ -754,7 +764,7 @@ def run_card(build, cwd, transcript="", env=None):
                    "--session-transcript", transcript, env=env)
 
 
-def visibility_check(linked_main, local_repo, renv):
+def visibility_check(linked_main):
     # A visible in-flight plan in local records, with no state file at all.
     vis_local = new_repo(TMP / "visibility" / "local")
     vplans = vis_local / "docs" / "plans"
@@ -779,9 +789,11 @@ def visibility_check(linked_main, local_repo, renv):
     vis_env = base_env({"STAGED_PLANNING_CONFIG": str(config)})
 
     cases = [
-        ("visible local records plan", vis_local, BASE_ENV),
-        ("visible resolved records plan", vis_resolved, vis_env),
-        ("fresh run in another linked worktree", linked_main, BASE_ENV),
+        ("visible local records plan", vis_local, BASE_ENV, "2026-12-11-visible", "other"),
+        ("visible resolved records plan", vis_resolved, vis_env,
+         "2026-12-12-visible-event", "other"),
+        ("fresh run in another linked worktree", linked_main, BASE_ENV,
+         "2026-12-11-y-linked", "pinned"),
     ]
     for build in REQUIRED_HOSTS:
         if build not in BUILDS:
@@ -789,7 +801,20 @@ def visibility_check(linked_main, local_repo, renv):
                   "build missing")
             continue
         problems = []
-        for label, repo, env in cases:
+        for label, repo, env, expected_name, expected_role in cases:
+            # The plan/run must actually be visible to the renderer first.
+            code, doc, err = render_json(build, repo, env=env)
+            if code != 0 or doc is None:
+                problems.append(f"{label}: renderer --json exit {code}: {err[:120]}")
+            else:
+                seen = [(g.get("name"), g.get("role")) for g in doc.get("groups", [])]
+                if seen != [(expected_name, expected_role)]:
+                    problems.append(f"{label}: visible plan not rendered as "
+                                    f"{expected_name}/{expected_role}: {seen}")
+            code2, out2, err2 = render_text(build, repo, env=env)
+            if code2 != 0 or "1/2 (50%)" not in out2:
+                problems.append(f"{label}: text renderer missed the visible plan "
+                                f"(exit {code2}: {which(repr(out2), 100)})")
             card = run_card(build, repo, transcript="", env=env)
             if card.returncode != 0 or card.stdout != "":
                 problems.append(f"{label}: hook run-card printed {which(repr(card.stdout), 120)} "
@@ -847,9 +872,9 @@ def main():
     matrix_check()
     linked_main, _linked_wt = linked_worktree_check()
     multiple_fresh_runs_check()
-    local_repo, renv = records_check()
+    records_check()
     state_scenarios_check()
-    visibility_check(linked_main, local_repo, renv)
+    visibility_check(linked_main)
 
     print(f"\nassertions run ({len(RAN)})")
     if FAILURES:

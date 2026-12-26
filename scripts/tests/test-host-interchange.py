@@ -25,10 +25,11 @@ and destination run state, one-shot replay/fail refusal, source ownership not
 transferred on a cross-root crossing (source snapshot unchanged, destination own
 run), and no copied state.
 
-Refusal paths, separately: failed verification, wrong branch, missing supervisor,
-non-runnable destination (same-root held run and cross-root without a run),
-interruption between claim and publication (a killed writer's claim is published
-by the next writer, who cannot take over), and version-1 behavior.
+Refusal paths, separately: failed verification, wrong branch, wrong destination
+root, missing supervisor, non-runnable destination (same-root held run and
+cross-root without a run), interruption between claim and publication (a killed
+writer's claim is published by the next writer, who cannot take over), and
+version-1 behavior.
 
 Finally the suite confirms the protocol code is shared (built handoff scripts
 byte-identical to core) and no synthetic-supervisor worker is left running.
@@ -154,17 +155,26 @@ def derive_builds():
         if not out or rel.is_absolute() or ".." in rel.parts or ".git" in rel.parts:
             problems.append(f"hosts/{host}/host.yaml: unsafe out {out!r}")
             continue
-        full = REPO / rel
-        try:
-            resolved = full.resolve(strict=True)
-        except OSError:
+        lexical = os.path.normpath(os.path.join(str(REPO), out))
+        if not os.path.lexists(lexical):
             problems.append(f"host {host}: output {out!r} missing")
             continue
-        if full.is_symlink() or resolved != full.resolve() or not resolved.is_dir() \
-                or top not in resolved.parents:
-            problems.append(f"host {host}: output {out!r} is not a safe repository directory")
+        resolved = os.path.realpath(lexical)
+        if resolved != lexical:
+            problems.append(f"host {host}: output {out!r} goes through a symlink")
             continue
-        builds[host] = full
+        if not os.path.isdir(resolved):
+            problems.append(f"host {host}: output {out!r} is not a directory")
+            continue
+        if top not in Path(resolved).parents:
+            problems.append(f"host {host}: output {out!r} is outside the repository toplevel")
+            continue
+        builds[host] = Path(resolved)
+    for i, a in enumerate(sorted(builds)):
+        for b in sorted(builds)[i + 1:]:
+            pa, pb = str(builds[a]), str(builds[b])
+            if pa == pb or pa.startswith(pb + os.sep) or pb.startswith(pa + os.sep):
+                problems.append(f"hosts {a} and {b} outputs overlap: {pa!r}, {pb!r}")
     required = set(REQUIRED_HOSTS)
     for name in sorted(required - set(builds)):
         problems.append(f"required host {name!r} is not declared")
@@ -349,6 +359,12 @@ def replay_build_for(dest):
     return "claude" if dest != "claude" else "codex"
 
 
+def ready_digest(envelope):
+    canonical = json.dumps(envelope, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 # --- crossing flows ----------------------------------------------------------
 
 
@@ -415,7 +431,7 @@ def run_same_root_flow(source, dest, tag):
     ctx = setup_same_root_ready(source, dest, tag)
     root, plan, hid, rev = ctx["root"], ctx["plan"], ctx["hid"], ctx["rev"]
     pred_sid, succ_sid = f"pred-{tag}", f"succ-{tag}"
-    activate_same_root_ready(ctx, pred_sid)
+    ready = activate_same_root_ready(ctx, pred_sid)
     run_before = read_snapshot(root)["run_id"]
 
     printed = hs_ok(dest, ["plan", "--root", str(root), "--handoff-id", hid], cwd=root)
@@ -446,7 +462,8 @@ def run_same_root_flow(source, dest, tag):
            f"accepted locator {accepted.get('destination')!r}")
     expect(accepted.get("destination", {}).get("root") == real(root),
            f"accepted root {accepted.get('destination')!r}")
-    expect(len(accepted.get("ready_sha256", "")) == 64, "accepted ready digest missing")
+    expect(accepted.get("ready_sha256") == ready_digest(ready),
+           f"accepted ready_sha256 {accepted.get('ready_sha256')!r} does not bind the ready envelope")
 
     state_after = read_snapshot(root)
     expect(state_after["run_id"] == run_before and state_after["disposition"] == "working",
@@ -542,7 +559,7 @@ def run_cross_stage_flow(source, dest, tag):
     ctx = setup_cross_stage_ready(source, dest, tag)
     a, b, plan, hid = ctx["A"], ctx["B"], ctx["plan"], ctx["hid"]
     pred_sid, succ_sid = f"pred-{tag}", f"succ-{tag}"
-    activate_cross_stage_ready(ctx)
+    ready = activate_cross_stage_ready(ctx)
 
     printed = hs_ok(dest, ["plan", "--root", str(b), "--handoff-root", str(a),
                            "--handoff-id", hid], cwd=b)
@@ -576,7 +593,8 @@ def run_cross_stage_flow(source, dest, tag):
            and Path(d.get("plan", "")).resolve() == plan.resolve()
            and d.get("locator") == "Task 1.2",
            f"accepted destination {d!r}")
-    expect(len(accepted.get("ready_sha256", "")) == 64, "accepted digest missing")
+    expect(accepted.get("ready_sha256") == ready_digest(ready),
+           f"accepted ready_sha256 {accepted.get('ready_sha256')!r} does not bind the ready envelope")
 
     # Source ownership is not transferred.
     expect((a / ".claude" / "plan-progress.json").read_bytes() == ctx["src_bytes"],
@@ -687,7 +705,7 @@ def run_cross_master_flow(source, dest, tag):
     ctx = setup_cross_master_ready(source, dest, tag)
     a, b, p2, master, hid = (ctx["A"], ctx["B"], ctx["p2"], ctx["master"], ctx["hid"])
     pred_sid, succ_sid = f"pred-{tag}", f"succ-{tag}"
-    activate_cross_master_ready(ctx)
+    ready = activate_cross_master_ready(ctx)
 
     printed = hs_ok(dest, ["plan", "--root", str(b), "--handoff-root", str(a),
                            "--handoff-id", hid], cwd=b)
@@ -724,6 +742,8 @@ def run_cross_master_flow(source, dest, tag):
     expect(accepted.get("managed_session_id") == succ_sid
            and accepted.get("predecessor_session_id") == pred_sid,
            "accepted session mismatch")
+    expect(accepted.get("ready_sha256") == ready_digest(ready),
+           f"accepted ready_sha256 {accepted.get('ready_sha256')!r} does not bind the ready envelope")
 
     expect((a / ".claude" / "plan-progress.json").read_bytes() == ctx["src_bytes"],
            "source snapshot changed on master-boundary acceptance")
@@ -876,6 +896,37 @@ def non_runnable_scenario():
            "accepted envelope exists for non-runnable cross-root destination")
     expect((a / ".claude" / "plan-progress.json").read_bytes() == src_before,
            "cross-root refusal changed source snapshot")
+
+
+def wrong_destination_scenario():
+    ctx = setup_cross_stage_ready("antigravity", "pi", "wd")
+    a, b, plan, hid = ctx["A"], ctx["B"], ctx["plan"], ctx["hid"]
+    activate_cross_stage_ready(ctx)
+    src_before = (a / ".claude" / "plan-progress.json").read_bytes()
+    third = new_repo(TMP / "flows" / "cross-stage-wd" / "third", "destb")
+    write(third / "README.md", "fixture\n")
+    commit_all(third)
+
+    r = handoff("pi", ["verify", "--root", str(third), "--handoff-root", str(a),
+                       "--handoff-id", hid, "--plan", str(plan)], cwd=third)
+    expect(r.returncode == 3 and r.stdout.strip() == "cwd-mismatch",
+           f"verify at wrong destination rc={r.returncode} out={r.stdout.strip()!r}")
+    r = handoff("pi", ["accept", "--root", str(third), "--handoff-root", str(a),
+                       "--handoff-id", hid, "--plan", str(plan)], cwd=third,
+                env=sup_env("succ-wd", "1,2"))
+    expect(r.returncode == 3 and r.stdout.strip() == "cwd-mismatch",
+           f"accept at wrong destination rc={r.returncode} out={r.stdout.strip()!r}")
+    hdir = a / ".claude" / "handoffs"
+    expect(not (hdir / f"{hid}.accepted.json").exists(),
+           "accepted envelope exists after wrong-destination attempt")
+    expect(not (hdir / f"{hid}.failed.json").exists(),
+           "wrong-destination attempt published an outcome")
+    expect((a / ".claude" / "plan-progress.json").read_bytes() == src_before,
+           "wrong-destination attempt changed the source snapshot")
+    expect(not (b / ".claude" / "plan-progress.json").exists(),
+           "wrong-destination attempt created destination state")
+    expect(not (third / ".claude" / "plan-progress.json").exists(),
+           "wrong-destination attempt created state at the wrong root")
 
 
 def missing_supervisor_scenario():
@@ -1218,6 +1269,7 @@ def flows():
 
     scenario("failed verification refuses and consumes one outcome", failed_verification_scenario)
     scenario("wrong branch is refused without a destination run", wrong_branch_scenario)
+    scenario("wrong destination root is refused cwd-mismatch", wrong_destination_scenario)
     scenario("non-runnable destination is refused", non_runnable_scenario)
     missing_supervisor_scenario()
     scenario("interruption between claim and publication keeps the killed writer's outcome",

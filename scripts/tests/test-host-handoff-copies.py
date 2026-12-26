@@ -22,8 +22,11 @@ For every host:
 """
 import hashlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = "skills/executing-plans/scripts"
@@ -70,23 +73,27 @@ def derive_builds():
         if not out or rel.is_absolute() or ".." in rel.parts or ".git" in rel.parts:
             problems.append(f"hosts/{host}/host.yaml: out {out!r} is not a safe relative path")
             continue
-        lexical = REPO / rel
-        try:
-            resolved = lexical.resolve(strict=True)
-        except OSError:
+        lexical = os.path.normpath(os.path.join(str(REPO), out))
+        if not os.path.lexists(lexical):
             problems.append(f"host {host}: output {out!r} does not exist (missing build)")
             continue
-        if lexical.is_symlink() or resolved != lexical.resolve():
+        resolved = os.path.realpath(lexical)
+        if resolved != lexical:
             problems.append(f"host {host}: output {out!r} goes through a symlink")
             continue
-        if not resolved.is_dir():
+        if not os.path.isdir(resolved):
             problems.append(f"host {host}: output {out!r} is not a directory")
             continue
-        if top not in resolved.parents:
+        if top not in Path(resolved).parents:
             problems.append(f"host {host}: output {out!r} is outside the repository toplevel")
             continue
-        builds[host] = {"dir": resolved, "out": out, "cfg": cfg,
+        builds[host] = {"dir": Path(resolved), "out": out, "cfg": cfg,
                         "exclude": [schema.glob_re(g) for g in cfg["exclude"]]}
+    for i, a in enumerate(sorted(builds)):
+        for b in sorted(builds)[i + 1:]:
+            pa, pb = str(builds[a]["dir"]), str(builds[b]["dir"])
+            if pa == pb or pa.startswith(pb + os.sep) or pb.startswith(pa + os.sep):
+                problems.append(f"hosts {a} and {b} outputs overlap: {pa!r}, {pb!r}")
     names, required = set(builds), set(REQUIRED_HOSTS)
     for missing in sorted(required - names):
         problems.append(f"required host {missing!r} has no build under hosts/{missing}/host.yaml")
