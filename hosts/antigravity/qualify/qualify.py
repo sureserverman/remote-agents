@@ -145,6 +145,100 @@ def resolve_targets(out, rel, text):
     return {r for r in found if r and r.split("/")[0] in ("skills", "lib", "hooks", "references")}
 
 
+FEATURE_PROBES = {
+    "skills": ["hosts/antigravity/tests/test-loader.py",
+               "hosts/antigravity/tests/test-skills.py"],
+    "agents": ["hosts/antigravity/tests/test-loader.py",
+               "hosts/antigravity/tests/test-dispatch.py"],
+    "review-dispatch": ["hosts/antigravity/tests/test-dispatch.py"],
+    "parallel-dispatch": ["hosts/antigravity/tests/test-dispatch.py"],
+    "stop-continue": ["hosts/antigravity/tests/test-continue.py",
+                      "hosts/antigravity/tests/test-usage.py"],
+    "handoff-envelope": ["hosts/antigravity/tests/test-recovery.py",
+                         "scripts/tests/test-host-handoff-copies.py"],
+    "plan-progress": ["hosts/antigravity/tests/test-view.py",
+                      "hosts/antigravity/tests/test-build.py"],
+    "statusline": ["hosts/antigravity/tests/test-view.py"],
+    "band-pane-mod": ["hosts/antigravity/tests/test-view.py"],
+    "design-sync": ["hosts/antigravity/tests/test-claims.py"],
+    "context-usage": ["hosts/antigravity/tests/test-usage.py"],
+    "run-card": ["hosts/antigravity/tests/test-recovery.py"],
+    "commands": ["hosts/antigravity/tests/test-view.py"],
+}
+
+FEATURE_COMPONENTS = {
+    "skills": ["skills/executing-plans/SKILL.md", "skills/planning-projects/SKILL.md"],
+    "agents": ["agents/code-reviewer.md", "agents/architecture-researcher.md",
+               "agents/design-handoff-reproducer.md", "agents/goal-evaluator.md",
+               "agents/general-worker.md"],
+    "review-dispatch": ["scripts/dispatch.py", "agents/code-reviewer.md"],
+    "parallel-dispatch": ["scripts/dispatch.py"],
+    "stop-continue": ["hooks.json", "scripts/plan-continue.py"],
+    "handoff-envelope": ["skills/executing-plans/scripts/handoff-envelope.py"],
+    "plan-progress": ["skills/executing-plans/scripts/plan-state.py",
+                      "skills/executing-plans/scripts/plan-progress.py"],
+    "statusline": ["scripts/statusline.py", "scripts/statusline-install.py"],
+    "band-pane-mod": ["scripts/plan-view.py"],
+    "design-sync": ["scripts/design-intake.py"],
+    "context-usage": ["scripts/usage-capture.py", "scripts/session-bind.py",
+                      "skills/executing-plans/scripts/context-usage.py"],
+    "run-card": ["scripts/run-card-hook.py"],
+    "commands": ["scripts/statusline-install.py",
+                 "skills/backlog/SKILL.md", "skills/decisions/SKILL.md",
+                 "skills/project-maturity/SKILL.md"],
+}
+
+LIVE_UNVERIFIED = {"review-dispatch", "parallel-dispatch", "stop-continue",
+                   "statusline", "design-sync", "context-usage", "run-card",
+                   "commands", "agents"}
+BANNED_CLAIMS = re.compile(r"\b(live-verified|certified live|works live|fully verified live)\b", re.I)
+
+
+def validate_claim_rows(rows, ids, built, repo, probes=None):
+    """Pure claim validation used by --check-built and test-claims."""
+    problems = []
+    probes = FEATURE_PROBES if probes is None else probes
+    ids = list(ids)
+    row_ids = [r.get("id") for r in rows if isinstance(r, dict)]
+    if len(row_ids) != len(set(row_ids)):
+        problems.append("duplicate feature ids in host.yaml claims")
+    if sorted(set(row_ids)) != sorted(set(ids)) or len(row_ids) != len(ids):
+        problems.append(f"feature rows {row_ids} do not match features.yaml order {ids}")
+    for r in rows:
+        if not isinstance(r, dict):
+            problems.append("feature row is not an object")
+            continue
+        fid = r.get("id")
+        status = r.get("status")
+        note = r.get("note") or ""
+        if status not in ("native", "equivalent", "inline", "absent"):
+            problems.append(f"feature {fid}: bad status {status!r}")
+        if not note.strip():
+            problems.append(f"feature {fid}: carries no evidence note")
+            continue
+        if fid not in probes:
+            problems.append(f"feature {fid}: no probe coverage entry")
+        else:
+            for rel in probes[fid]:
+                if not (Path(repo) / rel).is_file():
+                    problems.append(f"feature {fid}: probe file is missing: {rel}")
+            if "probe:" not in note:
+                problems.append(f"feature {fid}: positive claim lacks a probe: reference")
+        for rel in FEATURE_COMPONENTS.get(fid, []):
+            if not (Path(built) / rel).is_file():
+                problems.append(f"feature {fid}: required component missing: {rel}")
+        if status == "absent":
+            if not re.search(r"\b(lost|no |not |unavailable|without|none)\b", note, re.I):
+                problems.append(f"feature {fid}: absent without a qualified loss note")
+        if BANNED_CLAIMS.search(note):
+            problems.append(f"feature {fid}: unsupported live claim in note")
+        if fid in LIVE_UNVERIFIED and not re.search(
+                r"\b(provisional|unverified|blocked|not exercised|offline|unavailable)\b",
+                note, re.I):
+            problems.append(f"feature {fid}: live behavior must stay qualified/provisional")
+    return problems
+
+
 def check_built(built, bin_path):
     built = Path(built).resolve()
     problems = []
@@ -158,16 +252,7 @@ def check_built(built, bin_path):
         raise Unjudgeable(f"cannot read host declarations: {e}")
     ids = [f["id"] for f in features.get("features", [])]
     rows = host.get("features", [])
-    row_ids = [r.get("id") for r in rows]
-    if row_ids != ids:
-        problems.append(f"feature rows {row_ids} do not match features.yaml order {ids}")
-    for r in rows:
-        if r.get("status") not in ("native", "equivalent", "inline", "absent"):
-            problems.append(f"feature {r.get('id')}: bad status {r.get('status')!r}")
-        if r.get("status") == "absent" and not r.get("note"):
-            problems.append(f"feature {r.get('id')}: absent without a loss note")
-        if not r.get("note"):
-            problems.append(f"feature {r.get('id')}: carries no evidence note")
+    problems.extend(validate_claim_rows(rows, ids, built, REPO))
 
     manifest_path = built / "plugin.json"
     try:
@@ -270,7 +355,11 @@ def check_built(built, bin_path):
                 "skills/executing-plans/scripts/handoff-envelope.py",
                 "skills/executing-plans/scripts/run-card.py",
                 "references/handoff-protocol.md", "references/review-catalogs.md",
-                "scripts/dispatch.py"]
+                "scripts/dispatch.py", "scripts/statusline.py",
+                "scripts/statusline-install.py", "scripts/plan-view.py",
+                "scripts/design-intake.py", "scripts/session-bind.py",
+                "scripts/plan-continue.py", "scripts/run-card-hook.py",
+                "scripts/usage-capture.py"]
     for rel in required:
         if not (built / rel).is_file():
             problems.append(f"missing required helper {rel}")

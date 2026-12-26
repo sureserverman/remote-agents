@@ -49,40 +49,40 @@ exclude:
 features:
 - id: skills
   status: native
-  note: agy 1.6.4 lists every skill folder an installed plugin ships (probe, loader); a skill body is loaded up to 24000 bytes and the build splits the two long trunks to fit
+  note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; offline only'
 - id: agents
   status: equivalent
-  note: 'three core roles plus goal-evaluator and general-worker ship as Antigravity agents/<name>.md with validated tool arrays, subagent/mainAgent flags and excludeDefaultComponents; the reviewer declares only read_file and send_message; lost: the per-agent model and effort pins core agents carry, since 1.6.4 agent frontmatter has no such fields (provisional; dispatch is probed in Stage 2)'
+  note: 'probe: test-loader.py,test-dispatch.py — five agents ship with explicit tool arrays, subagent/mainAgent flags and excludeDefaultComponents; reviewer only read_file+send_message; no model/effort pins (provisional: live model dispatch not exercised)'
 - id: review-dispatch
   status: equivalent
-  note: planned through Antigravity invoke_subagent with a narrow tool array and a fresh context; not yet exercised against a model (provisional)
+  note: 'probe: test-dispatch.py — dispatch.py builds fresh allowlisted briefs, read-only diffs and blocks missing/unsafe reviewer roles; reviewer isolation verified offline (provisional: live model reviewer not exercised)'
 - id: parallel-dispatch
   status: equivalent
-  note: planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)
+  note: 'probe: test-dispatch.py — WorkerPool overlaps two children, reports ids and cancels on cancel/handoff; overlapping scopes refused (provisional: live subagent overlap not exercised)'
 - id: stop-continue
   status: equivalent
-  note: root hooks.json registers the native Stop adapter ./scripts/plan-continue.py; opt-in ANTIGRAVITY_PLAN_CONTINUE=1 maps core's classifier block to decision continue only for NO_TOOL_CALL early stops of a top-level session bound to the exact run/worktree; cancellations, limits, errors, pending approvals, blocked/held/finished runs, stale/malformed input and the phase/stage/task cap allow; durable 0600 counter with event replay dedup (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
+  note: 'probe: test-continue.py,test-usage.py — root hooks.json Stop adapter with opt-in env, classifier, session-bound transition ownership, durable 0600 counter and replay guard; offline tests pass (provisional: live signed-in Antigravity Stop payload/behavior blocked)'
 - id: handoff-envelope
   status: native
-  note: core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host
+  note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline'
 - id: plan-progress
   status: native
-  note: core plan-state.py and plan-progress.py ship unchanged in the plugin; every host writes .claude/plan-progress.json
+  note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered'
 - id: statusline
   status: equivalent
-  note: planned opt-in statusLine command in Antigravity settings rendering the core bar stacked over any existing command; wired in Stage 3 (provisional)
+  note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output while capturing usage; offline tests pass (provisional: live Antigravity statusLine UI blocked)'
 - id: band-pane-mod
   status: absent
-  note: no in-client band or pane contribution verified in 1.6.4; no mod API is documented; Stage 3 offers a plan-view detail route and names any interactive loss
+  note: 'probe: test-view.py — lost: no in-client panel or band contribution is documented for agy 1.6.4; plan-view.py provides a static stage/task/agent detail dump without interactive navigation or live worker focus'
 - id: design-sync
   status: equivalent
-  note: a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed
+  note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset checks; probe of host tool inventory shows no documented read-only design connector, so no connector or Claude Design access is claimed (connector live test unavailable)'
 - id: context-usage
   status: equivalent
-  note: scripts/usage-capture.py records a bounded atomic private statusLine sample (conversationId==rootConversationId, project/worktree, branch, run_id, revision bound to a successful transition receipt and its session-to-run binding recorded by scripts/session-bind.py, exact integer tokens/window, model, freshness); context-usage.py returns unknown for null, stale, foreign, disabled or wrong-model inputs and keeps core's 80/90 thresholds, limit_source, stage projection, close-out priority and owner rollover (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
+  note: 'probe: test-usage.py — statusLine sample stores exact input+cache tokens and window with run/session/revision/branch/model checks; context-usage override returns unknown for unsafe/stale/foreign/disabled data and keeps core thresholds/limit_source (provisional: live compaction-ceiling calibration blocked)'
 - id: run-card
   status: equivalent
-  note: root hooks.json registers a PreInvocation adapter ./scripts/run-card-hook.py; it injects core run-card.py once on the first request after a reliable compaction/summary boundary in a top-level session bound to the exact run/worktree, records the boundary in .claude/plan-recovery.json (0600), suppresses foreign/held/ambiguous/stale sessions, ignores startup/token dips and fails open; manual run-card.py fallback needs no supervisor (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
+  note: 'probe: test-recovery.py — PreInvocation adapter injects core run-card once after an explicit transcript/locator boundary in a bound session, records private recovery state, suppresses foreign/held/stale/ambiguous and supports manual fallback (provisional: live compaction payload blocked)'
 - id: commands
   status: equivalent
-  note: skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)
+  note: 'probe: test-view.py — statusLine setup is a bundled script; utility routes use the existing bundled /backlog, /decisions and /project-maturity skills without shadowing user commands; offline statusline setup tested (provisional: live prompt/UI invocation blocked)'

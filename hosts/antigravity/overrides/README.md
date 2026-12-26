@@ -94,3 +94,41 @@ lost. Utility routes are the bundled skills `/backlog`, `/decisions` and
 `/project-maturity`; they do not shadow built-in user commands because the plugin does
 not ship `commands/` entries. After installation, a hook or statusLine may be reported
 as pending review/trust by Antigravity; approve it only for the package you installed.
+
+## Setup, trust, model and limits
+
+- **Install/remove the plugin:** `agy plugin install <clone>/plugins/antigravity/planning`;
+  remove with `agy plugin uninstall planning`. Lists with `agy plugin list --json`.
+- **Trust and hooks:** the plugin ships three hooks (`plan-continue`, `run-card`,
+  `session-bind`). Antigravity may report them as pending review; approve only the
+  installed `planning` package for the workspace you intend. The qualification runner
+  never answers a hook review prompt and reports pending hooks separately.
+- **Model selection:** no agent pins a model or effort; Antigravity uses the session's
+  selected model. Per-agent model overrides are not documented in 1.6.4.
+- **Continuation opt-in:** set `ANTIGRAVITY_PLAN_CONTINUE=1` (or `AGY_PLAN_CONTINUE=1`)
+  in the host environment; optional `ANTIGRAVITY_PLAN_CONTINUE_MAX` (default 3). Until
+  the statusLine command and the `session-bind` hook have observed a transition, the
+  lifecycle hooks fail open (allow/no card).
+- **Usage availability:** `scripts/usage-capture.py --write` must run from the statusLine
+  command to provide live context samples. Without a fresh, bound, exact sample the
+  context verdict is `unknown`; `--limit` and manual `run-card.py --root <repo>` remain
+  explicit fallbacks. `context_window_size` is raw capacity, not the active
+  auto-compaction ceiling; pass the measured `--limit` or exact `compaction_limit` when
+  known.
+- **UI limits:** Antigravity 1.6.4 documents no plugin panel/band contribution; the
+  static `plan-view.py` is an on-demand detail route, not an interactive pane. The
+  statusLine is opt-in and global once installed; `--remove` restores/keeps existing
+  entries as described above.
+- **Recovery:** the PreInvocation card fires once after a reliable explicit compaction
+  boundary (transcript line or non-boolean locator) in the bound top-level session;
+  bare boolean flags or token dips never trigger it. Manual `run-card.py` and the
+  handoff-envelope scripts work without a supervisor.
+- **Local design packs:** `python3 <planning-plugin>/scripts/design-intake.py --source
+  <local-pack> --dest <new-pack>` validates the pack read-only, refuses symlinks,
+  missing declared assets, denied access and mismatched snapshots, copies files
+  read-only and records snapshot metadata. `--probe-connector` reports that no
+  documented read-only design connector exists in agy 1.6.4; generic MCP support is
+  not a design connector and Claude Design access is not claimed.
+- **Roadmap/live status:** offline tests cover the adapters; live signed-in provider,
+  statusLine/UI and connector behavior remain provisional/blocked until exercised in an
+  authorized scratch profile.
