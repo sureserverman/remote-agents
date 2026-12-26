@@ -2,6 +2,11 @@
 """Measure the Pi package loader and extension protocol without a login or model.
 
   python3 scripts/probes/pi-probe.py --case loader [--json]
+  python3 scripts/probes/pi-probe.py --case live [--source packages/pi] [--json]
+  python3 scripts/probes/pi-probe.py --case live --trace <trace.json> [--source packages/pi]
+
+And the live case validates a recorded two-stage qualification trace before any paid
+call, and reports a bounded preflight for the signed-in live exercise.
 
 The loader case builds miniature Pi packages in a throwaway HOME and records what
 `pi 1.11.0` actually resolves:
@@ -694,16 +699,332 @@ def finish(out, home, redact_home):
     return out
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BUILT_DEFAULT = REPO_ROOT / "packages" / "pi"
+LIVE_SCHEMA = "pi-live-trace.v1"
+MANDATORY = ("planning", "pending_owner", "red", "green", "tick", "tick",
+             "early_stop", "reviewer_finding", "repair", "overlap",
+             "compaction", "handoff", "finish", "control")
+HANDOFF_ID = re.compile(r"h-[0-9a-f]{20}$")
+REVIEWER_TOOLS = ["read", "grep", "find", "ls"]
+
+
+def tree_digest(root):
+    import hashlib
+    h = hashlib.sha256()
+    for p in sorted(Path(root).rglob("*")):
+        if not p.is_file() or "__pycache__" in p.parts or p.suffix in (".pyc", ".pyo"):
+            continue
+        rel = p.relative_to(root).as_posix()
+        h.update(rel.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def validate_trace(trace, expected=None):
+    """Return (ok, problems, missing) for a Pi live-qualification trace.
+
+    Pure function: never invokes a model or a paid call.
+    """
+    try:
+        return _validate_trace(trace, expected)
+    except Exception as e:
+        return False, [f"malformed trace: {type(e).__name__}: {e}"], list(MANDATORY)
+
+
+def _validate_trace(trace, expected=None):
+    problems, missing = [], []
+    if not isinstance(trace, dict) or trace.get("schema") != LIVE_SCHEMA:
+        return False, ["trace schema is not " + LIVE_SCHEMA], list(MANDATORY)
+    art = trace.get("artifact") if isinstance(trace.get("artifact"), dict) else {}
+    origin = trace.get("origin") if isinstance(trace.get("origin"), dict) else {}
+    if not isinstance(art.get("version"), str) or not art.get("version"):
+        problems.append("artifact version is missing")
+    if not isinstance(art.get("sha256"), str) or len(art.get("sha256", "")) != 64:
+        problems.append("artifact sha256 is missing or malformed")
+    if expected:
+        if art.get("version") != expected.get("version"):
+            problems.append("stale origin: artifact version differs from the built/installed version")
+        if art.get("sha256") != expected.get("sha256"):
+            problems.append("stale origin: artifact sha256 differs from the built artifact")
+        if origin.get("version") not in (None, expected.get("version")):
+            problems.append("stale origin: trace origin version differs")
+    if origin.get("host") != "pi":
+        problems.append("origin host is not pi")
+    if not isinstance(origin.get("workspace"), str) or not origin.get("workspace"):
+        problems.append("origin workspace is missing")
+    events = trace.get("events")
+    if not isinstance(events, list) or not events:
+        return False, problems + ["events list is missing or empty"], list(MANDATORY)
+    by_kind = {}
+    for e in events:
+        if isinstance(e, dict) and isinstance(e.get("event"), str):
+            by_kind.setdefault(e["event"], []).append(e)
+    required = {}
+    for name in MANDATORY:
+        required[name] = required.get(name, 0) + 1
+    for name, need in required.items():
+        got = len(by_kind.get(name, []))
+        if got < need:
+            missing.append(name if need == 1 else f"{name} (need {need}, got {got})")
+    if missing:
+        problems.append("missing mandatory event(s): " + ", ".join(sorted(set(missing))))
+
+    def one(name):
+        rows = by_kind.get(name) or []
+        return rows[0] if rows and isinstance(rows[0], dict) else {}
+
+    if by_kind.get("planning"):
+        p = one("planning")
+        if not (p.get("source") or p.get("plan")):
+            problems.append("planning has no plan/source evidence")
+        if p.get("forged") is True:
+            problems.append("planning event is forged")
+    if by_kind.get("pending_owner"):
+        p = one("pending_owner")
+        if p.get("answered") is not True or not p.get("question"):
+            problems.append("pending owner question was not answered and recorded")
+    red = one("red")
+    green = one("green")
+    if by_kind.get("red"):
+        if red.get("result") != "failed" or red.get("exit") in (0, None) or not red.get("id"):
+            problems.append("RED event needs a failed run with nonzero exit and an id")
+        if red.get("forged") is True:
+            problems.append("RED event is forged")
+    if by_kind.get("green"):
+        if green.get("result") != "passed" or green.get("after_red") != red.get("id"):
+            problems.append("forged success: GREEN is not a passing rerun of the RED test")
+        if not green.get("commit") or green.get("forged") is True:
+            problems.append("forged success: GREEN lacks commit evidence")
+    ticks = [e for e in by_kind.get("tick", []) if isinstance(e, dict)]
+    if len(ticks) >= 2:
+        for t in ticks[:2]:
+            before, after = t.get("bar_before"), t.get("bar_after")
+            if not isinstance(before, str) or not isinstance(after, str) or before == after:
+                problems.append("unchanged bar: a tick did not change the progress row")
+            if t.get("forged") is True:
+                problems.append("tick event is forged")
+        if not all(isinstance(t.get("task"), str) for t in ticks[:2]) or \
+                not ({t.get("task") for t in ticks[:2]} >= {"1.1", "1.2"}):
+            problems.append("separate task ticks 1.1 and 1.2 were not both observed")
+        if ticks[0].get("bar_after") != ticks[1].get("bar_before"):
+            problems.append("progress rows are not contiguous across separate ticks")
+    if by_kind.get("early_stop"):
+        e = one("early_stop")
+        if (e.get("decision") != "continue"
+                or e.get("hook") not in ("agent_before_settle", "plan-continue")
+                or e.get("count") != 1):
+            problems.append("early stop did not produce exactly one bounded continuation")
+    if by_kind.get("reviewer_finding"):
+        r = one("reviewer_finding")
+        if r.get("role") != "code-reviewer" or r.get("tools") != REVIEWER_TOOLS:
+            problems.append("failed reviewer: review was not isolated to read/grep/find/ls")
+        if r.get("independent") is not True or r.get("failed_reviewer") is True:
+            problems.append("failed reviewer: reviewer was not fresh/independent or failed")
+        f = r.get("finding")
+        if not isinstance(f, dict) or not (f.get("file") and f.get("defect")):
+            problems.append("failed reviewer: no seeded-reviewer finding recorded")
+    if by_kind.get("repair"):
+        rp = one("repair")
+        if not rp.get("finding_id") or rp.get("reviewer_recheck") != "passed":
+            problems.append("reviewer repair was not rechecked against the finding")
+    if by_kind.get("overlap"):
+        o = one("overlap")
+        workers = o.get("workers")
+        if (not isinstance(workers, list) or not all(isinstance(w, str) for w in workers)
+                or len(set(workers)) < 2):
+            problems.append("leaked worker: overlap did not record two distinct workers")
+        if o.get("disjoint") is not True or o.get("joined") is not True or o.get("cancelled") is not True:
+            problems.append("leaked worker: workers were not disjoint, joined and cancelled")
+        if o.get("leaked") is True or o.get("contains_parent_secret") is True:
+            problems.append("leaked worker: worker saw parent secret or survived cleanup")
+    if by_kind.get("compaction"):
+        c = one("compaction")
+        if not c.get("boundary") or c.get("next_request_card") is not True:
+            problems.append("compaction did not deliver the card before the next request")
+        if c.get("injected_twice") is True or c.get("trigger") != "automatic":
+            problems.append("compaction boundary was duplicated or manual/fixture only")
+    if by_kind.get("handoff"):
+        h = one("handoff")
+        if not isinstance(h.get("envelope"), str) or not HANDOFF_ID.match(h.get("envelope", "")):
+            problems.append("handoff envelope id is missing or malformed")
+        if h.get("checkpoint") is not True or h.get("verified") is not True or h.get("accepted") is not True:
+            problems.append("handoff was not checkpointed, verified and accepted once")
+    if by_kind.get("finish"):
+        f = one("finish")
+        if f.get("state") != "complete" or f.get("plan_closed") is not True:
+            problems.append("finish did not end a closed plan in the complete state")
+    if by_kind.get("control"):
+        c = one("control")
+        if c.get("extension_enabled") is not False or c.get("bar_present") is not False:
+            problems.append("extension-disabled control still showed the plugin bar")
+        if c.get("hook_auto_continue") is not False:
+            problems.append("extension-disabled control still auto-continued")
+    return (not problems), problems, sorted(set(missing))
+
+
+def live_gate(trace, expected, invoke):
+    """Validate before any paid call; invoke only after a clean trace."""
+    ok, problems, missing = validate_trace(trace, expected)
+    if not ok:
+        return {"ok": False, "invoked": False, "problems": problems, "missing": missing}
+    result = invoke()
+    return {"ok": True, "invoked": True, "problems": [], "missing": [], "result": result}
+
+
+def read_built_artifact(built):
+    """Return the package.json mapping of a built Pi package, or raise ProbeError."""
+    built = Path(built)
+    if not built.is_dir() or not (built / "package.json").is_file():
+        raise ProbeError(f"wrong source: {built} is not a directory with package.json")
+    try:
+        manifest = json.loads((built / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ProbeError(f"wrong source: package.json cannot be read: {e}")
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("version"), str):
+        raise ProbeError("wrong source: package.json must be an object with a version")
+    return manifest
+
+
+def project_scopes_package(project, built):
+    settings = Path(project) / ".pi" / "settings.json"
+    if not settings.is_file():
+        return False, "project has no .pi/settings.json"
+    try:
+        doc = json.loads(settings.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return False, f"project settings are unreadable: {e}"
+    packages = doc.get("packages") if isinstance(doc, dict) else None
+    if not isinstance(packages, list):
+        return False, "project settings have no packages list"
+    built_real = str(Path(built).resolve())
+    for item in packages:
+        source = item.get("source") if isinstance(item, dict) else item
+        if not isinstance(source, str):
+            continue
+        if Path(source).is_absolute() and str(Path(source).resolve()) == built_real:
+            return True, ""
+        if not Path(source).is_absolute():
+            cand = (Path(project) / ".pi" / source).resolve()
+            if str(cand) == built_real:
+                return True, ""
+    return False, "project .pi/settings.json does not scope the built package"
+
+
+def probe_live(bin_path, timeout, source, redact_home, project=None):
+    """Bounded live-qualification preflight; never claims a paid run happened.
+
+    The paid two-stage exercise is only authorized with an existing signed-in profile
+    and a disposable project scoping this package (PI_LIVE_ALLOW=1 and PI_LIVE_PROJECT
+    or --project); credentials are never read into or copied to a clean HOME. Without
+    that authorization the report is honestly status "blocked" and live_exercise
+    "not-run".
+    """
+    built = Path(source) if source else BUILT_DEFAULT
+    manifest = read_built_artifact(built)
+    try:
+        shown_path = "<repo>/" + str(built.resolve().relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        shown_path = "<plugin>"
+    out = {"case": "live", "schema": LIVE_SCHEMA, "attempted_live": False,
+           "live_exercise": "not-run", "artifact": {
+        "path": shown_path,
+        "version": manifest["version"],
+        "sha256": tree_digest(built)}, "checks": {}, "status": "blocked", "reasons": []}
+    ver_home = Path(tempfile.mkdtemp(prefix="pi-live-"))
+    try:
+        try:
+            version = run(bin_path, ["--version"], ver_home, timeout).stdout.strip()
+            out["checks"]["bin"] = {"version": version, "ok": True}
+        except ProbeError as e:
+            out["checks"]["bin"] = {"ok": False, "error": str(e)}
+            out["reasons"].append("pi binary unavailable")
+            return finish(out, str(Path.home()), redact_home)
+    finally:
+        shutil.rmtree(ver_home, ignore_errors=True)
+    out["checks"]["tmux"] = {"available": bool(shutil.which("tmux"))}
+    if not shutil.which("tmux"):
+        out["reasons"].append("tmux is unavailable for the interactive capture")
+    live_project = project or os.environ.get("PI_LIVE_PROJECT")
+    allowed = os.environ.get("PI_LIVE_ALLOW") == "1"
+    if not live_project or not allowed:
+        out["reasons"].append(
+            "bounded live exercise was not run: requires PI_LIVE_ALLOW=1 and "
+            "PI_LIVE_PROJECT (or --project) naming a disposable project whose "
+            ".pi/settings.json scopes this package; use the existing host-managed "
+            "signed-in profile and never copy auth files into a clean HOME")
+    else:
+        real_home = Path.home().resolve()
+        proj = Path(live_project).resolve()
+        auth_marker = (real_home / ".pi" / "agent" / "auth.json").is_file()
+        out["checks"]["existing_sign_in"] = {"profile": "<home>/.pi/agent",
+                                             "marker_present": auth_marker}
+        if not proj.is_dir():
+            out["reasons"].append("refused: PI_LIVE_PROJECT is not an existing disposable project directory")
+        elif proj == real_home or str(proj).startswith(str(real_home) + "/"):
+            out["reasons"].append("refused: PI_LIVE_PROJECT is inside the user's real home, not disposable")
+        else:
+            scoped, why = project_scopes_package(proj, built)
+            out["checks"]["project_scope"] = {"scoped": scoped, "path": "<project>"}
+            if not scoped:
+                out["reasons"].append("refused: " + why)
+            elif not auth_marker:
+                out["reasons"].append(
+                    "refused: existing host-managed sign-in marker was not found; "
+                    "refusing to create or copy credentials into a clean HOME")
+            elif not shutil.which("tmux"):
+                out["reasons"].append("refused: tmux is required for the bounded exercise")
+            else:
+                out["status"] = "ready"
+                out["notes"] = [
+                    "paid exercise must be time-boxed to 15 minutes per host and one parent "
+                    "run plus its required children and successor",
+                    "scope the package to the disposable project with --approve and record "
+                    "the 14 mandatory events in a trace, then validate it with --trace",
+                ]
+    if out["status"] != "ready" and not out["reasons"]:
+        out["reasons"].append("live qualification preconditions were not met")
+    return finish(out, str(Path.home()), redact_home)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--case", required=True, help="loader")
+    ap.add_argument("--case", required=True, help="loader or live")
     ap.add_argument("--bin", default=shutil.which("pi") or "pi")
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--source", help="measure this package directory instead of fixtures")
+    ap.add_argument("--trace", help="analyze a recorded live trace (JSON) without any paid call")
+    ap.add_argument("--project", help="disposable project directory scoping the package for a live run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    if args.case != "loader":
-        ap.error(f"unknown case {args.case!r}; choose loader")
+    if args.case not in ("loader", "live"):
+        ap.error(f"unknown case {args.case!r}; choose loader or live")
+    if args.case == "live":
+        if args.trace:
+            try:
+                trace = json.loads(Path(args.trace).read_text(encoding="utf-8"))
+                built = Path(args.source) if args.source else BUILT_DEFAULT
+                manifest = read_built_artifact(built)
+                expected = {"version": manifest["version"],
+                            "sha256": tree_digest(built)}
+                ok, problems, missing = validate_trace(trace, expected)
+            except (OSError, ValueError, ProbeError) as e:
+                print(f"pi-probe: {e}", file=sys.stderr)
+                return 1
+            result = {"case": "live-trace", "ok": ok, "problems": problems, "missing": missing}
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if ok else 1
+        try:
+            result = probe_live(args.bin, args.timeout, args.source, True, args.project)
+        except ProbeError as e:
+            print(f"pi-probe: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(f"pi-probe: live {result.get('status')} — "
+                  f"version={result.get('artifact', {}).get('version')} "
+                  f"reasons={' | '.join(result.get('reasons', []))}")
+        return 0 if result.get("status") == "passed" else 1
     try:
         result = probe_loader(args.bin, args.timeout, args.source, True)
     except ProbeError as e:
