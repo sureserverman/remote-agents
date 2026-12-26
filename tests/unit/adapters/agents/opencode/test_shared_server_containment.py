@@ -14,14 +14,23 @@ _HOME = Path("/home/owner")
 _PANE = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-aaaa.scope"
 _SCOPE = "/user.slice/user-1000.slice/user@1000.service/app.slice/ra-opencode-shared-100.scope"
 _OWN = "/user.slice/user-1000.slice/user@1000.service/app.slice/run-agent-own.scope"
+_SERVICE = "/user.slice/user-1000.slice/user@1000.service/app.slice/remote-agents.service"
 
 
-def _server(cgroup: str = _PANE, home: str = str(_HOME)) -> ProcessInfo:
-    return ProcessInfo(100, 50, ("/x/opencode.exe", "serve", "--service"), cgroup, home)
+def _server(cgroup: str = _PANE, home: str = str(_HOME), started: int = 1000) -> ProcessInfo:
+    return ProcessInfo(100, 50, ("/x/opencode.exe", "serve", "--service"), cgroup, home, started)
 
 
-def _child(pid: int, ppid: int, cgroup: str = _PANE) -> ProcessInfo:
-    return ProcessInfo(pid, ppid, ("bash",), cgroup, None)
+def _child(pid: int, ppid: int, cgroup: str = _PANE, started: int = 2000) -> ProcessInfo:
+    return ProcessInfo(pid, ppid, ("bash",), cgroup, None, started)
+
+
+def _detached(pid: int, cgroup: str = _PANE, started: int = 1500) -> ProcessInfo:
+    return ProcessInfo(pid, 1, ("java",), cgroup, None, started)
+
+
+def _pane_root(pid: int = 90, cgroup: str = _PANE, started: int = 500) -> ProcessInfo:
+    return ProcessInfo(pid, 1, ("opencode",), cgroup, str(_HOME), started)
 
 
 class _Calls:
@@ -36,10 +45,10 @@ def test_only_the_owners_shared_server_matches() -> None:
     assert is_shared_server(_server(), _HOME)
     assert not is_shared_server(_server(home="/tmp/drill/home"), _HOME)
     standalone = ProcessInfo(
-        100, 50, ("/x/opencode.exe", "serve", "--port", "0"), _PANE, str(_HOME)
+        100, 50, ("/x/opencode.exe", "serve", "--port", "0"), _PANE, str(_HOME), 1000
     )
     assert not is_shared_server(standalone, _HOME)
-    client = ProcessInfo(100, 50, ("/x/opencode", "--session", "s"), _PANE, str(_HOME))
+    client = ProcessInfo(100, 50, ("/x/opencode", "--session", "s"), _PANE, str(_HOME), 1000)
     assert not is_shared_server(client, _HOME)
 
 
@@ -86,6 +95,62 @@ async def test_a_contained_server_is_left_alone_and_only_stragglers_follow() -> 
     calls.argv.clear()
     state["processes"] = (_server(_SCOPE), _child(101, 100, _SCOPE), _child(104, 101, _SCOPE))
     await containment.run_once()
+    assert calls.argv == []
+
+
+async def test_a_detached_daemon_follows_its_server_out_of_a_managed_panes_scope() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+
+
+async def test_a_process_started_before_the_server_stays() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+
+
+async def test_nothing_is_moved_from_the_services_own_group() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(cgroup=_SERVICE), _server(_SERVICE, started=1000))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, own_group=_SERVICE
+    )
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(cgroup=_SERVICE),
+        _server(_SCOPE, started=1000),
+        ProcessInfo(300, 1, ("/opt/bin/remote-agents",), _SERVICE, None, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
     assert calls.argv == []
 
 

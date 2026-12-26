@@ -37,7 +37,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,6 +65,8 @@ class ProcessInfo:
     argv: tuple[str, ...]
     cgroup: str
     home: str | None
+    started: int
+    """Its start time in kernel clock ticks since boot, for ordering against the server."""
 
 
 def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[ProcessInfo, ...]:
@@ -78,7 +80,9 @@ def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[
             if entry.stat().st_uid != owner:
                 continue
             stat = (entry / "stat").read_text()
-            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+            fields = stat.rsplit(")", 1)[1].split()
+            ppid = int(fields[1])
+            started = int(fields[19])
             argv = tuple(
                 part
                 for part in (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
@@ -100,8 +104,17 @@ def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[
                         break
         except (OSError, ValueError, IndexError):
             continue
-        found.append(ProcessInfo(int(entry.name), ppid, argv, cgroup, home))
+        found.append(ProcessInfo(int(entry.name), ppid, argv, cgroup, home, started))
     return tuple(found)
+
+
+def _current_cgroup() -> str:
+    """The cgroup this process runs in, or empty when it cannot be read."""
+    try:
+        lines = Path("/proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return ""
+    return next((line[3:] for line in lines if line.startswith("0::")), "")
 
 
 def is_shared_server(process: ProcessInfo, home: Path) -> bool:
@@ -218,11 +231,13 @@ class SharedServerContainment:
         processes: Callable[[], Sequence[ProcessInfo]] = read_processes,
         run: Runner = _run_busctl,
         clock: Callable[[], float] = time.monotonic,
+        own_group: str | None = None,
     ) -> None:
         self._home = home
         self._memory_max = memory_max
         self._processes = processes
         self._run = run
+        self._own_group = _current_cgroup() if own_group is None else own_group
         #: The cgroup each adopted server came from, so a straggler forked there during the
         #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
         self._origins: dict[int, str] = {}
@@ -233,9 +248,11 @@ class SharedServerContainment:
         self._warned: set[int] = set()
         self._clock = clock
 
-    async def run_once(self) -> None:
+    async def run_once(self, managed_roots: Collection[int] = ()) -> None:
         # Off the event loop: the scan reads three files per process of this user.
         processes = await asyncio.to_thread(self._processes)
+        managed_pids = set(managed_roots)
+        managed_scopes = {p.cgroup for p in processes if p.pid in managed_pids}
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
             family = descendants(processes, server.pid)
@@ -285,6 +302,16 @@ class SharedServerContainment:
             self._warned.discard(server.pid)
             origin = self._origins.get(server.pid)
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
+            if origin is not None and origin in managed_scopes and origin != self._own_group:
+                family_pids = {p.pid for p in family}
+                stragglers.extend(
+                    p.pid
+                    for p in processes
+                    if p.cgroup == origin
+                    and p.pid != server.pid
+                    and p.pid not in family_pids
+                    and p.started > server.started
+                )
             if stragglers:
                 await self._run(attach_argv(unit, stragglers))
                 _LOG.info("moved %d straggler(s) into %s", len(stragglers), unit)

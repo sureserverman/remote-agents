@@ -986,7 +986,8 @@ async def _contain_opencode_periodically(composition: ServiceComposition, interv
     """Keep OpenCode's shared server in its capped scope, on a clock of its own -- never raising."""
     while True:
         try:
-            await composition.opencode_containment.run_once()
+            roots = await composition.terminal.managed_process_roots()
+            await composition.opencode_containment.run_once(managed_roots=roots)
         except Exception:
             _LOG.exception("the OpenCode containment pass failed; it will be retried")
         await asyncio.sleep(interval)
