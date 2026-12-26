@@ -340,3 +340,10 @@ class AgentActivity:
     Never stored, delivered or shown as it is: the service holds it back, drops it when the
     session does anything else, and releases it as an ordinary `COMPLETED` after a quiet spell.
     """
+    exact: bool | None = None
+    """Whether a thread-filed record's thread is the session's own (BL-169).
+
+    `True` when the payload thread is bound to the session or is its resume source, `False` when
+    the folder-and-time fallback placed it there, and `None` for an agent not filed by thread or
+    a record written before the flag was kept -- which reads as not exact.
+    """

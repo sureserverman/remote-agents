@@ -1330,6 +1330,88 @@ def _read(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# -- A thread-filed record says whether its thread is the session's own (BL-169) ---------------
+
+
+def _bound(directory: Path, session_id: str, thread: str) -> None:
+    from remote_agents.adapters.agents.thread_binding import consume_nonce, mint_nonce
+
+    assert consume_nonce(directory, session_id, mint_nonce(directory, session_id), thread) is None
+
+
+def test_a_codex_record_of_a_bound_thread_is_marked_exact_and_keeps_no_thread_or_folder(
+    tmp_path: Path,
+) -> None:
+    directory = _spool(tmp_path)
+    workspace = tmp_path / "engineering-skills"
+    workspace.mkdir()
+    _roster(directory, _asking_pane(workspace))
+    _bound(directory, _ASKING, _INCIDENT_THREAD)
+
+    assert _run(_stream(_codex_payload(workspace)), directory, None, provider="codex") == 0
+
+    (path,) = _records(directory)
+    record = _read(path)
+    assert record["session_id"] == _ASKING
+    assert record["exact"] is True
+    spooled = path.read_text(encoding="utf-8")
+    assert _INCIDENT_THREAD not in spooled
+    assert workspace.name not in spooled
+
+
+def test_a_codex_record_of_the_sessions_resumed_thread_is_marked_exact(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    workspace = tmp_path / "engineering-skills"
+    workspace.mkdir()
+    _roster(
+        directory,
+        RosterEntry(
+            _ASKING,
+            str(workspace.resolve()),
+            datetime(2026, 10, 13, 16, 14, 0, 387761, tzinfo=UTC),
+            resume_source_id=_INCIDENT_THREAD,
+        ),
+    )
+
+    assert _run(_stream(_codex_payload(workspace)), directory, None, provider="codex") == 0
+
+    assert _read(_records(directory)[0])["exact"] is True
+
+
+def test_a_codex_record_filed_by_the_folder_fallback_is_not_exact(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    workspace = tmp_path / "engineering-skills"
+    workspace.mkdir()
+    _roster(directory, _asking_pane(workspace))
+
+    assert _run(_stream(_codex_payload(workspace)), directory, None, provider="codex") == 0
+
+    assert _read(_records(directory)[0])["exact"] is False
+
+
+def test_a_codex_record_with_an_untrusted_binding_store_is_kept_and_not_exact(
+    tmp_path: Path,
+) -> None:
+    directory = _spool(tmp_path)
+    workspace = tmp_path / "engineering-skills"
+    workspace.mkdir()
+    _roster(directory, _asking_pane(workspace))
+    _bound(directory, _ASKING, _INCIDENT_THREAD)
+    (directory / "thread-binding" / "threads").chmod(0o755)
+
+    assert _run(_stream(_codex_payload(workspace)), directory, None, provider="codex") == 0
+
+    assert _read(_records(directory)[0])["exact"] is False
+
+
+def test_a_record_of_an_agent_not_filed_by_thread_carries_no_exact_field(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+
+    assert _run(_stream(_STOP_PAYLOAD), directory) == 0
+
+    assert "exact" not in _read(_records(directory)[0])
+
+
 # --- The started mark (DEC-135) -------------------------------------------------------------
 
 _SESSION_START_PAYLOAD: dict[str, Any] = {

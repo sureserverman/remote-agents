@@ -41,7 +41,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from remote_agents.adapters.agents.hook_identity import read_roster, resolve, roster_path
+from remote_agents.adapters.agents.hook_identity import (
+    RosterEntry,
+    read_roster,
+    resolve,
+    roster_path,
+)
 from remote_agents.adapters.agents.turn_markers import (
     FileClaimedEvents,
     FileConversationMarks,
@@ -116,9 +121,15 @@ class ObservedAgentEvent:
     paused: bool = False
     """Whether the licence names this event a pause rather than an end (DEC-129): the service
     holds the record back until the session stays quiet. A boolean, never a payload field."""
+    exact: bool | None = None
+    """Whether the payload thread that filed this record is the session's own (BL-169).
+
+    `True` when the thread is bound to the session or is its resume source, `False` when the
+    folder-and-time fallback placed it there, and `None` for an agent not filed by thread —
+    whose record carries no such field at all (and for a record written before this flag)."""
 
     def document(self) -> dict[str, object]:
-        return {
+        document: dict[str, object] = {
             "session_id": self.session_id,
             "event": self.event,
             "reason": self.reason,
@@ -129,6 +140,9 @@ class ObservedAgentEvent:
             "kind": self.kind.value,
             "confidence": self.confidence.value,
         }
+        if self.exact is not None:
+            document["exact"] = self.exact
+        return document
 
 
 def spool_agent_event(
@@ -217,6 +231,7 @@ def spool_agent_event(
         from remote_agents.ports.provider_descriptor import HookIdentity
 
         session_id = None
+        exact: bool | None = None
         if roster is None:
             session_id = safe_session_id(environment.get(SESSION_ID_VARIABLE))
             if session_id is None:
@@ -284,6 +299,10 @@ def spool_agent_event(
                     # Codex-style payload thread: keep the existing folder/time bootstrap. The
                     # folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
                     session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
+                    if session_id is not None:
+                        exact = _thread_is_the_sessions_own(
+                            activity_directory, roster, fields.get("session_id"), session_id
+                        )
                 elif isinstance(event, str) and event in found.pane_events:
                     session_id = live_pane
                 else:
@@ -509,7 +528,7 @@ def spool_agent_event(
             except Exception:
                 pass
         try:
-            observed = _observed(document, session_id, now(), found)
+            observed = _observed(document, session_id, now(), found, exact=exact)
             if observed is not None:
                 _write_privately(observed, activity_directory)
         finally:
@@ -546,6 +565,26 @@ def _note_ask(
     said = document.get("tool_input") if entry.detail_from_tool_input else None
     command = whole_command(said.get(_ASK_COMMAND_FIELD)) if isinstance(said, Mapping) else None
     notes.keep(session_id, AskNote(moment.astimezone(UTC), detail, ask, aside, command))
+
+
+def _thread_is_the_sessions_own(
+    activity_directory: Path, roster: tuple[RosterEntry, ...], thread: object, session_id: str
+) -> bool:
+    """Whether a payload thread is the session's own, by a binding or as its resume source.
+
+    The folder-and-time fallback is placement, not proof (DEC-126); an untrusted binding store
+    refuses the claim rather than losing the record (DEC-128).
+    """
+    from remote_agents.adapters.agents.thread_binding import UntrustedBinding, bound_session
+
+    try:
+        if bound_session(activity_directory, thread) == session_id:
+            return True
+    except UntrustedBinding:
+        pass
+    return any(
+        entry.session_id == session_id and entry.resume_source_id == thread for entry in roster
+    )
 
 
 def _first_end_of_parent_turn(
@@ -648,6 +687,8 @@ def _observed(
     session_id: str,
     moment: datetime,
     licence: HookLicence | None,
+    *,
+    exact: bool | None = None,
 ) -> ObservedAgentEvent | None:
     """Keep only the fields the hook's licence admits for this event.
 
@@ -693,6 +734,7 @@ def _observed(
         kind=kind,
         ask=_first(document, fields.ask_fields, _plain_token),
         paused=licence.paused is not None and licence.paused(document),
+        exact=exact,
     )
 
 
