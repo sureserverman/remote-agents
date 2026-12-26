@@ -101,8 +101,7 @@ class EnteredKeyFile:
         except FileNotFoundError:
             return {}
         except OSError as error:
-            link = error.errno in (errno.ELOOP, errno.EMLINK)
-            raise KeyFileRefused(KeyFileFault.LINK if link else KeyFileFault.UNREADABLE) from None
+            raise KeyFileRefused(self._why_not_opened(error)) from None
         try:
             # Asked of the open file, so what is judged is what is then read.
             found = os.fstat(descriptor)
@@ -123,6 +122,15 @@ class EnteredKeyFile:
             raise KeyFileRefused(KeyFileFault.UNREADABLE)
         return document
 
+    def _why_not_opened(self, error: OSError) -> KeyFileFault:
+        if error.errno in (errno.ELOOP, errno.EMLINK):
+            return KeyFileFault.LINK
+        with contextlib.suppress(OSError):
+            # Another user's private file cannot be opened, so its owner is asked by name.
+            if os.lstat(self._path).st_uid != os.geteuid():
+                return KeyFileFault.NOT_OWNED
+        return KeyFileFault.UNREADABLE
+
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         """The sibling lock stays: unlinking it would let a waiting writer lock another file."""
@@ -133,6 +141,10 @@ class EnteredKeyFile:
         )
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
+            # What a writer killed before its rename left holds keys, and under the lock is no
+            # one's work in hand.
+            for left in self._path.parent.glob(f".{self._path.name}.*.tmp"):
+                left.unlink(missing_ok=True)
             yield
         finally:
             os.close(descriptor)

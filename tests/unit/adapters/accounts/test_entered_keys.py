@@ -190,6 +190,34 @@ def test_a_file_of_another_users_is_not_read(path: Path, monkeypatch: pytest.Mon
     assert refused.value.fault is KeyFileFault.NOT_OWNED
 
 
+def test_a_private_file_of_another_users_says_whose_it_is(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Root's own 0600 file is refused by the kernel before its owner can be asked of it."""
+    file = stored(path, {"one": KEY})
+
+    def denied(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(entered_keys.os, "open", denied)
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+
+    with pytest.raises(KeyFileRefused) as refused:
+        file.source(ONE).read(("one",))
+
+    assert refused.value.fault is KeyFileFault.NOT_OWNED
+
+
+async def test_what_a_killed_writer_left_goes_with_the_next_write(path: Path) -> None:
+    file = stored(path, {"one": KEY})
+    left = path.with_name(f".{path.name}.0a1b2c.tmp")
+    left.write_text(KEY)
+
+    await file.owner_side().clear(ONE)
+
+    assert not left.exists()
+
+
 def test_each_refusal_has_a_reason_of_its_own() -> None:
     assert len({fault.value for fault in KeyFileFault}) == len(KeyFileFault) == 4
 

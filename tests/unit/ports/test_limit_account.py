@@ -87,7 +87,12 @@ def test_a_figure_needs_a_trimmed_label(label: str) -> None:
 def test_an_account_reading_carries_every_field_of_an_agents() -> None:
     """A field added to an agent's reading is one the account's reading would silently drop."""
     agent = set(_fields(AgentLimits)) - {"profile_id"}
-    assert set(_fields(AccountLimits)) == agent | {"account", "figures"}
+    assert set(_fields(AccountLimits)) == agent | {
+        "account",
+        "figures",
+        "key_label",
+        "key_fault",
+    }
     for field in dataclasses.fields(AccountLimits):
         if field.name in agent:
             assert field.default == AgentLimits.__dataclass_fields__[field.name].default
