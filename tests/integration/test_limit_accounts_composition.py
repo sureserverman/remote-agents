@@ -22,9 +22,12 @@ from remote_agents.adapters.accounts import http, registry
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.application.backend import Backend
+from remote_agents.application.limit_stops import limit_reset_reader
 from remote_agents.application.session_views import LimitRow, limit_rows
 from remote_agents.composition.backend import compose_backend
+from remote_agents.composition.limit_accounts import rollover_limits
 from remote_agents.config import load_config
+from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote, UsageWindow
 from remote_agents.ports.limit_account import (
     AccountDescriptor,
@@ -331,3 +334,42 @@ async def test_an_ollama_reading_starts_and_lifts_no_stop(moved: Moved) -> None:
 
     assert "ollama-cloud" not in {str(entry.profile_id) for entry in readings}
     assert moved.requests == []
+
+
+async def test_a_rollover_waits_for_a_spent_account_only_where_the_agent_holds_its_key(
+    moved: Moved, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode's switch at `ollama-cloud` held an OpenCode rollover until a full window lifted.
+    The plan has a row of its own now and the hold stays: launched before the reset, the
+    successor could finish no turn. Red if the rollover pass is handed the agents' plans alone."""
+    lifts = datetime.now(UTC) + timedelta(hours=2)
+    spent = AccountLimits(OLLAMA, (UsageWindow("5h", 100.0, lifts),), observed_at=datetime.now(UTC))
+    home = moved.config.parent
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        return (AccountLimits(AccountId("claude"), absence=LimitsAbsence.NO_READING), spent)
+
+    reset = limit_reset_reader(
+        rollover_limits(provider_descriptors(opencode_home=home), account_limits), None
+    )
+
+    assert await reset(ProfileId("opencode"), None) == lifts
+    assert await reset(ProfileId("claude"), None) is None
+
+    (home / ".local/share/opencode/auth.json").write_text("{}")
+    assert await reset(ProfileId("opencode"), None) is None
+
+
+def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:
+    """Read from the source: `serve`'s composition starts too much to build here."""
+    import ast
+    import inspect
+
+    from remote_agents.composition import service
+
+    handed = [
+        ast.unparse(call.args[0])
+        for call in ast.walk(ast.parse(inspect.getsource(service)))
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == "limit_reset_reader"
+    ]
+    assert handed == ["rollover_limits(descriptors, backend.account_limits)"]

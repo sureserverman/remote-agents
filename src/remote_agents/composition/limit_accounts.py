@@ -19,6 +19,7 @@ from remote_agents.composition.limits_source import (
     ConfigChoiceSetting,
     limits_switch_from_config,
 )
+from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote
 from remote_agents.ports.limit_account import AccountDescriptor, AccountId, AccountLimits
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec, ProviderDescriptor
@@ -79,6 +80,50 @@ def account_limits_reader(
             read_agents(), *(asyncio.to_thread(ask) for ask in asks)
         )
         return (*map(agent_account, plans), *readings)
+
+    return read
+
+
+def rollover_limits(
+    agents: Iterable[ProviderDescriptor],
+    read_accounts: Callable[[], Awaitable[tuple[AccountLimits, ...]]],
+) -> Callable[[], Awaitable[tuple[AgentLimits, ...]]]:
+    """Every account's windows, by the agents that may spend it: what a rollover waits on.
+
+    An agent's plan is under its own profile, and a provider account under each agent whose store
+    holds its key. Which model a session runs is not asked, so a spent account holds a rollover
+    of any session of that agent, as it did while it was a value of that agent's switch. For the
+    rollover's hold alone: stops and lifts read the agents' plans (DEC-118).
+    """
+    agents = tuple(agents)
+    entries = {account.id: account.entry_names for account in registry.account_descriptors()}
+
+    def spent_by(account: AccountId) -> list[ProfileId]:
+        if account not in entries:
+            return [agent.profile_id for agent in agents if str(agent.profile_id) == str(account)]
+        return [
+            agent.profile_id
+            for agent in agents
+            if agent.key_store is not None and agent.key_store.read(entries[account]) is not None
+        ]
+
+    def by_agent(readings: tuple[AccountLimits, ...]) -> tuple[AgentLimits, ...]:
+        return tuple(
+            AgentLimits(
+                profile,
+                reading.windows,
+                observed_at=reading.observed_at,
+                absence=reading.absence,
+                stale_source=reading.stale_source,
+                live=reading.live,
+            )
+            for reading in readings
+            if reading.windows
+            for profile in spent_by(reading.account)
+        )
+
+    async def read() -> tuple[AgentLimits, ...]:
+        return await asyncio.to_thread(by_agent, await read_accounts())
 
     return read
 

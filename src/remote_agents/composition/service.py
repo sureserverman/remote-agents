@@ -140,6 +140,7 @@ from remote_agents.composition.backend import (
     generation_binder,
     worktree_parts,
 )
+from remote_agents.composition.limit_accounts import rollover_limits
 from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.tui import (
     _console_composer,
@@ -2275,7 +2276,9 @@ def compose_service(
                 store=store,
                 # A spent usage limit holds the launch and the adoption wait until it lifts
                 # (R7): the shared limits read, and each session's undecided limit stop.
-                limit_reset=limit_reset_reader(backend.limits, limit_stops),
+                limit_reset=limit_reset_reader(
+                    rollover_limits(descriptors, backend.account_limits), limit_stops
+                ),
             )
         ),
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,
