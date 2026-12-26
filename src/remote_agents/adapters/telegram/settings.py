@@ -65,6 +65,11 @@ from remote_agents.application.restart_resume_setting import (
 )
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+from remote_agents.application.settings_sections import (
+    SECTION_TITLES,
+    SectionKey,
+    settings_sections,
+)
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -205,33 +210,12 @@ def _host_direction(entity_id: str) -> RemoteControlState | None:
 
 
 def available_sections(backend: Backend) -> tuple[tuple[str, str, bool], ...]:
-    """Availability comes from wiring; opening the menu never reads a provider."""
-    return (
-        (
-            "remote",
-            "Remote Control",
-            bool(backend.remote_control_defaults)
-            or bool(backend.host_remote_controls)
-            or backend.host_pairing is not None,
-        ),
-        (
-            "limits",
-            "Usage limits",
-            bool(backend.limits_sources) or backend.early_reset_notice is not None,
-        ),
-        (
-            "recovery",
-            "Recovery",
-            any(
-                port is not None
-                for port in (
-                    backend.resume_after_limit,
-                    backend.resume_interrupted,
-                    backend.auto_rollover,
-                )
-            ),
-        ),
-        ("permissions", PERMISSION_TITLE, backend.permission_presets is not None),
+    """The shared sections the bot draws. Availability comes from wiring; opening the menu never
+    reads a provider."""
+    return tuple(
+        (section.key.value, section.title, section.wired)
+        for section in settings_sections(backend)
+        if not section.console_only
     )
 
 
@@ -563,7 +547,7 @@ class SettingsScreens(ScreenActions):
         for section, title, available in available_sections(self.backend):
             if not available:
                 lines.append(f"{title} is unavailable.")
-            elif section == "permissions":
+            elif section == SectionKey.PERMISSIONS:
                 rows.append(
                     (Button(title, self._callback("settings.permissions.open", "default")),)
                 )
@@ -582,7 +566,7 @@ class SettingsScreens(ScreenActions):
     async def remote(
         self, landed: Mapping[ProfileId, RemoteControlDefault] | None = None
     ) -> RenderedMessage:
-        lines = ["<b>Remote Control</b>"]
+        lines = [f"<b>{SECTION_TITLES[SectionKey.REMOTE]}</b>"]
         rows: list[tuple[Button, ...]] = []
         switches = self.backend.host_remote_controls
         defaults = self.backend.remote_control_defaults
@@ -647,7 +631,7 @@ class SettingsScreens(ScreenActions):
 
         `landed` carries a value a press just read back, so the redraw does not read it twice.
         """
-        lines = ["<b>Usage limits</b>"]
+        lines = [f"<b>{SECTION_TITLES[SectionKey.LIMITS]}</b>"]
         rows: list[tuple[Button, ...]] = []
         for setting in self.backend.limits_sources.values():
             spec = setting.spec
@@ -693,7 +677,7 @@ class SettingsScreens(ScreenActions):
         resume_interrupted: bool | None = None,
         rollover: bool | None = None,
     ) -> RenderedMessage:
-        lines = ["<b>Recovery</b>"]
+        lines = [f"<b>{SECTION_TITLES[SectionKey.RECOVERY]}</b>"]
         rows: list[tuple[Button, ...]] = []
         switch = self.backend.resume_after_limit
         chosen_resume = await _read_value(
@@ -1006,7 +990,11 @@ class SettingsScreens(ScreenActions):
                 await self._pairing_reply_for(action, entity_id, token, message_id)
             )
         if action == "settings.section":
-            groups = {"remote": self.remote, "limits": self.limits, "recovery": self.recovery}
+            groups = {
+                SectionKey.REMOTE.value: self.remote,
+                SectionKey.LIMITS.value: self.limits,
+                SectionKey.RECOVERY.value: self.recovery,
+            }
             group = groups.get(entity_id)
             if group is not None:
                 return _reply_arguments(await group())

@@ -1372,6 +1372,7 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
 
     groups = {
         "Remote Control": ("claude_remote_control_default", "host_remote_control"),
+        PERMISSION_TITLE: ("permission_presets",),
         "Usage limits": (
             "claude_limits_source",
             "cursor_limits_source",
@@ -1380,7 +1381,6 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
             "early_reset_notice",
         ),
         "Recovery": ("resume_after_limit", "resume_interrupted", "auto_rollover"),
-        PERMISSION_TITLE: ("permission_presets",),
     }
     values = {
         "claude_remote_control_default": RemoteControlDefault.OFF,
