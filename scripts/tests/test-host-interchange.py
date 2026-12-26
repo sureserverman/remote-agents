@@ -1105,7 +1105,7 @@ def v1_same_root_flow(source, dest, tag):
            and accepted.get("version") == 1 and accepted.get("event") == "HANDOFF_ACCEPTED"
            and accepted.get("managed_session_id") == succ_sid,
            f"v1 accepted envelope {sorted(accepted)} version={accepted.get('version')!r}")
-    # v1 accept does not read the held run (DEC-SP-049): it is still held afterwards.
+    # v1 accept does not read the held run: it is still held afterwards.
     held = read_snapshot(root)
     expect(held["disposition"] == "handoff" and held["run_id"] == run_before,
            f"v1 accept changed held run: {held.get('disposition')}/{held.get('run_id')}")
