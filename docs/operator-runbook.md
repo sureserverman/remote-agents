@@ -1359,7 +1359,9 @@ consent for this one rollover.
    *… waiting for the session's note*.
 2. Once the note is there and the session is idle again, a fresh session of the same agent
    starts in the same folder (through the usual trust and permission steps) and is typed one
-   fixed message: *Read `<path>` and continue the work it describes.*
+   fixed message: *Read `<path>` and continue the work it describes. Work in `<folder>`.*
+   `<folder>` is the folder the note was written for (the session's folder, recorded when the
+   note's folder is made), so a note that says "this folder" means that one.
 3. When that fresh session finishes its first turn, the old one is stopped gracefully, only onto
    an idle composer. The row reads *continued as #N*; the note's folder is removed, as it is
    when the rollover fails or is cancelled. A note the session writes after a failure or a
