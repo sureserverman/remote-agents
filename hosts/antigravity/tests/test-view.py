@@ -397,8 +397,9 @@ def run_cases():
         readme_txt = (OUT / "README.md").read_text(encoding="utf-8")
         check("README names statusline.py as the statusLine command, not usage-capture --write",
               "scripts/statusline.py" in readme_txt
-              and "usage-capture.py --write` must run from the statusLine" not in readme_txt
-              and "do not configure `usage-capture.py" in readme_txt)
+              and "statusLine command must run" not in readme_txt
+              and "usage-capture.py --write` must run" not in readme_txt
+              and "Do not configure `usage-capture.py --write`" in readme_txt)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

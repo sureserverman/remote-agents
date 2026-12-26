@@ -292,7 +292,11 @@ def validate_docs_claims(built):
         return [f"README.md cannot be read: {e}"]
     if BANNED_CLAIMS.search(text):
         problems.append("README.md carries an unsupported live claim")
-    if "usage-capture.py --write` must run from the statusLine" in text:
+    if ("usage-capture.py --write` must run from the statusLine" in text
+            or re.search(r"statusLine command must run[^.\n]*usage-capture\.py --write",
+                         text, re.I)
+            or re.search(r"must run\s+`?python3[^.\n]*usage-capture\.py --write",
+                         text, re.I)):
         problems.append("README.md contradicts the installed statusline.py command")
     if "Claude Design access" in text and "not claimed" not in text:
         problems.append("README.md claims Claude Design access")

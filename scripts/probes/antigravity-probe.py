@@ -444,6 +444,20 @@ def live_gate(trace, expected, invoke):
     return {"ok": True, "invoked": True, "problems": [], "missing": [], "result": result}
 
 
+def read_built_artifact(built):
+    """(manifest dict) from a built plugin directory, raising ProbeError on any fault."""
+    built = Path(built)
+    if not built.is_dir() or not (built / "plugin.json").is_file():
+        raise ProbeError(f"wrong source: {built} is not a directory with plugin.json")
+    try:
+        manifest = json.loads((built / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ProbeError(f"wrong source: plugin.json cannot be read: {e}")
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("version"), str):
+        raise ProbeError("wrong source: plugin.json must be an object with a version")
+    return manifest
+
+
 def probe_live(bin_path, timeout, source, redact_home):
     """Bounded live-qualification preflight; never claims a live exercise ran.
 
@@ -453,8 +467,7 @@ def probe_live(bin_path, timeout, source, redact_home):
     is run, with exit status non-zero from main. No credential is read or copied.
     """
     built = Path(source) if source else BUILT_DEFAULT
-    if not built.is_dir() or not (built / "plugin.json").is_file():
-        raise ProbeError(f"wrong source: {built} is not a directory with plugin.json")
+    manifest = read_built_artifact(built)
     try:
         shown_path = "<repo>/" + str(built.resolve().relative_to(REPO_ROOT.resolve()))
     except ValueError:
@@ -462,7 +475,7 @@ def probe_live(bin_path, timeout, source, redact_home):
     out = {"case": "live", "schema": LIVE_SCHEMA, "attempted_live": False,
            "live_exercise": "not-run", "artifact": {
         "path": shown_path,
-        "version": json.loads((built / "plugin.json").read_text()).get("version"),
+        "version": manifest["version"],
         "sha256": tree_digest(built)}, "checks": {}, "status": "blocked", "reasons": []}
     ver_home = Path(tempfile.mkdtemp(prefix="agy-live-"))
     try:
@@ -519,12 +532,11 @@ def main(argv=None):
             try:
                 trace = json.loads(Path(args.trace).read_text(encoding="utf-8"))
                 built = Path(args.source) if args.source else BUILT_DEFAULT
-                if not (built / "plugin.json").is_file():
-                    raise ProbeError(f"wrong source: {built} is not a built plugin")
-                expected = {"version": json.loads((built / "plugin.json").read_text()).get("version"),
+                manifest = read_built_artifact(built)
+                expected = {"version": manifest["version"],
                             "sha256": tree_digest(built)}
                 ok, problems, missing = validate_trace(trace, expected)
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, ProbeError) as e:
                 print(f"antigravity-probe: {e}", file=sys.stderr)
                 return 1
             result = {"case": "live-trace", "ok": ok, "problems": problems, "missing": missing}

@@ -183,6 +183,22 @@ def main():
         doc = json.loads(rr.stdout) if rr.stdout.strip() else {}
         check("--trace rejects an incomplete trace", rr.returncode == 1 and doc.get("ok") is False,
               rr.stdout[:300])
+        p.write_text(json.dumps(good))
+        bad_src = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live",
+                                  "--trace", str(p), "--source", str(Path(t) / "missing")],
+                                 capture_output=True, text=True, timeout=30)
+        check("--trace with a bad --source fails cleanly without a traceback",
+              bad_src.returncode == 1 and "antigravity-probe:" in bad_src.stderr
+              and "Traceback" not in bad_src.stderr, (bad_src.returncode, bad_src.stderr))
+        bad_built = Path(t) / "bad-built"
+        bad_built.mkdir()
+        (bad_built / "plugin.json").write_text("{not json")
+        bad_live = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live",
+                                   "--source", str(bad_built)], capture_output=True, text=True,
+                                  timeout=30)
+        check("--case live with a malformed plugin.json fails cleanly without a traceback",
+              bad_live.returncode == 1 and "antigravity-probe:" in bad_live.stderr
+              and "Traceback" not in bad_live.stderr, (bad_live.returncode, bad_live.stderr))
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

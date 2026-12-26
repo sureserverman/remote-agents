@@ -45,14 +45,12 @@ owned run continue an early normal stop once per bounded phase/stage/task window
 (`ANTIGRAVITY_PLAN_CONTINUE_MAX`, default 3); cancellations, errors, blocked/held runs,
 pending approvals and completed work always stop. The `session-bind` hook binds a
 conversation only when it observes that session's own successful `plan-state.py`
-transition; the opt-in statusLine command must run
-`python3 <planning-plugin>/scripts/usage-capture.py --write` so the bound sample carries
-fresh `current_usage`/`context_window` numbers (a rounded `used_percentage` is never
-used). The statusLine command installed by the setup script is
-`python3 <planning-plugin>/scripts/statusline.py`; it records that sample internally by
-calling the sibling `scripts/usage-capture.py` (do not configure `usage-capture.py
---write` as a separate statusLine command, because it prints JSON status rather than the
-plan bar). Until those two pieces are wired, the continuation and recovery hooks fail
+transition. The statusLine command installed by the setup script is
+`python3 <planning-plugin>/scripts/statusline.py`; it records the run-bound sample
+internally by calling the sibling `scripts/usage-capture.py` so the sample carries fresh
+`current_usage`/`context_window` numbers (a rounded `used_percentage` is never used).
+Do not configure `usage-capture.py --write` as a separate statusLine command: it only
+prints JSON status and would replace the plan bar. Until those two pieces are wired, the continuation and recovery hooks fail
 open (allow / no card), while manual `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
 and `context-usage.py --limit` remain explicit fallbacks.
 

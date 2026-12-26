@@ -131,6 +131,15 @@ def main():
     check("qualify docs-claim scan accepts the README and rejects a live assertion",
           q.validate_docs_claims(OUT) == []
           and q.BANNED_CLAIMS.search("provisional: live dispatch working now") is not None)
+    with tempfile.TemporaryDirectory() as t:
+        bad_built = Path(t)
+        (bad_built / "README.md").write_text(
+            "the statusLine command must run python3 x/usage-capture.py --write\n"
+            "provisional: live model dispatch verified working\n")
+        probs = q.validate_docs_claims(bad_built)
+        check("qualify docs-claim scan rejects contradictory and live-claim README text",
+              any("contradicts" in p for p in probs) and any("unsupported live" in p for p in probs),
+              probs)
 
     # 3. Local design-pack intake.
     with tempfile.TemporaryDirectory() as t:
