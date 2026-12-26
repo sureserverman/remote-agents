@@ -38,6 +38,7 @@ from remote_agents.application.session_views import (
     GrantView,
     LimitRow,
     LimitWindow,
+    column_cells,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
@@ -235,6 +236,35 @@ def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
     name = next(at for at, line in enumerate(stacked) if line.startswith("opencode go"))
     assert stacked[name].endswith("▼ 9 under"), stacked[name]
     assert stacked[name + 3].split()[0] == "month", stacked[name : name + 4]
+
+
+@pytest.mark.parametrize(
+    "windows, stale, said",
+    [
+        ((LimitWindow("month", 71, None),), "3h", "month 71% as of 3h"),
+        ((LimitWindow("month", 100, "9d"),), None, "month full"),
+        (
+            (
+                LimitWindow("5h", 10, "2h"),
+                LimitWindow("week", 20, "3d", 30, -10),
+                LimitWindow("month", 100, "9d"),
+            ),
+            None,
+            "month full",
+        ),
+        ((LimitWindow("5h", 100, "2h"), LimitWindow("month", 100, "9d")), None, "■ at limit"),
+    ],
+)
+def test_a_figure_no_column_holds_is_never_lost_from_the_resting_row(windows, stale, said) -> None:
+    """Red if the date or the limit mark takes the only place a month has in the closed table."""
+    drawn = [column for column in column_cells(RowLayout.WINDOWS, windows) if column]
+    fullest = max(windows, key=lambda window: window.percent)
+    nearer = fullest if all(fullest.percent > column.percent for column in drawn) else None
+    row = LimitRow("ollama-cloud", windows, None, stale, nearer=nearer)
+
+    line = _drawn((row,), 80)[-1]
+
+    assert line.endswith(said), line
 
 
 @pytest.mark.parametrize("width, how", [(73, {}), (38, {}), (38, {"compact": True})])

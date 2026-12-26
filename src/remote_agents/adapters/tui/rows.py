@@ -620,17 +620,22 @@ def _slot(row: LimitRow, *, nearer: bool = True) -> _Segments:
     Words and a glyph in every case, so each state is told in monochrome (DEC-010). A row
     with no windows has nothing to say here: its absence phrase is its line. `nearer` is off
     where the layout gives every window a line of its own.
+
+    `■ at limit` is about a window the row shows as `full`: a spent one no column holds is named
+    instead (`month full`), and a dated row with nothing in its columns says its figure too.
     """
     if not row.windows:
         return []
+    shown = [cell for cell in column_cells(row.layout, row.windows) if cell is not None]
+    beside = row.nearer if nearer else None
+    named = "" if beside is None else f"{beside.name or beside.label} {_percent_text(beside)}"
     if row.stale_for is not None:
-        return [(f"as of {row.stale_for}", MUTED)]
-    if any(window.percent >= 100 for window in row.windows):
+        dated = f"as of {row.stale_for}"
+        return [(dated if shown or not named else f"{named} {dated}", MUTED)]
+    if any(window.percent >= 100 for window in (shown if nearer else row.windows)):
         return [("■ at limit", "$error")]
-    if nearer and row.nearer is not None:
-        window = row.nearer
-        said = f"{window.name or window.label} {_percent_text(window)}"
-        return [(said, _percent_style(window.percent))]
+    if beside is not None:
+        return [(named, _percent_style(beside.percent))]
     paced = pace_cell(row)
     return [] if paced is None else [(pace_text(paced.pace_delta), pace_style(paced.pace_delta))]
 
