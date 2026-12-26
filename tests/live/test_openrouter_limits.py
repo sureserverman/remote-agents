@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.accounts import http
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.composition.limit_accounts import account_limits_reader
 from remote_agents.ports.agent_usage import AgentLimits
@@ -76,7 +77,8 @@ async def test_the_owners_openrouter_account_is_read(
     async def no_agent() -> tuple[AgentLimits, ...]:
         return ()
 
-    readings = await account_limits_reader(config, agents, no_agent)()
+    keys = EnteredKeyFile(tmp_path / "account-keys.json")
+    readings = await account_limits_reader(config, agents, no_agent, keys)()
 
     assert [_seen(path) for path in _OWNERS] == before, "a file of the owner's changed"
     (answer,) = [reading for reading in readings if reading.account == _OPENROUTER]

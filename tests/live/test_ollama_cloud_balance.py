@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.accounts import http
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.composition.limit_accounts import account_limits_reader, limit_accounts
 from remote_agents.ports.agent_usage import AgentLimits
@@ -87,11 +88,12 @@ async def test_the_owners_ollama_cloud_plan_is_read_as_its_own_account(
         return ()
 
     agents = provider_descriptors(opencode_home=Path.home())
-    accounts = limit_accounts(config, agents)
+    keys = EnteredKeyFile(tmp_path / "account-keys.json")
+    accounts = limit_accounts(config, agents, keys)
     switches = [
         await accounts[AccountId(each)].port.read() for each in ("ollama-cloud", "opencode")
     ]
-    readings = await account_limits_reader(config, agents, no_agent)()
+    readings = await account_limits_reader(config, agents, no_agent, keys)()
 
     assert (_seen(_STORE), _seen(_OWNER_CONFIG)) == before, "a file of the owner's changed"
     assert switches == ["on", "off"]
