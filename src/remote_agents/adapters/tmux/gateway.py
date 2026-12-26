@@ -1107,7 +1107,7 @@ class TmuxGateway:
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]
     ) -> None:
-        """Set the console session's attach and resize hooks to re-apply its layout, and stop a
+        """Set the console session's attach and resize hooks to re-apply its layout, and keep a
         mouse drag from changing the column's heights between them.
 
         Idempotent: `set-hook` replaces the hook, so every `ensure` may issue it again with the
@@ -1115,7 +1115,8 @@ class TmuxGateway:
         """
         for arguments in console_layout_hook_args(main_percent, column):
             await self._runner.run(*self._base_argv(), *arguments)
-        await self._runner.run(*self._base_argv(), *console_border_drag_args())
+        for arguments in console_border_drag_args(column):
+            await self._runner.run(*self._base_argv(), *arguments)
 
     async def publish_session_selected(self, selected: bool | None) -> None:
         """Publish whether the sessions cursor rests on a row, for the bar (DEC-105).

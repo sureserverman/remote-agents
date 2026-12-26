@@ -14,7 +14,7 @@ import pty
 import struct
 import subprocess
 import termios
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -42,6 +42,17 @@ class _Console:
         return [
             dict(zip(names, map(int, line.split()), strict=True)) for line in listing.splitlines()
         ]
+
+    async def until(
+        self, holds: Callable[[list[dict[str, int]]], bool], what: str
+    ) -> list[dict[str, int]]:
+        """The panes once *holds* is true of them; a slow machine takes its input late."""
+        for _ in range(100):
+            panes = await self.panes()
+            if holds(panes):
+                return panes
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"{what}: {panes}")
 
     async def drag(self, start: tuple[int, int], points: Sequence[tuple[int, int]]) -> None:
         """Press at *start* and move through *points* (0-based column, row), then let go."""
@@ -154,25 +165,51 @@ async def test_a_drag_on_a_border_between_rows_leaves_the_console_s_heights(
             )
             assert await console.panes() == before, f"border at {border} dragged to {last}"
 
-
-async def test_a_drag_still_moves_the_border_beside_the_projects_pane(tmp_path: Path) -> None:
-    async with _attached(tmp_path) as console:
-        before = await console.panes()
+        # The client was taking these events: the same kind of drag moves what may move.
         divider = before[1]["pane_left"] - 1
+        await console.drag((divider, 30), [(divider - n, 30) for n in range(1, 5)])
+        await console.until(
+            lambda now: now[0]["pane_width"] < before[0]["pane_width"], "no drag reached tmux"
+        )
 
-        await console.drag((divider, 30), [(divider - n, 30) for n in range(1, 13)])
 
-        after = await console.panes()
-        assert after[0]["pane_width"] < before[0]["pane_width"]
-        assert [p["pane_height"] for p in after] == [p["pane_height"] for p in before]
+async def test_a_drag_of_the_divider_moves_it_and_keeps_the_heights(tmp_path: Path) -> None:
+    """tmux's `resize-pane -M` also moves a row border the pointer crosses, or began on, where the
+    two meet, so the heights go back when the divider is let go (found by the release review)."""
+    async with _attached(tmp_path) as console:
+        first = await console.panes()
+        heights = [pane["pane_height"] for pane in first]
+        divider, junction = first[1]["pane_left"] - 1, first[2]["pane_top"] - 1
+        await console.tmux("set-hook", "-g", "after-resize-pane", "set-option -ga @resized x")
+
+        for start, up in ((30, 0), (junction + 4, 13), (junction, 10)):
+            before = await console.panes()
+            await console.tmux("set-option", "-g", "@resized", "")
+            await console.drag(
+                (divider, start), [(divider - n, start - min(n, up)) for n in range(1, 14)]
+            )
+            divider -= 13
+            now = await console.until(
+                lambda now, before=before: (
+                    now[0]["pane_width"] < before[0]["pane_width"]
+                    and [pane["pane_height"] for pane in now] == heights
+                ),
+                f"the divider dragged from row {start}",
+            )
+            assert now[0]["pane_width"] == before[0]["pane_width"] - 13
+            # Twice: tmux's own at the press, and ours at the release.
+            assert await console.tmux("show-options", "-gv", "@resized") == "xx"
 
 
 async def test_another_session_s_borders_still_drag(tmp_path: Path) -> None:
-    """The binding is the server's, and an agent's own session is not the console."""
+    """The bindings are the server's, and an agent's own session is not the console."""
     async with _attached(tmp_path, session="ra-other") as console:
         before = await console.panes()
         column, border = before[1]["pane_left"] + 20, before[2]["pane_top"] - 1
 
         await console.drag((column, border), [(column, border - n) for n in range(1, 6)])
 
-        assert (await console.panes())[1]["pane_height"] < before[1]["pane_height"]
+        await console.until(
+            lambda now: now[1]["pane_height"] == before[1]["pane_height"] - 5,
+            "the border did not follow the pointer",
+        )

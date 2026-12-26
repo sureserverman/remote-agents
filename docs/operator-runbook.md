@@ -2949,8 +2949,10 @@ went to the mode, and a stop's `/exit` hung there and froze the bot until it was
 **The borders between Sessions, Limits and Feed do not drag.** A drag there used to leave the
 sessions list squeezed until the next terminal resize, because the limits pane fits its own height
 and tmux gives the rows it does not need to the feed (BL-199). The border beside the projects pane
-still drags, and so do borders in an agent's own session. The binding, `MouseDrag1Border`, is
-installed with the layout hooks, so a running console gets it on the next surface start.
+still drags, and so do borders in an agent's own session. If that drag crosses one of the others, the
+heights move with it and go back when you let go; pull it all the way to the window's edge and they
+wait for the next terminal resize. The two bindings, `MouseDrag1Border` and `MouseDragEnd1Border`,
+are installed with the layout hooks, so a running console gets them on the next surface start.
 
 **The console is one window of four panes** — projects left, and on the right sessions, limits,
 then feed — and it shows an agent by **exchanging** that agent's pane into the left slot. The

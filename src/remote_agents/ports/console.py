@@ -562,7 +562,7 @@ class ConsolePort(Protocol):
     ) -> None:
         """Re-apply the console layout on every client attach and resize. Raises; logged.
 
-        Between those, a mouse drag may not change the heights of the column's panes."""
+        Between those, a mouse drag may not leave the column's panes at other heights."""
         ...
 
     async def publish_session_selected(self, selected: bool | None) -> None:

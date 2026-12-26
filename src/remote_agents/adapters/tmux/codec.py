@@ -1623,25 +1623,46 @@ def console_layout_hook_args(
     )
 
 
-def console_border_drag_args() -> tuple[str, ...]:
-    """Return the argv that stops a mouse drag from changing the console column's heights.
+def console_border_drag_args(
+    column: Sequence[tuple[str, int]],
+) -> tuple[tuple[str, ...], ...]:
+    """Return the argv that keep a mouse drag from changing the console column's heights.
 
     With the console's `mouse on`, tmux's own binding makes any border a handle. A drag of the
     border under Sessions gave its rows to the limits pane, which fits itself to its table, and
     tmux then handed the rest to the feed: the sessions list stayed squeezed until the next
-    window resize (BL-199). Refused at the press rather than put right at the release, because
-    the release is a different event for each place the pointer can be let go (tmux 3.4,
-    2026-12-26: a border, a pane, the status bar).
+    window resize (BL-199). Two bindings, both measured on tmux 3.4 (2026-12-26):
 
-    A mouse binding is the whole server's, so it names what it refuses. `-t =` is the pane the
-    drag began on, and only the console's right-hand column is `pane_at_right`: the border
-    beside the projects pane, and every border in another session, keep tmux's `resize-pane -M`.
-    It takes no key from an agent (DEC-093): a border is in no pane.
+    - **The press.** A drag that begins on a border between two of the column's panes is refused.
+      Not put right at its end instead: the release is a different event for each place the
+      pointer can be let go (a border, a pane, the status bar).
+    - **The release of the divider.** The border beside the projects pane still drags, and
+      `resize-pane -M` also takes up a row border the pointer crosses on the way, or began on,
+      where the two meet. So the end of such a drag issues the column's shares again. The
+      divider follows the pointer, so that release is on a border, unless the divider was
+      pulled to the window's edge: heights moved on that drag wait for the next resize.
+
+    A mouse binding is the whole server's, so each names the console. `-t =` is the pane under
+    the event, and in the console only the column's panes are `pane_at_right`; borders in every
+    other session keep tmux's `resize-pane -M`. Neither takes a key from an agent (DEC-093): a
+    border is in no pane.
     """
-    in_the_column = f"#{{&&:#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}},#{{pane_at_right}}}}"
+    if any(not 1 <= percent <= 99 for _, percent in column):
+        raise ValueError("a console layout takes percentages strictly inside 0 and 100")
+    console = f"#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}}"
+    heights = " ; ".join(
+        f"resize-pane -t {exact_pane_target(pane)} -y {percent}%" for pane, percent in column
+    )
     return (
-        "bind-key", "-T", "root", "MouseDrag1Border",
-        "if-shell", "-F", "-t", "=", in_the_column, "", "resize-pane -M",
+        (
+            "bind-key", "-T", "root", "MouseDrag1Border",
+            "if-shell", "-F", "-t", "=", f"#{{&&:{console},#{{pane_at_right}}}}",
+            "", "resize-pane -M",
+        ),
+        (
+            "bind-key", "-T", "root", "MouseDragEnd1Border",
+            "if-shell", "-F", "-t", "=", f"#{{&&:{console},{_UNZOOMED}}}", heights,
+        ),
     )  # fmt: skip
 
 
