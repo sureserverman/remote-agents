@@ -16,11 +16,12 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from email.message import Message
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 from fake_telegram import FakeChat
+from loopback_http import LoopbackServer
 from tui_feedback import announcements
 
 from remote_agents.adapters.accounts import http
@@ -238,7 +239,7 @@ def stand_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_StandIn]]:
     recorded = (json.loads(f.read_text(encoding="utf-8")) for f in _FIXTURES.rglob("*.json"))
     _StandIn.answers = {url: said for each in recorded for url, said in each["answers"].items()}
     _StandIn.seen = []
-    server = HTTPServer(("127.0.0.1", 0), _StandIn)
+    server = LoopbackServer(("127.0.0.1", 0), _StandIn)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     real = http._open
 
@@ -285,7 +286,7 @@ async def test_a_typed_key_is_in_its_file_and_its_requests_and_nowhere_else(
                     SettingsScreen(limits_row(backend.limit_accounts[account.id]))
                 )
                 await pilot.pause()
-                for keys in (["enter"], ["down", "enter"], [*KEY], ["enter"], ["escape"]):
+                for keys in (["enter"], ["enter"], [*KEY], ["enter"], ["escape"]):
                     await pilot.press(*keys)
                     await pilot.pause()
                     shown.append(app.export_screenshot())
