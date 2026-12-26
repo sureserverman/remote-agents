@@ -26,3 +26,10 @@ Banked resets unavailable
 *grok* · via Cursor API · resets in 6d
 `Cursor ███████░  76%  ▼ 1 under`
 `other  ░░░░░░░░   0%  ▼ 77 under`
+
+*openrouter* · via OpenRouter API · Pi's key
+`free today ███░░░░░  31%  ↻ 4h`
+312 of 1,000 free requests used today · 688 left
+credit: $7.60 left of $10 · $2.40 spent
+today: $0.12 spent
+month: $1.90 spent

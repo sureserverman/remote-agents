@@ -122,6 +122,8 @@ class Count:
     used: int
     limit: int
     resets_at: datetime | None
+    title: str | None = None
+    """What a sentence calls them, as "free requests used today", or None for `label`."""
 
     def __post_init__(self) -> None:
         _require_label(self.label)

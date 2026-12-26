@@ -75,7 +75,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import AccountId, AccountLimits
+from remote_agents.ports.limit_account import AccountId, AccountLimits, Count, Money, RowLayout
 
 PROFILES = tuple(ProfileId(name) for name in ("claude", "codex", "cursor-agent", "opencode", "agy"))
 
@@ -388,6 +388,28 @@ def _ollama_monthly() -> tuple[LimitRow, ...]:
     )
 
 
+def _counted(*figures: Count | Money, **about: object) -> tuple[LimitRow, ...]:
+    """An account that states a count and dollars, under cells it names."""
+    account = AccountId("counted")
+    reading = AccountLimits(
+        account, figures=figures, stale_source="Counting API", key_label="Pi's key", **about
+    )
+    return limit_rows((reading,), (LimitAccountSetting(account, "Counted", RowLayout.CELLS),))
+
+
+_FREE = Count("free today", 312, 1000, _in(timedelta(hours=4)), "free requests used today")
+
+
+def _count_and_dollars() -> tuple[LimitRow, ...]:
+    spent = (Money("today", 0.12, None), Money("month", 1234.5, None))
+    return _counted(_FREE, Money("credit", 2.4, 10.0), *spent)
+
+
+def _dollars_alone() -> tuple[LimitRow, ...]:
+    observed = datetime.now(UTC) - timedelta(hours=2, minutes=5)
+    return _counted(Money("credit", 2.4, None), observed_at=observed)
+
+
 def _one_of_each() -> tuple[LimitRow, ...]:
     """A fixed row with a note, one whose month is nearer its limit than its two columns, a
     silent one, and a pooled one read between them."""
@@ -526,8 +548,12 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                 yield row.account, f"could be {label}", both(_wrapped(label))
         # DEC-061 names where a number came from; an absence has no number, and the terminal
         # opens only a row with a reading (R12). The bot may still name the failed source.
-        if row.borrowed is not None and row.windows:
+        if row.borrowed is not None and not row.silent:
             yield row.account, f"via {row.borrowed}", both(_wrapped(f"via {row.borrowed}"))
+        if row.key is not None:
+            yield row.account, f"with {row.key}", both(_wrapped(row.key))
+        for amount in row.amounts:
+            yield row.account, f"{amount.label}: {amount.full}", both(_wrapped(amount.full))
         if row.stale_for is not None:
             yield row.account, f"as of {row.stale_for}", both(re.escape(f"as of {row.stale_for}"))
         if row.banked is not None:
@@ -559,6 +585,8 @@ def _facts(rows: tuple[LimitRow, ...]) -> Iterator[tuple[str, str, dict[str, str
                     "tui": _figure(window),
                 },
             )
+            if window.counted is not None:
+                yield row.account, window.counted, both(_wrapped(window.counted))
             left = countdown(row, window)
             if left is not None:
                 # The bot says a pooled row's one shared reset on its name line (DEC-117); the
@@ -647,6 +675,8 @@ SCENARIOS = {
     "ollama cloud, legacy": _ollama_legacy,
     "ollama cloud, monthly": _ollama_monthly,
     "one of each": _one_of_each,
+    "a count and dollars": _count_and_dollars,
+    "dollars alone": _dollars_alone,
     "six accounts": lambda: MIXED_ROWS,
 }
 
@@ -705,8 +735,27 @@ def test_limits_parity_the_scenarios_carry_every_kind_of_fact() -> None:
         "month: label, bar and 71%",
         "claude: banked: 2 resets",
         "codex: banked: unavailable",
+        "counted: 312 of 1,000 free requests used today · 688 left",
+        "counted: credit: $7.60 left of $10 · $2.40 spent",
+        "counted: credit: $2.40 spent",
+        "counted: month: $1,234 spent",
+        "counted: with Pi's key",
     ):
         assert any(kind in name for name in names), f"no scenario carries: {kind}"
+
+
+@pytest.mark.parametrize("surface, _render", SURFACES)
+@pytest.mark.parametrize("width", WIDTHS)
+def test_limits_parity_a_surface_that_omits_an_amount_is_caught(
+    width: int, surface: str, _render
+) -> None:
+    rows = _count_and_dollars()
+    (row,) = rows
+    for at, amount in enumerate(row.amounts):
+        fewer = (replace(row, amounts=row.amounts[:at] + row.amounts[at + 1 :]),)
+        assert _missing(rows, surface, width, drawn=fewer) == [
+            f"counted: {amount.label}: {amount.full}"
+        ]
 
 
 def test_limits_parity_a_fact_on_one_agent_does_not_stand_in_for_another() -> None:
@@ -837,6 +886,9 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
     assert len(lines) == len(rows), lines
     for row, line in zip(rows, lines, strict=True):
         shown = summary_window(row)
+        if shown is None and row.amounts:
+            assert row.amounts[0].short in line and (row.stale_for or "") in line, line
+            continue
         if shown is None:
             assert row.absence_beside_name and row.absence_beside_name[:5] in line, line
             continue

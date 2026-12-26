@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
-from remote_agents.application.session_views import BankedView, LimitRow, LimitWindow, limit_rows
+from remote_agents.application.session_views import (
+    BankedView,
+    LimitAmount,
+    LimitRow,
+    LimitWindow,
+    limit_rows,
+)
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.limit_account import AccountId, RowLayout
 
@@ -49,8 +55,8 @@ def agent_rows(
 
 _GO_MONTH = LimitWindow("month", 71, "12d")
 
-#: Five accounts on the fixed grid, one with a third window nearer its limit, and one whose cells
-#: are named, as `limit_rows` orders them (DEC-200).
+#: Five accounts on the fixed grid, one with a third window nearer its limit, and two whose cells
+#: are named, the last a count and dollars, as `limit_rows` orders them (DEC-200).
 MIXED_ROWS = (
     LimitRow(
         "claude",
@@ -104,5 +110,29 @@ MIXED_ROWS = (
         read="12s",
         name="grok",
         layout=RowLayout.CELLS,
+    ),
+    LimitRow(
+        "openrouter",
+        (
+            LimitWindow(
+                "free today",
+                31,
+                "4h",
+                counted="312 of 1,000 free requests used today · 688 left",
+            ),
+        ),
+        "OpenRouter API",
+        None,
+        read="12s",
+        name="openrouter",
+        layout=RowLayout.CELLS,
+        amounts=(
+            LimitAmount(
+                "credit", "$7.60 left of $10", "$7.60 left", "$7.60 left of $10 · $2.40 spent"
+            ),
+            LimitAmount("today", "$0.12 spent", "$0.12 spent", "$0.12 spent"),
+            LimitAmount("month", "$1.90 spent", "$1.90 spent", "$1.90 spent"),
+        ),
+        key="Pi's key",
     ),
 )

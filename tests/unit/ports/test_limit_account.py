@@ -52,7 +52,7 @@ def test_the_two_layouts() -> None:
 
 
 def test_a_count_and_an_amount_carry_what_a_row_says() -> None:
-    assert _fields(Count) == ("label", "used", "limit", "resets_at")
+    assert _fields(Count) == ("label", "used", "limit", "resets_at", "title")
     assert _fields(Money) == ("label", "spent", "total")
     midnight = datetime(2026, 12, 27, tzinfo=UTC)
     assert Count("free requests", 312, 1000, midnight).used == 312

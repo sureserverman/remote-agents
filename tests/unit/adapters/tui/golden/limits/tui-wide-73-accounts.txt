@@ -6,3 +6,5 @@ ollama cloud  ░░░░░░░░   0%   3h  ██████████
 opencode go   ███░░░░░  34%   1h  ████████░┃░░░░░░  48%   3d  month 71%
               Cursor pool         other pool               ↻
 grok          ██████┃░  76%       ░░░░░░░░░░░░┃░░░   0%   6d  ▼ 1 under
+              free today       ↻  credit
+openrouter    ███░░░░░  31%   4h  $7.60 left of $10

@@ -11,3 +11,5 @@ opencode go   ███░░░░░  34%   1h  ████████░┃
   read    12s ago · via OpenCode Go API
               Cursor pool         other pool               ↻
 grok          ██████┃░  76%       ░░░░░░░░░░░░┃░░░   0%   6d  ▼ 1 under
+              free today       ↻  credit
+openrouter    ███░░░░░  31%   4h  $7.60 left of $10

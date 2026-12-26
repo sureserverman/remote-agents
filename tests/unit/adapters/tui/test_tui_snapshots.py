@@ -139,7 +139,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import AccountId, AccountLimits, RowLayout
+from remote_agents.ports.limit_account import AccountId, AccountLimits, Count, Money, RowLayout
 
 _SNAPSHOTS = Path(__file__).parent / "snapshots"
 
@@ -1223,7 +1223,7 @@ def _cursor_off_reader():
 
 
 def _accounts_context() -> TuiContext:
-    """Five accounts on the fixed grid and one whose cells are named: the mixed table."""
+    """Five accounts on the fixed grid and two whose cells are named: the mixed table."""
     soon, later = datetime.now(UTC) + timedelta(hours=2, minutes=1), _in_days(3)
 
     def reading(account: str, five_hour: float | None, week: float, *more: UsageWindow):
@@ -1249,17 +1249,25 @@ def _accounts_context() -> TuiContext:
         reading("agy", None, 28.0),
         reading("ollama-cloud", 0.0, 68.0),
         reading("opencode-go", 34.0, 48.0, UsageWindow("month", 71.0, resets_at=_in_days(12))),
+        AccountLimits(
+            AccountId("openrouter"),
+            figures=(
+                Count("free today", 312, 1000, soon + timedelta(hours=2)),
+                Money("credit", 2.4, 10.0),
+            ),
+        ),
     )
 
     async def read() -> tuple[AccountLimits, ...]:
         return readings
 
     names = {"cursor-agent": "Grok", "agy": "Antigravity"}
+    named = {"cursor-agent", "openrouter"}
     accounts = {
         entry.account: LimitAccountSetting(
             entry.account,
             names.get(str(entry.account), str(entry.account).replace("-", " ")),
-            RowLayout.CELLS if str(entry.account) == "cursor-agent" else RowLayout.WINDOWS,
+            RowLayout.CELLS if str(entry.account) in named else RowLayout.WINDOWS,
         )
         for entry in readings
     }

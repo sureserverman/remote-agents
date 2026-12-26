@@ -50,7 +50,7 @@ from remote_agents.ports.agent_usage import (
     UsageWindow,
 )
 from remote_agents.ports.git_checkout import GitSummary
-from remote_agents.ports.limit_account import AccountLimits, KeyFileFault, RowLayout
+from remote_agents.ports.limit_account import AccountLimits, Count, KeyFileFault, Money, RowLayout
 from remote_agents.ports.rollover_store import (
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
@@ -1086,6 +1086,22 @@ class LimitWindow:
     `5h` and is not a five-hour figure, so a stacked line or the bot's block says `Cursor`
     where it would have said `5h`. None everywhere else, and the column's own word is used.
     """
+    counted: str | None = None
+    """What the percent is of where the provider states a count: `312 of 1,000 free requests used
+    today · 688 left`. None for a window that is published as a percent."""
+
+
+@dataclass(frozen=True, slots=True)
+class LimitAmount:
+    """Dollars as a surface draws them, where a window would be a bar: `$7.60 left of $10`, or
+    `$2.40 spent` where the provider states no total."""
+
+    label: str
+    text: str
+    short: str
+    """`text` without the total, for a cell that is too narrow for it."""
+    full: str
+    """`text`, and what was spent where `text` does not say it."""
 
 
 FIXED_LIMIT_WINDOWS = ("5h", "week")
@@ -1150,6 +1166,17 @@ def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
         )
         for column, part in zip(columns, window.parts, strict=False)
     )
+
+
+def row_cells(row: LimitRow) -> tuple[LimitWindow | LimitAmount | None, ...]:
+    """What each of a table's two columns holds for a row: a window, or in the last column the
+    row's first amount where no window took it.
+
+    An amount is never in the first column, so the same account keeps it in one place whether or
+    not its count was answered. The other amounts are for the opened row.
+    """
+    cells = column_cells(row.layout, row.windows)
+    return (*cells[:-1], row.amounts[0]) if row.amounts and cells[-1] is None else cells
 
 
 def is_pooled(row: LimitRow) -> bool:
@@ -1220,7 +1247,13 @@ def stacked_label(kind: str) -> str:
 
 
 def summary_label(row: LimitRow, window: LimitWindow) -> str:
-    """The label a one-line summary puts before its bar: `mo` for a month, else short."""
+    """The label a one-line summary puts before its bar: `mo` for a month, else short.
+
+    None for a count, whose words have no short form: a label as long as `free today` would take
+    the countdown from every line, and the account has no other bar to be told from.
+    """
+    if window.counted is not None:
+        return ""
     month = is_pooled(row) or window.label in ("month", "monthly")
     return SUMMARY_MONTH_LABEL if month else short_label(window.label)
 
@@ -1345,7 +1378,7 @@ class LimitRow:
     borrowed: str | None
     stale_for: str | None
     absence: str | None = None
-    """The word for why `windows` is empty, or None when it is not.
+    """The word for why the row has no figure, or None when it has one (`silent`).
 
     Defaulted so the many fixtures that build a populated row positionally keep working, and
     because a populated row genuinely has nothing to say here -- the two are exclusive.
@@ -1372,6 +1405,17 @@ class LimitRow:
 
     nearer: LimitWindow | None = None
     """A window no column holds that is nearer its limit than those in one (`_nearer`)."""
+
+    amounts: tuple[LimitAmount, ...] = ()
+    """The dollars the account states, the first of them the one its row draws."""
+
+    key: str | None = None
+    """Whose key was read for it, as "Pi's key"; None for an account that takes none."""
+
+    @property
+    def silent(self) -> bool:
+        """Whether there is no figure to draw, so that `absence` is what the row says."""
+        return not self.windows and not self.amounts
 
     @property
     def shown(self) -> str:
@@ -1544,7 +1588,7 @@ def _switch(entry: AccountLimits | None, spec: LimitsSourceSpec | None) -> Switc
 
 
 def _absence_phrase(entry: AccountLimits | None, name: str, switch: SwitchView | None) -> str:
-    """Why a row has no windows, in the words that say what would change it.
+    """Why a row has no figure, in the words that say what would change it.
 
     A one-line summary leaves the switch's title out (`LimitRow.absence_beside_name`).
     """
@@ -1616,14 +1660,18 @@ def limit_rows(
         )
         if setting.layout is RowLayout.CELLS:
             windows = _placed(windows)
-        switch = None if windows else _switch(entry, setting.spec)
+        figures = entry.figures if entry is not None else ()
+        windows += tuple(_counted(figure) for figure in figures if isinstance(figure, Count))
+        amounts = tuple(_amount(figure) for figure in figures if isinstance(figure, Money))
+        read = bool(windows or amounts)
+        switch = None if read else _switch(entry, setting.spec)
         rows.append(
             LimitRow(
                 account=str(setting.account),
                 windows=windows,
                 borrowed=entry.stale_source if entry is not None else None,
                 stale_for=stale_for,
-                absence=None if windows else _absence_phrase(entry, name, switch),
+                absence=None if read else _absence_phrase(entry, name, switch),
                 banked=_banked(entry.inventory, entry.reports_reset_inventory) if entry else None,
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
@@ -1632,9 +1680,43 @@ def limit_rows(
                 switch=switch,
                 layout=setting.layout,
                 nearer=_nearer(setting.layout, windows),
+                amounts=amounts,
+                key=entry.key_label if entry is not None and read else None,
             )
         )
     return tuple(rows)
+
+
+def _counted(count: Count) -> LimitWindow:
+    """A count as a window: its share of the limit, and the sentence that says it in full.
+
+    A hundred percent is said of a spent limit alone: 999 of 1,000 has one left to use.
+    """
+    percent = whole_percent(100 * count.used / count.limit)
+    return LimitWindow(
+        count.label,
+        percent if count.used == count.limit else min(percent, 99),
+        None if count.resets_at is None else until(count.resets_at),
+        counted=f"{count.used:,} of {count.limit:,} {count.title or count.label}"
+        f" · {count.limit - count.used:,} left",
+    )
+
+
+def _amount(money: Money) -> LimitAmount:
+    """Dollars in words. What is left of a total never reads below zero: `full` has what was
+    spent beside it, so a total that is overdrawn is still told."""
+    spent = f"{dollars(money.spent)} spent"
+    if money.total is None:
+        return LimitAmount(money.label, spent, spent, spent)
+    left = f"{dollars(max(0.0, money.total - money.spent))} left"
+    whole = float(money.total).is_integer()
+    text = f"{left} of {f'${money.total:,.0f}' if whole else dollars(money.total)}"
+    return LimitAmount(money.label, text, left, f"{text} · {spent}")
+
+
+def dollars(amount: float) -> str:
+    """`$7.60`, and `$1,234` from a hundred up, where the cents are noise."""
+    return f"${amount:,.2f}" if round(amount, 2) < 100 else f"${amount:,.0f}"
 
 
 def _stale_for(observed_at: datetime | None) -> str | None:

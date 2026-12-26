@@ -16,3 +16,6 @@ opencode go                  ▼ 9 under
 grok                         ▼ 1 under
   Cursor ██████┃░  76%
   other  ░░░░░░┃░   0%  ↻ 6d
+openrouter
+  free today ███░░░░░  31%  ↻ 4h
+  credit     $7.60 left of $10

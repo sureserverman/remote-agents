@@ -129,11 +129,15 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
         name = name.ljust(name_w) + "  "
         window = shown.get(index)
         if window is None:
-            lines.append(_cut(name + row.absence_beside_name, WIDTH).rstrip())
+            said = row.absence_beside_name
+            if row.amounts:  # dollars and no bar
+                said = row.amounts[0].short + (f" as of {row.stale_for}" if row.stale_for else "")
+            lines.append(_cut(name + said, WIDTH).rstrip())
             continue
         label = summary_label(row, window)
         if row.stale_for is not None:
-            line = f"{name}{label} {_percent(window)} as of {row.stale_for}"
+            figure = f"{label} {_percent(window)}".lstrip()
+            line = f"{name}{figure} as of {row.stale_for}"
             lines.append(_cut(line, WIDTH).rstrip())
             continue
         line = name
@@ -218,13 +222,16 @@ def _banked_entries(banked: BankedView) -> list[_Entry]:
 
 
 def _section(row: LimitRow) -> list[_Entry]:
-    """The name line, a `<code>` line per published window, then the banked resets as text."""
+    """The name line, a `<code>` line per published window with a count's own sentence under it,
+    then the dollars and the banked resets as text."""
     notes = []
     if row.borrowed:
         notes.append(f"via {row.borrowed}")
+    if row.key:
+        notes.append(row.key)
     if row.stale_for:
         notes.append(f"as of {row.stale_for}")
-    if not row.windows:
+    if row.silent:
         notes.append(row.absence or "")
     if is_pooled(row) and countdown(row, row.windows[0]) is not None:
         notes.append(f"resets in {row.windows[0].resets_in}")
@@ -237,6 +244,9 @@ def _section(row: LimitRow) -> list[_Entry]:
     label_width = max((len(_cell_label(window)) for window in row.windows), default=0)
     for window in row.windows:
         entries.append(("<code>", _gauge_line(row, window, label_width), "</code>"))
+        if window.counted:
+            entries.append(("", window.counted, ""))
+    entries.extend(("", f"{amount.label}: {amount.full}", "") for amount in row.amounts)
     if row.banked is not None:
         entries.extend(_banked_entries(row.banked))
     return entries
