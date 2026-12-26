@@ -285,6 +285,9 @@ def _enter_sets(label: str, cost: str = "") -> str:
     return f"Enter sets: {label}. {cost}" if cost else f"Enter sets: {label}"
 
 
+_OPENS_A_LIST = "Enter opens a list to pick from."
+
+
 def _limits_said(setting: LimitsSourceSetting) -> Callable[[str], _Said]:
     """A limits switch, in its vertical's words. What a value reads and calls is in its label, so
     the label of the next value is what tells the owner before the press (`press_label`)."""
@@ -355,7 +358,7 @@ def _pairing_said(reading: PairingReading) -> _Said:
     return _Said(
         opencode_pairing_word(reading),
         opencode_pairing_line(reading).removeprefix(f"{OPENCODE_PAIRING_TITLE} · "),
-        (OPENCODE_PAIRING_STATE_NOTES[reading.state], OPENCODE_PAIRING_SCOPE),
+        (_OPENS_A_LIST, OPENCODE_PAIRING_STATE_NOTES[reading.state], OPENCODE_PAIRING_SCOPE),
     )
 
 
@@ -366,7 +369,7 @@ def _permissions_said(
         return _Said(
             settings.word(profile_id, value),
             settings.value_label(profile_id, value),
-            (PERMISSION_EFFECT,),
+            (_OPENS_A_LIST, PERMISSION_EFFECT),
         )
 
     return said
@@ -463,6 +466,8 @@ _LEAST_TITLE = 12
 #: The lines of the strip, which only a row with more to say makes taller: what a press costs is
 #: read whole (DEC-169), up to half of the terminal.
 _STRIP_LINES = 4
+#: The footer's own line, under the strip.
+_FOOTER_LINES = 1
 
 
 def _cell(text: str, width: int) -> str:
@@ -790,6 +795,9 @@ class SettingsScreen(ChoiceScreen):
         strip = found.first(Static)
         strip.styles.height = 1 + max(_STRIP_LINES, len(lines))
         strip.update("\n".join(lines))
+        # A notice stands over the list, never over the strip: what a press costs is read there.
+        for rack in self.query("ToastRack"):
+            rack.styles.margin = (0, 0, _FOOTER_LINES + int(strip.styles.height.value), 0)
         # A taller strip leaves the list fewer lines, and the cursor may be on one of those.
         self.call_after_refresh(choices.scroll_to_highlight)
 

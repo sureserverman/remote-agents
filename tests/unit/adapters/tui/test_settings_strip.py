@@ -253,3 +253,29 @@ async def test_page_up_keeps_the_cursor_on_a_row(tmp_path: Path) -> None:
         await pilot.pause()
         first = settings_page.rows(app)[0]
         assert settings_page.highlighted(app) == first.id
+
+
+@pytest.mark.parametrize("title", ["Codex launch permissions", OPENCODE_PAIRING_TITLE])
+async def test_a_row_that_opens_a_list_says_so(tmp_path: Path, title: str) -> None:
+    app = _app(tmp_path)
+    async with app.run_test(size=(120, 45)) as pilot:
+        await _open(app, pilot)
+        await settings_page.move_to(app, pilot, title)
+        assert "Enter opens a list to pick from." in " ".join(settings_page.strip(app).split())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 45)])
+async def test_a_notice_leaves_the_strip_to_be_read(tmp_path: Path, size: tuple[int, int]) -> None:
+    """What a press costs is on the screen before it (DEC-169), whatever was just announced."""
+    app = _app(tmp_path, hosts={"agy": HostConnection.DISABLED})
+    async with app.run_test(size=size, notifications=True) as pilot:
+        await _open(app, pilot)
+        for _ in range(2):
+            app.screen.announce("It was read again, and is not what this row showed. " * 2)
+        for title in ("Claude Remote Control", AGY.title):
+            await settings_page.move_to(app, pilot, title)
+            await pilot.pause()
+            strip = app.screen.query_one("#strip").region
+            notices = [notice.region for notice in app.screen.query("Toast")]
+            assert notices
+            assert not any(notice.overlaps(strip) for notice in notices), (title, strip, notices)

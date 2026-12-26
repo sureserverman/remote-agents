@@ -730,17 +730,19 @@ order. The contract is [WF-SET-001](workflows/settings.md).
 
 **In the console every setting is one line**, a short title and a short value. Move to a row and read the strip
 under the list. It names the setting in full, says what its value means, and says after `Enter sets:` what a
-press will do, with what that reads, calls or costs. Enter then acts at once. A click on another row only moves
-the cursor there; click again to press.
+press will do, with what that reads, calls or costs. Enter then acts at once. Three kinds of row open a list
+instead: launch permissions, OpenCode's pairing, and a switch of this computer that can go either way. A click on
+another row only moves the cursor there; click again to press.
 
-**A press that changes nothing** and says that the row was read again means that the setting was changed
-elsewhere since the row was drawn. Read the row and press again.
+**A press that changes nothing** and says that the row was read again means that the setting was no longer what
+the row showed, mostly because it was changed elsewhere. Read the row and press again.
 
 **The `[limit_accounts]` table in `config.toml`** is for a later release. This one accepts the table and reads
 nothing from it, so that you can come back to it. **0.97.0 is the lowest version that loads a file with a
 `[limit_accounts]` table.** Its keys are account names in lower-case letters, digits and hyphens, and its values
-are text in quotes, such as `ollama-cloud = "on"`. With any other value there, a bot or console that is started
-does not open, and `remote-agents doctor` names the key.
+are text in quotes, such as `ollama-cloud = "on"`. With any other value there, `on` without quotes included, a bot
+or console that is started does not open, and `remote-agents doctor` names the key. A name that holds `token` or
+`secret` is refused, as anywhere in the file.
 
 ## OpenCode 2 control
 

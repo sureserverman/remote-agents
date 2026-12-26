@@ -50,7 +50,7 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
         return ""
     # What is above does not end where the line starts: the line goes on with a longer value.
     rest = _as_toml(above)
-    key = "" if rest is None else _key_stated_by(line) or _account_stated_by(rest, above, line)
+    key = "" if rest is None else _account_stated_by(rest, above, line) or _key_stated_by(line)
     return f", the line of {key}" if key else ""
 
 

@@ -1836,6 +1836,9 @@ def test_limit_accounts_must_be_a_table(tmp_path: Path) -> None:
         ("[limit_accounts]\nollama-cloud = on\n", ", the line of limit_accounts.ollama-cloud"),
         ('[limit_accounts]\nx = "on"\ny-2 = off\n', ", the line of limit_accounts.y-2"),
         ("limit_accounts = { ollama-cloud = on }\n", ", the line of limit_accounts"),
+        # An account may have the name of a table or a key of another table.
+        ("[limit_accounts]\ncodex = on\n", ", the line of limit_accounts.codex"),
+        ("[limit_accounts]\nclaude = on\n", ", the line of limit_accounts.claude"),
         # Outside the table, and for a name no account has, nothing typed is repeated.
         ("[codex]\nollama-cloud = on\n", ""),
         ("[limit_accounts]\nHunter2 = on\n", ""),
