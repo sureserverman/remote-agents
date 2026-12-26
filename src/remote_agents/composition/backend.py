@@ -68,7 +68,6 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     SharedServiceUse,
 )
-from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
@@ -88,8 +87,8 @@ from remote_agents.application.session_views import SessionGit
 from remote_agents.application.store_watch import StoreWatch
 from remote_agents.application.thread_binding import LIVE_STATES, UnboundWatch
 from remote_agents.application.worktrees import WorktreeService
+from remote_agents.composition.limit_accounts import account_limits_reader, limit_accounts
 from remote_agents.composition.limits_source import (
-    ConfigChoiceSetting,
     ConfigEarlyResetSetting,
     ConfigPermissionSetting,
     ConfigRemoteControlDefault,
@@ -112,7 +111,6 @@ from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWind
 from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
-from remote_agents.ports.limit_account import AccountId, AccountLimits
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.terminal import SessionFolderLookup
 from remote_agents.ports.worktree_store import Worktree, WorktreeStore
@@ -526,17 +524,6 @@ def _limits_reader(
     return read
 
 
-def _account_limits_reader(
-    read_limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]],
-) -> Callable[[], Awaitable[tuple[AccountLimits, ...]]]:
-    """The same read, by account."""
-
-    async def read() -> tuple[AccountLimits, ...]:
-        return tuple(map(agent_account, await read_limits()))
-
-    return read
-
-
 def compose_backend(
     config,
     connection,
@@ -833,24 +820,7 @@ def compose_backend(
         # file, and a row that wrote the default path would flip a switch the running process
         # never consults. The Remote Control ports are the very objects `SessionService` reads
         # at launch.
-        limit_accounts={
-            (account := AccountId(str(descriptor.profile_id))): LimitAccountSetting(
-                account,
-                descriptor.name,
-                descriptor.limits_layout,
-                descriptor.limits_source,
-                None
-                if descriptor.limits_source is None
-                else ConfigChoiceSetting(
-                    config.path or paths.config_path,
-                    descriptor.limits_source.config_key,
-                    descriptor.limits_source.cycle,
-                    descriptor.limits_source.default,
-                ),
-            )
-            for descriptor in descriptors
-            if descriptor.limits_layout is not None
-        },
+        limit_accounts=limit_accounts(config.path or paths.config_path, descriptors),
         remote_control_defaults={
             descriptor.profile_id: RemoteControlDefaultSetting(
                 descriptor.profile_id,
@@ -899,7 +869,9 @@ def compose_backend(
         ),
         shared_server=partial(_shares_server, runtime.servers),
         limits=read_limits,
-        account_limits=_account_limits_reader(read_limits),
+        account_limits=account_limits_reader(
+            config.path or paths.config_path, descriptors, read_limits
+        ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
         # The feed's own store, on the same connection: one query answers a whole listing.

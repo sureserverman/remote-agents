@@ -1,5 +1,6 @@
 """Closed-schema and secret-separation tests."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,9 @@ from remote_agents.config import (
     describe_schema_drift,
     load_config,
     load_secrets,
+    read_limits_choice,
     read_permission_default,
+    write_config_key,
     write_limits_key,
 )
 
@@ -1776,17 +1779,20 @@ def test_read_limits_choice_is_the_one_total_reader_of_a_limits_key(tmp_path: Pa
     assert read_limits_choice(tmp_path / "absent.toml", "some_switch", ("a", "b"), "b") == "b"
 
 
-# --- [limit_accounts]: a table the next release writes and this one only accepts ----------------
+# --- [limit_accounts]: a provider account's switch, under its id ---------------------------------
 
 
-def test_a_file_with_limit_accounts_loads_and_nothing_reads_it(tmp_path: Path) -> None:
-    """The next release writes the table, and a rollback to this one has to start over it."""
+def test_a_file_with_limit_accounts_loads_whatever_accounts_it_names(tmp_path: Path) -> None:
+    """A later release may have written an account, or a value, this one does not know."""
     before = load_config(write_config(tmp_path, example(tmp_path)))
     path = write_config(
         tmp_path, example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\nx2 = "later"\n'
     )
 
-    assert load_config(path) == before
+    loaded = load_config(path)
+    assert before.limit_accounts == {}
+    assert loaded.limit_accounts == {"ollama-cloud": "on", "x2": "later"}
+    assert replace(loaded, limit_accounts={}) == before
     drift = describe_schema_drift(path)
     assert drift["readable"] is True
     assert drift["unknown"] == drift["missing"] == drift["invalid"] == []
@@ -1853,6 +1859,44 @@ def test_an_unquoted_limit_account_is_named_too(tmp_path: Path, body: str, named
     said = str(refusal.value)
     assert said.partition(")")[2] == named
     assert describe_schema_drift(path)["detail"] == said
+
+
+def test_an_accounts_switch_is_read_from_its_own_table(tmp_path: Path) -> None:
+    body = example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\nx2 = "later"\n'
+    path = write_config(tmp_path, body)
+
+    def read(account: str) -> str:
+        return read_limits_choice(path, account, ("off", "on"), "off", table="limit_accounts")
+
+    assert (read("ollama-cloud"), read("x2"), read("absent")) == ("on", "off", "off")
+    assert read_limits_choice(path, "ollama-cloud", ("off", "on"), "off") == "off"
+
+
+def test_the_one_writer_adds_the_accounts_table_and_then_its_lines(tmp_path: Path) -> None:
+    body = example(tmp_path)
+    path = write_config(tmp_path, body)
+
+    write_config_key(path, "limit_accounts", "ollama-cloud", "on")
+    write_config_key(path, "limit_accounts", "x2", "on")
+    write_config_key(path, "limit_accounts", "ollama-cloud", "off")
+
+    assert path.read_text() == body + '\n[limit_accounts]\nollama-cloud = "off"\nx2 = "on"\n'
+    assert load_config(path).limit_accounts == {"ollama-cloud": "off", "x2": "on"}
+
+
+@pytest.mark.parametrize(
+    ("account", "value"),
+    [("Ollama", "on"), ("ollama cloud", "on"), ("", "on"), ("ollama-cloud", True)],
+)
+def test_the_writer_refuses_what_the_loader_would(
+    tmp_path: Path, account: str, value: object
+) -> None:
+    path = write_config(tmp_path, example(tmp_path))
+    before = path.read_text()
+
+    with pytest.raises(ConfigError, match="limit_accounts"):
+        write_config_key(path, "limit_accounts", account, value)
+    assert path.read_text() == before
 
 
 def test_a_settings_press_keeps_the_limit_accounts_table(tmp_path: Path) -> None:

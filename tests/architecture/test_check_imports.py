@@ -195,6 +195,9 @@ def test_the_composition_packages_module_list_is_pinned() -> None:
     assert members == [
         "__init__.py",
         "backend.py",
+        # Settings-and-limits redesign, 2026-12-26 (DEC-200): the accounts' registry meets the
+        # agents' key stores and the config file here, since no account may import either.
+        "limit_accounts.py",
         # Sub-plan 02, 2026-09-15. Admitted here deliberately, which is what this list is for.
         # It composes `config.read_limits_choice` and `config.write_limits_key` into the
         # port the Settings rows drive, and it is in this package because it *must* be: the

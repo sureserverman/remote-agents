@@ -379,6 +379,13 @@ class AppConfig:
     worktree_copy: tuple[str, ...] = DEFAULT_WORKTREE_COPY
     """`[worktrees] copy`: the repo-relative files a new session worktree copies (BL-116)."""
 
+    limit_accounts: Mapping[str, str] = field(default_factory=dict)
+    """`[limit_accounts]`: a provider account's id mapped to its switch as the file states it.
+
+    An id or a value this version does not know stands as written, so that a rollback loads the
+    file; the reader of a switch takes such a value for the account's default (DEC-200). Written
+    by the account's Settings row, and read afresh on every account read."""
+
     mark_at: Mapping[str, int] = field(default_factory=dict)
     """`[rollover] mark_at`: a profile id mapped to the context percentage, 50 to 99, at or over
     which a running session of that profile is marked `context N% - roll over?` (BL-119). Only
@@ -740,7 +747,7 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
-    _require_limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
+    limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -838,6 +845,7 @@ def load_config(path: Path) -> AppConfig:
         resume_interrupted=resume_interrupted,
         agy_start_connected=agy_start_connected,
         mark_at=mark_at,
+        limit_accounts=limit_accounts,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
     )
@@ -926,19 +934,24 @@ def _require_exact_keys(
         raise ConfigError(f"{name} has unknown or missing keys: {sorted(unknown | missing)}")
 
 
-def _require_limit_accounts(accounts: Mapping[str, object]) -> None:
-    """Accept `[limit_accounts]`, which the next release writes and nothing reads yet.
+def _limit_accounts(accounts: Mapping[str, object]) -> dict[str, str]:
+    """`[limit_accounts]`: each provider account's switch, under its id."""
+    return {account: _limit_account(account, value) for account, value in accounts.items()}
+
+
+def _limit_account(account: str, value: object) -> str:
+    """Admit any account's text: which values an account has is its own declaration's to say.
 
     A refusal names the key and never the value, which could be a pasted account key.
     """
-    for account, value in accounts.items():
-        if not _ACCOUNT_KEY.fullmatch(account):
-            raise ConfigError(
-                f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
-                f" {account!r}"
-            )
-        if not isinstance(value, str):
-            raise ConfigError(f"limit_accounts.{account} must be text in quotes")
+    if not _ACCOUNT_KEY.fullmatch(account):
+        raise ConfigError(
+            f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
+            f" {account!r}"
+        )
+    if not isinstance(value, str):
+        raise ConfigError(f"limit_accounts.{account} must be text in quotes")
+    return value
 
 
 def _walk_keys(value: object) -> list[str]:
@@ -1257,8 +1270,12 @@ def require_readable(path: Path) -> None:
         raise ConfigError(f"cannot read {path.name}: {error}") from error
 
 
-def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:
-    """One `[limits]` switch as the file states it right now, or `default` when it cannot say.
+def read_limits_choice(
+    path: Path, key: str, allowed: Collection[str], default: str, *, table: str = "limits"
+) -> str:
+    """One limits switch as the file states it right now, or `default` when it cannot say.
+
+    An agent's is a key of `[limits]`, a provider account's one of `[limit_accounts]`.
 
     Total on purpose, and lighter than `load_config`: a limits selector consults its switch on
     every account read (once a minute per surface), and a file that is missing, unreadable,
@@ -1272,8 +1289,8 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except _UNREADABLE:
         return default
-    limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get(key) if isinstance(limits, dict) else None
+    section = raw.get(table)
+    value = section.get(key) if isinstance(section, dict) else None
     return value if value in allowed else default
 
 
@@ -1486,7 +1503,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]`, `[restart]` and `[remote_control]` are tables it may add.** Every key in them
+    **`[rollover]`, `[restart]`, `[remote_control]` and `[limit_accounts]` are tables it may
+    add.** Every key in them
     is optional (DEC-058), so a host written before one existed has no such table; the first flip
     appends the table and the key at the end of the file. `[limits]` is required, so a file
     without it is refused.
@@ -1520,6 +1538,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _REMOTE_CONTROL_KEYS:
             raise ConfigError(f"remote_control.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"remote_control.{key}"))
+    elif table == "limit_accounts":
+        rendered = _toml_value(_limit_account(key, value))
     elif table != "limits" or key not in _LIMIT_KEYS:
         raise ConfigError(f"{table}.{key} is not a key this schema writes")
     elif key == "claude_limits_source":

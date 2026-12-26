@@ -676,6 +676,46 @@ def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(
     assert report["healthy"] is True and "hooks" not in report["components"]
 
 
+@pytest.mark.parametrize(
+    ("stated", "expected"),
+    [(None, "off"), ("off", "off"), ("on", "on (calls provider.invalid)"), ("later", "off")],
+)
+def test_doctor_reports_each_provider_account_with_what_its_value_reads_and_calls(
+    tmp_path, monkeypatch, capsys, stated, expected
+) -> None:
+    """Off the accounts' registry, so a new account costs no edit here (DEC-200)."""
+    from remote_agents.adapters.accounts import registry
+    from remote_agents.ports.limit_account import AccountDescriptor, AccountId, RowLayout
+    from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+
+    words = {"off": "off", "on": "on (calls provider.invalid)"}
+    switch = LimitsSourceSpec(
+        title="Stand In limits",
+        row="Stand In",
+        labels=words,
+        short={"off": "off", "on": "on"},
+        cycle=("off", "on"),
+        config_key="stand-in",
+        default="off",
+        report=words,
+    )
+    account = AccountDescriptor(
+        AccountId("stand-in"), "Stand In", RowLayout.WINDOWS, switch, ("x",), lambda _sources: None
+    )
+    monkeypatch.setattr(registry, "account_descriptors", lambda: (account,))
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    if stated is not None:
+        config = tmp_path / "config.toml"
+        config.write_text(f'{config.read_text()}\n[limit_accounts]\nstand-in = "{stated}"\n')
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["limit_accounts.stand-in"] == expected
+    assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
+    assert report["healthy"] is True
+
+
 def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doctor(
     tmp_path, monkeypatch, capsys
 ) -> None:

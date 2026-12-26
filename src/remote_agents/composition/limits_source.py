@@ -92,33 +92,54 @@ async def _raise_if_unreadable(path: Path) -> None:
     await asyncio.to_thread(require_readable, path)
 
 
-def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
+def limits_switch_from_config(
+    path: Path, table: str = "limits"
+) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
     """The factory the registry builds every declared limits switch with (BL-164, ARCH-10).
 
     Given a vertical's spec, it answers the switch that reads that spec's key from `path` on
     each call. It raises where the file cannot be read, so that a row does not say "off" for a
     switch nobody could read; each vertical takes that for no permission to ask. The registry
     cannot take the path itself: `adapters/agents` may not import `remote_agents.config`, so the
-    reading half stays here, and no composition module names a provider's switch.
+    reading half stays here, and no composition module names a provider's switch. A provider
+    account's switch is read the same way from a `table` of its own.
     """
 
     def switch_for(spec: LimitsSourceSpec) -> Callable[[], str]:
-        return partial(_stated, path, read_limits_choice, spec.config_key, spec.cycle, spec.default)
+        return partial(
+            _stated,
+            path,
+            read_limits_choice,
+            spec.config_key,
+            spec.cycle,
+            spec.default,
+            table=table,
+        )
 
     return switch_for
 
 
 class ConfigChoiceSetting:
-    """`ports.limits_source.LimitsSourcePort` over one `[limits]` key of the operator's
-    `config.toml` (DEC-088): every limits switch a vertical declares, by its key, its closed
-    set and its default (ARCH-10).
+    """`ports.limits_source.LimitsSourcePort` over one key of the operator's `config.toml`
+    (DEC-088): every limits switch a vertical declares, by its key, its closed set and its
+    default (ARCH-10). An agent's key is in `[limits]`, a provider account's in
+    `[limit_accounts]` (DEC-200).
 
     One class for the three switches that were three near-identical classes; what told them
     apart was data, and the data is now the vertical's `LimitsSourceSpec`.
     """
 
-    def __init__(self, path: Path, key: str, allowed: Collection[str], default: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        key: str,
+        allowed: Collection[str],
+        default: str,
+        *,
+        table: str = "limits",
+    ) -> None:
         self._path = path
+        self._table = table
         self._key = key
         self._allowed = tuple(allowed)
         self._default = default
@@ -132,7 +153,13 @@ class ConfigChoiceSetting:
         selector will actually consult on its next account read.
         """
         return await asyncio.to_thread(
-            _stated, self._path, read_limits_choice, self._key, self._allowed, self._default
+            _stated,
+            self._path,
+            read_limits_choice,
+            self._key,
+            self._allowed,
+            self._default,
+            table=self._table,
         )
 
     async def write(self, value: str) -> None:
@@ -146,12 +173,15 @@ class ConfigChoiceSetting:
         (a path that became a directory, a full disk); those are debug, because the row is
         already about to tell the owner by reading back.
         """
+        name = f"{self._table}.{self._key}"
         try:
-            await asyncio.to_thread(write_limits_key, self._path, self._key, value)
+            if value not in self._allowed:
+                raise ConfigError(f"{name} has no such value")
+            await asyncio.to_thread(write_config_key, self._path, self._table, self._key, value)
         except ConfigError as error:
-            _LOG.warning("limits.%s could not be written to %s: %s", self._key, self._path, error)
+            _LOG.warning("%s could not be written to %s: %s", name, self._path, error)
         except Exception:
-            _LOG.debug("limits.%s could not be written", self._key, exc_info=True)
+            _LOG.debug("%s could not be written", name, exc_info=True)
 
 
 class ConfigResumeSetting:
