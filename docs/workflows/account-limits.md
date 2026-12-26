@@ -33,7 +33,9 @@ whichever agent spends it. Human review is still required before these become ca
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
 - **OpenRouter is asked two things**, `/api/v1/key` and `/api/v1/credits`. Neither sends a prompt. Where the
-  second refuses the key, the row says what was spent and not what is left.
+  second refuses the key, the row says what was spent and not what is left. The credit and the free requests are
+  the whole account's. What was spent `today` and this `month`, and the spend shown where the second refuses, are
+  that one key's: OpenRouter gives no other figure.
 - **An account's key** is looked for in OpenCode's login store, then in Pi's, then among the keys the owner
   entered (`account-keys.json`), and the first one found is used. It is read at each request and never copied,
   and it is sent to the account's own host only, at most once a minute from each process that shows limits.

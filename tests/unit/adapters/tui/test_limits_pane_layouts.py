@@ -202,6 +202,14 @@ def test_each_layout_keys_the_first_line_of_an_agent() -> None:
         assert [plain.split()[0] for _profile, plain in keyed] == ["claude", "codex", "grok"]
 
 
+@pytest.mark.parametrize("row", [row for row in MIXED_ROWS if row.key], ids=lambda r: r.account)
+def test_an_opened_row_says_whose_key_was_read(row: LimitRow) -> None:
+    opened = _drawn(MIXED_ROWS, 73, expanded=row.account)
+
+    assert any(line.endswith(f"via {row.borrowed} · {row.key}") for line in opened), opened
+    assert not any(row.key in line for line in _drawn(MIXED_ROWS, 73))
+
+
 def test_a_note_is_in_the_opened_row_and_nowhere_else() -> None:
     """No layout writes a line under the table: red if a closed pane names a banked reset."""
     for width, how in ((73, {}), (38, {}), (38, {"compact": True})):

@@ -89,6 +89,7 @@ MIXED_ROWS = (
         None,
         read="12s",
         name="ollama cloud",
+        key="OpenCode's key",
     ),
     LimitRow(
         "opencode-go",

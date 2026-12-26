@@ -14,7 +14,7 @@ Banked resets unavailable
 *antigravity* · via agy usage
 `wk ███░░░░░  28%  ↻ 4d  ▼ 2 under`
 
-*ollama cloud* · via Ollama API
+*ollama cloud* · via Ollama API · OpenCode's key
 `5h ░░░░░░░░   0%  ↻ 3h`
 `wk ██████░░  68%  ↻ 2d  ▼ 3 under`
 
