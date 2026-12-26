@@ -55,8 +55,8 @@ agy_limits_source = "off"
 # with this table: delete it before going back to one.
 #
 # Each is read with the key OpenCode stores for it (~/.local/share/opencode/auth.json), else the one
-# Pi stores (~/.pi/agent/auth.json), else your own (account-keys.json beside this file, which the
-# console's Settings writes). No key goes in this file.
+# Pi stores (~/.pi/agent/auth.json), else your own (~/.config/remote-agents/account-keys.json, which
+# the console's Settings writes). No key goes in this file.
 #
 # Ollama Cloud. "on" lets the service and the console each read that key and call
 # https://ollama.com/api/balance, at most once a minute.
