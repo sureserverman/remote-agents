@@ -215,6 +215,9 @@ class Rig:
             licence=lambda: hook_licence("grok"),
             hook_name="grok",
             environment={"REMOTE_AGENTS_SESSION_ID": str(pane.session_id)},
+            # Measured 2026-12-26: each pane's Grok has its own terminal session; a nested one
+            # started by its command has another (docs/acceptance-hook-terminal-sessions.md).
+            terminal=lambda: int(agent.replace("-", "")[:8], 16),
         )
 
     async def drain(self) -> list[str]:

@@ -671,7 +671,8 @@ screen. Send Cancel or Back instead to leave the step without sending.
   `agent_settled`), and the
   pane is checked again first. Still busy means it keeps waiting. A message queued behind a turn
   that ends with its hook's "finished" record is typed within a few seconds of the turn's end
-  (measured 2.93 s on Pi, 2026-12-26): the fast check wakes the 30 s activity pass for that
+  (measured 2.93 s on Pi, 2026-12-26; [acceptance-held-message-wait](acceptance-held-message-wait.md)):
+  the fast check wakes the 30 s activity pass for that
   session's own spool file (BL-185). On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
