@@ -104,7 +104,7 @@ const DISPATCH_REQUEST = Type.Object({
   })),
   stage_goal: Type.Optional(Type.String({ description: "The stage goal, verbatim." })),
   decisions: Type.Optional(Type.String({ description: "Decisions in force for this task." })),
-  stack_skill: Type.Optional(Type.String({ description: "An installed stack skill to load first." })),
+  stack_skill: Type.Optional(Type.String({ description: "The name of an installed stack skill; the worker reads its SKILL.md first." })),
   timeout_ms: Type.Optional(Type.Integer({ minimum: 1, description: "Optional per-worker timeout in milliseconds." })),
 });
 
@@ -120,7 +120,7 @@ const DISPATCH_PARAMS = Type.Object({
   })),
   timeout_ms: Type.Optional(Type.Integer({
     minimum: 1,
-    description: "Default per-worker timeout in milliseconds.",
+    description: "Default per-worker timeout in milliseconds (1800000, 30 minutes, when omitted).",
   })),
 });
 
@@ -525,6 +525,8 @@ export default function (pi: ExtensionAPI): void {
           cwd,
           signal,
           model: ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
+          skillPath: (name) => pi.getCommands()
+            .find((c) => c.source === "skill" && c.name === `skill:${name}`)?.sourceInfo.path,
           concurrency: params?.concurrency,
           timeoutMs: params?.timeout_ms,
         });

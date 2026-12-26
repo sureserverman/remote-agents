@@ -31,7 +31,8 @@ export const REQUIRED_ROLES = [
 ];
 export const DEFAULT_CONCURRENCY = 2;
 export const MAX_CONCURRENCY = 8;
-export const DEFAULT_TIMEOUT_MS = 300_000;
+/** A bound on a hung child, not a work budget: one task's Test alone may take 300 seconds. */
+export const DEFAULT_TIMEOUT_MS = 1_800_000;
 export const MAX_BRIEF = 80_000;
 export const MAX_EVENT_BYTES = 2_000_000;
 export const MAX_STDERR_BYTES = 16_000;
@@ -130,6 +131,8 @@ export type ParentModel = { provider: string; id: string };
 
 export type DispatchOptions = {
   model?: ParentModel;
+  /** The SKILL.md of a skill installed in the parent session, by name. */
+  skillPath?: (name: string) => string | undefined;
   root?: string;
   cwd?: string;
   concurrency?: number;
@@ -358,6 +361,17 @@ function requireWholeDiff(size: number, limit: number, unit: string): void {
   );
 }
 
+const SHORTEN = "shorten it, or name a file for the worker to read";
+
+/** A cut task or decision is one the worker cannot follow, and nobody would see it. */
+function whole(field: string, value: unknown, limit: number): string {
+  const text = String(value ?? "");
+  if (text.length <= limit) return text;
+  throw new DispatchError(
+    `the ${field} is ${text.length} characters, over the ${limit} limit, and is never cut: ${SHORTEN}`,
+  );
+}
+
 export function makeBrief(
   role: string,
   task: string,
@@ -387,13 +401,13 @@ export function makeBrief(
   return {
     role: selected.name,
     tools: [...selected.tools],
-    task: String(task).slice(0, 20000),
+    task: whole("task", task, 20000),
     diff,
     scopes: (options.scopes ?? []).map((scope) => String(scope)),
     files: (options.files ?? []).map((file) => String(file)),
-    stage_goal: String(options.stage_goal ?? "").slice(0, 4000),
-    decisions: String(options.decisions ?? "").slice(0, 4000),
-    stack_skill: String(options.stack_skill ?? "").slice(0, 200),
+    stage_goal: whole("stage goal", options.stage_goal, 4000),
+    decisions: whole("decisions", options.decisions, 4000),
+    stack_skill: String(options.stack_skill ?? ""),
     instructions,
     plugin_root: root,
   };
@@ -412,7 +426,7 @@ export function renderPrompt(brief: Brief): string {
   if (brief.scopes.length) sections.push("", "## Scopes", ...brief.scopes.map((scope) => `- ${scope}`));
   if (brief.stage_goal) sections.push("", "## Stage goal", brief.stage_goal);
   if (brief.decisions) sections.push("", "## Decisions in force", brief.decisions);
-  if (brief.stack_skill) sections.push("", `## Stack skill — invoke ${brief.stack_skill} first`);
+  if (brief.stack_skill) sections.push("", `## Stack skill — read ${brief.stack_skill} first`);
   if (brief.diff) sections.push("", "## Read-only diff", brief.diff);
   return sections.join("\n") + "\n";
 }
@@ -1057,13 +1071,21 @@ export function makeWorkerSpec(
   const role = options.roles[request.role];
   if (!role) throw new DispatchError(`unknown role ${JSON.stringify(request.role)}`);
   if (request.role === "code-reviewer") requireReviewIsolated(root);
+  // The child runs with --no-skills, so it gets the skill as a file to read.
+  const skill = request.stack_skill ? options.skillPath?.(request.stack_skill) : "";
+  if (request.stack_skill && !skill) {
+    throw new DispatchError(
+      `stack skill ${JSON.stringify(request.stack_skill)} is not installed in this session: ` +
+        "leave stack_skill out and say so in the task",
+    );
+  }
   const brief = makeBrief(request.role, request.task, {
     diff: request.diff ?? "",
     scopes: request.scopes ?? [],
     files: request.files ?? [],
     stage_goal: request.stage_goal ?? "",
     decisions: request.decisions ?? "",
-    stack_skill: request.stack_skill ?? "",
+    stack_skill: skill,
     root,
   });
   const prompt = renderPrompt(brief);
@@ -1098,6 +1120,12 @@ export function formatResults(results: ChildResult[]): string {
   for (const result of results) {
     lines.push(`[${result.id}] ${result.role ?? "worker"}: ${result.status}`);
     if (result.error) lines.push(`error: ${result.error}`);
+    if (result.status === "timeout" || result.status === "aborted") {
+      lines.push(
+        "Files it already wrote are still in the worktree: check git status before a retry." +
+          (result.status === "timeout" ? " Set a higher timeout_ms if it needed longer." : ""),
+      );
+    }
     if (result.output) lines.push(result.output);
     const usage = result.usage;
     if (usage.turns || usage.input || usage.output || usage.cost) {

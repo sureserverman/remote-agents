@@ -79,7 +79,8 @@ agy plugin install <clone>/plugins/antigravity/planning
 
 Tested on agy 1.6.4. Check what loaded with `agy plugin list --json`. The plugin is
 enabled by default; `agy plugin disable planning` / `agy plugin enable planning` toggles
-it and `agy plugin uninstall planning` removes it. Approve pending hook review only for
+it. To remove it, run the plugin's `scripts/statusline-install.py --remove` if you installed
+the status line, then `agy plugin uninstall planning`. Approve pending hook review only for
 the installed `planning` package. The same built package is the Antigravity IDE target;
 the CLI install and the IDE loader are separate surfaces. See
 [docs/configuration.md](docs/configuration.md) for the opt-in status line, continuation

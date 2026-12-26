@@ -252,6 +252,26 @@ def run_cases():
               r3.returncode == 0 and "statusLine" not in after
               and after.get("definitelyUnrelated") == {"keep": [1, 2, 3]}, after)
 
+        # Uninstalling deletes the script the setting names, so the guides remove the bar
+        # first; for someone who did not, the clone's own copy still can.
+        gone = t / "installed"
+        shutil.copytree(OUT, gone)
+        late = t / "late.json"
+        subprocess.run([sys.executable, "-B", str(gone / "scripts" / "statusline-install.py"),
+                        "--install", "--settings", str(late)], capture_output=True, timeout=30)
+        named = json.loads(late.read_text())["statusLine"]["command"]
+        shutil.rmtree(gone)
+        r = inst(["--remove", "--settings", str(late), "--json"])
+        check("the clone's copy removes a bar whose installed plugin is already gone",
+              str(gone) in named and r.returncode == 0
+              and "statusLine" not in json.loads(late.read_text()), (named, r.stdout, r.stderr))
+        for guide in (OUT / "README.md", REPO / "README.md", REPO / "docs" / "configuration.md",
+                      REPO / "docs" / "workflows" / "host-workflows.md"):
+            text = guide.read_text()
+            first = text.find("statusline-install.py --remove")
+            check(f"{guide.relative_to(REPO)} removes the bar before the first uninstall",
+                  0 <= first < text.find("agy plugin uninstall planning"), first)
+
         # existing custom command: refused by default, chained explicitly, restored.
         custom = {"theme": "dark", "statusLine": {"type": "command", "command": "echo custom"}}
         settings.write_text(json.dumps(custom))

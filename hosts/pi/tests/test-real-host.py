@@ -8,10 +8,12 @@ on 127.0.0.1: no account, no network, no cost. The stub scripts the parent's too
 records every request, so these are facts about the host and not about a fake Pi:
   - a dispatched child asks for the parent's model, not the profile's default one;
   - a diff over the brief limit starts no child and the parent is told why;
+  - a stack skill reaches the child as a file it can read, and an uninstalled one is refused;
   - context-usage.py, run by Pi's own bash tool, measures the session (never `unknown`).
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,12 +85,13 @@ class Handler(BaseHTTPRequestHandler):
                 reply = srv.script[i] if i < len(srv.script) else "done"
             else:
                 srv.children.append(body)
-                reply = "child done"
+                skill = re.search(r"## Stack skill — read (\S+) first", text_of(body["messages"][-1]))
+                reply = ("read", {"path": skill.group(1)}) if skill else "child done"
         if isinstance(reply, str):
             delta, finish = {"role": "assistant", "content": reply}, "stop"
         else:
             delta, finish = {"role": "assistant", "content": None, "tool_calls": [{
-                "index": 0, "id": f"call_{len(srv.parent)}", "type": "function",
+                "index": 0, "id": f"call_{len(srv.parent)}_{len(srv.children)}", "type": "function",
                 "function": {"name": reply[0], "arguments": json.dumps(reply[1])}}]}, "tool_calls"
         base = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": body["model"]}
         self.send_response(200)
@@ -135,6 +138,10 @@ def main():
             return ("planning_dispatch", {"requests": [
                 {"role": "code-reviewer", "task": "Review the diff.", "diff": diff}]})
 
+        def worker(skill):
+            return ("planning_dispatch", {"requests": [
+                {"role": "general-worker", "task": "Edit.", "scopes": ["a"], "stack_skill": skill}]})
+
         big = "+line of diff\n" * 9000 + "+SEEDED-DEFECT at the end\n"
         srv = Stub([
             state("init", 0, {"plan": "plan.md", "source": "test", "scope": "plan"}),
@@ -143,6 +150,8 @@ def main():
             ("bash", {"command": f"python3 -B {SCRIPTS / 'context-usage.py'} --format json"}),
             review("+small SMALL-DIFF change\n"),
             review(big),
+            worker("backlog"),
+            worker("no-such-skill"),
             "ACTION NEEDED: owner.",
         ])
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -166,8 +175,8 @@ def main():
         # results[i] is what the parent saw for its i-th tool call.
         results = [text_of(b["messages"][-1]) for b in srv.parent[1:]]
         check("the scripted parent session ran to its end",
-              r.returncode == 0 and len(results) == 5, (r.returncode, r.stderr[-400:], results))
-        if len(results) != 5:
+              r.returncode == 0 and len(results) == 7, (r.returncode, r.stderr[-400:], results))
+        if len(results) != 7:
             return 1
         try:
             usage = json.loads(results[2])
@@ -183,7 +192,13 @@ def main():
               models_used[:1] == ["parent-model"], models_used)
         check("the child received the whole small diff",
               "SMALL-DIFF" in json.dumps(srv.children[:1]), "")
-        check("a diff over the limit starts no child", len(srv.children) == 1, len(srv.children))
+        check("a refused diff or skill starts no child: one review, and one worker of two turns",
+              len(srv.children) == 3, len(srv.children))
+        check("a worker reads the stack skill's own file",
+              "name: backlog" in text_of(srv.children[-1]["messages"][-1])
+              and "completed" in results[5], (results[5][:200], len(srv.children)))
+        check("a stack skill that is not installed is refused by name",
+              "Dispatch blocked" in results[6] and "no-such-skill" in results[6], results[6][:300])
         check("the parent is told the diff was refused and how to split it",
               "Dispatch blocked" in results[4] and "80000" in results[4]
               and "split" in results[4], results[4][:300])

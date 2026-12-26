@@ -177,6 +177,15 @@ def main():
         why = refusal(lambda: d.make_brief("code-reviewer", "Review.", diff=full + "y", root=OUT))
         check("a diff over the limit is refused with its size, the limit and what to do",
               str(d.MAX_BRIEF + 1) in why and str(d.MAX_BRIEF) in why and "split" in why, why)
+        for field, limit in (("task", 20000), ("stage_goal", 4000), ("decisions", 4000)):
+            def build(text):
+                kw = {} if field == "task" else {field: text}
+                return d.make_brief("general-worker", text if field == "task" else "Edit.",
+                                    root=OUT, **kw)
+            why = refusal(lambda: build("x" * (limit + 1)))
+            check(f"{field} is passed whole at its limit and refused over it",
+                  len(build("x" * limit)[field]) == limit and str(limit) in why
+                  and field.replace("_", " ") in why, why)
         why = refusal(lambda: d.read_only_diff(repo, base, head, 40))
         check("read_only_diff refuses a range over its limit instead of cutting it",
               "split" in why, why)

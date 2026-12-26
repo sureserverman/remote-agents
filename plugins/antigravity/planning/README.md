@@ -20,8 +20,12 @@ agy plugin list --json
 ```
 
 The plugin is enabled by default; `agy plugin disable planning` turns it off and
-`agy plugin enable planning` turns it back on. Remove it with
-`agy plugin uninstall planning`.
+`agy plugin enable planning` turns it back on. To remove it, first take out the status
+line if you installed it, `python3 <planning-plugin>/scripts/statusline-install.py --remove`,
+then run `agy plugin uninstall planning`. Uninstalling alone leaves a `statusLine` setting
+that points at a deleted script; the clone's copy,
+`python3 <clone>/plugins/antigravity/planning/scripts/statusline-install.py --remove`,
+still removes it.
 
 ## Quick start: shortest tested path
 
@@ -31,7 +35,8 @@ The plugin is enabled by default; `agy plugin disable planning` turns it off and
    `/executing-plans <plan file>`.
 4. Watch progress: `python3 <planning-plugin>/scripts/statusline-install.py --install`
    (or inspect once with `python3 <planning-plugin>/scripts/plan-view.py --json`).
-5. Remove: `agy plugin uninstall planning`.
+5. Remove: `python3 <planning-plugin>/scripts/statusline-install.py --remove` if you did
+   step 4's install, then `agy plugin uninstall planning`.
 
 To upgrade, update the clone and repeat step 1; `agy plugin list --json` reports the
 version actually loaded. Pin the tested host CLI version, agy 1.6.4, when reproducing a
@@ -118,7 +123,7 @@ as pending review/trust by Antigravity; approve it only for the package you inst
 ## Setup, trust, model and limits
 
 - **Install/remove the plugin:** `agy plugin install <clone>/plugins/antigravity/planning`;
-  remove with `agy plugin uninstall planning`. Lists with `agy plugin list --json`.
+  remove with `statusline-install.py --remove`, then `agy plugin uninstall planning`. Lists with `agy plugin list --json`.
 - **Trust and hooks:** the plugin ships three hooks (`plan-continue`, `run-card`,
   `session-bind`). Antigravity may report them as pending review; approve only the
   installed `planning` package for the workspace you intend. The qualification runner

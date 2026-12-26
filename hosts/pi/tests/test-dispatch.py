@@ -191,6 +191,16 @@ async function main() {
          oversize.includes(String(mod.MAX_BRIEF + 1)) && oversize.includes(String(mod.MAX_BRIEF)) &&
          oversize.includes("split"), oversize);
 
+  for (const [field, limit] of [["task", 20000], ["stage_goal", 4000], ["decisions", 4000]]) {
+    const build = (text) => field === "task" ? mod.makeBrief("general-worker", text, { root: ROOT })
+      : mod.makeBrief("general-worker", "Edit.", { [field]: text, root: ROOT });
+    let refused = "";
+    try { build("x".repeat(limit + 1)); } catch (e) { refused = String(e.message); }
+    record(`${field} is passed whole at its limit and refused over it`,
+           build("x".repeat(limit))[field].length === limit && refused.includes(String(limit)) &&
+           refused.includes(field.replace("_", " ")), refused);
+  }
+
   // Read-only diff, seeded finding, target unchanged, attempted write denied.
   const repo = join(scratch, "repo");
   mkdirSync(repo);
@@ -341,6 +351,11 @@ sys.stdout.flush()
   record("a hung child is killed by timeout and its process group exits",
          timed[0].status === "timeout" && /timed out/.test(timed[0].error || "") &&
          Date.now() - started < 5000, JSON.stringify(timed[0]).slice(0, 400));
+  record("the default limit leaves room for a task whose Test alone may take 300 seconds",
+         mod.DEFAULT_TIMEOUT_MS >= 1_800_000, String(mod.DEFAULT_TIMEOUT_MS));
+  const told = mod.formatResults(timed);
+  record("the parent is told that a stopped worker's files stay, and how to allow more time",
+         told.includes("git status") && told.includes("timeout_ms"), told);
   const missing = await new mod.WorkerPool({ timeoutMs: 1000 }).run([
     { id: "missing", argv: ["/nonexistent/pi-missing-binary"] }]);
   record("a missing provider binary fails visibly instead of hanging",

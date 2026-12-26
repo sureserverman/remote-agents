@@ -39,8 +39,8 @@ works and when it cannot.
 <Only the entries bearing on this task, each in its own words: "DEC-NNN (accepted) — <constraint>".
 Include any the task Honors or Supersedes. Omit the heading when none does.>
 
-## Stack skill — invoke first (omit if the routing table names none)
-<The installed stack skill, by name — load it before editing.>
+## Stack skill — read first (omit if the routing table names none)
+<Filled from the request's `stack_skill`: the installed skill's SKILL.md, read before editing.>
 
 ## How to work
 1. Write the test first. If the Test command names a `-k` expression or a test id, name your test
@@ -93,7 +93,12 @@ gate runs the stage-scope command once. Then back to `../SKILL.md` § Step 3.4.
   stage_goal, decisions, stack_skill}` objects. The role is one of the shipped role names:
   `architecture-researcher`, `code-reviewer`, `design-handoff-reproducer`, `goal-evaluator`
   or `general-worker`. Each request starts a fresh installed Pi child in an isolated process;
-  optional `concurrency` defaults to two and `timeout_ms` bounds a hung child.
+  optional `concurrency` defaults to two. `timeout_ms` stops a hung child, after 30 minutes
+  when omitted; files it already wrote stay, so check `git status` before a retry. A task
+  over 20000 characters, or a `stage_goal` or `decisions` over 4000, is refused, never cut.
+- **Stack skill.** Put the installed skill's name in `stack_skill`. The child runs without
+  skills, so the tool gives it the path of that skill's SKILL.md to read first; a name that
+  is not installed is refused.
 - **Child isolation.** The spawned child gets `--mode json --print --no-session
   --no-extensions --no-context-files --no-skills --no-prompt-templates --no-mcp
   --no-approve` and a positive `--tools` allowlist from its role file. Its prompt comes on

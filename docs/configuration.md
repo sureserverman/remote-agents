@@ -67,7 +67,7 @@ core scripts from one built package:
 | Codex | `codex plugin marketplace add sureserverman/staged-planning`, then `codex plugin add planning@staged-planning` | Trust each hook in `/hooks`; trust again after an update that changes a hook | Through Codex's plugin manager |
 | Grok | `grok plugin marketplace add sureserverman/staged-planning`, then `grok plugin install planning --trust` | `/hooks-trust` in each project, or start with `--trust`; project folders already need trust for hooks | `grok plugin uninstall planning` |
 | OpenCode | Add the `packages/opencode` path to the `plugins` array in `opencode.json` | Allow an external records home with `permission.external_directory` in `opencode.json` | Remove the entry from `plugins` |
-| Antigravity | `agy plugin install <clone>/plugins/antigravity/planning` | Approve pending hook review only for the installed `planning` package | `agy plugin disable planning`, `agy plugin enable planning`, `agy plugin uninstall planning` |
+| Antigravity | `agy plugin install <clone>/plugins/antigravity/planning` | Approve pending hook review only for the installed `planning` package | `agy plugin disable planning`, `agy plugin enable planning`; to remove, `scripts/statusline-install.py --remove` if you installed the status line, then `agy plugin uninstall planning` |
 | Pi | `pi install <clone>/packages/pi`; for one project use `pi install <clone>/packages/pi --local --approve` | Global installs need no project trust; project-local packages and resources load only after `--approve` or the host trust prompt | `pi remove <clone>/packages/pi`, or remove the entry from `.pi/settings.json` for project scope |
 
 **Upgrading and pinning.** Update the clone, then repeat the host's install command (or

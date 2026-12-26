@@ -116,6 +116,16 @@ def require_whole_diff(size, limit, unit):
             "with `diff --path PATH ...` and send one review request per part")
 
 
+def whole(field, value, limit):
+    """The text, or DispatchError: a cut task or decision is one the worker cannot follow."""
+    text = str(value)
+    if len(text) > limit:
+        raise DispatchError(
+            f"the {field} is {len(text)} characters, over the {limit} limit, and is never cut: "
+            "shorten it, or name a file for the worker to read")
+    return text
+
+
 def make_brief(role, task, *, diff="", scopes=None, files=None, stage_goal="",
                decisions="", stack_skill="", parent=None, root=DEFAULT_ROOT):
     """A fresh child brief; only allowlisted fields are copied, never parent extras."""
@@ -125,12 +135,12 @@ def make_brief(role, task, *, diff="", scopes=None, files=None, stage_goal="",
     clean = {
         "role": role,
         "tools": list(tools),
-        "task": str(task)[:20000],
+        "task": whole("task", task, 20000),
         "diff": diff,
         "scopes": list(scopes or []),
         "files": list(files or []),
-        "stage_goal": str(stage_goal)[:4000],
-        "decisions": str(decisions)[:4000],
+        "stage_goal": whole("stage goal", stage_goal, 4000),
+        "decisions": whole("decisions", decisions, 4000),
         "stack_skill": str(stack_skill)[:200],
     }
     # A parent mapping is deliberately not merged: a canary, transcript or old history

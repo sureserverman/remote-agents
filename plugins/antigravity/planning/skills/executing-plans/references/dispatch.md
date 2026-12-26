@@ -114,7 +114,8 @@ gate runs the stage-scope command once. Then back to `stage-execution.md` § Ste
 - **Brief fields.** `dispatch.py brief` accepts `--role`, `--task`, `--diff`,
   `--scopes` and `--parent-json`; for `stage_goal`, `decisions`, `files` and
   `stack_skill`, import `make_brief` in a short parent command (or pass the JSON fields
-  through a small script) so the frozen plan context reaches the worker.
+  through a small script) so the frozen plan context reaches the worker. A task over
+  20000 characters, or a `stage_goal` or `decisions` over 4000, is refused, never cut.
 - **Cancellation and cleanup.** Stop live children with `manage_subagents` using their
   captured ids (or `scripts/dispatch.py`'s `WorkerPool` for local bounded runs); stop every
   child started before a handoff or close-out and report what exited.

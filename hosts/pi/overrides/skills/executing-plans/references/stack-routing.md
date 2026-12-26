@@ -50,8 +50,8 @@ to `general-worker` from the task brief alone when none does; say so in the brie
 | Fresh goal evaluation at the final gate | `goal-evaluator` | — |
 | Nothing in this table fits | `general-worker` | — |
 
-When the table names a stack skill, put it in the dispatched role's prompt
-(`## Stack skill — invoke <skill> first`) so the delegate authors to the stack's
+When the table names a stack skill, put its name in the request's `stack_skill`; the child
+is told to read that skill's SKILL.md first, so the delegate authors to the stack's
 conventions instead of generic defaults.
 
 The **design-handoff redesign** row carries the redesign path on its own: the
