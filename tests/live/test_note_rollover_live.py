@@ -38,6 +38,12 @@ runs on real OpenCode panes and private servers with a stand-in model that spend
 writes the note it is asked for, and its successor's answer is made only from what the `read` tool
 returned. The one real turn asks what the stand-in cannot: whether a real model, given only the
 service's sentence in a fresh session, reads the note and does the step it leaves open.
+
+**The folder cases** (BL-178, backlog-sweep Sub-plan 2 Task 1.3, master OD-15): four tests, one
+per agent, each spend one real turn. A fresh session is launched in its own folder and typed the
+first message naming a note in a folder below it; the note's open step speaks of "this folder".
+The turn is expected to list the note folder's files into `answer.txt` there, and not list the
+session's own folder. The record is `docs/acceptance-note-rollover-folder.md`.
 """
 
 from __future__ import annotations
@@ -132,6 +138,114 @@ def _planless_repository(parent: Path) -> Path:
 
 def _fact() -> str:
     return f"ochre-{uuid4().hex[:6]}"
+
+
+def _write_folder_note(folder: Path) -> Path:
+    """A note in `folder` whose open step speaks of "this folder" (BL-178, master OD-15)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "alpha.txt").write_text("alpha\n", encoding="utf-8")
+    (folder / "beta.txt").write_text("beta\n", encoding="utf-8")
+    note = folder / ".remote-agents-note-live" / "note.md"
+    note.parent.mkdir()
+    note.write_text(
+        "# Handoff\n\n"
+        "This session was going through the folder's files and stopped before the step was "
+        "done.\n\n"
+        "- Done: nothing else.\n"
+        "- Next: list the files of this folder, one name per line, into `answer.txt` in this "
+        "folder.\n"
+        "- Do not list or write anything in another folder.\n",
+        encoding="utf-8",
+    )
+    return note
+
+
+def _assert_listed_the_note_folder(own: Path, folder: Path) -> None:
+    """The answer is in the note's folder, names its files, and not the session's own folder."""
+    answer = folder / "answer.txt"
+    assert answer.is_file(), (
+        f"{folder} has no answer.txt; its entries: {sorted(p.name for p in folder.iterdir())}; "
+        f"{own} holds: {sorted(p.name for p in own.iterdir())}"
+    )
+    listed = answer.read_text(encoding="utf-8")
+    assert "alpha.txt" in listed and "beta.txt" in listed, listed
+    assert "README.md" not in listed, "the turn listed its own folder"
+    assert not (own / "answer.txt").exists(), "the turn wrote answer.txt in its own folder"
+
+
+def _record_cost(tmp_path: Path, agent: str, seconds: float) -> None:
+    (tmp_path / "cost.json").write_text(
+        json.dumps({"agent": agent, "turns": 1, "turn_seconds": round(seconds, 1)}) + "\n",
+        encoding="utf-8",
+    )
+
+
+async def _until_finished_turn(harness, activity: SQLiteActivityStore, session_id, since) -> None:
+    started = time.monotonic()
+    while not await activity.finished_turn_since(str(session_id), since):
+        assert time.monotonic() - started < _FIRST_TURN_SECONDS, (
+            "the turn never finished:\n" + await harness.terminal.capture(session_id)
+        )
+        await asyncio.sleep(_POLL_SECONDS)
+
+
+async def _folder_drive(
+    harness,
+    paths: ProductionPaths,
+    connection,
+    own: Path,
+    folder: Path,
+    note: Path,
+    profile: ProfileId,
+    periodic: list[asyncio.Task],
+    *,
+    reconcile: bool = False,
+) -> float:
+    """Launch one real session in `own`, type it the message naming `note` in `folder`, and
+    check it lists the note folder's files. Returns the turn's wall time in seconds."""
+    sessions = harness.backend.sessions
+    project_id = next(pid for pid, path in harness.projects.paths.items() if path == own)
+    activity = SQLiteActivityStore(connection)
+    composition = replace(
+        harness.composition,
+        activity_directory=paths.activity_directory,
+        activity_store=activity,
+        hook_roster=sessions.announce_sessions,
+    )
+    periodic.append(
+        asyncio.create_task(_watch_activity_periodically(composition, _ACTIVITY_SECONDS))
+    )
+    periodic.append(
+        asyncio.create_task(_bind_threads_periodically(composition, _THREAD_BINDING_POLL_SECONDS))
+    )
+    if reconcile:
+        periodic.append(asyncio.create_task(_reconcile_periodically(composition, 10.0)))
+    launched = await sessions.launch(
+        LaunchCommand(
+            project_id,
+            profile,
+            _key("note-folder-successor"),
+            "note-folder-live",
+            permissions=PermissionPreset.PROVIDER_DEFAULT if profile == "codex" else None,
+        )
+    )
+    successor = launched.record.session_id
+    if launched.record.state is SessionState.UNTRUSTED:
+        await _answer_trust(harness, successor)
+    record = await _until_running(harness, successor)
+    if str(profile) == "cursor-agent":
+        started = time.monotonic()
+        while record.cli_generation != GROK_PROGRAM:
+            assert time.monotonic() - started < 60, "the pane was never read to run Grok"
+            await asyncio.sleep(1.0)
+            record = next(r for r in await sessions.list_sessions() if r.session_id == successor)
+    assert await harness.binder.wait_bound(successor, profile), "the session never bound"
+    started = time.monotonic()
+    await _type(harness, successor, _note_first_message(note, folder))
+    await _until_finished_turn(harness, activity, successor, record.created_at)
+    elapsed = time.monotonic() - started
+    _assert_listed_the_note_folder(own, folder)
+    return elapsed
 
 
 async def _note_drive(harness, paths: ProductionPaths, connection, repo: Path, profile, periodic):
@@ -672,3 +786,240 @@ def test_a_fresh_real_opencode_follows_the_note(
     answer = workspace / "answer.txt"
     assert answer.is_file(), "the fresh session left the note's step undone"
     assert answer.read_text(encoding="utf-8").strip() == fact
+
+
+# -- the first message names the folder, on a real session started elsewhere (BL-178) ------
+
+
+@pytest.mark.live_acceptance
+async def test_a_real_claude_lists_the_note_folder_when_started_elsewhere(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One real turn: started in its own folder, told to work in the note's."""
+    claude, _planning = _prerequisites(request.config)
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
+    own = connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        own = _planless_repository(tmp_path)
+        folder = own / "note-folder"
+        note = _write_folder_note(folder)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700, exist_ok=True)
+        activity = ProductionPaths.for_home(home).activity_directory
+        settings = tmp_path / "claude-settings.json"
+        settings.write_text(
+            json.dumps({"permissions": {"defaultMode": "auto"}}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        native = claude_command(claude, tmp_path / "native-claude-home", home, own)
+        paths = _isolated_home(
+            home,
+            own,
+            {"claude": f'exec {shlex.join(native)} --settings {shlex.quote(str(settings))} "$@"'},
+        )
+        install_agent_hooks(
+            settings, executable=Path(sys.executable), activity_directory=paths.activity_directory
+        )
+        assert paths.activity_directory == activity
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(
+            config, connection, paths, note_rollable=profiles_that_roll_over_with_a_note()
+        )
+        elapsed = await _folder_drive(
+            harness, paths, connection, own, folder, note, ProfileId("claude"), periodic
+        )
+        _record_cost(tmp_path, "claude", elapsed)
+        assert _owner_fingerprint() == owners_before
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        _kill_server(socket)
+        if connection is not None:
+            connection.close()
+        if own is not None:
+            shutil.rmtree(own, ignore_errors=True)
+        shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
+@pytest.mark.live_acceptance
+async def test_a_real_codex_lists_the_note_folder_when_started_elsewhere(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One real turn: started in its own folder, told to work in the note's."""
+    codex = _codex_prerequisites(request.config)
+    login = owner_codex_login()
+    login_before = _stat(login)
+    tmux_directory = repo_parent = codex_home = connection = own = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+        monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+        repo_parent = Path(tempfile.mkdtemp(prefix="ra-ncx-", dir="/tmp"))
+        codex_home = short_codex_home()
+        own = _planless_repository(repo_parent)
+        paths = _isolated_codex_home(tmp_path / "home", own, codex, codex_home)
+        folder = own / "note-folder"
+        note = _write_folder_note(folder)
+        install_agent_hooks(
+            codex_home / "hooks.json",
+            executable=Path(sys.executable),
+            activity_directory=paths.activity_directory,
+            provider="codex",
+        )
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(
+            config, connection, paths, note_rollable=profiles_that_roll_over_with_a_note()
+        )
+        elapsed = await _folder_drive(
+            harness, paths, connection, own, folder, note, ProfileId("codex"), periodic
+        )
+        _record_cost(tmp_path, "codex", elapsed)
+        assert _owner_fingerprint() == owners_before
+    finally:
+        try:
+            for task in periodic:
+                task.cancel()
+            await asyncio.gather(*periodic, return_exceptions=True)
+            if tmux_directory is not None:
+                _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+            if connection is not None:
+                connection.close()
+            if codex_home is not None and (codex_home / "sessions").is_dir():
+                with contextlib.suppress(OSError):
+                    shutil.copytree(codex_home / "sessions", tmp_path / "codex-sessions")
+        finally:
+            try:
+                placeholder = None if codex_home is None else codex_home / "auth.json"
+                if placeholder is not None and (placeholder.exists() or placeholder.is_symlink()):
+                    assert not placeholder.is_symlink()
+                    assert placeholder.stat().st_size == 0, "credential placeholder was written"
+                assert _stat(login) == login_before, "the owner's auth.json changed"
+            finally:
+                if codex_home is not None:
+                    retire_codex_home(codex_home)
+                for made in (repo_parent, tmux_directory):
+                    if made is not None:
+                        shutil.rmtree(made, ignore_errors=True)
+
+
+@pytest.mark.live_acceptance
+async def test_a_real_grok_lists_the_note_folder_when_started_elsewhere(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One real turn: started in its own folder, told to work in the note's."""
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    grok = shutil.which("cursor-agent")
+    assert grok is not None, "BLOCKED: executable_missing: cursor-agent"
+    grok_profile = ProfileId("cursor-agent")
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    own = connection = harness = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        own = _planless_repository(tmp_path)
+        folder = own / "note-folder"
+        note = _write_folder_note(folder)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700)
+        paths = _isolated_home(
+            home,
+            own,
+            {
+                "cursor-agent": f"export HOME={shlex.quote(str(Path.home()))}\n"
+                'export RA_DRILL_SESSION="$REMOTE_AGENTS_SESSION_ID"\n'
+                "unset REMOTE_AGENTS_SESSION_ID PLANNING_SUPERVISOR_ID_CMD\n"
+                f'GROK_CLAUDE_HOOKS_ENABLED=0 exec {shlex.quote(grok)} "$@"',
+            },
+        )
+        hook = (
+            f'REMOTE_AGENTS_SESSION_ID="$RA_DRILL_SESSION" {shlex.quote(sys.executable)}'
+            " -m remote_agents agent-event --provider grok"
+            f" --activity-dir {shlex.quote(str(paths.activity_directory))}"
+        )
+        hooks = own / ".grok" / "hooks" / "drill.json"
+        hooks.parent.mkdir(parents=True)
+        hooks.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        event: [{"hooks": [{"type": "command", "command": hook}]}]
+                        for event in (
+                            "SessionStart",
+                            "UserPromptSubmit",
+                            "Stop",
+                            "StopFailure",
+                            "StopCancelled",
+                            "Notification",
+                        )
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (own / ".git" / "info").mkdir(exist_ok=True)
+        (own / ".git" / "info" / "exclude").write_text(".grok/\n", encoding="utf-8")
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(config, connection, paths, note_rollable=frozenset({grok_profile}))
+        elapsed = await _folder_drive(
+            harness,
+            paths,
+            connection,
+            own,
+            folder,
+            note,
+            grok_profile,
+            periodic,
+            reconcile=True,
+        )
+        _record_cost(tmp_path, "grok", elapsed)
+        assert _owner_fingerprint() == owners_before
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+        if connection is not None:
+            connection.close()
+        if own is not None:
+            _forget_grok_trust(own)
+            shutil.rmtree(own, ignore_errors=True)
+        shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
+@pytest.mark.live_acceptance
+def test_a_real_opencode_lists_the_note_folder_when_started_elsewhere(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
+    """One real turn: started in its own folder, told to work in the note's."""
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    workspace, _spool, environment, command = _requirements(tmp_path)
+    (workspace / "README.md").write_text("# The session's own folder\n", encoding="utf-8")
+    settings = Path(environment["XDG_CONFIG_HOME"]) / "opencode" / "opencode.json"
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    document["permission"] = {"bash": "allow"}
+    settings.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    folder = workspace / "note-folder"
+    note = _write_folder_note(folder)
+    model = environment.get(_MODEL_VARIABLE, _OPENCODE_MODEL)
+    started = time.monotonic()
+    _run_opencode(
+        workspace,
+        command,
+        {**environment, _MODEL_VARIABLE: model},
+        _note_first_message(note, folder),
+    )
+    elapsed = time.monotonic() - started
+    _assert_listed_the_note_folder(workspace, folder)
+    _record_cost(tmp_path, "opencode", elapsed)
