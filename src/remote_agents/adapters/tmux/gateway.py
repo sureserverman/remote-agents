@@ -19,6 +19,7 @@ from remote_agents.adapters.tmux.codec import (
     console_background_hook_args,
     console_binding_args,
     console_bindings_listing_args,
+    console_border_drag_args,
     console_clients_args,
     console_key_args,
     console_layout_args,
@@ -1106,12 +1107,15 @@ class TmuxGateway:
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]
     ) -> None:
-        """Set the console session's attach and resize hooks to re-apply its layout.
+        """Set the console session's attach and resize hooks to re-apply its layout, and keep a
+        mouse drag from changing the column's heights between them.
 
         Idempotent: `set-hook` replaces the hook, so every `ensure` may issue it again with the
         pane ids it has now. Raises; the composer logs.
         """
         for arguments in console_layout_hook_args(main_percent, column):
+            await self._runner.run(*self._base_argv(), *arguments)
+        for arguments in console_border_drag_args(column):
             await self._runner.run(*self._base_argv(), *arguments)
 
     async def publish_session_selected(self, selected: bool | None) -> None:
