@@ -24,12 +24,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_rows import agent_rows
 
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.usage import OLLAMA_CLOUD, OpenCodeLimitsSource
 from remote_agents.adapters.telegram.limits_block import limits_pages
 from remote_agents.adapters.tui.rows import limit_rows_content
-from remote_agents.application.session_views import limit_rows
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote, UsageWindow
 
@@ -172,7 +172,7 @@ def test_the_plan_reaches_both_surfaces_through_the_switch(tmp_path: Path) -> No
         def read(self, _query: object) -> None: ...
 
     source = OpenCodeLimitsSource(lambda: OLLAMA_CLOUD, Unasked(), Unasked(), ollama=api)
-    rows = limit_rows((source.limits(),), (OPENCODE,))
+    rows = agent_rows((source.limits(),))
     pane = "\n".join(content.plain for content in limit_rows_content(rows, 38))
     opened = "\n".join(
         content.plain for content in limit_rows_content(rows, 38, expanded="opencode")

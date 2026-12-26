@@ -27,7 +27,6 @@ from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.session_views import limit_rows
 from remote_agents.composition.backend import compose_backend
 from remote_agents.config import load_config
-from remote_agents.domain.models import ProfileId
 from remote_agents.production import ProductionPaths
 
 _CREDENTIAL_FILES = (
@@ -59,7 +58,7 @@ def _tokens() -> tuple[str, ...]:
     return tuple(found)
 
 
-async def test_the_bot_draws_one_group_per_reporting_profile_from_the_real_readers(
+async def test_the_bot_draws_one_line_per_account_from_the_real_readers(
     tmp_path: Path,
 ) -> None:
     paths = ProductionPaths.for_home(Path.home())
@@ -69,12 +68,11 @@ async def test_the_bot_draws_one_group_per_reporting_profile_from_the_real_reade
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         backend = compose_backend(config, connection, paths)
-        assert backend.limits is not None, "this host wired no limits reader"
-        profiles = tuple(ProfileId(profile.profile_id) for profile in backend.profiles)
-        assert profiles, "this host offers no agent"
+        assert backend.account_limits is not None, "this host wired no limits reader"
+        assert backend.limit_accounts, "this host has no account"
         # Read directly first: a read that raises would still draw a block, every row
         # `unreadable`, and this test is about the block a working read draws.
-        expected = limit_rows(await backend.limits(), profiles)
+        expected = limit_rows(await backend.account_limits(), backend.limit_accounts.values())
         boundary = build_private_bot(
             OWNER_USER_ID, OWNER_CHAT_ID, backend=backend, profiles=backend.profiles
         )
@@ -88,14 +86,13 @@ async def test_the_bot_draws_one_group_per_reporting_profile_from_the_real_reade
     assert f"<b>{TITLE}</b>" in text, text
     block = text.split(f"<b>{TITLE}</b>\n", 1)[1].split("\n\n", 1)[0]
     lines = block.split("\n")
-    # One `<code>` line per agent, in row order, its name cut to the summary's column (R16).
+    # One `<code>` line per account, in row order, its name cut to the summary's column (R16).
     assert all(line.startswith("<code>") for line in lines), lines
     monospace = [unescape(line.removeprefix("<code>").removesuffix("</code>")) for line in lines]
     assert len(monospace) == len(expected), (monospace, expected)
     for row, line in zip(expected, monospace, strict=True):
-        name = line.split()[0]
-        assert row.profile.startswith(name.removesuffix("…")), (row.profile, line)
-    assert {row.profile for row in expected} <= {str(profile) for profile in profiles}
+        name = re.split(r"…|  ", line)[0]
+        assert row.shown.startswith(name), (row.shown, line)
     assert all(len(line) <= WIDTH for line in monospace), monospace
     assert re.search(r"Traceback|Error\b|Exception|\bNone\b", block) is None, block
     for token in _tokens():
