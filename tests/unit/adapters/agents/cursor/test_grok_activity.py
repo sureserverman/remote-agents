@@ -112,7 +112,6 @@ def test_the_measured_lifecycle_completes_each_parent_turn_once_in_its_own_pane(
                 turn=row["turn"] if row["prompt_id"] else None,
                 **extra,
             ),
-            terminal=99 if row["session"].endswith("-child") else None,
         )
     # A: quoted, auto-review tool, read-only tool, plan approval open, parent with a child.
     # B: one turn before its restart and one after. Not: U (unmanaged), C (quit only),
@@ -346,6 +345,28 @@ def test_a_helper_subagent_in_the_pane_is_ignored(started):
         "UserPromptSubmit", "A-helper", turn="h1", subagentType="general", agent_type="general"
     )
     _fire(spool, "A", marker, terminal=1)
+    assert FileTurnMarkers(spool).owner(_id("pane-A")) == _id("A")
+    assert FileConversationMarks(spool).latest(_id("pane-A")) == _id("A")
+    _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))
+    assert _completions(spool) == Counter({"A": 1})
+
+
+def test_an_oversized_helper_submit_cannot_take_the_parents_marker_or_mark(started):
+    """The prefix recovery drops the subagent fields, so a recovered submit never takes over."""
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    spool = started
+    _fire(spool, "A", _payload("UserPromptSubmit", "A", turn="t1"), terminal=1)
+    huge = _payload(
+        "UserPromptSubmit",
+        "A-helper",
+        turn="h1",
+        subagentType="general",
+        agent_type="general",
+        prompt="x" * 40_000,
+    )
+    assert len(huge) > 32_768
+    _fire(spool, "A", huge, terminal=1)
     assert FileTurnMarkers(spool).owner(_id("pane-A")) == _id("A")
     assert FileConversationMarks(spool).latest(_id("pane-A")) == _id("A")
     _fire(spool, "A", _payload("Stop", "A", reason="end_turn", turn="t1"))

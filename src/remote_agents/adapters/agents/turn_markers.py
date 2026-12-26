@@ -29,7 +29,9 @@ interrupted turn fires no `Stop`, so if the owner interrupts, `/clear`s and subm
 service has ended the stale marker on the screen's evidence, the new conversation's agent does
 not own the turn and the mark keeps the previous conversation. No hook payload tells that
 submit from a nested agent's, which must never win. `keeps_its_terminal` closes it for an agent
-that was measured to allow it (Antigravity).
+that was measured to allow it (Antigravity and Grok), Claude's `/clear` `SessionStart` with
+`source: clear` closes it with `fresh_conversation`, and Codex's shared daemon keeps the blind
+spot. See `docs/acceptance-hook-terminal-sessions.md` and `docs/acceptance-agy-hooks.md`.
 
 `FileFinishedTurns`, under `<activity directory>/finished/`, records which turns of a provider
 that names them (Grok's `promptId`) have already ended, so each completes once.

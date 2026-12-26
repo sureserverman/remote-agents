@@ -200,6 +200,7 @@ def spool_agent_event(
                 if document is None:
                     return 0
                 fields = document
+        recovered_from_prefix = False
         if document is None and found is not None and found.oversized is not None:
             # A provider whose long answer comes before the standard names (Grok's does) says
             # how to read its own event from the prefix; its result is the whole document the
@@ -209,6 +210,7 @@ def spool_agent_event(
             )
             if recovered is not None:
                 document = fields = recovered
+                recovered_from_prefix = True
         if document is not None and found is not None and found.in_standard_names is not None:
             document = fields = found.in_standard_names(document)
         event = fields.get("hook_event_name")
@@ -325,22 +327,20 @@ def spool_agent_event(
         edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
             starter = owner if isinstance(owner, str) else None
+            follow_terminal = (
+                found is not None and found.keeps_its_terminal and not recovered_from_prefix
+            )
             previous_owner = None
-            if found is not None and found.keeps_its_terminal:
+            if follow_terminal:
                 try:
                     previous_owner = turns.owner(session_id)
                 except Exception:
                     previous_owner = None
-            if found.keeps_its_terminal:
+            if follow_terminal:
                 turns.start(session_id, owner=starter, terminal=terminal())
             else:
                 turns.start(session_id, owner=starter)
-            takeover = (
-                found is not None
-                and found.keeps_its_terminal
-                and previous_owner is not None
-                and previous_owner != starter
-            )
+            takeover = follow_terminal and previous_owner is not None and previous_owner != starter
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
@@ -476,7 +476,7 @@ def spool_agent_event(
                     if held is None:
                         held = turns.started_at(session_id) is not None
                         holder = turns.owner(session_id)
-                    if held and found.keeps_its_terminal:
+                    if held and found.keeps_its_terminal and not recovered_from_prefix:
                         ran_in_of = getattr(turns, "ran_in", None)
                         ran_in = None if ran_in_of is None else ran_in_of(session_id)
                         if ran_in is not None and ran_in == terminal():

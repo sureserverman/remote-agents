@@ -13,8 +13,11 @@ so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
-names while no turn holds the session (at launch, and on `/new`, measured 2026-12-08), and once
-per `promptId` (`once_per_turn_field`). If that conversation was never recorded (its hook
+names at launch and on `/new` (measured 2026-12-08), and once per `promptId`
+(`once_per_turn_field`). On `/new` in the pane's own terminal session, `SessionStart` also ends
+a stale marker and records the new conversation (measured 2026-12-26,
+`docs/acceptance-hook-terminal-sessions.md`); a helper subagent shares the terminal session but
+is dropped by its payload's subagent fields. If that conversation was never recorded (its hook
 failed), completions are dropped until the next `SessionStart`: a queued message waits.
 Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
 the conversation over.

@@ -1599,15 +1599,15 @@ this. The terminal never does.
   **The stale marker (BL-138).** A turn's marker names the conversation that started the turn.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
-  Whether a new conversation takes the marker over depends on the agent's measured terminal
-  session ([acceptance-hook-terminal-sessions](acceptance-hook-terminal-sessions.md)): Grok
-  keeps the pane's terminal session across `/new`, so its next conversation takes the marker and
-  its conversation mark follows, while a command-started Grok has another session and takes
-  neither; Antigravity takes it at its first message (see
-  [acceptance-agy-hooks](acceptance-agy-hooks.md)); Claude and Codex do not, because Claude runs
-  each hook in a detached shell session of its own and Codex runs every hook in its shared
-  app-server daemon's detached shell sessions, so stale markers on those two are not replaced
-  this way.
+  How each agent clears it ([acceptance-hook-terminal-sessions](acceptance-hook-terminal-sessions.md)):
+  Claude's `/clear` fires `SessionStart` with `source: clear`, which ends the stale marker and
+  records the new conversation before its first prompt, while a nested `claude -p` starts with
+  `source: startup` and leaves it alone; Grok keeps the pane's terminal session across `/new`,
+  whose `SessionStart` ends a stale marker and records the new conversation, and a
+  command-started Grok has another session and takes neither (a helper subagent shares the
+  session but is ignored by its payload's subagent fields); Antigravity takes the marker at its
+  first message ([acceptance-agy-hooks](acceptance-agy-hooks.md)). Codex does not take it over:
+  its hooks run in the shared app-server daemon, each in a detached shell session of its own.
 - **What is skipped, and why.** Each skip is listed in the notice:
   - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok),
     or its program was not found when the service started.
