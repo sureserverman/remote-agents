@@ -45,6 +45,17 @@ children and cancels whole process groups. Workers never commit; the parent alon
 integrates, ticks, commits and hands off. Live model dispatch is not exercised until the
 later qualification stage.
 
+## Context usage telemetry
+
+The extension captures `ctx.getContextUsage()` on each turn with the active session,
+branch, provider/model and effective compaction settings (including model-specific
+`reserveTokens` overrides and disabled compaction) into a bounded, private, atomic sample
+at `.claude/plan-context.json`. A successful `session_compact` observation is compared
+with the configured threshold, and a sample counts for the run only when that session
+recorded a successful `plan-state.py transition`; stale, foreign, disabled, null or
+wrong-model samples return `unknown`. `/planning-diagnose` reports the loaded telemetry
+helper.
+
 ## Diagnostic command
 
 The package's extension entry exposes `/planning-diagnose`, which reports the package

@@ -185,8 +185,8 @@ features:
     status: absent
     note: 'lost until the Stage 3 local design-pack intake is built; no connector discovery or design intake ships in the Task 1.2 build'
   - id: context-usage
-    status: absent
-    note: 'lost until the Stage 2 context-usage adapter is built; the package ships core scripts but no host sample adapter yet'
+    status: equivalent
+    note: 'probe: test-usage.py — extension captures ctx.getContextUsage() with active session, branch and provider/model plus model-override compaction settings into a bounded private sample; the context-usage override preserves core verdicts, limit_source and projection and returns unknown for stale, foreign, disabled, wrong-model or null inputs (provisional: live compaction threshold calibration not exercised)'
   - id: run-card
     status: absent
     note: 'lost until the Stage 2 compaction recovery adapter is built; no session_compact or context hook ships yet'

@@ -16,6 +16,14 @@ skills/executing-plans/references/session-handoff.md:
   base_sha256: 278f60ce70c032c6dc8c53fd6d8e2839e60de31f08cf2efa3ecfb9c4dcf2568d
 skills/executing-plans/references/stack-routing.md:
   base_sha256: df03565ab402810827dc8a8aac2d7bdee88b08a8b2d10fb2884916d0b97f54b8
+skills/executing-plans/scripts/context-usage.py:
+  base_sha256: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+  host_fact: Pi exposes the run's context through extension telemetry (ctx.getContextUsage() plus effective compaction settings, model/branch/session and session_compact observations) written to the private project sample and bound to a session only by a successful plan-state transition observed in that session; the fork reads that sample and returns unknown for stale/foreign/disabled/wrong-model/null inputs.
+  depends_on:
+    skills/executing-plans/scripts/closeout_state.py: e17c1fb4a3f65f3bb57bfe4e3e9cd14919d9bba10eb68082fc4f1580f912b43c
+    skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
+    skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
+    skills/executing-plans/scripts/plan-progress.py: d766a7f2119d97a2e13a672e5fc55c5f694106997a3db672e23203f18b6a305a
 skills/executing-plans/scripts/validate-stack-routing.py:
   base_sha256: 25b8f76e828df535a7e1270559709e367fec4068668665e8886cdaf9581d7bb2
   host_fact: Pi exposes the package roles in agents/ by bare names and has no Claude Code general-purpose/Explore built-ins, so the routing validator accepts bare shipped role names and has no built-ins.

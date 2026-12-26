@@ -20,6 +20,13 @@ import {
   runDispatchRequests,
   type DispatchRequest,
 } from "./dispatch.ts";
+import {
+  bindFromToolResult,
+  captureSample,
+  invalidateSession,
+  observeCompaction,
+  switchSession,
+} from "./telemetry.ts";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -95,6 +102,130 @@ export default function (pi: ExtensionAPI): void {
   requireApi(pi);
   const root = packageRoot();
   const version = packageVersion(root);
+
+  const sessionIdOf = (ctx: any): string =>
+    typeof ctx?.sessionManager?.getSessionId === "function" ? String(ctx.sessionManager.getSessionId() || "") : "";
+  const modelInfoOf = (ctx: any) => {
+    const model = ctx?.model;
+    return {
+      provider: typeof model?.provider === "string" ? model.provider : null,
+      modelId: typeof model?.id === "string" ? model.id : null,
+      modelContextWindow: typeof model?.contextWindow === "number" ? model.contextWindow : null,
+    };
+  };
+  const settingsOf = (): any => {
+    try {
+      return typeof pi.getSettings === "function" ? pi.getSettings() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  pi.on("session_start", async (event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
+        switchSession({ cwd: ctx.cwd, sessionId: sid, reason: event?.reason || "session_start" });
+      }
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+  pi.on("session_shutdown", async (event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
+        invalidateSession({ cwd: ctx.cwd, sessionId: sid, reason: `session ${event?.reason || "shutdown"}` });
+      }
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+  pi.on("model_select", async (_event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (sid && typeof ctx?.cwd === "string" && ctx.cwd) {
+        invalidateSession({ cwd: ctx.cwd, sessionId: sid, reason: "model switched" });
+      }
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+  pi.on("turn_end", async (_event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (!sid || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
+      let usage: any = null;
+      try {
+        usage = typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() : null;
+      } catch {
+        usage = null;
+      }
+      let branchEntries: any[] = [];
+      try {
+        branchEntries = typeof ctx?.sessionManager?.getBranch === "function"
+          ? ctx.sessionManager.getBranch() : [];
+      } catch {
+        branchEntries = [];
+      }
+      captureSample({
+        sessionId: sid,
+        cwd: ctx.cwd,
+        ...modelInfoOf(ctx),
+        usage,
+        settings: settingsOf(),
+        branchEntries,
+      });
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+  pi.on("session_compact", async (event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (!sid || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
+      const tokensBefore = event?.compactionEntry?.tokensBefore;
+      if (!Number.isInteger(tokensBefore)) return;
+      let usage: any = null;
+      try {
+        usage = typeof ctx.getContextUsage === "function" ? ctx.getContextUsage() : null;
+      } catch {
+        usage = null;
+      }
+      const info = modelInfoOf(ctx);
+      const window = usage && Number.isInteger(usage.contextWindow)
+        ? usage.contextWindow : info.modelContextWindow;
+      observeCompaction({
+        cwd: ctx.cwd,
+        sessionId: sid,
+        ...info,
+        window,
+        settings: settingsOf(),
+        tokensBefore,
+        reason: event?.reason || null,
+      });
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+  pi.on("tool_result", async (event: any, ctx: any) => {
+    try {
+      const sid = sessionIdOf(ctx);
+      if (!sid || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
+      if (event?.toolName !== "bash") return;
+      bindFromToolResult({
+        cwd: ctx.cwd,
+        sessionId: sid,
+        toolName: event.toolName,
+        input: event.input,
+        isError: event.isError,
+        parentToolCallId: event.parentToolCallId,
+      });
+    } catch {
+      /* telemetry never breaks the host */
+    }
+  });
+
   pi.registerTool({
     name: "ask_owner",
     label: "Ask owner",
@@ -197,6 +328,7 @@ export default function (pi: ExtensionAPI): void {
         "skills",
         "agents",
         "src/dispatch.ts",
+        "src/telemetry.ts",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",
