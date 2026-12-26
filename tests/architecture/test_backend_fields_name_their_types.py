@@ -117,6 +117,7 @@ def test_every_annotation_resolves_to_a_type_in_application_ports_or_domain() ->
 #: What importing `application.backend` loaded from this project before its fields were typed
 #: (measured at 83554855). Typing a field imports its class under `TYPE_CHECKING` only, so
 #: this set may not grow: a frontend's test double reading a `Backend` pulls in no more.
+#: `ports.limit_account` is `session_views`' own, not a field's: a limits row holds a `RowLayout`.
 _LOADED_BEFORE = frozenset(
     {
         "remote_agents",
@@ -145,6 +146,7 @@ _LOADED_BEFORE = frozenset(
         "remote_agents.ports.git_checkout",
         "remote_agents.ports.handoff_envelopes",
         "remote_agents.ports.hook_review",
+        "remote_agents.ports.limit_account",
         "remote_agents.ports.permission_bindings",
         "remote_agents.ports.permission_setting",
         "remote_agents.ports.rollover_store",

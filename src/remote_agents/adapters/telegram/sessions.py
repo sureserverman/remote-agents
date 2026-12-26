@@ -143,9 +143,10 @@ from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, LimitsAbsence
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.limit_account import AccountLimits
 from remote_agents.ports.message_relay import (
     CLAIM_ABANDONED_AFTER_FOR_MESSAGES,
     MessageRelay,
@@ -2152,26 +2153,19 @@ class SessionScreens(ScreenActions):
         return f"\n\n{block}" if block else ""
 
     async def _account_rows(self) -> tuple[LimitRow, ...]:
-        if self.backend.limits is None:
+        if self.backend.account_limits is None:
             return ()
-        profiles = tuple(ProfileId(profile.profile_id) for profile in self.profiles)
+        accounts = self.backend.limit_accounts
         try:
-            rows = limit_rows(
-                await self.backend.limits(),
-                profiles,
-                self.names,
-                switches=self.backend.limit_accounts,
-            )
+            return limit_rows(await self.backend.account_limits(), accounts.values())
         except Exception:
             logging.getLogger(__name__).debug("account limits read failed", exc_info=True)
-            rows = limit_rows(
+            return limit_rows(
                 tuple(
-                    AgentLimits(profile, absence=LimitsAbsence.UNREADABLE) for profile in profiles
+                    AccountLimits(account, absence=LimitsAbsence.UNREADABLE) for account in accounts
                 ),
-                profiles,
-                self.names,
+                accounts.values(),
             )
-        return rows
 
     async def limits_reply(self, page: int = 1) -> RenderedMessage:
         rows = await self._account_rows()

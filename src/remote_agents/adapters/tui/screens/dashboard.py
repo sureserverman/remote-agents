@@ -86,9 +86,10 @@ from remote_agents.domain.remote_control import (
     HostRemoteControlStatus,
     RemoteControlDefault,
 )
-from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence
+from remote_agents.ports.agent_usage import LimitsAbsence
 from remote_agents.ports.console import RemoteControlMark, RemoteControlTone, StatusBarPalette
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.limit_account import AccountLimits
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
 _LOG = logging.getLogger(__name__)
@@ -472,7 +473,7 @@ class LimitsRegion:
     _remote_control_lock: asyncio.Lock | None = None
     #: The readings the rows were last built from, so their ages can be re-rendered without a
     #: read (`_tick_limit_ages`); `None` until a read succeeds.
-    _limit_entries: tuple[AgentLimits, ...] | None = None
+    _limit_entries: tuple[AccountLimits, ...] | None = None
 
     @cached_property
     def _host_statuses(self) -> dict[ProfileId, HostRemoteControlStatus | None]:
@@ -563,7 +564,7 @@ class LimitsRegion:
         """
         await self._reload_host_remote_controls()
         await self._reload_remote_control_defaults()
-        reader = self.services.backend.limits
+        reader = self.services.backend.account_limits
         if reader is not None:
             try:
                 entries = await reader()
@@ -579,13 +580,11 @@ class LimitsRegion:
                     # is most concerned to keep apart: one resolves itself and one needs a
                     # person. Narrow on purpose -- the moment any real figure has been drawn,
                     # the stale-not-wrong contract takes over again and this branch is dead.
-                    self._limit_rows = limit_rows(
+                    self._limit_rows = self._rows_of(
                         tuple(
-                            AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
-                            for profile in self._agent_profiles()
-                        ),
-                        self._agent_profiles(),
-                        self.services.names,
+                            AccountLimits(account, absence=LimitsAbsence.UNREADABLE)
+                            for account in self.services.backend.limit_accounts
+                        )
                     )
             else:
                 self._limit_entries = tuple(entries)
@@ -610,17 +609,6 @@ class LimitsRegion:
         empty state rather than a blank box.
         """
         return (Option(NO_LIMITS, id=_EMPTY_LIMITS_ROW, disabled=True),)
-
-    def _agent_profiles(self) -> tuple[ProfileId, ...]:
-        """Every agent this host offers, which is what the grid's rows are.
-
-        Read off the surface's own profile narrowing rather than from the readings, so the
-        table's shape is a property of the host and not of what the providers happened to
-        publish this minute. An agent that answered nothing keeps its row and says which
-        silence it is (DEC-061); the pane loses its grid only on a host offering no agents at
-        all, which is the empty state DEC-009 requires it to declare.
-        """
-        return tuple(ProfileId(profile.profile_id) for profile in self.services.profiles)
 
     async def _reload_host_remote_controls(self) -> None:
         """Re-read each switch of this computer, or leave its last reading drawn.
@@ -750,13 +738,8 @@ class LimitsRegion:
     #: Whether a draw for a pane with no width yet has asked for its one draw more.
     _asked_again: bool = False
 
-    def _rows_of(self, entries: tuple[AgentLimits, ...]) -> tuple[LimitRow, ...]:
-        return limit_rows(
-            entries,
-            self._agent_profiles(),
-            self.services.names,
-            switches=self.services.backend.limit_accounts,
-        )
+    def _rows_of(self, entries: tuple[AccountLimits, ...]) -> tuple[LimitRow, ...]:
+        return limit_rows(entries, self.services.backend.limit_accounts.values())
 
     def _tick_limit_ages(self) -> None:
         """Rebuild the rows from the readings last read, and redraw them if their words changed.
@@ -823,7 +806,7 @@ class LimitsRegion:
                 pane.call_after_refresh(self._draw_limits)
         else:
             self._asked_again = False
-        if self._expanded not in {row.profile for row in rows if openable(row)}:
+        if self._expanded not in {row.account for row in rows if openable(row)}:
             self._expanded = None
         room = self._limits_room(pane) if width > 0 else None
         if room is not None:

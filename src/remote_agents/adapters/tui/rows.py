@@ -782,7 +782,7 @@ def _banked_lines(rows: Sequence[LimitRow], width: int, expanded: str | None) ->
     lines: list[_Segments] = []
     for row in rows:
         banked = row.banked
-        if banked is None or row.profile == expanded or banked.total == 0:
+        if banked is None or row.account == expanded or banked.total == 0:
             continue
         name: tuple[str, str | None] = (row.shown, TEXT)
         if banked.unavailable:
@@ -942,7 +942,7 @@ class _Sheet:
         self.lines: list[tuple[_Segments, str | None, str | None]] = []
 
     def add(self, line: _Segments, row: LimitRow | None = None) -> None:
-        key = row.profile if row is not None and openable(row) else None
+        key = row.account if row is not None and openable(row) else None
         self.lines.append((line, key, None))
 
     def extend(self, lines: Iterable[_Segments], block: str | None = None) -> None:
@@ -1002,8 +1002,8 @@ def _wide(
         if not row.windows:  # R8: a phrase, not two empty bars
             name = _name(row, name_w).ljust(name_w + _GROUP_GUTTER)
             sheet.add([(name, MUTED), (row.absence or "", MUTED)], row)
-            if expanded == row.profile:
-                sheet.extend(_opened(row, width), row.profile)
+            if expanded == row.account:
+                sheet.extend(_opened(row, width), row.account)
             continue
         pooled, titles = titles_of(row)
         published = {window.label: window for window in row.windows}
@@ -1033,8 +1033,8 @@ def _wide(
         if slot:
             line += [(" " * _GROUP_GUTTER, None), *slot]
         sheet.add(line, row)
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
+        if expanded == row.account:
+            sheet.extend(_opened(row, width), row.account)
     summary = _banked_lines(rows, width, expanded)
     if summary:
         sheet.extend([[], *summary])
@@ -1074,8 +1074,8 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
                 if room < 1:  # beside a scroll bar at 80 columns: the indent gives a cell
                     line[0] = (line[0][0][1:], MUTED)
             sheet.extend([line])
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
+        if expanded == row.account:
+            sheet.extend(_opened(row, width), row.account)
     sheet.extend(_banked_lines(rows, width, expanded))
     return sheet
 
@@ -1095,16 +1095,16 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     sheet = _Sheet()
     live = [row for row in rows if row.windows and row.stale_for is None]
     shown = {
-        row.profile: window
+        row.account: window
         for row in rows
         if row.windows and (window := summary_window(row)) is not None
     }
-    marks = {row.profile: _short_pace(row, shown[row.profile]) for row in live}
-    resets = {row.profile: _reset(row, shown[row.profile]) for row in live}
+    marks = {row.account: _short_pace(row, shown[row.account]) for row in live}
+    resets = {row.account: _reset(row, shown[row.account]) for row in live}
     mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
     reset_w = max([0, *(len(text) for text in resets.values())])
-    pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
-    label_w = max([2, *(len(summary_label(row, shown[row.profile])) for row in live)])
+    pct_w = max([0, *(len(_percent_text(shown[row.account])) for row in live)])
+    label_w = max([2, *(len(summary_label(row, shown[row.account])) for row in live)])
     longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
@@ -1120,7 +1120,7 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
         if not row.windows:
             sheet.add(_cut([(name + row.absence_beside_name, MUTED)], width), row)
         else:
-            window = shown[row.profile]
+            window = shown[row.account]
             label = summary_label(row, window)
             if row.stale_for is not None:
                 said = f"{name}{label} {_percent_text(window)} as of {row.stale_for}"
@@ -1133,15 +1133,15 @@ def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
                     *_window_gauge(row, window, _GAUGE_WIDTH),
                     (" " + _percent_text(window).rjust(pct_w), None),
                 ]
-                left, mark = resets[row.profile], marks[row.profile]
+                left, mark = resets[row.account], marks[row.account]
                 if show_reset and (left or mark):
                     body = left.ljust(reset_w)
                     line.append((" " + (body if mark else body.rstrip()), MUTED))
                 if mark:
                     line.append((" " + mark[0], mark[1]))
                 sheet.add(line, row)
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width, windows=True), row.profile)
+        if expanded == row.account:
+            sheet.extend(_opened(row, width, windows=True), row.account)
     return sheet
 
 
