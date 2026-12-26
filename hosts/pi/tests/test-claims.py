@@ -227,14 +227,41 @@ def main():
             check("denied access is refused with no partial destination",
                   r.returncode != 0 and not denied_dest.exists()
                   and "access denied" in r.stdout, r.stdout)
+            denied_dir_pack = make_pack(t / "denied-dir")
+            denied_dir_dest = t / "denied-dir-dest"
+            subdir = denied_dir_pack / "components"
+            subdir.chmod(0)
+            try:
+                r = run([INTAKE, "--source", denied_dir_pack, "--dest",
+                         denied_dir_dest, "--json"])
+            finally:
+                subdir.chmod(0o755)
+            check("an unreadable pack directory is refused with no partial destination",
+                  r.returncode != 0 and not denied_dir_dest.exists()
+                  and "access denied" in (r.stdout + r.stderr), (r.stdout, r.stderr))
 
         r = run([INTAKE, "--probe-connector", "--json"])
         conn = json.loads(r.stdout) if r.stdout.strip() else {}
         check("connector probe scans the host surface and does not claim Claude Design",
               r.returncode == 0 and conn.get("connector") is None
               and conn.get("claimed") is False
-              and "CLI/tool surface scan" in conn.get("method", "")
+              and "configured MCP server surface scan" in conn.get("method", "")
+              and "tool_inventory" in conn and conn.get("tool_inventory") is None
+              and isinstance(conn.get("configured_mcp_servers"), list)
               and "Claude Design is not claimed" in conn.get("reason", ""), conn)
+        with tempfile.TemporaryDirectory() as t2:
+            t2 = Path(t2)
+            agent_dir = t2 / "agent"
+            agent_dir.mkdir()
+            (agent_dir / "mcp.json").write_text(json.dumps({
+                "mcpServers": {"figma-design": {"url": "https://example.invalid"}}}))
+            env = {**os.environ, "PI_CODING_AGENT_DIR": str(agent_dir)}
+            r = run([INTAKE, "--probe-connector", "--json"], env=env)
+            cand = json.loads(r.stdout) if r.stdout.strip() else {}
+            check("connector probe reports configured design-named MCP servers without claiming",
+                  r.returncode == 0 and "figma-design" in cand.get("design_named_servers", [])
+                  and cand.get("connector") is None and cand.get("claimed") is False
+                  and "not claimed" in cand.get("reason", ""), cand)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

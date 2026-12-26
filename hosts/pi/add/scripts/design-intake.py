@@ -86,7 +86,16 @@ def read_manifest(pack):
 def collect(pack):
     files = []
     total = 0
-    for root, dirs, names in os.walk(pack, followlinks=False):
+
+    def walk_error(err):
+        name = getattr(err, "filename", None) or str(pack)
+        try:
+            rel = str(Path(name).relative_to(pack))
+        except Exception:
+            rel = str(name)
+        raise IntakeError(f"access denied reading directory {rel}: {err}")
+
+    for root, dirs, names in os.walk(pack, followlinks=False, onerror=walk_error):
         rootp = Path(root)
         for d in list(dirs):
             dp = rootp / d
@@ -123,7 +132,7 @@ def check_declared(pack, manifest, files):
     if isinstance(declared_assets, list):
         for item in declared_assets:
             if isinstance(item, dict):
-                item = item.get("path")
+                item = item.get("path") or item.get("ref") or item.get("file") or item.get("src")
             if not isinstance(item, str) or not item or item.startswith("/") or ".." in Path(item).parts:
                 raise IntakeError(f"unsafe declared asset path: {item!r}")
             if not (pack / item).is_file():
@@ -206,8 +215,33 @@ def intake(source, dest):
             "files": len(files), "connector": None, "manifest": validated}
 
 
+def agent_dir():
+    raw = os.environ.get("PI_CODING_AGENT_DIR")
+    return Path(raw).expanduser() if raw else Path.home() / ".pi" / "agent"
+
+
+def configured_mcp_servers():
+    """Server names from the user-level and project-level mcp.json (names only)."""
+    names = set()
+    for path in (agent_dir() / "mcp.json", Path.cwd() / ".pi" / "mcp.json"):
+        try:
+            if not path.is_file() or path.is_symlink():
+                continue
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        servers = doc.get("mcpServers")
+        if isinstance(servers, dict):
+            for name in servers:
+                if isinstance(name, str) and name.strip():
+                    names.add(name.strip())
+    return sorted(names)
+
+
 def probe_connector(bin_path=None):
-    """Scan the installed Pi CLI help/tool surface for a documented design connector."""
+    """Scan installed Pi CLI help and configured MCP server names for a design connector."""
     import shutil as _shutil
     binary = bin_path or _shutil.which("pi") or "pi"
     texts = []
@@ -220,23 +254,39 @@ def probe_connector(bin_path=None):
         except (OSError, subprocess.SubprocessError) as e:
             errors.append(f"{' '.join(args)}: {e}")
     out = "\n".join(texts).lower()
-    if not out.strip():
-        return {"ok": True, "connector": None, "claimed": False,
-                "method": "installed pi 1.11.0 --help/MCP CLI/tool surface scan",
-                "unavailable": errors or "no help output",
-                "tool_inventory": ["read", "bash", "edit", "write", "grep", "find", "ls"],
-                "reason": "installed Pi CLI help/tool inventory could not be scanned; no design "
-                          "connector is claimed and only local pack intake is available; "
-                          "Claude Design is not claimed"}
-    words = sorted({w for w in ("design", "figma", "connector", "claude design", "mcp")
+    servers = configured_mcp_servers()
+    design_servers = [name for name in servers
+                      if any(term in name.lower() for term in ("design", "figma", "claude"))]
+    words = sorted({w for w in ("design", "figma", "connector", "claude design")
                     if w in out})
-    return {"ok": True, "connector": None, "claimed": False,
-            "method": "installed pi 1.11.0 --help/MCP CLI/tool surface scan",
+    base = {"ok": True, "connector": None, "claimed": False,
+            "method": "installed pi 1.11.0 CLI help and configured MCP server surface scan",
             "matched_help_terms": words,
-            "tool_inventory": ["read", "bash", "edit", "write", "grep", "find", "ls"],
-            "reason": "no design connector command or tool route appears in the installed pi "
-                      "CLI help or Pi tool inventory; generic MCP support is not a design "
-                      "connector and Claude Design is not claimed"}
+            "configured_mcp_servers": servers,
+            "design_named_servers": design_servers,
+            "tool_inventory": None,
+            "tool_inventory_note": "runtime Pi tool names are not enumerated by --help; "
+                                   "/planning-diagnose reports this package's tools and "
+                                   "/mcp reports connected servers"}
+    if not out.strip() and not servers:
+        return {**base, "unavailable": errors or "no help output or mcp config",
+                "reason": "installed Pi CLI help/MCP config surface could not be read; no "
+                          "design connector is claimed and only local pack intake is "
+                          "available; Claude Design is not claimed"}
+    if design_servers:
+        reason = (f"configured MCP server(s) {', '.join(design_servers)} are named like a "
+                  "design service; they are not claimed as a supported connector until an "
+                  "authorized read-only connector is exercised; generic MCP support is not a "
+                  "design connector and Claude Design is not claimed")
+    elif words:
+        reason = (f"Pi CLI help mentions {', '.join(words)} but exposes no design connector "
+                  "command or configured design MCP server; generic MCP support is not a "
+                  "design connector and Claude Design is not claimed")
+    else:
+        reason = ("no design connector appears in the installed Pi CLI help or configured "
+                  "MCP server names; generic MCP support is not a design connector and "
+                  "Claude Design is not claimed")
+    return {**base, "reason": reason}
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

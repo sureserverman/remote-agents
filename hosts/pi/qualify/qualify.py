@@ -47,6 +47,7 @@ PI_TOOLS = {"read", "bash", "edit", "write", "grep", "find", "ls"}
 AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
           "goal-evaluator", "general-worker")
 SKILL_CMD = "skill" + ":"
+VIEW_COMMANDS = ("plan-view", "backlog", "decisions", "project-maturity")
 EXAMPLE_LINKS = {
     "skills/workflow-spec/SKILL.md": {"skills/workflow-spec/auth.md"},
     "skills/planning-projects/references/plan-parser.md": {
@@ -578,7 +579,8 @@ def check_built(built, bin_path):
             {"id": "p1", "type": "prompt", "message": "/planning-diagnose"},
         ])
         names = command_names(records)
-        expected = {SKILL_CMD + s for s in skills} | {"planning-diagnose"}
+        expected = ({SKILL_CMD + s for s in skills}
+                    | {"planning-diagnose", *VIEW_COMMANDS})
         if proc.returncode != 0 or not names:
             problems.append(f"isolated Pi RPC failed (exit {proc.returncode}): "
                             f"{(proc.stderr or proc.stdout)[-300:]}")
@@ -593,13 +595,18 @@ def check_built(built, bin_path):
                                 f"version {version}: {diag[-200:]!r}")
             if "ask_owner" not in diag or "planning_dispatch" not in diag or "tools:" not in diag:
                 problems.append("planning-diagnose did not list ask_owner and planning_dispatch")
+            if "command error:" in diag:
+                problems.append(f"planning-diagnose reported a command registration error: {diag[-200:]!r}")
+            if not all(name in diag for name in ("planning-diagnose", *VIEW_COMMANDS)):
+                problems.append(f"planning-diagnose did not list the installed view commands: {diag[-200:]!r}")
             for rec in records:
                 if rec.get("type") == "response" and rec.get("id") == "c1":
                     for cmd in (rec.get("data") or {}).get("commands", []):
                         info = cmd.get("sourceInfo") or {}
-                        if cmd.get("source") == "extension" and cmd.get("name") == "planning-diagnose":
+                        if cmd.get("source") == "extension" \
+                                and cmd.get("name") in {"planning-diagnose", *VIEW_COMMANDS}:
                             if not under(info.get("path") or "", built):
-                                problems.append("extension command origin is outside the build")
+                                problems.append(f"extension command {cmd.get('name')} origin is outside the build")
                         if cmd.get("source") == "skill" and not under(info.get("path") or "", built):
                             problems.append(f"skill command {cmd.get('name')} origin is outside the build")
     return problems
@@ -708,15 +715,23 @@ class Run:
         ])
         names = command_names(records) or []
         diag = diagnostic_text(records)
-        expected = {SKILL_CMD + s for s in want_sk} | {"planning-diagnose"}
+        expected = ({SKILL_CMD + s for s in want_sk}
+                    | {"planning-diagnose", *VIEW_COMMANDS})
         origin = None
+        command_origins = {}
         for rec in records:
             if rec.get("type") == "response" and rec.get("id") == "c1":
                 for cmd in (rec.get("data") or {}).get("commands", []):
+                    if cmd.get("source") == "extension" and cmd.get("name") in {
+                            "planning-diagnose", *VIEW_COMMANDS}:
+                        command_origins[cmd.get("name")] = (cmd.get("sourceInfo") or {}).get("path")
                     if cmd.get("name") == "planning-diagnose":
                         origin = (cmd.get("sourceInfo") or {}).get("path")
         prov_ok = (proc.returncode == 0 and expected <= set(names)
                    and origin and under(origin, self.plugin)
+                   and all(cmd in command_origins and under(command_origins[cmd] or "", self.plugin)
+                           for cmd in VIEW_COMMANDS)
+                   and "command error:" not in diag
                    and "ask_owner" in diag and "planning_dispatch" in diag
                    and "tools:" in diag
                    and "helpers: reachable" in diag and "missing:" not in diag

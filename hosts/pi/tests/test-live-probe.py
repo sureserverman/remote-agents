@@ -136,6 +136,10 @@ def main():
          lambda t: t["events"][10].update(injected_twice=True)),
         ("manual compaction cannot prove automatic threshold",
          lambda t: t["events"][10].update(trigger="manual")),
+        ("duplicate automatic compaction event",
+         lambda t: t["events"].append(copy.deepcopy(t["events"][10]))),
+        ("duplicate finish event",
+         lambda t: t["events"].append(copy.deepcopy(t["events"][12]))),
         ("control still showed the bar",
          lambda t: t["events"][13].update(bar_present=True)),
     ]

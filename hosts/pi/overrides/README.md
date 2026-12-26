@@ -157,9 +157,10 @@ instead of loading a partial toolset.
   symlinks, missing declared assets, denied access and mismatched snapshots before
   leaving anything at the destination, copies files read-only in the same pack format
   and records `handoff-import.json` snapshot metadata. `--probe-connector` scans the
-  installed Pi CLI help and tool inventory and reports that no design connector is
-  exposed; generic MCP support is not a design connector and
-  Claude Design access is not claimed.
+  installed Pi CLI help and configured `mcp.json` server names, reports configured
+  design-named MCP candidates without treating them as an exercised connector, and does
+  not fabricate a runtime tool inventory (`--help` does not enumerate tools;
+  `/planning-diagnose` reports this package's tools). Generic MCP support is not a design connector and Claude Design access is not claimed.
 
 ## Limits
 

@@ -762,12 +762,17 @@ def _validate_trace(trace, expected=None):
     required = {}
     for name in MANDATORY:
         required[name] = required.get(name, 0) + 1
+    duplicates = []
     for name, need in required.items():
         got = len(by_kind.get(name, []))
         if got < need:
             missing.append(name if need == 1 else f"{name} (need {need}, got {got})")
+        elif got > need:
+            duplicates.append(f"{name} (need {need}, got {got})")
     if missing:
         problems.append("missing mandatory event(s): " + ", ".join(sorted(set(missing))))
+    if duplicates:
+        problems.append("duplicate singleton event(s): " + ", ".join(sorted(duplicates)))
 
     def one(name):
         rows = by_kind.get(name) or []
@@ -955,8 +960,10 @@ def probe_live(bin_path, timeout, source, redact_home, project=None):
     else:
         real_home = Path.home().resolve()
         proj = Path(live_project).resolve()
-        auth_marker = (real_home / ".pi" / "agent" / "auth.json").is_file()
-        out["checks"]["existing_sign_in"] = {"profile": "<home>/.pi/agent",
+        agent_root = Path(os.environ.get("PI_CODING_AGENT_DIR")
+                          or (real_home / ".pi" / "agent")).resolve()
+        auth_marker = (agent_root / "auth.json").is_file()
+        out["checks"]["existing_sign_in"] = {"profile": "<agent-dir>",
                                              "marker_present": auth_marker}
         if not proj.is_dir():
             out["reasons"].append("refused: PI_LIVE_PROJECT is not an existing disposable project directory")

@@ -359,6 +359,13 @@ export function installViewCommands(
     if (!name) continue;
     taken.add(name);
     owners.set(name, cmd);
+    // Pi suffixes colliding extension commands (name:1, name:2); reserve the raw base
+    // name too so another extension's command is not silently shadowed after sufficing.
+    const raw = name.replace(/:\d+$/, "");
+    if (raw && raw !== name && !taken.has(raw)) {
+      taken.add(raw);
+      owners.set(raw, cmd);
+    }
   }
   const names: Record<string, string> = {};
   const conflicts: string[] = [];
@@ -467,6 +474,7 @@ export class PlanViewOverlay {
   theme: any;
   keybindings: any;
   done: (value: any) => void;
+  scroll = 0;
   private cachedWidth = 0;
   private cachedLines: string[] | null = null;
 
@@ -496,56 +504,84 @@ export class PlanViewOverlay {
     const w = typeof width === "number" && Number.isFinite(width) && width > 0
       ? Math.floor(width) : 80;
     if (this.cachedLines && this.cachedWidth === w) return this.cachedLines;
-    const lines: string[] = [];
     const accent = (text: string) =>
       (this.theme?.fg ? this.theme.fg("accent", text) : text);
     const dim = (text: string) =>
       (this.theme?.dim ? this.theme.dim(text) : (this.theme?.fg ? this.theme.fg("dim", text) : text));
-    lines.push(truncateAnsi(
-      accent("Plan view — ↑/↓ select, Enter close, Esc close"), w));
     const doc = { ...this.doc, groups: this.groups };
     const rows = progressRows(doc);
-    const rowAnsi = ansiRows(doc);
+    const content: string[] = [];
     for (let i = 0; i < this.groups.length; i++) {
       const selected = i === this.selected;
       const prefix = selected ? accent("▶ ") : "  ";
       const row = ansiRows({ ...this.doc, groups: [this.groups[i]] }, Math.max(0, w - 2))[0]
         || (rows[i] || []).map((s) => s.text).join("");
-      lines.push(truncateAnsi(`${prefix}${row}`, w));
+      content.push(truncateAnsi(`${prefix}${row}`, w));
     }
     const selectedGroup = this.groups[this.selected];
     if (selectedGroup) {
-      lines.push(truncateAnsi(dim("─".repeat(Math.max(1, Math.min(w, 40)))), w));
+      content.push(truncateAnsi(dim("─".repeat(Math.max(1, Math.min(w, 40)))), w));
       const detail = detailLines(doc, selectedGroup.id, Math.max(0, w - 2));
-      for (const line of detail) lines.push(truncateAnsi(`  ${line}`, w));
+      for (const line of detail) content.push(truncateAnsi(`  ${line}`, w));
     }
-    const footer = this.groups.length > 1
-      ? "↑/↓ plan · Enter close · Esc close"
-      : "Enter/Esc close";
-    lines.push(truncateAnsi(dim(footer), w));
-    const capped = lines.slice(0, MAX_DISPLAY_LINES);
+    // The overlay is a scrollable viewport, not the widget's fixed 10-line cap:
+    // long details and master sub-plan registers stay reachable with PgUp/PgDn.
+    const viewHeight = 20;
+    const maxScroll = Math.max(0, content.length - viewHeight);
+    if (this.scroll > maxScroll) this.scroll = maxScroll;
+    if (this.scroll < 0) this.scroll = 0;
+    const visible = content.slice(this.scroll, this.scroll + viewHeight);
+    const range = content.length > viewHeight
+      ? ` lines ${this.scroll + 1}-${Math.min(content.length, this.scroll + viewHeight)}/${content.length}`
+      : "";
+    const footer = `${this.groups.length > 1 ? "↑/↓ plan · " : ""}PgUp/PgDn scroll · Enter/Esc close${range}`;
+    const out = [
+      truncateAnsi(accent("Plan view — ↑/↓ select, PgUp/PgDn scroll, Enter close, Esc close"), w),
+      ...visible,
+      truncateAnsi(dim(footer), w),
+    ];
     this.cachedWidth = w;
-    this.cachedLines = capped;
-    return capped;
+    this.cachedLines = out;
+    return out;
+  }
+
+  private ensureSelectedVisible(): void {
+    const viewHeight = 20;
+    if (this.selected < this.scroll) this.scroll = this.selected;
+    else if (this.selected >= this.scroll + viewHeight) {
+      this.scroll = this.selected - viewHeight + 1;
+    }
   }
 
   handleInput(data: string): void {
     const matches = (action: string, fallback: string): boolean => {
       try {
-        if (this.keybindings && typeof this.keybindings.matches === "function") {
-          return Boolean(this.keybindings.matches(data, action));
+        if (this.keybindings && typeof this.keybindings.matches === "function"
+            && this.keybindings.matches(data, action)) {
+          return true;
         }
       } catch {
         /* fall through */
       }
       return data === fallback;
     };
+    let changed = true;
     if (matches("tui.select.up", "\u001b[A") || data === "k") {
       if (this.groups.length) {
         this.selected = (this.selected - 1 + this.groups.length) % this.groups.length;
       }
+      this.ensureSelectedVisible();
     } else if (matches("tui.select.down", "\u001b[B") || data === "j") {
       if (this.groups.length) this.selected = (this.selected + 1) % this.groups.length;
+      this.ensureSelectedVisible();
+    } else if (matches("tui.select.pageUp", "\u001b[5~") || data === "u") {
+      this.scroll = Math.max(0, this.scroll - 19);
+    } else if (matches("tui.select.pageDown", "\u001b[6~") || data === "d" || data === " ") {
+      this.scroll += 19;
+    } else if (data === "g") {
+      this.scroll = 0;
+    } else if (data === "G") {
+      this.scroll = Number.MAX_SAFE_INTEGER;
     } else if (matches("tui.select.confirm", "\r") || data === "\n") {
       this.done(this.groups[this.selected]?.id ?? null);
       return;
@@ -553,8 +589,9 @@ export class PlanViewOverlay {
       this.done(undefined);
       return;
     } else {
-      return;
+      changed = false;
     }
+    if (!changed) return;
     this.invalidate();
     try {
       this.tui?.requestRender?.();

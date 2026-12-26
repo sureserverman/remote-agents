@@ -114,6 +114,22 @@ def main():
           and "view.start" in index_text and "view.stop" in index_text
           and "setWidget" in view_text and "plan-view" in view_text)
 
+    readme = (OUT / "README.md").read_text(encoding="utf-8")
+    check("README documents the progress widget and plan-view/utility routes",
+          "setWidget" in readme or "widget above the editor" in readme.lower()
+          and "/plan-view" in readme and "/backlog" in readme
+          and "/decisions" in readme and "/project-maturity" in readme,
+          readme[:200])
+    progress_doc = (OUT / "skills" / "executing-plans" / "references"
+                    / "progress-state-file.md").read_text(encoding="utf-8")
+    check("progress-state-file replaces the Stage 1 no-widget note",
+          "ships no Pi progress widget" not in progress_doc
+          and "setWidget" in progress_doc and "/plan-view" in progress_doc)
+    if not shutil.which("node"):
+        print("SKIP  node unavailable — view harness not run")
+        print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
+        return 1 if FAILS else 0
+
     with tempfile.TemporaryDirectory(prefix="pi-view-suite-") as t:
         t = Path(t)
         fixtures = {}
@@ -191,20 +207,22 @@ def main():
         result_file = t / "results.json"
         node_script = t / "harness.mjs"
         node_script.write_text(NODE_HARNESS, encoding="utf-8")
-        # Copy the built package beside the harness and expose typebox like test-build.
+        # Copy the built package beside the harness; typebox is optional (no Pi install
+        # on clean machines skips only the extension-factory half of the harness).
         shutil.copytree(OUT, t, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (t / "node_modules").mkdir(exist_ok=True)
         pkg = installed_pi_package()
         typebox = pkg / "node_modules" / "typebox" if pkg else None
-        if typebox is None or not typebox.is_dir():
-            check("installed Pi typebox available for extension load test", False,
-                  "typebox not found beside installed pi")
-            return 1
-        os.symlink(typebox.resolve(), t / "node_modules" / "typebox")
+        has_typebox = bool(typebox is not None and typebox.is_dir())
+        if has_typebox:
+            os.symlink(typebox.resolve(), t / "node_modules" / "typebox")
+        else:
+            print("SKIP  installed Pi typebox unavailable — extension-factory checks skipped")
         env = {**os.environ, "FIXTURES": str(payload_file),
                "RESULT_FILE": str(result_file), "PACKAGE_ROOT": str(OUT.resolve()),
-               "HARNESS_ROOT": str(t)}
+               "HARNESS_ROOT": str(t),
+               "HAS_TYPEBOX": "1" if has_typebox else "0"}
         r = subprocess.run(["node", str(node_script)],
                            cwd=str(t), env=env, capture_output=True, text=True, timeout=180)
         if not result_file.is_file():
@@ -213,6 +231,9 @@ def main():
             return 1
         rows = json.loads(result_file.read_text(encoding="utf-8"))
         for row in rows:
+            if row.get("skip"):
+                print(f"SKIP  {row.get('name', '?')} — {row.get('detail', '')}")
+                continue
             check(row.get("name", "?"), row.get("ok") is True, row.get("detail", ""))
         if r.returncode != 0:
             print(r.stderr[-1000:])
@@ -227,19 +248,6 @@ def main():
               linked_path.is_symlink() and json.loads(target) == {"keepMe": 7}, target)
         if os.geteuid() != 0:
             Path(fixtures["settings"]["unreadable"]).chmod(0o600)
-
-        # README documents the shipped widget, plan-view and utility routes.
-        readme = (OUT / "README.md").read_text(encoding="utf-8")
-        check("README documents the progress widget and plan-view/utility routes",
-              "setWidget" in readme or "widget above the editor" in readme.lower()
-              and "/plan-view" in readme and "/backlog" in readme
-              and "/decisions" in readme and "/project-maturity" in readme,
-              readme[:200])
-        progress_doc = (OUT / "skills" / "executing-plans" / "references"
-                        / "progress-state-file.md").read_text(encoding="utf-8")
-        check("progress-state-file replaces the Stage 1 no-widget note",
-              "ships no Pi progress widget" not in progress_doc
-              and "setWidget" in progress_doc and "/plan-view" in progress_doc)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0
@@ -274,7 +282,13 @@ const results = [];
 const record = (name, ok, detail = "") =>
   results.push({ name, ok: Boolean(ok), detail: String(detail) });
 const view = await import("./src/view.ts");
-const factory = (await import("./src/index.ts")).default;
+let factory = null;
+if (process.env.HAS_TYPEBOX === "1") {
+  factory = (await import("./src/index.ts")).default;
+} else {
+  results.push({ name: "factory command/UI lifecycle checks", skip: true,
+                 detail: "installed Pi typebox unavailable" });
+}
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const strip = (s) => String(s).replace(ANSI, "");
 
@@ -401,6 +415,27 @@ for (const tick of [0, 1, 2]) {
          && view.textWidth("😀") === 2 && view.textWidth("e\u0301") === 1,
          JSON.stringify({ a: view.textWidth("ab"), cjk: view.textWidth("计划"),
                           emoji: view.textWidth("😀"), combining: view.textWidth("e\u0301") }));
+  const longDoc = {
+    groups: [{ id: "long", role: "pinned", name: "long-plan", plan: "/tmp/long.md",
+      done: 0, total: 15, stage: 1, stage_count: 1, phase: "task", task: "1.1",
+      line_spans: [{ text: "⚙ long-plan", color: "#008c2f" }] }],
+    details: { long: { stages: [{ number: 1, name: "Work", gate_checked: 0,
+      gate_total: 1, tasks: Array.from({ length: 15 }, (_, i) => ({
+        id: `1.${i + 1}`, title: `task ${i + 1}`, status: "open" })) }], subplans: [] } },
+  };
+  let closed = false;
+  const scrollOverlay = new view.PlanViewOverlay({
+    doc: longDoc, theme: fakeTheme(), keybindings: { matches: () => false },
+    tui: fakeTui(), done: () => { closed = true; },
+  });
+  const scrollFirst = strip(scrollOverlay.render(80).join("\n"));
+  scrollOverlay.handleInput("\x1b[6~");
+  const scrollSecond = strip(scrollOverlay.render(80).join("\n"));
+  record("plan-view overlay scrolls long detail with PgDn instead of truncating",
+         !/task 15/.test(scrollFirst) && /PgUp\/PgDn scroll/.test(scrollFirst)
+         && /task 15/.test(scrollSecond) && /PgUp\/PgDn scroll/.test(scrollSecond)
+         && !closed, JSON.stringify({ scrollFirst: scrollFirst.slice(-120),
+                                       scrollSecond: scrollSecond.slice(-180) }));
 }
 
 // 4. Widget runtime: TUI, RPC/print, poll, lifecycle, existing UI retention.
@@ -490,6 +525,7 @@ for (const tick of [0, 1, 2]) {
 }
 
 // 5. Commands through the extension factory: plan-view overlay, text mode, utility routes.
+if (factory) await (async () => {
 function makePi(initialCommands = [], settingsImpl = () => null) {
   const handlers = new Map();
   const commands = {};
@@ -682,6 +718,17 @@ async function emitSession(pi, event, ctx) {
       const ctx = sessionCtx(null, fixtures.snap0);
       ctx.getSettings = () => pi.getSettings();
       await emitSession(pi, "session_start", ctx);
+      const turn = (pi.handlers.get("turn_end") || [])[0];
+      if (typeof turn === "function") {
+        const turnCtx = {
+          cwd: fixtures.snap0,
+          sessionManager: { getSessionId: () => "sess-settings", getBranch: () => [] },
+          model: { provider: "p", id: "m", contextWindow: 1000 },
+          getContextUsage: () => ({ tokens: 100, contextWindow: 1000, percent: 10 }),
+        };
+        await turn({}, turnCtx);
+      }
+      await emitSession(pi, "session_shutdown", ctx);
     } catch (e) {
       allOk = false;
       details.push(`${name}: threw ${e.message}`);
@@ -721,6 +768,7 @@ async function emitSession(pi, event, ctx) {
   }
   record("absent UI context completes session lifecycle without throwing", ok);
 }
+})();
 
 // 7. Slow resolver: bounded renderer read, no crash/noise.
 {

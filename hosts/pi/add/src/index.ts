@@ -173,10 +173,11 @@ export default function (pi: ExtensionAPI): void {
   const recovery = createRecovery({ packageRoot: root });
   const view = createViewRuntime({ packageRoot: root });
   let viewCommandInfo: CommandInstall | null = null;
+  let viewCommandError: string | null = null;
 
   pi.on("session_start", async (event: any, ctx: any) => {
     try {
-      if (!viewCommandInfo) {
+      if (!viewCommandInfo && !viewCommandError) {
         viewCommandInfo = installViewCommands(pi, {
           root,
           warn: (message: string) => {
@@ -188,8 +189,13 @@ export default function (pi: ExtensionAPI): void {
           },
         });
       }
-    } catch {
-      /* view commands never break the host */
+    } catch (error) {
+      viewCommandError = error instanceof Error ? error.message : String(error);
+      try {
+        process.stderr.write(`staged-planning: view command registration failed: ${viewCommandError}\n`);
+      } catch {
+        /* stderr unavailable */
+      }
     }
     try {
       await view.start(ctx);
@@ -310,6 +316,14 @@ export default function (pi: ExtensionAPI): void {
   });
   pi.on("tool_result", async (event: any, ctx: any) => {
     try {
+      if (typeof event?.toolName === "string"
+          && ["bash", "edit", "write"].includes(event.toolName)) {
+        view.requestRefresh();
+      }
+    } catch {
+      /* view never breaks the host */
+    }
+    try {
       const sid = sessionIdOf(ctx);
       if (!sid || typeof ctx?.cwd !== "string" || !ctx.cwd) return;
       if (event?.toolName !== "bash") return;
@@ -322,9 +336,6 @@ export default function (pi: ExtensionAPI): void {
         parentToolCallId: event.parentToolCallId,
       });
       if (bound.bound) clearPendingQuestion(ctx.cwd, sid);
-      if (["bash", "edit", "write"].includes(String(event.toolName || ""))) {
-        view.requestRefresh();
-      }
     } catch {
       /* telemetry never breaks the host */
     }
@@ -559,6 +570,7 @@ export default function (pi: ExtensionAPI): void {
         `commands: planning-diagnose${commandList === "not installed" ? "" : `,${commandList}`}`,
         ...(viewCommandInfo && viewCommandInfo.conflicts.length > 0
           ? [`command conflicts: ${viewCommandInfo.conflicts.join("; ")}`] : []),
+        ...(viewCommandError ? [`command error: ${viewCommandError}`] : []),
         `continuation: ${continuation.enabled ? "enabled" : continuation.diagnostic}`,
         missing.length > 0 ? `missing: ${missing.join(", ")}` : "helpers: reachable",
       ];
