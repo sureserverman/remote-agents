@@ -16,6 +16,12 @@ Each host has its own harness under hosts/<host>/qualify/; this script picks one
     the OpenCode store holding the login (--credentials, default the invoking user's
     ~/.local/share/opencode/opencode.db) and --model; only that model's provider's login
     is copied.
+  - antigravity: installs plugins/antigravity/planning into the scratch HOME with
+    `agy plugin install`, compares the installed copy and `agy plugin list --json` with
+    the build, moves disable/enable, exercises a bumped upgrade, a conflicting copy and
+    uninstall, and preserves unrelated scratch settings. No model turn runs and no login
+    is copied; a shipped hook is reported separately as pending review and never
+    answered.
 
 --isolated makes a scratch HOME (and, on Codex, CODEX_HOME) under the system temp dir, runs
 there, and deletes it on a normal exit, an error, Ctrl-C, TERM or HUP (not on SIGKILL).
@@ -41,6 +47,7 @@ profile.
   --host grok --isolated [--extra-marketplace DIR --extra-plugin NAME]... [--evidence DIR] [--keep]
   --host opencode --isolated --model PROVIDER/ID [--extra-marketplace DIR --extra-plugin NAME]...
                              [--credentials STORE] [--evidence DIR] [--keep]
+  --host antigravity --isolated [--evidence DIR] [--keep]
 
 --extra-marketplace/--extra-plugin add a second plugin from another checkout, by argument.
 On Grok and OpenCode the DIR is that plugin's built output and NAME its install
@@ -63,9 +70,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 QUALIFY = {h: REPO / "hosts" / h / "qualify" / "qualify.py"
-           for h in ("codex", "grok", "opencode")}
+           for h in ("codex", "grok", "opencode", "antigravity")}
 BUILT = {"grok": (REPO / "plugins/grok/planning", "planning"),
-         "opencode": (REPO / "packages/opencode", "opencode-staged-planning")}
+         "opencode": (REPO / "packages/opencode", "opencode-staged-planning"),
+         "antigravity": (REPO / "plugins/antigravity/planning", "planning")}
 
 
 def owner_codex_home():
@@ -87,8 +95,8 @@ def main(argv=None):
     ap.add_argument("--codex", default="codex", help=argparse.SUPPRESS)
     ap.add_argument("--bin", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if args.host not in ("claude", "codex", "grok", "opencode"):
-        ap.error("--host must be claude, codex, grok or opencode")
+    if args.host not in ("claude", "codex", "grok", "opencode", "antigravity"):
+        ap.error("--host must be claude, codex, grok, opencode or antigravity")
     if args.host not in QUALIFY:
         print(f"host-install-check: --host {args.host}: no install harness for this host yet",
               file=sys.stderr)
@@ -99,8 +107,9 @@ def main(argv=None):
         return 2
     if len(args.extra_marketplace) != len(args.extra_plugin):
         ap.error("each --extra-marketplace needs one --extra-plugin")
-    if args.host == "grok" and (args.credentials or args.model):
-        ap.error("--host grok runs no model and copies no login: drop --credentials and --model")
+    if args.host in ("grok", "antigravity") and (args.credentials or args.model):
+        ap.error(f"--host {args.host} runs no model and copies no login: "
+                 "drop --credentials and --model")
 
     def stop(signum, _frame):
         raise SystemExit(128 + signum)

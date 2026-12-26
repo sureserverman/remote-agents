@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/host-status.py.
 
-Four fixture homes, one per host. Each loads `planning@staged-planning`; a second case on
+Five fixture homes, one per host. Each loads `planning@staged-planning`; a second case on
 each adds a copy the gate must not miss. On Claude Code and Codex the host names its
 source, so the second copy is `planning@example-market` and `--forbid` catches it. On Grok
 (a local install) and OpenCode no marketplace is recorded, so a copy that declares no id reads
-`planning@local`, and `--expect planning@staged-planning` fails on the duplicate. Every id
-here is invented. Stdlib only.
+`planning@local`, and `--expect planning@staged-planning` fails on the duplicate. On
+Antigravity `agy plugin list --json` names the installed path and enabled flag; a copy that
+declares no id reads `<name>@local` and a duplicate copy declaring the same id is reported
+as loading twice. Every id here is invented. Stdlib only.
 """
 import json
 import os
@@ -113,6 +115,24 @@ def opencode_home(root, loose_copy):
                            "SKILL.md"), "---\nname: executing-plans\n---\n")
 
 
+def antigravity_home(root, copies=(), disabled=()):
+    """A fake `agy plugin list --json`: each enabled copy is a path with a package id;
+    disabled copies are listed with enabled false and must not read as loaded."""
+    listed = []
+    for name, ident, enabled in [
+            *[(n, i, True) for n, i in copies],
+            *[(n, i, False) for n, i in disabled]]:
+        base = package(root, f"home/.gemini/config/plugins/{name}", ident)
+        write(os.path.join(base, "plugin.json"),
+              json.dumps({"name": "planning", "version": "1.0.0"}))
+        listed.append({"name": name, "enabled": enabled, "version": "1.0.0",
+                       "source": "antigravity", "path": base,
+                       "skills": ["executing-plans"]})
+    out = os.path.join(root, "agy-list.json")
+    write(out, json.dumps(listed))
+    fake_bin(root, "agy", out)
+
+
 def case(host, setup):
     with tempfile.TemporaryDirectory() as root:
         os.makedirs(os.path.join(root, "home"))
@@ -133,6 +153,8 @@ for host, clean, dirty in [
     ("grok", lambda r: grok_home(r, [("planning", OURS, None)]),
      lambda r: grok_home(r, [("planning", OURS, None), ("planning-old", None, None)])),
     ("opencode", lambda r: opencode_home(r, False), lambda r: opencode_home(r, True)),
+    ("antigravity", lambda r: antigravity_home(r, [("planning", OURS)]),
+     lambda r: antigravity_home(r, [("planning", OURS), ("planning-copy", None)])),
 ]:
     c = case(host, clean)
     check(c["expect"][0] == 0 and OURS in c["expect"][1],
@@ -176,6 +198,23 @@ with tempfile.TemporaryDirectory() as root:
 
 # A reader that parsed nothing must not pass a --forbid: input of the wrong shape is
 # unreadable (exit 2), never "nothing loaded".
+with tempfile.TemporaryDirectory() as root:
+    os.makedirs(os.path.join(root, "home"))
+    antigravity_home(root, [("planning", OURS), ("planning-copy", OURS)])
+    rc, out = run(root, "--host", "antigravity", "--expect", OURS)
+    check(rc == 1 and "loads 2 copies" in out,
+          "antigravity: a second enabled copy with the same id is caught as a duplicate",
+          out)
+    antigravity_home(root, [], disabled=[("planning", OURS)])
+    rc, out = run(root, "--host", "antigravity", "--expect", OURS)
+    check(rc == 1 and "missing" in out,
+          "antigravity: a disabled copy is not a loaded install", out)
+    write(os.path.join(root, "agy-bad.json"), json.dumps({"not": "a list"}))
+    fake_bin(root, "agy", os.path.join(root, "agy-bad.json"))
+    rc, out = run(root, "--host", "antigravity", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out,
+          "antigravity: a plugin list that is not a list is exit 2, never a pass", out)
+
 with tempfile.TemporaryDirectory() as root:
     out_file = os.path.join(root, "claude-list.json")
     write(out_file, json.dumps({"plugins": [{"id": OURS, "enabled": True}]}))

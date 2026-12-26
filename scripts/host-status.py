@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which plugin ids each host loads, checked against what must and must not be there.
 
-    host-status.py --host <claude|codex|grok|opencode> | --all
+    host-status.py --host <claude|codex|grok|opencode|antigravity> | --all
                    --expect <id> [--expect <id>]... [--forbid <id>,<id>...]
 
 An id is `<plugin>@<marketplace>`. Each host is read where it keeps its plugins, with its
@@ -18,6 +18,8 @@ the same code reads a throwaway home and a real one:
   opencode  each `opencode.json` `plugins` entry (OpenCode 2: a package directory, or an
             npm name), each version 1 `plugin` entry and each `skills.paths` entry, by the
             `agent-plugin.json` of the package it names
+  antigravity `agy plugin list --json` enabled entries, each by the `agent-plugin.json` of
+            its installed path, else `<name>@local`; disabled entries do not load
 
 Claude Code and Codex record the marketplace a plugin came from, and Grok does for a
 marketplace install. OpenCode and a local Grok install do not, and a name plus a
@@ -40,7 +42,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-HOSTS = ("claude", "codex", "grok", "opencode")
+HOSTS = ("claude", "codex", "grok", "opencode", "antigravity")
 IDENT = "agent-plugin.json"
 
 
@@ -177,8 +179,41 @@ def opencode():
     return out
 
 
+def antigravity():
+    try:
+        rows = json.loads(_cli(["agy", "plugin", "list", "--json"]))
+    except ValueError as e:
+        raise Unreadable(f"`agy plugin list --json` is not JSON: {e}")
+    if not isinstance(rows, list):
+        raise Unreadable("`agy plugin list --json` did not print a list")
+    out = []
+    for entry in rows:
+        if not isinstance(entry, dict):
+            raise Unreadable("`agy plugin list --json` printed a non-object row")
+        if entry.get("enabled") is not True:
+            if entry.get("enabled") is not False:
+                raise Unreadable("an agy plugin row has no boolean enabled field")
+            continue
+        name, path = entry.get("name"), entry.get("path")
+        if not isinstance(name, str) or not name or not isinstance(path, str) or not path:
+            raise Unreadable("an enabled agy plugin row has no name or path")
+        ident = _declared(path)
+        if ident is None:
+            if not os.path.isdir(path):
+                raise Unreadable(f"an enabled agy plugin path is unreadable: {path}")
+            manifest_name = None
+            try:
+                with open(os.path.join(path, "plugin.json"), encoding="utf-8") as fh:
+                    manifest_name = json.load(fh).get("name")
+            except (OSError, ValueError, AttributeError):
+                manifest_name = None
+            ident = f"{manifest_name if isinstance(manifest_name, str) and manifest_name else name}@local"
+        out.append(ident)
+    return out
+
+
 READERS = {"claude": claude, "codex": codex, "grok": grok,
-           "opencode": opencode}
+           "opencode": opencode, "antigravity": antigravity}
 
 
 def main(argv=None):
@@ -204,6 +239,9 @@ def main(argv=None):
             name = ident.split("@")[0]
             if ident not in loaded:
                 problems.append(f"{host}: {ident} missing")
+            copies = loaded.count(ident)
+            if copies > 1:
+                problems.append(f"{host}: {ident} loads {copies} copies (duplicate install)")
             others = [i for i in loaded if i.split("@")[0] == name and i != ident]
             if ident in loaded and others:
                 problems.append(f"{host}: {ident} loads beside {', '.join(others)}")
