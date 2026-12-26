@@ -87,7 +87,13 @@ exec 9> >(
 
 finish() {
   trap '' HUP INT TERM
-  [[ -n $command_pid ]] && end_process "$command_pid"
+  local pids=${command_pid:-}
+  if [[ -z $pids ]]; then
+    pids=$(jobs -p 2>/dev/null)
+  fi
+  for pid in $pids; do
+    end_process "$pid"
+  done
   remove_server
   echo finished >&9
 }

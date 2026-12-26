@@ -93,3 +93,20 @@ between two paintings. The same commit had passed on `main` 15 minutes earlier.
 The test servers bind without the lookup (`tests/support/loopback_http.py`), and
 `tests/architecture/test_test_servers_skip_the_name_lookup.py` keeps it that way for every test CI
 runs. The workflow was not changed: its limit was right to stop these runs.
+
+## BL-196: the drill helper's timeout on the Mac (2026-12-26)
+
+`tests/contract/test_drill_helper.py::test_a_command_that_ignores_the_stop_is_ended_all_the_same`
+allowed 10 s while the helper's own worst case for a command that ignores TERM is 5 s for the
+command plus the same grace for each pane program. The test now allows 20 s, like its two
+siblings, and `drill_tmux.sh` still ends the command when a stop lands before its pid is known.
+
+Repeated on the drill Mac over SSH, 20 times under `-n 4` load, on 2026-12-26:
+
+| Host | Shell | Repeats | Result | Each run |
+|---|---|---|---|---|
+| macOS 27.3.0 arm64, drill host `192.168.0.149` | GNU bash 3.2.57(1)-release | 20, `uv run --locked pytest -q -n 4 --durations=0 ... -k ignores_the_stop` | 20 passed in 30.10 s | 5.86 s to 6.23 s |
+
+No service was started and no bot token was used. The early-stop test
+(`test_a_stop_before_the_commands_id_is_known_still_ends_it`) is covered on Linux by the helper's
+own contract suite.
