@@ -13,8 +13,11 @@ so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
-names while no turn holds the session (at launch, and on `/new`, measured 2026-12-08), and once
-per `promptId` (`once_per_turn_field`). If that conversation was never recorded (its hook
+names at launch and on `/new` (measured 2026-12-08), and once per `promptId`
+(`once_per_turn_field`). On `/new` in the pane's own terminal session, `SessionStart` also ends
+a stale marker and records the new conversation (measured 2026-12-26,
+`docs/acceptance-hook-terminal-sessions.md`); a helper subagent shares the terminal session but
+is dropped by its payload's subagent fields. If that conversation was never recorded (its hook
 failed), completions are dropped until the next `SessionStart`: a queued message waits.
 Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
 the conversation over.
@@ -46,6 +49,16 @@ def _finished_turn(document: Mapping[str, object]) -> bool:
         return True
     prompt = document.get("promptId")
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
+
+
+def _of_a_subagent(fields: Mapping[str, object]) -> bool:
+    """A helper subagent runs its hooks in the pane's terminal session too (measured
+    2026-12-26, docs/acceptance-hook-terminal-sessions.md); its prompt is not a new pane
+    conversation. It is marked in its own payload and never moves the pane's marker or mark."""
+    return any(
+        fields.get(key)
+        for key in ("subagentType", "subagent_type", "agent_type", "agent_id", "subagentId")
+    )
 
 
 #: Grok's own spelling of each event it is installed for, as `hookEventName` carries it.
@@ -114,6 +127,11 @@ HOOK_LICENCE = HookLicence(
     limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),
+    # Measured 2026-12-26 (docs/acceptance-hook-terminal-sessions.md): the pane's hooks share
+    # its terminal session across `/new`; a command-started Grok has another. A helper
+    # subagent shares it too and is dropped by `_of_a_subagent` instead.
+    keeps_its_terminal=True,
+    foreign=_of_a_subagent,
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason", "notificationType"),
 )

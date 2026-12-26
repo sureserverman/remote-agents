@@ -2591,6 +2591,9 @@ class _WaitingRelay:
     async def sweep(self) -> None:
         return None
 
+    def waiting_sessions(self):
+        return tuple(SessionId.parse(session) for session in self.waiting)
+
 
 class _MarkedSessions:
     def __init__(self, *sessions: str) -> None:
@@ -2600,7 +2603,7 @@ class _MarkedSessions:
         return tuple(self.present)
 
 
-def _fast_composition(relay, markers=None, announced=None):
+def _fast_composition(relay, markers=None, announced=None, activity_directory=None):
     boundary, _bot = _notified(_running())
 
     async def announce(session_id, result) -> None:
@@ -2611,6 +2614,7 @@ def _fast_composition(relay, markers=None, announced=None):
         recording_channels(announce=announce, deliver=boundary.notifier.deliver),
         _SilentTerminal(),
         _SilentReconciler(),
+        activity_directory=activity_directory,
         prompt_relay=relay,
         turn_markers=markers,
     )
@@ -2751,6 +2755,126 @@ async def test_fast_check_a_waiting_read_that_raises_costs_only_that_session() -
     await _check_waiting_turns_once(composition)
 
     assert announced == [(fine, RelayOutcome.SENT)]
+
+
+async def test_fast_check_wakes_the_activity_pass_for_an_unmarked_waiting_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert composition.activity_wake.is_set()
+    assert relay.retried == [] and relay.pending_asked == []
+
+
+async def test_fast_check_does_not_wake_for_a_session_with_nothing_waiting(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert not composition.activity_wake.is_set()
+    assert relay.retried == []
+
+
+async def test_fast_check_does_not_wake_for_a_marked_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.QUEUED]})
+    composition = _fast_composition(relay, _MarkedSessions(session), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert relay.retried == [session]
+    assert not composition.activity_wake.is_set()
+
+
+async def test_fast_check_does_not_wake_for_another_sessions_spool_file(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session, other = str(SessionId.new()), str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, other)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert not composition.activity_wake.is_set()
+    assert relay.retried == []
+
+
+async def test_a_spool_file_that_stays_unread_wakes_the_pass_once(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session, stamp="000001")
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+    assert composition.activity_wake.is_set()
+
+    composition.activity_wake.clear()
+    await _check_waiting_turns_once(composition)
+    assert not composition.activity_wake.is_set()
+
+    _spool(spool, session, stamp="000002")
+    await _check_waiting_turns_once(composition)
+    assert composition.activity_wake.is_set()
+
+
+async def test_the_activity_loop_wakes_promptly_for_the_fast_checks_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    started, woken = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def roster() -> None:
+        nonlocal calls
+        calls += 1
+        (started if calls == 1 else woken).set()
+
+    composition = ServiceComposition(
+        recording_channels(),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+        prompt_relay=relay,
+        turn_markers=_MarkedSessions(),
+        hook_roster=roster,
+    )
+    loop = asyncio.create_task(_watch_activity_periodically(composition, 3600.0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        await _check_waiting_turns_once(composition)
+        await asyncio.wait_for(woken.wait(), timeout=5.0)
+        for _ in range(500):
+            if relay.retried:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop
+
+    assert relay.retried == [session]
 
 
 class _DroppingThenRaisingRelay(_WaitingRelay):

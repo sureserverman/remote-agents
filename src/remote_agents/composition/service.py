@@ -329,6 +329,17 @@ class ServiceComposition:
     being typed into by the retry's own capture, which reads that turn's fresh marker (its
     `UserPromptSubmit` fired before it started) and refuses as busy."""
 
+    activity_wake: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    """Set by the fast check for an unmarked session with a waiting message and a spool record
+    of its own, so the activity pass drains it now instead of at the next 30 s interval (BL-185).
+    The fast check itself types nothing for such a session, because its screen alone cannot say
+    a streaming answer is still running."""
+
+    activity_wakes: set[str] = field(default_factory=set, repr=False, compare=False)
+    """Spool file names whose wake was already set, so one unread file wakes the pass once
+    rather than on every fast tick (BL-185). Mutable on a frozen composition, like
+    `relay_rechecks`."""
+
     limit_screen_watcher: LimitScreenWatcher | None = None
     """The pass that reads a limit stop off the pane of an agent that reports none, or None.
 
@@ -975,7 +986,10 @@ async def _contain_opencode_periodically(composition: ServiceComposition, interv
     """Keep OpenCode's shared server in its capped scope, on a clock of its own -- never raising."""
     while True:
         try:
-            await composition.opencode_containment.run_once()
+            roots = await composition.terminal.managed_process_roots(
+                composition.opencode_containment.profile_id
+            )
+            await composition.opencode_containment.run_once(managed_roots=roots)
         except Exception:
             _LOG.exception("the OpenCode containment pass failed; it will be retried")
         await asyncio.sleep(interval)
@@ -1515,7 +1529,11 @@ async def _watch_activity_periodically(composition: ServiceComposition, interval
     # since (DEC-126). Publishing is not polling, so the watcher's restart baseline is untouched.
     await _publish_hook_roster(composition)
     while True:
-        await asyncio.sleep(interval)
+        try:
+            await asyncio.wait_for(composition.activity_wake.wait(), timeout=interval)
+        except TimeoutError:
+            pass
+        composition.activity_wake.clear()
         await _watch_activity_once(composition)
 
 
@@ -1777,6 +1795,11 @@ async def _check_waiting_turns_once(
     alone reads Claude's streaming answer as idle. A just-finished one is retried until its
     screen catches up with its Stop. A result that is still QUEUED is said to nobody: the owner
     was told it was queued, and a tick that changes nothing must not message them again.
+
+    An unmarked session with a message waiting and a spool file of its own wakes the activity
+    pass instead of retrying here (BL-185): its "finished" event has arrived and is waiting to
+    be drained, and that pass is the one place it may be acted on. Its file name is remembered
+    so a record that stays unread wakes the pass once, not on every tick.
     """
     relay = composition.prompt_relay
     if relay is None:
@@ -1806,6 +1829,42 @@ async def _check_waiting_turns_once(
             continue
         rechecks.pop(session_id, None)
         await _announce_relayed(composition, session_id, result)
+    await _wake_activity_for_waiting_sessions(composition, relay, set(marked))
+
+
+async def _wake_activity_for_waiting_sessions(
+    composition: ServiceComposition,
+    relay: MessageRelay,
+    marked: set[str],
+) -> None:
+    """Wake the activity pass for each unmarked session with a waiting message and a spool file.
+
+    Only a session's own file counts: another session's record cannot be its "finished" event.
+    """
+    spool = getattr(composition, "activity_directory", None)
+    wake = getattr(composition, "activity_wake", None)
+    woken = getattr(composition, "activity_wakes", None)
+    if spool is None or wake is None or woken is None:
+        return
+    try:
+        waiting = relay.waiting_sessions()
+    except Exception:
+        _LOG.exception("reading waiting sessions for the activity wake failed")
+        return
+    for name in [name for name in woken if not (spool / name).exists()]:
+        woken.discard(name)
+    for session in waiting:
+        key = str(session)
+        if key in marked:
+            continue
+        try:
+            files = sorted(spool.glob(f"{key}-*.json"))
+        except OSError:
+            continue
+        fresh = [path.name for path in files if path.name not in woken]
+        if fresh:
+            woken.update(fresh)
+            wake.set()
 
 
 async def _restart_snapshot(composition: ServiceComposition) -> RestartSnapshot | None:
@@ -2243,7 +2302,7 @@ def compose_service(
         thread_binder=thread_binder,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
-        opencode_containment=opencode_server_containment(paths.home),
+        opencode_containment=opencode_server_containment(paths.home, paths.state_directory),
         screen_check_pass=ScreenCheckPass(
             descriptors=descriptors,
             installed=partial(

@@ -2886,13 +2886,23 @@ class TmuxTerminal:
                 return pane.process_id
         return None
 
-    async def managed_process_roots(self) -> tuple[int, ...]:
-        """Expose trusted dedicated-pane roots solely for external-process exclusion."""
+    async def managed_process_roots(self, profile_id: ProfileId | None = None) -> tuple[int, ...]:
+        """Expose trusted dedicated-pane roots solely for external-process exclusion.
+
+        Only live, non-preserved panes: a dead or preserved pane's PID may already belong to
+        something else. A `profile_id` narrows the roots to that profile's managed panes.
+        """
         try:
             inventory = await self._gateway.inventory()
         except RuntimeError:
             return ()
-        return tuple(pane.process_id for pane in inventory.managed)
+        return tuple(
+            pane.process_id
+            for pane in inventory.managed
+            if pane.live
+            and not pane.preserved
+            and (profile_id is None or pane.profile_id == profile_id)
+        )
 
 
 def _remote_control_state(capture: str) -> RemoteControlState:

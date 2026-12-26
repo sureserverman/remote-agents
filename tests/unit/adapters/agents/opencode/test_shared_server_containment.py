@@ -12,16 +12,26 @@ from remote_agents.adapters.agents.opencode.containment import (
 
 _HOME = Path("/home/owner")
 _PANE = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-aaaa.scope"
+_PANE_B = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-bbbb.scope"
 _SCOPE = "/user.slice/user-1000.slice/user@1000.service/app.slice/ra-opencode-shared-100.scope"
 _OWN = "/user.slice/user-1000.slice/user@1000.service/app.slice/run-agent-own.scope"
+_SERVICE = "/user.slice/user-1000.slice/user@1000.service/app.slice/remote-agents.service"
 
 
-def _server(cgroup: str = _PANE, home: str = str(_HOME)) -> ProcessInfo:
-    return ProcessInfo(100, 50, ("/x/opencode.exe", "serve", "--service"), cgroup, home)
+def _server(cgroup: str = _PANE, home: str = str(_HOME), started: int = 1000) -> ProcessInfo:
+    return ProcessInfo(100, 50, ("/x/opencode.exe", "serve", "--service"), cgroup, home, started)
 
 
-def _child(pid: int, ppid: int, cgroup: str = _PANE) -> ProcessInfo:
-    return ProcessInfo(pid, ppid, ("bash",), cgroup, None)
+def _child(pid: int, ppid: int, cgroup: str = _PANE, started: int = 2000) -> ProcessInfo:
+    return ProcessInfo(pid, ppid, ("bash",), cgroup, None, started)
+
+
+def _detached(pid: int, cgroup: str = _PANE, started: int = 1500) -> ProcessInfo:
+    return ProcessInfo(pid, 1, ("java",), cgroup, None, started)
+
+
+def _pane_root(pid: int = 90, cgroup: str = _PANE, started: int = 500) -> ProcessInfo:
+    return ProcessInfo(pid, 1, ("opencode",), cgroup, str(_HOME), started)
 
 
 class _Calls:
@@ -36,10 +46,10 @@ def test_only_the_owners_shared_server_matches() -> None:
     assert is_shared_server(_server(), _HOME)
     assert not is_shared_server(_server(home="/tmp/drill/home"), _HOME)
     standalone = ProcessInfo(
-        100, 50, ("/x/opencode.exe", "serve", "--port", "0"), _PANE, str(_HOME)
+        100, 50, ("/x/opencode.exe", "serve", "--port", "0"), _PANE, str(_HOME), 1000
     )
     assert not is_shared_server(standalone, _HOME)
-    client = ProcessInfo(100, 50, ("/x/opencode", "--session", "s"), _PANE, str(_HOME))
+    client = ProcessInfo(100, 50, ("/x/opencode", "--session", "s"), _PANE, str(_HOME), 1000)
     assert not is_shared_server(client, _HOME)
 
 
@@ -86,6 +96,212 @@ async def test_a_contained_server_is_left_alone_and_only_stragglers_follow() -> 
     calls.argv.clear()
     state["processes"] = (_server(_SCOPE), _child(101, 100, _SCOPE), _child(104, 101, _SCOPE))
     await containment.run_once()
+    assert calls.argv == []
+
+
+async def test_a_detached_daemon_follows_its_server_out_of_a_managed_panes_scope() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+
+
+async def test_an_already_contained_server_keeps_its_origin_across_a_restart(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    first = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await first.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    restarted = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await restarted.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+
+
+async def test_an_already_contained_server_with_no_recorded_origin_adopts_one_scope(
+    tmp_path,
+) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {
+        "processes": (
+            _pane_root(),
+            _server(_SCOPE, started=1000),
+            _detached(200, _PANE, started=1500),
+        )
+    }
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+    assert _PANE in origin_file.read_text()
+
+
+async def test_a_reused_pid_different_start_does_not_inherit_the_origin(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {"processes": (_pane_root(), _server(started=1000))}
+    first = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await first.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _pane_root(pid=91, cgroup=_PANE_B),
+        _server(_SCOPE, started=9000),
+        _detached(200, _PANE, started=9500),
+        _detached(201, _PANE_B, started=9600),
+    )
+    restarted = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await restarted.run_once(managed_roots=(90, 91))
+
+    assert calls.argv == []
+    assert '"100"' not in origin_file.read_text()
+
+
+async def test_an_adopted_origin_is_saved_even_when_the_attach_fails(tmp_path) -> None:
+    origin_file = tmp_path / "origins.json"
+    state = {
+        "processes": (
+            _pane_root(),
+            _server(_SCOPE, started=1000),
+            _detached(200, _PANE, started=1500),
+        )
+    }
+
+    async def failing(argv) -> None:
+        if "AttachProcessesToUnit" in argv:
+            raise TimeoutError("attach timed out")
+
+    first = SharedServerContainment(
+        _HOME,
+        processes=lambda: state["processes"],
+        run=failing,
+        origin_file=origin_file,
+    )
+    await first.run_once(managed_roots=(90,))
+    assert _PANE in origin_file.read_text()
+
+    calls = _Calls()
+    state["processes"] = (
+        _pane_root(),
+        _pane_root(pid=91, cgroup=_PANE_B),
+        _server(_SCOPE, started=1000),
+        _detached(200, _PANE, started=1500),
+        _detached(201, _PANE_B, started=1600),
+    )
+    restarted = SharedServerContainment(
+        _HOME,
+        processes=lambda: state["processes"],
+        run=calls,
+        origin_file=origin_file,
+    )
+    await restarted.run_once(managed_roots=(90, 91))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+
+
+async def test_a_process_started_before_the_server_stays() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+
+
+async def test_nothing_is_moved_from_the_services_own_group() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(cgroup=_SERVICE), _server(_SERVICE, started=1000))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, own_group=_SERVICE
+    )
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(cgroup=_SERVICE),
+        _server(_SCOPE, started=1000),
+        ProcessInfo(300, 1, ("/opt/bin/remote-agents",), _SERVICE, None, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+
+
+async def test_a_detached_process_in_an_unmanaged_origin_stays() -> None:
+    calls = _Calls()
+    state = {"processes": (_server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once()
+    calls.argv.clear()
+
+    state["processes"] = (
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    await containment.run_once()
+
+    assert calls.argv == []
+
+
+async def test_a_managed_root_outside_a_tmux_spawn_scope_does_not_widen_the_sweep() -> None:
+    calls = _Calls()
+    state = {"processes": (_pane_root(cgroup=_OWN), _server(_OWN, started=1000))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(cgroup=_OWN),
+        _server(_SCOPE, started=1000),
+        _detached(200, _OWN, started=1500),
+    )
+    await containment.run_once(managed_roots=(90,))
+
     assert calls.argv == []
 
 
@@ -166,3 +382,147 @@ async def test_a_call_that_raises_waits_out_the_backoff() -> None:
             pass
 
     assert len(attempts) == 1, "a failing call was retried every pass"
+
+
+async def test_a_start_that_raised_is_reported_as_refused_with_its_error(caplog) -> None:
+    attempts = 0
+    now = {"t": 0.0}
+
+    async def broken(argv) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError("Failed to connect to bus")
+
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: (_server(),), run=broken, clock=lambda: now["t"]
+    )
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1
+    assert any(
+        "refused" in record.message and "Failed to connect to bus" in record.message
+        for record in caplog.records
+    )
+    assert not any("did not land" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1, "a refused start was retried inside its backoff"
+    assert not any("did not land" in record.message for record in caplog.records), (
+        "a refused start was later reported as a move that did not land"
+    )
+
+    now["t"] = 400.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+    assert attempts == 2, "a refused start was never asked for again"
+
+
+async def test_a_start_that_timed_out_is_reported_as_refused(caplog) -> None:
+    attempts = 0
+    now = {"t": 0.0}
+
+    async def timed_out(argv) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError("busctl timed out")
+
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: (_server(),), run=timed_out, clock=lambda: now["t"]
+    )
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+
+    assert attempts == 1
+    assert any(
+        "refused" in record.message and "timed out" in record.message for record in caplog.records
+    )
+    assert not any("did not land" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once()
+    assert attempts == 1
+    assert not any("did not land" in record.message for record in caplog.records)
+
+
+async def test_a_straggler_attach_that_timed_out_is_backed_off(caplog) -> None:
+    now = {"t": 0.0}
+    attempts = 0
+
+    async def run(argv) -> None:
+        nonlocal attempts
+        if "AttachProcessesToUnit" in argv:
+            attempts += 1
+            raise TimeoutError("busctl timed out")
+
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=run, clock=lambda: now["t"]
+    )
+    await containment.run_once(managed_roots=(90,))
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _child(104, 101),
+    )
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert any("timed out" in record.message for record in caplog.records)
+
+    caplog.clear()
+    now["t"] = 25.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert not any("timed out" in record.message for record in caplog.records)
+
+
+async def test_a_failing_straggler_attach_is_reported_once_and_retried_later(caplog) -> None:
+    now = {"t": 0.0}
+    attempts = 0
+
+    async def run(argv) -> None:
+        nonlocal attempts
+        if "AttachProcessesToUnit" in argv:
+            attempts += 1
+            raise RuntimeError("Failed to attach: no such process")
+
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=run, clock=lambda: now["t"]
+    )
+    await containment.run_once(managed_roots=(90,))
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _child(104, 101),
+    )
+
+    now["t"] = 20.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1
+    assert sum("Failed to attach" in record.message for record in caplog.records) == 1
+
+    caplog.clear()
+    now["t"] = 25.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 1, "a failed straggler attach was retried before the retry time"
+    assert not any("Failed to attach" in record.message for record in caplog.records)
+
+    now["t"] = 321.0
+    with caplog.at_level("WARNING"):
+        await containment.run_once(managed_roots=(90,))
+    assert attempts == 2, "a failed straggler attach was never retried"
+    assert sum("Failed to attach" in record.message for record in caplog.records) == 1

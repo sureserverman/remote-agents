@@ -34,14 +34,22 @@ so a test or drill server in a private home is left alone.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from remote_agents.domain.models import ProfileId
+from remote_agents.ports.private_directory import open_private_directory
+
 _LOG = logging.getLogger(__name__)
+
+PROFILE_ID = ProfileId("opencode")
+_PANE_SCOPE = re.compile(r"/tmux-spawn-[^/]+\.scope$")
 
 #: The cap. The host has 30 GB, of which the desktop, browsers and VMs hold about 15.
 MEMORY_MAX_BYTES = 12 * 1024**3
@@ -65,6 +73,8 @@ class ProcessInfo:
     argv: tuple[str, ...]
     cgroup: str
     home: str | None
+    started: int
+    """Its start time in kernel clock ticks since boot, for ordering against the server."""
 
 
 def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[ProcessInfo, ...]:
@@ -78,7 +88,9 @@ def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[
             if entry.stat().st_uid != owner:
                 continue
             stat = (entry / "stat").read_text()
-            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+            fields = stat.rsplit(")", 1)[1].split()
+            ppid = int(fields[1])
+            started = int(fields[19])
             argv = tuple(
                 part
                 for part in (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
@@ -100,8 +112,17 @@ def read_processes(proc: Path = Path("/proc"), uid: int | None = None) -> tuple[
                         break
         except (OSError, ValueError, IndexError):
             continue
-        found.append(ProcessInfo(int(entry.name), ppid, argv, cgroup, home))
+        found.append(ProcessInfo(int(entry.name), ppid, argv, cgroup, home, started))
     return tuple(found)
+
+
+def _current_cgroup() -> str:
+    """The cgroup this process runs in, or empty when it cannot be read."""
+    try:
+        lines = Path("/proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return ""
+    return next((line[3:] for line in lines if line.startswith("0::")), "")
 
 
 def is_shared_server(process: ProcessInfo, home: Path) -> bool:
@@ -218,24 +239,88 @@ class SharedServerContainment:
         processes: Callable[[], Sequence[ProcessInfo]] = read_processes,
         run: Runner = _run_busctl,
         clock: Callable[[], float] = time.monotonic,
+        own_group: str | None = None,
+        profile_id: ProfileId = PROFILE_ID,
+        origin_file: Path | None = None,
     ) -> None:
         self._home = home
         self._memory_max = memory_max
         self._processes = processes
         self._run = run
-        #: The cgroup each adopted server came from, so a straggler forked there during the
-        #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
-        self._origins: dict[int, str] = {}
+        self._own_group = _current_cgroup() if own_group is None else own_group
+        self.profile_id = profile_id
+        self._origin_file = origin_file
+        #: The cgroup each adopted server came from and its start ticks, so a straggler forked
+        #: there during or before the move is recognised across service restarts too -- and
+        #: nothing an agent put in a scope of its own is pulled in.
+        self._origins: dict[int, tuple[int, str]] = {}
+        if origin_file is not None:
+            self._load_origins()
         #: When a move was asked for, per server. `StartTransientUnit` answers once the job is
         #: queued, so success is only known when a later pass finds the server in the scope.
         self._asked: dict[int, float] = {}
         #: Servers whose current attempt has already been reported as not landed.
         self._warned: set[int] = set()
+        #: The error text of a start that was refused, per server, so a later pass does not
+        #: report the same refusal as a move that never landed.
+        self._refused: dict[int, str] = {}
+        #: When a failed straggler attach may be tried again, per server.
+        self._attach_refused: dict[int, float] = {}
         self._clock = clock
 
-    async def run_once(self) -> None:
+    def _load_origins(self) -> None:
+        assert self._origin_file is not None
+        try:
+            document = json.loads(self._origin_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(document, dict):
+            return
+        for key, value in document.items():
+            try:
+                pid = int(key)
+                started = int(value["started"])
+                origin = str(value["origin"])
+            except (ValueError, TypeError, KeyError):
+                continue
+            if pid > 0 and started >= 0 and origin:
+                self._origins[pid] = (started, origin)
+
+    def _save_origins(self) -> None:
+        if self._origin_file is None:
+            return
+        directory = open_private_directory(self._origin_file.parent)
+        if directory is None:
+            return
+        document = {
+            str(pid): {"started": started, "origin": origin}
+            for pid, (started, origin) in self._origins.items()
+        }
+        temporary = directory / f".pending-{os.urandom(6).hex()}"
+        try:
+            descriptor = os.open(
+                temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(document, handle, sort_keys=True)
+                    handle.write("\n")
+                os.replace(temporary, self._origin_file)
+            except OSError:
+                temporary.unlink(missing_ok=True)
+        except OSError:
+            _LOG.debug("could not save OpenCode containment origins", exc_info=True)
+
+    async def run_once(self, managed_roots: Collection[int] = ()) -> None:
         # Off the event loop: the scan reads three files per process of this user.
         processes = await asyncio.to_thread(self._processes)
+        managed_pids = set(managed_roots)
+        managed_scopes = {
+            p.cgroup for p in processes if p.pid in managed_pids and _PANE_SCOPE.search(p.cgroup)
+        }
+        origins_changed = False
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
             family = descendants(processes, server.pid)
@@ -245,7 +330,7 @@ class SharedServerContainment:
                     waited = self._clock() - asked
                     if waited < _MOVE_GRACE_SECONDS:
                         continue  # the queued job may still be landing
-                    if server.pid not in self._warned:
+                    if server.pid not in self._warned and server.pid not in self._refused:
                         # Once per attempt. The origin is kept: a move that lands late still
                         # needs it to recognise stragglers.
                         self._warned.add(server.pid)
@@ -263,17 +348,36 @@ class SharedServerContainment:
                 pids = [server.pid, *(p.pid for p in family if p.cgroup == origin)]
                 # Recorded before the call, so a call that raises waits out the backoff too
                 # rather than being retried, with a traceback, every pass.
-                self._origins[server.pid] = origin
+                self._origins[server.pid] = (server.started, origin)
+                self._save_origins()
                 self._asked[server.pid] = self._clock()
                 self._warned.discard(server.pid)
+                self._refused.pop(server.pid, None)
                 try:
                     await self._run(start_scope_argv(unit, pids, self._memory_max))
-                except RuntimeError as error:
+                except (RuntimeError, OSError) as error:
                     # `StartTransientUnit` queues a job and answers before the move lands, so
                     # a pass can meet a scope it already asked for. Moving in is still right.
                     if "already exists" not in str(error):
-                        raise
-                    await self._run(attach_argv(unit, pids))
+                        self._refused[server.pid] = str(error)
+                        _LOG.warning(
+                            "OpenCode's shared server %d move was refused: %s",
+                            server.pid,
+                            error,
+                        )
+                        continue
+                    try:
+                        await self._run(attach_argv(unit, pids))
+                    except (RuntimeError, OSError) as attach_error:
+                        self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
+                        _LOG.warning(
+                            "moving stragglers into %s for OpenCode's shared server %d was "
+                            "refused: %s",
+                            unit,
+                            server.pid,
+                            attach_error,
+                        )
+                        continue
                 _LOG.info(
                     "asked to move OpenCode's shared server %d and %d command(s) from %s into %s",
                     server.pid,
@@ -283,14 +387,77 @@ class SharedServerContainment:
                 )
                 continue
             self._warned.discard(server.pid)
-            origin = self._origins.get(server.pid)
+            self._refused.pop(server.pid, None)
+            adopted = self._origins.get(server.pid)
+            origin = adopted[1] if adopted is not None and adopted[0] == server.started else None
+            if adopted is not None and origin is None:
+                del self._origins[server.pid]
+                origins_changed = True
+            if origin is None:
+                # An older release contained a server without recording its origin. If exactly
+                # one managed OpenCode pane scope holds a non-descendant started after it, that
+                # scope is its origin; record it so later passes and restarts keep following.
+                family_pids = {p.pid for p in family}
+                scopes = {
+                    p.cgroup
+                    for p in processes
+                    if p.cgroup in managed_scopes
+                    and p.cgroup != self._own_group
+                    and p.pid != server.pid
+                    and p.pid not in managed_pids
+                    and p.pid not in family_pids
+                    and p.started > server.started
+                }
+                if len(scopes) == 1:
+                    origin = next(iter(scopes))
+                    self._origins[server.pid] = (server.started, origin)
+                    self._save_origins()
+                    origins_changed = False
+                    _LOG.info(
+                        "adopted %s as the origin of already-contained OpenCode server %d",
+                        origin,
+                        server.pid,
+                    )
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
+            if origin is not None and origin in managed_scopes and origin != self._own_group:
+                family_pids = {p.pid for p in family}
+                stragglers.extend(
+                    p.pid
+                    for p in processes
+                    if p.cgroup == origin
+                    and p.pid != server.pid
+                    and p.pid not in family_pids
+                    and p.started > server.started
+                )
             if stragglers:
-                await self._run(attach_argv(unit, stragglers))
+                retry_at = self._attach_refused.get(server.pid)
+                if retry_at is not None and self._clock() < retry_at:
+                    continue
+                try:
+                    await self._run(attach_argv(unit, stragglers))
+                except (RuntimeError, OSError) as error:
+                    self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
+                    _LOG.warning(
+                        "moving stragglers into %s for OpenCode's shared server %d was refused: %s",
+                        unit,
+                        server.pid,
+                        error,
+                    )
+                    continue
+                self._attach_refused.pop(server.pid, None)
                 _LOG.info("moved %d straggler(s) into %s", len(stragglers), unit)
+            else:
+                self._attach_refused.pop(server.pid, None)
         live = {p.pid for p in processes}
         for pid in [pid for pid in self._origins if pid not in live]:
             del self._origins[pid]
+            origins_changed = True
+        if origins_changed:
+            self._save_origins()
         for pid in [pid for pid in self._asked if pid not in live]:
             del self._asked[pid]
+        for pid in [pid for pid in self._refused if pid not in live]:
+            del self._refused[pid]
+        for pid in [pid for pid in self._attach_refused if pid not in live]:
+            del self._attach_refused[pid]
         self._warned &= live

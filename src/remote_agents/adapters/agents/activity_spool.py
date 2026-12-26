@@ -200,6 +200,7 @@ def spool_agent_event(
                 if document is None:
                     return 0
                 fields = document
+        recovered_from_prefix = False
         if document is None and found is not None and found.oversized is not None:
             # A provider whose long answer comes before the standard names (Grok's does) says
             # how to read its own event from the prefix; its result is the whole document the
@@ -209,6 +210,7 @@ def spool_agent_event(
             )
             if recovered is not None:
                 document = fields = recovered
+                recovered_from_prefix = True
         if document is not None and found is not None and found.in_standard_names is not None:
             document = fields = found.in_standard_names(document)
         event = fields.get("hook_event_name")
@@ -325,10 +327,42 @@ def spool_agent_event(
         edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
             starter = owner if isinstance(owner, str) else None
-            if found.keeps_its_terminal:
-                turns.start(session_id, owner=starter, terminal=terminal())
-            else:
-                turns.start(session_id, owner=starter)
+            keeps_terminal = found is not None and found.keeps_its_terminal
+            previous_owner = None
+            if keeps_terminal:
+                try:
+                    previous_owner = turns.owner(session_id)
+                except Exception:
+                    previous_owner = None
+            marked = None
+            if keeps_terminal and recovered_from_prefix:
+                try:
+                    marked = FileConversationMarks(activity_directory).latest(session_id)
+                except Exception:
+                    marked = None
+            different_owner = (previous_owner is not None and previous_owner != starter) or (
+                previous_owner is None and marked is not None and marked != starter
+            )
+            # A recovered prefix cannot prove it is no helper subagent: it may never take over
+            # a different owner nor create a marker when the pane already names another
+            # conversation. It may only keep the terminal session of its own conversation.
+            start_marker = not (keeps_terminal and recovered_from_prefix and different_owner)
+            follow_terminal = keeps_terminal and not recovered_from_prefix
+            if keeps_terminal and recovered_from_prefix and start_marker:
+                follow_terminal = previous_owner == starter or (
+                    previous_owner is None and marked is not None and marked == starter
+                )
+            if start_marker:
+                if follow_terminal:
+                    turns.start(session_id, owner=starter, terminal=terminal())
+                else:
+                    turns.start(session_id, owner=starter)
+            takeover = (
+                keeps_terminal
+                and not recovered_from_prefix
+                and previous_owner is not None
+                and previous_owner != starter
+            )
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces
@@ -338,13 +372,19 @@ def spool_agent_event(
             # costs the marker.
             try:
                 agent = safe_session_id(owner)
-                if agent is not None and turns.owner(session_id) == agent:
+                if start_marker and agent is not None and turns.owner(session_id) == agent:
                     # A licence with no conversation event takes the conversation from the
                     # start itself (Claude's, Codex's). One that names events takes it from
                     # the event the licence lists -- so a provider whose turn can be lost
                     # *before* it finishes still leaves a recovery handle, which is what the
-                    # first-turn loss was missing (repair 2.3).
-                    if not found.conversation_events or event in found.conversation_events:
+                    # first-turn loss was missing (repair 2.3). One that keeps its terminal
+                    # may take the marker over on this start after losing the earlier turn;
+                    # its conversation mark must follow that takeover (Grok's `/new`).
+                    if (
+                        not found.conversation_events
+                        or event in found.conversation_events
+                        or takeover
+                    ):
                         conversations = FileConversationMarks(activity_directory)
                         conversations.record(session_id, agent)
             except Exception:
@@ -421,6 +461,21 @@ def spool_agent_event(
             aside = aside and found.noted_aside(document, turns.owner(session_id))
             _note_ask(activity_directory, session_id, document, entry, now(), aside=aside)
             return 0
+        # A fresh conversation announced while an earlier turn's marker still stands: Claude's
+        # `/clear` SessionStart (`source: clear`) ends that stale marker and records the new
+        # conversation before any prompt is typed (BL-190).
+        if (
+            found is not None
+            and found.fresh_conversation is not None
+            and found.fresh_conversation(fields)
+        ):
+            try:
+                conversation = safe_session_id(fields.get("session_id"))
+                if conversation is not None:
+                    turns.end(session_id)
+                    FileConversationMarks(activity_directory).record(session_id, conversation)
+            except Exception:
+                pass
         # The agent's word that it came up, and nothing it said (DEC-135).
         if found is not None and found.started_event is not None and event == found.started_event:
             FileStartedMarks(activity_directory).mark(session_id)
@@ -443,6 +498,12 @@ def spool_agent_event(
                     if held is None:
                         held = turns.started_at(session_id) is not None
                         holder = turns.owner(session_id)
+                    if held and found.keeps_its_terminal and not recovered_from_prefix:
+                        ran_in_of = getattr(turns, "ran_in", None)
+                        ran_in = None if ran_in_of is None else ran_in_of(session_id)
+                        if ran_in is not None and ran_in == terminal():
+                            turns.end(session_id)
+                            held = False
                     if not held or holder == conversation:
                         FileConversationMarks(activity_directory).record(session_id, conversation)
             except Exception:

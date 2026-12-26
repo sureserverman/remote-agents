@@ -105,7 +105,13 @@ class SQLiteQueuedPromptStore:
         rows = self._connection.execute(
             "SELECT session_id, text, queued_at, claimed_at FROM queued_prompts ORDER BY queued_at"
         ).fetchall()
-        return tuple(_prompt(row) for row in rows)
+        prompts: list[QueuedPrompt] = []
+        for row in rows:
+            try:
+                prompts.append(_prompt(row))
+            except (TypeError, ValueError):
+                continue
+        return tuple(prompts)
 
     def _pending_row(self, session_id: str) -> tuple[str, str, str, str | None] | None:
         return self._connection.execute(

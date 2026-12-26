@@ -61,3 +61,20 @@ action (`ask` on `*` for `*`) was tried and asks about each read and `grep` too.
 `OpenCodeSessionRules` created the session, then a real pane joined it (`opencode --server … --session
 …`, private tmux socket) and a prompt was typed. Ask me: the pane drew `△ Permission required` for the
 command and for the edit, and neither file was written. Full access: the command ran.
+
+## 2.6.7
+
+Measured 2026-12-26 on **OpenCode 2.6.7**, in scratch homes with a local loopback model, no
+login, as above.
+
+- **Rule actions still are `allow`, `ask` and `deny` only.** `PATCH /api/session/<id>` accepted
+  each of those three (`204`). `review`, `auto`, `approve`, `always` and `never` were all refused
+  with `400 InvalidRequestError: Expected Permission.Effect at ["permissions"][0]["effect"]`:
+  there is still no rule action that reviews a request.
+- **`--auto` only approves permissions that are not explicitly denied.** With a `permissions`
+  rule `ask` on `shell` in the scratch home's `.config/opencode/opencode.json` (and the deny
+  case set the same way) and a local model asking for `touch proof-ran`, `opencode run
+  --standalone --model proof/proof --auto` ran the command under `ask` (file created, exit 0).
+  Under `deny` it did not run even with `--auto`. Without `--auto`, the same non-interactive run
+  refused the ask (auto-rejected, file not created). `--auto` is not a reviewing mode: it
+  approves what no rule denies and never inspects the request.

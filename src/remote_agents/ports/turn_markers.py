@@ -38,6 +38,10 @@ class TurnMarkers(Protocol):
         """The agent id the session's marker records, or None: no marker, or none recorded."""
         ...
 
+    def ran_in(self, session_id: str) -> int | None:
+        """The terminal session recorded beside the marker's owner, or None."""
+        ...
+
     def started_at(self, session_id: str) -> datetime | None:
         """When the session's running turn started, or None when no marker is there."""
         ...

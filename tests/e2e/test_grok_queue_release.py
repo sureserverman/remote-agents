@@ -109,6 +109,9 @@ class Pane:
         self.flag = tmp_path / f"{name}-finish"
         self.submitted = tmp_path / f"{name}-submitted.log"
         self.agent_id = str(uuid4())
+        # Measured 2026-12-26: each pane's Grok runs its hooks in one terminal session, across
+        # `/new`; a nested agent started by a command has another.
+        self.terminal = {"a": 101, "b": 102}[name]
 
     def lines(self) -> list[str]:
         return self.submitted.read_text().splitlines() if self.submitted.exists() else []
@@ -215,6 +218,11 @@ class Rig:
             licence=lambda: hook_licence("grok"),
             hook_name="grok",
             environment={"REMOTE_AGENTS_SESSION_ID": str(pane.session_id)},
+            terminal=lambda: (
+                pane.terminal
+                if agent == pane.agent_id
+                else 900_000 + int(agent.replace("-", "")[:6], 16)
+            ),
         )
 
     async def drain(self) -> list[str]:

@@ -187,6 +187,13 @@ def test_the_turn_marker_reports_its_owner(tmp_path: Path) -> None:
     assert markers.owner(_SESSION) == _PARENT
 
 
+def test_the_turn_marker_reports_the_terminal_session_it_ran_in(tmp_path: Path) -> None:
+    markers = FileTurnMarkers(_spool(tmp_path))
+    assert markers.ran_in(_SESSION) is None
+    markers.start(_SESSION, owner=_PARENT, terminal=7)
+    assert markers.ran_in(_SESSION) == 7
+
+
 def test_an_abandoned_temporary_is_collected_and_a_fresh_one_is_left(tmp_path: Path) -> None:
     """A hook killed between its create and its rename leaves a `.pending-*` file behind."""
     directory = _spool(tmp_path)

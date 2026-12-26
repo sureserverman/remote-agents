@@ -36,8 +36,10 @@ from remote_agents.application.dependencies import (
     render_remediation,
 )
 from remote_agents.application.releases import (
+    OLDEST_RELEASE,
     is_release_tag,
     newest_release,
+    older_than_floor,
     release_status,
     upgrade_available,
 )
@@ -928,10 +930,6 @@ def _release_state(repository: str = DEFAULT_REPOSITORY) -> dict[str, object]:
     )
 
 
-_FIRST_RESTARTING_RELEASE = "v0.48.0"
-"""The first release whose onboarding restarts a running service (BL-104)."""
-
-
 def _run_upgrade(arguments) -> int:
     """Re-install this tool at a newer pinned tag, then re-onboard, which restarts the daemon.
 
@@ -959,6 +957,14 @@ def _run_upgrade(arguments) -> int:
             print(
                 f"'{target}' is not a release tag. This tool installs from pinned tags "
                 "so that two hosts bootstrapped an hour apart run the same code.",
+                file=sys.stderr,
+            )
+            return 2
+        if older_than_floor(target):
+            print(
+                f"'{target}' is older than {OLDEST_RELEASE}. This tool refuses to install a "
+                "release older than the supported floor: a daemon older than v0.80.0 cannot "
+                "open this host's current store.",
                 file=sys.stderr,
             )
             return 2
@@ -1004,19 +1010,7 @@ def _run_upgrade(arguments) -> int:
     # here would be run by the old version and arrive one upgrade late. Its own output says what
     # happened (`restarted: pid A -> B`, or the failure and the command to run), and its exit
     # status -- non-zero when the restart could not be proved -- is this command's.
-    if upgrade_available(target.removeprefix("v"), _FIRST_RESTARTING_RELEASE):
-        # A rollback below 0.48.0: that version's onboarding re-registers and never restarts, so
-        # the process serving now keeps serving. Said, with the command, rather than promised.
-        manual = " ".join(_supervisor_for_host().restart_command())
-        print(
-            f"Re-onboarding with {target}, which re-registers the daemon but does not restart it: "
-            f"run `{manual}` afterwards."
-        )
-    else:
-        print(
-            "Re-onboarding with the new version: "
-            "re-registers the daemon and restarts it if running."
-        )
+    print("Re-onboarding with the new version: re-registers the daemon and restarts it if running.")
     return _run_command(
         (_installed_executable(), "onboard", "--install-daemon"), timeout=_ONBOARD_SECONDS
     )

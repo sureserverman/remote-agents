@@ -199,6 +199,12 @@ before it can be the opening words of a long prompt. Stored in the detail, the f
 surfaces already render, so nothing new is stored (owner, 2026-11-18)."""
 
 
+def _clears_a_conversation(document: Mapping[str, object]) -> bool:
+    """Claude's `/clear` fires `SessionStart` with `source: clear`; a nested `claude -p` is
+    `startup` (measured 2026-12-26, docs/acceptance-hook-terminal-sessions.md)."""
+    return document.get("hook_event_name") == "SessionStart" and document.get("source") == "clear"
+
+
 def _wait_for_the_owner(
     activity_directory: Path, session_id: str, document: Mapping[str, object]
 ) -> Callable[[], str | None] | None:
@@ -257,6 +263,7 @@ HOOK_LICENCE = HookLicence(
     paused=_paused_on_background_work,
     foreign=_sent_by_grok,
     started_event="SessionStart",
+    fresh_conversation=_clears_a_conversation,
     awaits_answer=_wait_for_the_owner,
 )
 """What Claude's activity hook may record (BL-050); the descriptor's `activity` is this value."""

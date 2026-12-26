@@ -22,9 +22,11 @@ from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.composition.service import (
     _PAUSED_QUIET_SECONDS,
     ServiceComposition,
+    _check_waiting_turns_once,
     _hold_paused_turns,
     _watch_activity_once,
 )
+from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 
 _SESSION = "0b6f2c1e-5d7a-4c3b-9e8f-1a2b3c4d5e6f"
@@ -248,6 +250,63 @@ async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) 
 
     assert notifier.delivered == [ask]
     assert _SESSION in composition.paused_turns
+
+
+async def test_a_paused_record_wakes_the_activity_pass_and_nothing_is_typed(tmp_path) -> None:
+    """BL-185: a paused Stop is a record of its own, so the fast check asks for the pass to
+    drain it; the hold keeps the "finished" back and no message is typed on this tick."""
+    spool = tmp_path / "activity"
+    spool.mkdir()
+    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
+        json.dumps(
+            {
+                "session_id": _SESSION,
+                "event": "Stop",
+                "reason": None,
+                "detail": "The shell is running.",
+                "observed_at": _PAUSED_AT.isoformat(),
+                "ask": None,
+                "paused": True,
+                "kind": "completed",
+                "confidence": "reported",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class Relay:
+        def __init__(self) -> None:
+            self.retried: list[str] = []
+
+        def waiting_sessions(self):
+            return (SessionId.parse(_SESSION),)
+
+        async def retry(self, session_id):
+            self.retried.append(str(session_id))
+
+        async def sweep(self) -> None:
+            return None
+
+    relay = Relay()
+    notifier = _Notifier()
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=notifier)),
+        None,
+        None,
+        activity_directory=spool,
+        prompt_relay=relay,
+    )
+
+    await _check_waiting_turns_once(composition)
+
+    assert composition.activity_wake.is_set()
+    assert relay.retried == []
+
+    await _watch_activity_once(composition)
+
+    assert notifier.delivered == []
+    assert _SESSION in composition.paused_turns
+    assert relay.retried == []
 
 
 def test_a_model_change_does_not_wake_a_paused_session() -> None:

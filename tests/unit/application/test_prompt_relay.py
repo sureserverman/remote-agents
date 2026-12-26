@@ -197,6 +197,34 @@ def test_an_unconfirmed_delivery_is_never_retried(world) -> None:
     assert world.relay.pending(session) is None
 
 
+def test_waiting_sessions_lists_every_session_with_a_queued_message(world) -> None:
+    assert world.relay.waiting_sessions() == ()
+    first, second = world.session(), world.session()
+    world.arm(_BUSY, _BUSY)
+    asyncio.run(world.relay.submit(first, "one"))
+    asyncio.run(world.relay.submit(second, "two"))
+
+    assert set(world.relay.waiting_sessions()) == {first, second}
+
+
+def test_waiting_sessions_skips_a_malformed_stored_row(world) -> None:
+    first = world.session()
+    world.arm(_BUSY)
+    asyncio.run(world.relay.submit(first, "one"))
+    world.ui.execute(
+        "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
+        "VALUES ('not-a-uuid', 'bad', '2026-12-26T00:00:00+00:00', NULL)"
+    )
+    world.ui.execute(
+        "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
+        "VALUES ('bad-stamp', 'bad', 'not-a-date', NULL)"
+    )
+    world.ui.commit()
+
+    assert world.relay.waiting_sessions() == (first,)
+    asyncio.run(world.relay.sweep())
+
+
 def test_a_retry_with_nothing_waiting_asks_nothing(world) -> None:
     session = world.session()
 

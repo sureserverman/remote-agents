@@ -50,7 +50,7 @@ under DEC-061, and indistinguishable from an agent that genuinely publishes noth
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
 `codex app-server` with its own rollout files as the stamped fallback, and OpenCode's and
 Cursor's account limits are opt-in Settings switches, off by default. OpenCode's declared
-account shape has no authorized measured sample yet, so on its own
+account shape has one unqualified metered reading (2026-12-26) but is still not qualified, so on its own
 account the row reads *withheld, see Settings*; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
 `claude_limits`, without moving `healthy`. The installer's own closing output names the Claude
 command for the same reason, so an operator who scrolls back has it without re-reading this
@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.2"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.3"
 remote-agents onboard --install-daemon
 ```
 
@@ -173,7 +173,8 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 
 ### Upgrading (DEC-057)
 
-**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). On an older host,
+**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). A tag older than
+v0.80.0 is refused: `remote-agents upgrade --version` exits 2 and installs nothing. On an older host,
 run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
 service start once.
 
@@ -198,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.99.2 bash
+  | REMOTE_AGENTS_VERSION=v0.99.3 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -668,7 +669,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
   `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
   `agent_settled`), and the
-  pane is checked again first. Still busy means it keeps waiting. On
+  pane is checked again first. Still busy means it keeps waiting. A message queued behind a turn
+  that ends with its hook's "finished" record is typed within a few seconds of the turn's end
+  (measured 2.93 s on Pi, 2026-12-26; [acceptance-held-message-wait](acceptance-held-message-wait.md)):
+  the fast check wakes the 30 s activity pass for that
+  session's own spool file (BL-185). On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
   fires no "finished" event -- is typed within about 3 s of the stop (DEC-104). The
@@ -893,7 +898,8 @@ section is the operator summary.
   switch says, the shared service is asked for its model list, on this host, with its own password: that
   is where a session's context window comes from. Each process keeps the list five minutes.)
   `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
-  authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
+  authorized change has qualified the shape (`METERED_SHAPE_QUALIFIED = False`; one unqualified
+  reading was captured on 2026-12-26). A
   qualified reader would only ask the already-running shared service's loopback read-only
   limits route, using its own existing login; it never starts the service, copies the Console
   login or changes provider settings. Local session context still comes from read-only
@@ -1595,7 +1601,15 @@ this. The terminal never does.
   **The stale marker (BL-138).** A turn's marker names the conversation that started the turn.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
-  Antigravity's new conversation is marked at its first message.
+  How each agent clears it ([acceptance-hook-terminal-sessions](acceptance-hook-terminal-sessions.md)):
+  Claude's `/clear` fires `SessionStart` with `source: clear`, which ends the stale marker and
+  records the new conversation before its first prompt, while a nested `claude -p` starts with
+  `source: startup` and leaves it alone; Grok keeps the pane's terminal session across `/new`,
+  whose `SessionStart` ends a stale marker and records the new conversation, and a
+  command-started Grok has another session and takes neither (a helper subagent shares the
+  session but is ignored by its payload's subagent fields); Antigravity takes the marker at its
+  first message ([acceptance-agy-hooks](acceptance-agy-hooks.md)). Codex does not take it over:
+  its hooks run in the shared app-server daemon, each in a detached shell session of its own.
 - **What is skipped, and why.** Each skip is listed in the notice:
   - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok),
     or its program was not found when the service started.
@@ -3484,10 +3498,13 @@ drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` 
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
 command there, usually a Gradle daemon or an emulator, and nothing else. Check it with
 `systemctl --user status 'ra-opencode-shared-*'`. The service unit also gains
-`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A daemon an OpenCode
-command detached *before* the server was moved -- a Gradle or Kotlin daemon -- is not a
-descendant any more and stays where it was until it exits. Rolling back below 0.88.0
-leaves a running server in its scope until it restarts; nothing moves the next one.
+`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A move caps later growth
+only: memory already charged to the origin cgroup stays charged there until freed. A daemon an
+OpenCode command detached *before* the server was moved -- a Gradle or Kotlin daemon -- follows
+its server on the next pass when it started after the server and is still in an OpenCode pane's
+own `tmux-spawn-*.scope`; any other origin keeps the descendants-only rule, and the service's
+own group is never swept. Rolling back below 0.88.0 leaves a running server in its scope until
+it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
 session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover

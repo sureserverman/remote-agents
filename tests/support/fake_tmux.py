@@ -56,7 +56,7 @@ class FakeTerminal:
     async def server_started_at(self) -> datetime | None:
         return self.server_started
 
-    async def managed_process_roots(self) -> tuple[int, ...]:
+    async def managed_process_roots(self, profile_id=None) -> tuple[int, ...]:
         return ()
 
     async def launch(

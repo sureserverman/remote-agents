@@ -11,7 +11,7 @@ Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
 `docs/acceptance-opencode-pairing-scope.md`,
 `docs/acceptance-2026-12-17-opencode-shared-service.md` and
 `docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
-OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
+OD-10's read-only check was blocked before 2026-12-26 and one unqualified metered reading was then captured (shape still withheld), OD-11's disposable-host internet
 pairing receipt is outstanding (the owner turned internet exposure on without it, DEC-164), and no OpenCode
 limit-stop screen has been observed. The local model produced a terminal failure. A dedicated
 failure alert remains unclaimed.
@@ -395,10 +395,11 @@ failure alert remains unclaimed.
   and asks nothing (DEC-169); the row draws, before the press, the label of the value the
   press sets, and the on label says what it reads, where it calls and that readings are
   withheld: `on (reads the OpenCode service, which calls opencode.ai; unqualified, so
-  withheld)`. There is no authorized measured sample: the OD-10
-  read-only check is blocked and no live receipt exists; the product gate
-  `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
-  decisions. The Ollama Cloud plan, the switch's third value from 0.86.0 to 0.97.0, is an
+  withheld)`. The OD-10 read-only check was blocked before 2026-12-26; one unqualified metered
+  reading (the Go meters, with no Console budget entry) was then captured in
+  `docs/acceptance-opencode-metered-limits.md`, and the shape remains unqualified: the product
+  gate `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display
+  and decisions. The Ollama Cloud plan, the switch's third value from 0.86.0 to 0.97.0, is an
   account of its own since 0.98.0, with its own row and its own switch (DEC-170, DEC-200). The
   press, and what every account's switch reads, are [WF-LIM-001](account-limits.md).
 - **Steps:**

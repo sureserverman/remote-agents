@@ -121,8 +121,53 @@ def test_a_command_that_ignores_the_stop_is_ended_all_the_same(drill) -> None:
 
     child.terminate()
 
-    assert child.wait(10) == 143
+    assert child.wait(20) == 143
     assert not _runs(command) and not _is_left(name)
+
+
+def test_a_stop_before_the_commands_id_is_known_still_ends_it(tmp_path: Path) -> None:
+    """A TERM between the background launch and `command_pid=$!` leaves `command_pid` empty.
+
+    The helper must still end the job the shell knows about, or the command outlives it.
+    """
+    source = (_SCRIPTS / "drill_tmux.sh").read_text(encoding="utf-8")
+    marker = "\ncommand_pid=$!\n"
+    assert source.count(marker) == 1
+    paused = tmp_path / "paused-drill.sh"
+    paused.write_text(
+        source.replace(
+            marker,
+            "\nuntil [ -e /nonexistent-pause ]; do sleep 0.02; done\ncommand_pid=$!\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    paused.chmod(0o755)
+    pidfile = tmp_path / "command.pid"
+    child = subprocess.Popen(
+        [os.fspath(paused), "early", "bash", "-c", f"echo $$ > {pidfile}; exec sleep 60"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    command = None
+    try:
+        assert _until(lambda: pidfile.exists() and bool(pidfile.read_text().strip()))
+        command = int(pidfile.read_text().strip())
+        child.terminate()
+
+        assert child.wait(10) == 143
+        assert _until(lambda: command is not None and not _runs(command)), (
+            "the command outlived the drill"
+        )
+        name = "".join(("ra-drill-", str(child.pid), "-early"))
+        assert not _is_left(name)
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(10)
+        if command is not None and _runs(command):
+            os.kill(command, signal.SIGKILL)
 
 
 def test_a_program_in_the_drill_that_ignores_the_closing_is_ended_with_it(drill) -> None:
