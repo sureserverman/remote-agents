@@ -7,6 +7,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.pi.context import footer_context
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.pi.key_store import PiKeyStore
 from remote_agents.adapters.agents.pi.screens import (
     PI_COMPOSER,
     PI_INTERRUPT,
@@ -29,7 +30,8 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
     Its screens, keys and files were measured on Pi 0.85.1 (`docs/acceptance-pi-screens.md`,
     `docs/acceptance-pi-events.md`).
     """
-    agent_folder = (home or Path.home()) / _AGENT_FOLDER
+    user_home = home or Path.home()
+    agent_folder = user_home / _AGENT_FOLDER
 
     def sessions(
         project_paths: Mapping[ProjectId, Path],
@@ -60,4 +62,5 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         marks_unreported=True,
         limits_layout=None,
         screen_check=PI_SCREEN_CHECK,
+        key_store=PiKeyStore(user_home),
     )

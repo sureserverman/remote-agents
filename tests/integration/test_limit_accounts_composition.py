@@ -196,7 +196,7 @@ async def test_an_account_is_handed_the_store_of_every_agent_that_has_one(
     await composed.press("on")
     await composed.readings()
 
-    assert [source.label for source in composed.account.sources] == ["OpenCode's key"]
+    assert [source.label for source in composed.account.sources] == ["OpenCode's key", "Pi's key"]
     assert composed.account.keys == [KEY]
 
 

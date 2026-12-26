@@ -114,7 +114,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 62 -> 67 on 2026-12-26: `key_store` joined the capability set, declared by OpenCode alone
     # (settings-and-limits-redesign Sub-plan 2 Task 3.2). No kit test drives it -- the store's own
     # unit tests do -- so the five add no SKIPPED test.
-    assert expected_skips() == 67, (
+    # 67 -> 66 the same day: Pi declared its own (Sub-plan 3 Task 1.1).
+    assert expected_skips() == 66, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )
