@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.2"
 remote-agents onboard --install-daemon
 ```
 
@@ -497,7 +497,8 @@ or form ask with what is being approved or asked (DEC-076 as amended 2026-12-13)
 interrupted turn; a failed turn ends its marker and announces nothing (a terminal-failure
 notice is unclaimed until observed), and neither limit kind is claimed. On OpenCode 2 it also
 marks a turn at its start and its end, so a restart knows a turn was interrupted and the relay
-knows one is running. See [OpenCode 2 control](docs/workflows/opencode-control.md) for the
+knows one is running. When a session goes to another model, the console's Feed gets a line that
+names it, and the one before it if there was one. No message is sent. See [OpenCode 2 control](docs/workflows/opencode-control.md) for the
 measured request, queue, pairing and opt-in limit boundaries.
 only about a session that is still live, and only when
 there is something to do about it: an agent reporting after the owner has already stopped its

@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.2"
 remote-agents onboard --install-daemon
 ```
 
@@ -198,7 +198,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.99.1 bash
+  | REMOTE_AGENTS_VERSION=v0.99.2 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -1553,8 +1553,7 @@ this. The terminal never does.
   or key reads as on. A value that is not `true` or `false`, or an unknown key in `[restart]`, is
   refused when `serve` or the terminal starts (`restart.resume_interrupted must be true or
   false`). `serve` reads the switch once at startup, and an unreadable file counts as off. The
-  Settings row reads the same file toward its default, so a file edited into a broken state
-  while `serve` runs can show *on* in the row and resume nothing at the next start. With the
+  Settings row then says *Could not read*, or *Last known* with the last value it read. With the
   switch off, nothing is resumed and nothing is written, so conversation marks and started
   marks wait until a start with it on.
 - **What counts as interrupted.** A record still `running`, or a `failed` one with a readable
@@ -1877,7 +1876,8 @@ second engine. The plugin matches the managed conversation before reporting
 as an interruption, or `permission.asked`/`form.created` as a wait; a permission ask carries its
 class and the command (`resources[0]`), a form ask carries its question, and transcript text
 stays out. A failed execution ends its marker and announces nothing (terminal failure remains
-unclaimed), and no limit kind is reported. **The session screen answers both asks** through that
+unclaimed), and no limit kind is reported. A `session.model.selected` that names another model is
+a line in the console's Feed, `new model`, with the names of both, and is sent to nobody. **The session screen answers both asks** through that
 server: complete command and grant pattern with Allow once / Always allow / Reject, or every
 form field with paging, option descriptions, custom entry, Review, Submit and Dismiss; unknown
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
@@ -2350,6 +2350,7 @@ notifications are still delivered and the menu simply stays where it was.
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
 | `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
 | `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
+| `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -2363,7 +2364,7 @@ The four sentences this table used to quote ("The agent has finished its work.")
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is
 the drift a runbook is least able to afford — it is read when something is wrong.
 
-All five are the agent reporting on itself, and each may carry at most one bounded, escaped
+The five that are sent are the agent reporting on itself, and each may carry at most one bounded, escaped
 line of what it last said. **Since 2026-09-06 that line is drawn collapsed**, inside a
 `<blockquote expandable>` the owner opens with a tap, so it is one gesture away rather than on
 screen — the headline and the session's identity are what a glance gives them. A notification
@@ -2546,6 +2547,8 @@ window, and a new window ends later. A drop that keeps the old instant is a stal
 same window. Codex writes one into a session's first `token_count` after a start or resume, then
 corrects it seconds later (`5h 66% → 17% → 66%`). The rollout-file fallback and the status-line
 hop can both read such a copy, and before 0.66.0 either could report it as an early reset.
+Two readings of a provider account are compared only if the same key answered both. A new key
+may belong to another account, whose lower figure is no reset.
 Every detection now writes a journal line, `early limits reset detected for <provider> (source
 …): <window> <from>% -> <to>% (was to reset <instant>)`, so a message can be checked afterwards.
 

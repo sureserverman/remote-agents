@@ -668,15 +668,17 @@ class LimitsRegion:
         a host line says what the machine's daemon is doing now, this one says what the agent's
         next pane will come up as. Neither can answer for the other, which is why both are read.
 
-        The port promises never to raise for a read, so the `except` here is for the shapes it
-        cannot promise about (a composition wiring something else, a cancelled read), and it
-        keeps the pane's contract rather than inventing one: what is drawn is stale, not wrong.
+        A read that raises leaves a stale word, not a wrong one, but for a default kept in our
+        `config.toml`: no session starts connected while that file cannot be read, so an "on" kept
+        on the bar would be wrong, and the reading is dropped.
         """
         for profile_id, setting in self.services.backend.remote_control_defaults.items():
             try:
                 self._stored_defaults[profile_id] = await setting.port.read()
-            except Exception:
-                _LOG.exception("%s's stored default could not be read", setting.title)
+            except Exception as error:
+                if setting.spec.config_key is not None:
+                    self._stored_defaults[profile_id] = None
+                _LOG.warning("%s's stored default could not be read: %s", setting.title, error)
 
     def _remote_control_marks(self) -> tuple[RemoteControlMark, ...]:
         """The bar's marks: one for each declared switch and default, read or not yet."""

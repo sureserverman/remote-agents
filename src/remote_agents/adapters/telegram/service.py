@@ -2255,11 +2255,9 @@ class PrivateBotBoundary:
         that announced itself instead would make one block answer two ways about two absences
         that mean the same thing.
 
-        The broad `except` is `_host_remote_block`'s trade, made for the same screen and for a
-        port that promises not to need it: `read` answers `PROVIDER_DEFAULT` or `OFF` for every way
-        a settings file can be unreadable rather than raising. What it cannot promise about is a
-        composition wiring something else or a read cancelled under a redraw, and neither of
-        those may cost the owner the list.
+        The broad `except` is `_host_remote_block`'s trade, made for the same screen. A default
+        kept in `config.toml` raises while that file cannot be read. Its line is then left out,
+        and the owner keeps the list.
         """
         block = ""
         for setting in self.backend.remote_control_defaults.values():

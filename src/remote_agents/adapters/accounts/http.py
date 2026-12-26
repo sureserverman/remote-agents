@@ -13,8 +13,11 @@ own module maps its documented answers.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import http.client
 import logging
+import secrets
 import threading
 import urllib.error
 import urllib.request
@@ -140,7 +143,7 @@ class KeyedReader:
             _LOG.debug("%s; answering unreadable", fault.bare())
             answer = self._unread(note=LimitsNote.KEY_REFUSED if fault.code == 401 else None)
             hold = fault.hold
-        answer = replace(answer, key_label=label)
+        answer = replace(answer, key_label=label, key_mark=_mark(key))
         self._remembered = (asked_at, hold, answer)
         return answer
 
@@ -154,6 +157,15 @@ class KeyedReader:
             note=note,
             key_fault=key_fault,
         )
+
+
+#: Made anew in each process and kept nowhere, so a mark says nothing outside it.
+_MARK_SECRET = secrets.token_bytes(32)
+
+
+def _mark(key: str) -> str:
+    """The same for the same key, and no way back to it (`AccountLimits.key_mark`)."""
+    return hmac.new(_MARK_SECRET, key.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
 
 
 def first_key(sources: Sequence[KeySource], entry_names: tuple[str, ...]) -> tuple[str, str] | None:

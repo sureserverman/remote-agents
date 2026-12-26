@@ -1689,24 +1689,28 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     moved. The last line is kept without a terminator when the file has none, so that is what
     it gets back. A key on its own line keeps its own line ending; an appended one borrows the
     terminator of the line before it and, when that line was the file's unterminated last, the
-    absence moves down with it.
+    absence moves down with it. The key may stand in quotes, and keeps them.
     """
     lines = [f"{part}\n" for part in text.split("\n")]
     lines[-1] = lines[-1][:-1]
     if not lines[-1]:
         lines.pop()
-    key_line = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    named = "(?:{0}|\"{0}\"|'{0}')".format(re.escape(key))
+    key_line = re.compile(rf"^\s*{named}\s*=")
     # What stands before the value and after it is the owner's: an indent, a comment. A value of
     # another shape than one word or one plain string has its whole line replaced.
     parts = re.compile(
-        rf"^(\s*{re.escape(key)}[ \t]*=[ \t]*)"
+        rf"^(\s*{named}[ \t]*=[ \t]*)"
         r"""(?:"[^"\\]*"|'[^']*'|[^\s"'#\[{]+)([ \t]*(?:#.*)?)$"""
     )
 
     header = _LIMITS_HEADER if table == "limits" else _table_header(table)
     start = next((index for index, item in enumerate(lines) if header.match(item)), None)
     if start is None:
-        raise ConfigError(f"{table} must be a TOML table")
+        raise ConfigError(
+            f"cannot change {table}.{key}: the file needs a [{table}] line of its own,"
+            " with one key on each line under it"
+        )
     end = next(
         (index for index in range(start + 1, len(lines)) if _ANY_HEADER.match(lines[index])),
         len(lines),

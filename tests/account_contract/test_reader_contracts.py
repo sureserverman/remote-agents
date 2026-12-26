@@ -56,6 +56,20 @@ def test_the_key_is_sent_in_one_header_that_no_redirect_carries(
         assert list(key_places(request)) == ["Authorization"]
 
 
+def test_a_reading_tells_its_key_from_another_and_holds_none(monkeypatch, account, reading) -> None:
+    """A replaced key may be another account's, under the same label (BL-198)."""
+
+    def answered(key: str):  # noqa: ANN202
+        host = Host(reading.answers.__getitem__)
+        return read(monkeypatch, account, host, HeldKey(key), at=reading.read_at)
+
+    first, again, other = answered("key-one"), answered("key-one"), answered("key-two")
+
+    assert first.key_mark and first.key_mark == again.key_mark != other.key_mark
+    assert "key-one" not in first.key_mark
+    assert first.key_mark not in repr(first)
+
+
 def test_the_first_source_that_holds_a_key_is_the_one_used(monkeypatch, account, reading) -> None:
     host = Host(reading.answers.__getitem__)
 

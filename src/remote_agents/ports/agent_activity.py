@@ -107,6 +107,19 @@ class ActivityKind(Enum):
     LIMIT_REACHED = "limit_reached"
     OUTPUT_LIMIT = "output_limit"
     NEEDS_ANSWER = "needs_answer"
+    MODEL_CHANGED = "model_changed"
+    """The session answers with another model from now on (BL-200). `FEED_ONLY`.
+
+    It fails the second bar above for a phone and is not sent to one. It is a line in the feed
+    because an agent can change it without the owner: OpenCode's own dialog did on 2026-12-25.
+    """
+
+
+FEED_ONLY = frozenset({ActivityKind.MODEL_CHANGED})
+"""The kinds that are stored and shown in the feed, and sent to nobody.
+
+They say nothing about what the agent is doing, so none of them counts as a session's newest
+news: a question, a limit stop or a paused turn stands as it did before one."""
 
 
 class AskClass(Enum):

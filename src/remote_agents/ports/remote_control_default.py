@@ -54,12 +54,11 @@ class RemoteControlDefaultPort(Protocol):
     """
 
     async def read(self) -> RemoteControlDefault:
-        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails
-        (`OFF` where the choice is kept in our `config.toml`).
+        """This provider's stored default, or `PROVIDER_DEFAULT` for every way reading fails.
 
-        Never raises. A surface calls this to draw a row, and a row has one branch for a
-        reading and none for a traceback -- the same contract `HostRemoteControl.status`
-        carries for the same reason.
+        Where the choice is kept in our `config.toml`, a file that cannot be read raises
+        instead, as for every setting kept there: a row then says so, and a launch takes it for
+        `OFF`.
         """
         ...
 

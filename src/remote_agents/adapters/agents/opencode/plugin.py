@@ -280,6 +280,7 @@ export default {
       "session.text.ended",
       "permission.asked",
       "form.created",
+      "session.model.selected",
     ];
     // One turn per conversation: whether it ended, and the last text it wrote. A replay of the
     // terminal event must not deliver the same completion twice; the next start re-arms it,
@@ -342,6 +343,23 @@ export default {
         return typeof data.action === "string"
           ? {hook_event_name: "permission.asked", session_id: root, permission: data.action, detail}
           : {hook_event_name: "permission.asked", session_id: root, detail};
+      }
+      if (event.type === "session.model.selected") {
+        // The names of the two models, and of their providers where that changed: the same
+        // model of another provider is another bill. It also fires when only the effort changed.
+        const now = data.model;
+        const before = data.previous;
+        if (!now || typeof now.id !== "string") return null;
+        if (!before || typeof before.id !== "string") {
+          return {hook_event_name: "session.model.selected", session_id: root, detail: now.id};
+        }
+        const moved = before.providerID !== now.providerID;
+        if (!moved && before.id === now.id) return null;
+        const name = (model) => (moved ? `${model.providerID}/${model.id}` : model.id);
+        return {
+          hook_event_name: "session.model.selected", session_id: root,
+          detail: `${name(before)} \\u2192 ${name(now)}`,
+        };
       }
       // `form.created`: the first field's description, else its title. The options are a menu
       // and stay out, exactly as an `AskUserQuestion`'s options do for Claude.

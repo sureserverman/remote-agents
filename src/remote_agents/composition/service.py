@@ -149,6 +149,7 @@ from remote_agents.composition.tui import (
 )
 from remote_agents.config import (
     AppConfig,
+    read_auto_rollover,
     read_resume_after_limit,
     read_resume_interrupted,
 )
@@ -161,7 +162,12 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import (
+    FEED_ONLY,
+    ActivityConfidence,
+    ActivityKind,
+    AgentActivity,
+)
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.folder_bindings import FolderBindings
@@ -1544,7 +1550,8 @@ def _hold_paused_turns(
         if activity.paused:
             held[activity.session_id] = (activity, moment)
         else:
-            held.pop(activity.session_id, None)
+            if activity.kind not in FEED_ONLY:
+                held.pop(activity.session_id, None)
             passing.append(activity)
     markers = composition.turn_markers
     for session_id, (paused, since) in list(held.items()):
@@ -1667,7 +1674,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             except Exception:
                 _LOG.exception("recording an activity observation failed; delivery continues")
     try:
-        await composition.channels.deliver(activities)
+        await composition.channels.deliver([a for a in activities if a.kind not in FEED_ONLY])
     except Exception:
         _LOG.exception("delivering activity notifications failed")
     await _retry_waiting_messages(composition, activities)
@@ -2261,7 +2268,7 @@ def compose_service(
                 terminal=terminal,
                 binder=thread_binder,
                 ready=permission_apply.wait_ready,
-                enabled=backend.auto_rollover.read,
+                enabled=_rollover_switch(config.path or paths.config_path),
                 project_paths=projects.paths,
                 adopt_templates=adopt_templates(descriptors),
                 note_rollable=profiles_that_roll_over_with_a_note(descriptors),
@@ -2341,6 +2348,15 @@ def _restart_resume_switch(path: Path) -> Callable[[], Awaitable[bool]]:
 
     async def read() -> bool:
         return await asyncio.to_thread(read_resume_interrupted, path, when_unsure=False)
+
+    return read
+
+
+def _rollover_switch(path: Path) -> Callable[[], Awaitable[bool]]:
+    """The service's read of the rollover switch: fresh, and off on any doubt -- it launches."""
+
+    async def read() -> bool:
+        return await asyncio.to_thread(read_auto_rollover, path)
 
     return read
 

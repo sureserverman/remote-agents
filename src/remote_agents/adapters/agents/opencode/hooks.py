@@ -47,12 +47,14 @@ INSTALLED_EVENTS = (
     "session.execution.failed",
     "permission.asked",
     "form.created",
+    "session.model.selected",
 )
 """The event types the generated plugin acts on.
 
 These are the wire names either handler acts on. v1 delivers two of them (`session.idle`,
 `permission.asked`); v2 adds the turn edges, the two ways a turn ends without finishing, and the
-form ask, all measured on 2.5.1 (`docs/acceptance-2026-12-14-opencode-events.md`). The licence
+form ask, all measured on 2.5.1 (`docs/acceptance-2026-12-14-opencode-events.md`), and the change
+of a session's model (BL-200). The licence
 below keys on normalized names, and the provider-contract test pins the mapping between the two
 vocabularies, so a subscription that stops delivering fails there rather than going quiet.
 `permission.replied` fired too and is deliberately absent: nothing here needs to know how the
@@ -160,6 +162,11 @@ HOOK_LICENCE = HookLicence(
                 kind=ActivityKind.NEEDS_ANSWER,
                 detail_fields=("detail",),
             ),
+            # The plugin writes the detail from the two models' names and nothing else.
+            "session.model.selected": EventLicence(
+                kind=ActivityKind.MODEL_CHANGED,
+                detail_fields=("detail",),
+            ),
         }
     ),
     # Both completions name OpenCode's own session, the conversation a restart resumes; the
@@ -177,7 +184,12 @@ HOOK_LICENCE = HookLicence(
     # The same limit reasoning as Codex's, for the same reason: nothing in this stream tells a
     # rate limit from an ordinary finish, so neither limit kind is claimed.
     reports=frozenset(
-        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+        {
+            ActivityKind.COMPLETED,
+            ActivityKind.INTERRUPTED,
+            ActivityKind.NEEDS_ANSWER,
+            ActivityKind.MODEL_CHANGED,
+        }
     ),
     identity=HookIdentity.PAYLOAD_CONVERSATION,
     conversation_root=opencode_session_id,
@@ -192,6 +204,7 @@ HOOK_LICENCE = HookLicence(
         "session.execution.failed",
         "permission.asked",
         "form.created",
+        "session.model.selected",
     ),
     # One server loads the plugin several times, and every copy delivers every v2 event.
     once_per_event_field="event_id",

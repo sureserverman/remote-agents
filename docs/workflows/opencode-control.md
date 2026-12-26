@@ -95,7 +95,7 @@ failure alert remains unclaimed.
   handler only.
 - **Steps:**
   1. The v2 handler subscribes to `session.execution.started|succeeded|interrupted|failed`,
-     `session.text.ended`, `permission.asked` and `form.created`, filtered to managed
+     `session.text.ended`, `permission.asked`, `form.created` and `session.model.selected`, filtered to managed
      conversations and dropping sub-agents. The shared service loads several copies of the
      plugin; one sends each event, and the spool counts each event id once. Each deliverable record is written by a bounded local
      child (5 s wait); every path is guarded so the plugin can lose one record but not disturb
@@ -107,7 +107,11 @@ failure alert remains unclaimed.
      `interrupted` notice and is not a completion; `failed` ends the marker and announces
      nothing (retries are not failures; a terminal failed notice is unclaimed). Neither limit
      kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
-     question detail into the same activity pipeline.
+     question detail into the same activity pipeline. A `session.model.selected` that names another
+     model records `model_changed` with both names, and with both providers where the provider
+     changed. For the first model a session is given it has the new name alone. It is one line in
+     the console's Feed, whoever or whatever made the change. The bot
+     does not send it, and a question, a limit stop or a paused turn stands as it did before.
   3. On launch, OpenCode 2 runs on its shared background service, started when it is stopped:
      the pane is `opencode --session <id>`, and a 0600 binding names the session's conversation.
      When that service is turned off in OpenCode's settings, the session gets a per-session

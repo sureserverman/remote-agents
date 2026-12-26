@@ -248,3 +248,49 @@ async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) 
 
     assert notifier.delivered == [ask]
     assert _SESSION in composition.paused_turns
+
+
+def test_a_model_change_does_not_wake_a_paused_session() -> None:
+    composition = _composition()
+    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
+    change = _activity(ActivityKind.MODEL_CHANGED)
+
+    assert _hold_paused_turns(composition, [change], now=1.0) == [change]
+    assert _SESSION in composition.paused_turns
+
+
+async def test_a_model_change_is_stored_for_the_feed_and_not_sent_to_the_owner(tmp_path) -> None:
+    """It is one line in the Feed (BL-200). The phone is for what waits on the owner."""
+    spool = tmp_path / "activity"
+    spool.mkdir()
+    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
+        json.dumps(
+            {
+                "session_id": _SESSION,
+                "event": "session.model.selected",
+                "kind": "model_changed",
+                "confidence": "reported",
+                "detail": "deepseek \u2192 kimi",
+                "observed_at": _PAUSED_AT.isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
+    notifier = _Notifier()
+    try:
+        store = SQLiteActivityStore(connection)
+        composition = ServiceComposition(
+            channels_over(SimpleNamespace(notifier=notifier)),
+            None,
+            None,
+            activity_directory=spool,
+            activity_store=store,
+        )
+        await _watch_activity_once(composition)
+        (row,) = await store.recent(limit=5)
+    finally:
+        connection.close()
+
+    assert (row.kind, row.detail) == (ActivityKind.MODEL_CHANGED, "deepseek \u2192 kimi")
+    assert notifier.delivered == []

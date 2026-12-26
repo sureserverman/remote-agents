@@ -242,13 +242,11 @@ async def test_the_rollover_switch_defaults_off_and_round_trips_through_the_conf
 
 
 @pytest.mark.parametrize(
-    ("setting_for", "asked", "default"),
-    [("ConfigRolloverSetting", True, False), ("ConfigEarlyResetSetting", "off", "1h")],
+    ("setting_for", "asked"),
+    [("ConfigRolloverSetting", True), ("ConfigEarlyResetSetting", "off")],
 )
-async def test_a_write_over_a_broken_file_is_not_told_by_the_default(
-    tmp_path: Path, setting_for, asked, default
-) -> None:
-    """The read answers the default there, and a surface would say "it is still" that."""
+async def test_a_broken_file_is_not_told_by_the_default(tmp_path: Path, setting_for, asked) -> None:
+    """A row would draw the default as if the file said so (BL-192)."""
     from remote_agents.composition import limits_source
 
     path = _config(tmp_path, "this is not toml [[[\n")
@@ -256,8 +254,9 @@ async def test_a_write_over_a_broken_file_is_not_told_by_the_default(
 
     with pytest.raises(ConfigError, match="cannot read config.toml"):
         await setting.write(asked)
+    with pytest.raises(ConfigError, match="cannot read config.toml"):
+        await setting.read()
 
-    assert await setting.read() == default
     assert path.read_text(encoding="utf-8") == "this is not toml [[[\n"
 
 
@@ -482,3 +481,17 @@ async def test_a_provider_accounts_switch_is_a_key_of_its_own_table(tmp_path: Pa
     await account.write("on")
 
     assert (await account.read(), await twin.read()) == ("on", "off")
+
+
+async def test_the_rollover_pass_and_its_rows_take_a_broken_file_for_off(tmp_path: Path) -> None:
+    """The Settings row says that it could not be read; what acts on the switch stays idle."""
+    from remote_agents.application.rollover_book import _switch_on
+    from remote_agents.composition.limits_source import ConfigRolloverSetting
+    from remote_agents.composition.service import _rollover_switch
+
+    path = _config(tmp_path, _CONFIG + "\n[rollover]\nauto_rollover = true\n")
+    setting = ConfigRolloverSetting(path)
+    assert await _rollover_switch(path)() is await _switch_on(setting) is True
+
+    path.write_text(path.read_text(encoding="utf-8") + "broken = = 1\n", encoding="utf-8")
+    assert await _rollover_switch(path)() is await _switch_on(setting) is False
