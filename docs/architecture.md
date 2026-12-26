@@ -68,9 +68,9 @@ tests in `tests/architecture/`.
 (DEC-046), in declaration order, as derived from the type on 2026-12-18:
 `sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
 `refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
-`shared_server`, `limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`shared_server`, `limits`, `account_limits`, `close_usage_readers`, `last_words`, `mark_at`,
 `forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
-`limits_sources`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
+`limit_accounts`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
 `auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
 `unbound_watch`, `permission_failures`, `max_label_length`.
 `tests/architecture/test_frontends_share_one_backend.py` pins the count; read it there, not
@@ -132,7 +132,7 @@ any more — absence is a declared field checked as `is None`, which is what
 `tests/architecture/test_frontends_share_one_backend.py` rule 2 exists to keep true.
 
 **One field's values live in the operator's file rather than in the composition.** Each
-entry of `limits_sources` (ARCH-10) holds a `ports.limits_source` port. Claude's decides
+entry of `limit_accounts` with a switch holds a `ports.limits_source` port (DEC-200). Claude's decides
 whether the service reads the owner's Claude credential and calls Anthropic on a timer, so its
 value is
 `limits.claude_limits_source` in `config.toml` — `"status-line"` | `"usage-api"`, default
@@ -531,10 +531,11 @@ field, and no frontend edit.
   `adapters/agents/<provider>/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode,
   Cursor and Antigravity declare a limits switch. Claude declares a Remote Control default in its own
   file, and Antigravity one in `config.toml`.
-- **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
+- **Carried on `Backend`.** `limit_accounts: Mapping[AccountId, LimitAccountSetting]`
+  (`application/limit_accounts.py`), one entry per agent that publishes limits, and
   `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
-  (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry
-  per declaring descriptor. A limits port is `composition/limits_source.ConfigChoiceSetting`
+  (`application/provider_settings.py`), in registry order. `compose_backend` builds the
+  entries from the descriptors; an account whose agent declares no switch has none. A limits port is `composition/limits_source.ConfigChoiceSetting`
   over the spec's key in the file the config was loaded from. A Remote Control port is the
   same object `SessionService` reads at launch. Empty is a host with no such switch, and
   draws no row; there is no "unavailable" row for a switch nobody declared.
