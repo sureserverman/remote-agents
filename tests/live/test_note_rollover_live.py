@@ -60,6 +60,7 @@ import tempfile
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from uuid import uuid4
@@ -78,7 +79,7 @@ from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
-from remote_agents.application.rollover import _note_first_message
+from remote_agents.application.rollover import NOTE_FIRST_TYPED, _note_first_message
 from remote_agents.application.session_actions import NOTE_ROLLOVER, rollover_outcome
 from remote_agents.composition.service import (
     _ROLLOVER_POLL_SECONDS,
@@ -92,6 +93,7 @@ from remote_agents.config import load_config
 from remote_agents.domain.models import ProfileId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
+from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.production import ProductionPaths
 
 from .test_opencode_activity_plugin import _MODEL_VARIABLE, _requirements, _run_opencode
@@ -308,6 +310,13 @@ async def _note_drive(harness, paths: ProductionPaths, connection, repo: Path, p
         rollover = await backend.rollovers.latest_for(predecessor)
         if rollover is not None and rollover.state in TERMINAL:
             break
+        if rollover is not None and rollover.state is RolloverState.ADOPTING:
+            # BL-169: while the successor's first turn runs -- before its own finished turn
+            # is adopted -- the old session is still running, not stopped early.
+            states = {item.session_id: item.state for item in await sessions.list_sessions()}
+            assert states[predecessor] is SessionState.RUNNING, (
+                "the predecessor was stopped before the successor's own finished turn"
+            )
         await asyncio.sleep(_POLL_SECONDS)
     events = [] if rollover is None else await backend.rollovers.events(rollover.id)
     diagnosis = (
@@ -320,6 +329,24 @@ async def _note_drive(harness, paths: ProductionPaths, connection, repo: Path, p
 
     records = {item.session_id: item for item in await sessions.list_sessions()}
     assert records[predecessor].state is SessionState.ENDED, diagnosis
+    if str(profile) == "codex":
+        # The composition's thread binder is on the path: the successor's own bound turn is
+        # stored exact (1), never the folder-and-time fallback's 0.
+        typed = next(e.created_at for e in events if e.detail == NOTE_FIRST_TYPED)
+        rows = connection.execute(
+            "SELECT observed_at, exact FROM agent_activity WHERE session_id = ? AND kind = ?"
+            " ORDER BY activity_id",
+            (str(successor), ActivityKind.COMPLETED.value),
+        ).fetchall()
+        assert rows and all(exact == 1 for _, exact in rows), (
+            "the successor's own thread-bound finished turn was not stored exact",
+            rows,
+        )
+        assert datetime.fromisoformat(rows[0][0]) >= typed, (
+            "the adopting turn was not reported after the first message was typed",
+            rows,
+            typed,
+        )
     # Asked, not hoped for: whether a model restates a fact unasked is its own choice (Codex
     # 0.171.0 answered "I have the project code word available" on 2026-11-20). The question is
     # typed once the successor's adopting turn is over, so the answer comes from the note.

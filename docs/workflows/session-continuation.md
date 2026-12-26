@@ -360,7 +360,11 @@ qualification remains an independent final gate.
      the successor's own launch folder), once; `first message typed` is recorded before the
      keys.
   5. A finished turn the successor reports at or after that record is its adoption:
-     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session.
+     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session. For an agent
+     whose hooks are filed by payload thread (Codex), only a turn of the successor's own
+     thread counts — one whose thread is bound to the session or is its resume source; a turn
+     the folder-and-time fallback filed under it is not its own and does not adopt (DEC-147
+     as amended 2026-12-26, BL-169). Every other agent counts any reported finished turn.
 - **Postconditions:** COMPLETED; the rows show the lineage (`continued as #N`); the note's
   folder is gone. Short of it: `predecessor-not-idle` (not idle within 10 minutes of the press, or a note
   written by a session that never went idle again), `request-stale` (a press, or a written note,
@@ -382,8 +386,14 @@ qualification remains an independent final gate.
   Nothing is typed into a
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
-  stopped before its successor's finished turn.
-- **Last verified:** 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 1.2):
+  stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
+  its own exact finished turn (BL-169).
+- **Last verified:** 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 2.3):
+  one live real Codex note rollover with the thread binder wired
+  (`docs/acceptance-codex-note-rollover-thread.md`): the predecessor stayed running while the
+  successor's first turn ran and was stopped after its own exact turn; unit and integration
+  tests cover the late fallback-filed turn and the unbound timeout. Was: 2026-12-26 on branch
+  `backlog-sweep` (backlog-sweep Sub-plan 2, Task 1.2):
   unit tests of the two-field first message and the note folder below the repository's top, and
   `tests/e2e/test_note_rollover.py` and `tests/e2e/test_terminal_rollover.py` on real tmux with
   fake agents. Was: 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Task 3.3): one
