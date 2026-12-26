@@ -949,13 +949,13 @@ def test_a_lapsed_login_and_the_switch_beside_it_both_say_grok() -> None:
     assert "calls Cursor" in spec.labels["usage-api"], "the on label still names whose server"
 
 
-def test_a_missing_ollama_key_names_ollama_cloud_and_not_opencode() -> None:
+def test_an_account_with_no_key_says_where_to_set_one_and_names_no_agent() -> None:
     """ "sign in to opencode" sent the owner wrong."""
     rows = _account_row(OllamaCloudReader(()).limits())
 
     for drawn in (_tui(rows, 120), _telegram(rows, 0)):
-        assert "sign in to Ollama Cloud" in drawn
-        assert "sign in to opencode" not in drawn
+        assert "no key found, set one in Settings" in drawn
+        assert "sign in" not in drawn
 
 
 def test_a_one_line_row_whose_switch_would_fill_it_says_so_beside_the_agent_s_name() -> None:

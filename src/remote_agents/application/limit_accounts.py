@@ -6,13 +6,41 @@ each account with its switch and hands the pairs down; a surface draws them and 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, fields
 
 from remote_agents.ports.agent_usage import AgentLimits
-from remote_agents.ports.limit_account import AccountId, AccountLimits, RowLayout
+from remote_agents.ports.limit_account import (
+    AccountId,
+    AccountLimits,
+    EnteredKeys,
+    KeyFileFault,
+    RowLayout,
+)
 from remote_agents.ports.limits_source import LimitsSourcePort
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+
+
+@dataclass(frozen=True, slots=True)
+class KeysHeld:
+    """Where an account's key is kept now, by the places' names alone."""
+
+    places: tuple[str, ...] = ()
+    """The label of each place that holds one, in the order they are looked in."""
+
+    fault: KeyFileFault | None = None
+    """Why the file of the owner's own keys was not read, where it was not."""
+
+    @property
+    def used(self) -> str | None:
+        """The place whose key a reading uses, or None with no key."""
+        return self.places[0] if self.places else None
+
+
+def key_line(held: KeysHeld) -> str:
+    """Where an account's key comes from, for `doctor`."""
+    said = f"uses {held.used}" if held.used else "no key found"
+    return said if held.fault is None else f"{said}; the key file {held.fault.value}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +55,19 @@ class LimitAccountSetting:
     port: LimitsSourcePort | None = None
     """The stored value behind `spec`, present exactly when it is."""
 
+    keys: EnteredKeys | None = None
+    """Where the owner's own key for it is entered, or None for an agent's plan, which takes no
+    key. It cannot be read back here."""
+    key_labels: tuple[str, ...] = ()
+    """Every place its key may be kept, in the order they are looked in."""
+    keys_held: Callable[[], Awaitable[KeysHeld]] | None = None
+    """Which of those hold one now. Never raises."""
+
     def __post_init__(self) -> None:
         if (self.spec is None) != (self.port is None):
             raise ValueError("an account has a switch and its stored value, or neither")
+        if len({self.keys is None, not self.key_labels, self.keys_held is None}) != 1:
+            raise ValueError("an account says all there is to say of its key, or takes none")
 
 
 def switched_accounts(

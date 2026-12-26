@@ -167,6 +167,12 @@ class AccountLimits:
     live: bool = False
     qualified: bool = True
 
+    key_label: str | None = None
+    """The `KeySource.label` of the place whose key was used, or None when none was."""
+
+    key_fault: KeyFileFault | None = None
+    """Why the file of the owner's own keys was not read, when no other place held a key."""
+
 
 class AccountReader(Protocol):
     """Reads one provider account."""

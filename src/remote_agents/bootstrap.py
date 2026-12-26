@@ -1048,7 +1048,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         hooks=_hooks_lines(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
-        limit_accounts=_limits_source_lines(config),
+        limit_accounts=_limits_source_lines(config, paths),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
         remote_control=_remote_control_lines(paths),
@@ -1141,20 +1141,26 @@ def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
         return None
 
 
-def _limits_source_lines(config) -> dict[str, str]:
+def _limits_source_lines(config, paths: ProductionPaths) -> dict[str, str]:
     """Which source each declared limits switch names, worded with its cost, by config key.
 
     One loop over the specs the verticals declare (BL-164), so a new switch is reported with no
     edit here. The value is the loaded config's, where a refused file is worth reporting; the
     sentence is the spec's own (`LimitsSourceSpec.report`), so a credential file and the host
     it names stay spelled in the vertical that reads them. A provider account's line is under
-    `limit_accounts.<its id>`, where its switch is kept.
+    `limit_accounts.<its id>`, where its switch is kept, and ends with the place its key is kept,
+    by the place's name alone.
     """
     from remote_agents.adapters.accounts import registry as accounts
+    from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
     from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.limit_accounts import key_line
+    from remote_agents.composition.limit_accounts import key_sources, keys_held
 
     lines: dict[str, str] = {}
-    for descriptor in provider_descriptors():
+    agents = provider_descriptors(opencode_home=paths.home, pi_home=paths.home)
+    entered = EnteredKeyFile(paths.account_keys_path)
+    for descriptor in agents:
         spec = descriptor.limits_source
         if spec is None:
             continue
@@ -1163,9 +1169,9 @@ def _limits_source_lines(config) -> dict[str, str]:
     for account in accounts.account_descriptors():
         spec = account.switch
         value = config.limit_accounts.get(spec.config_key)
-        lines[f"limit_accounts.{account.id}"] = spec.report[
-            value if value in spec.cycle else spec.default
-        ]
+        said = spec.report[value if value in spec.cycle else spec.default]
+        held = keys_held(account, key_sources(account, agents, entered))
+        lines[f"limit_accounts.{account.id}"] = f"{said} · {key_line(held)}"
     return lines
 
 

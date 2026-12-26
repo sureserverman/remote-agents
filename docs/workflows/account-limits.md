@@ -29,14 +29,17 @@ whichever agent spends it. Human review is still required before these become ca
   2. One press writes the next value and asks nothing. The rules of a press are WF-SET-001's.
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
-- **Ollama Cloud's key** is the one OpenCode stores for it. It is read at each request and never copied, and
-  it is sent to ollama.com only, at most once a minute from each process that shows limits. With no key there,
-  or one that ollama.com refuses, the limits row says `sign in to Ollama Cloud`.
+- **An account's key** is looked for in OpenCode's login store, then in Pi's, then among the keys the owner
+  entered (`account-keys.json`), and the first one found is used. It is read at each request and never copied,
+  and it is sent to the account's own host only, at most once a minute from each process that shows limits.
+  A value Pi would run or expand (`!…`, `$NAME`) is no key: nothing is run. The limits row says what is wrong:
+  `no key found, set one in Settings`, `OpenCode's key was refused`, or `the key file is not private`.
 - **A file from before 0.98.0** may say `opencode_limits_source = "ollama-cloud"`. It reads as Ollama Cloud on
   and OpenCode off. Nothing rewrites the file until a press on either row, which writes Ollama Cloud's key first
   and OpenCode's second.
 - **Postconditions:** `config.toml` holds the value, and `remote-agents doctor` says it on that switch's line:
-  the key's name for `[limits]`, `limit_accounts.<account>` for `[limit_accounts]`.
+  the key's name for `[limits]`, `limit_accounts.<account>` for `[limit_accounts]`. A provider account's line
+  also names the place its key is read from.
 - **Side effects:** One write to `config.toml`, or two for the old value above.
 - **Refusals:**
   - The value is not the one the row showed: nothing is written and the row is drawn again.
@@ -70,14 +73,14 @@ whichever agent spends it. Human review is still required before these become ca
      drawn (`month 71%`), the pace of the week.
   4. Enter opens a row: every window with its reset, how old the reading is and where it came from, and the
      banked resets. For a withheld reading it lists what else the switch can be. Enter again closes it.
-     A row that has none of these, such as `sign in to Ollama Cloud`, has nothing to open: the cursor
+     A row that has none of these, such as `no key found, set one in Settings`, has nothing to open: the cursor
      steps over it.
   5. A narrow pane stacks the same rows in the same order, one window to a line, so there the slot names no
      extra window. A low one draws one line for each account.
   6. `/limits` has one section for each row and says what an opened row says. The Sessions block has one line
      for each row, with its fullest window.
 - **An account with no figures** keeps its place and says why in words: `no reading yet`, `unreadable`,
-  `sign in to …`, or `… limits: withheld, see Settings`.
+  `sign in to …`, `… limits: withheld, see Settings`, or what is wrong with its key (WF-LIM-001).
 - **Postconditions:** none.
 - **Side effects:** A reload asks each account that is on. Ollama Cloud, Grok's and Antigravity's are asked at
   most once a minute.

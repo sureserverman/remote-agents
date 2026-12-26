@@ -39,6 +39,7 @@ class _DoctorPaths:
         self.config_path = config_path
         self.home = config_path.parent
         self.environment_path = config_path.parent / "telegram.env"
+        self.account_keys_path = config_path.parent / "account-keys.json"
         self.environment_path.write_text(
             "REMOTE_AGENTS_TELEGRAM_BOT_TOKEN=test-token\n"
             "REMOTE_AGENTS_OWNER_USER_ID=7\n"
@@ -711,7 +712,7 @@ def test_doctor_reports_each_provider_account_with_what_its_value_reads_and_call
     assert main(["doctor", "--json"]) == 0
 
     report = json.loads(capsys.readouterr().out)
-    assert report["limit_accounts.stand-in"] == expected
+    assert report["limit_accounts.stand-in"] == f"{expected} · no key found"
     assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
     assert report["healthy"] is True
 

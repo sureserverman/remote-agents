@@ -50,7 +50,7 @@ from remote_agents.ports.agent_usage import (
     UsageWindow,
 )
 from remote_agents.ports.git_checkout import GitSummary
-from remote_agents.ports.limit_account import AccountLimits, RowLayout
+from remote_agents.ports.limit_account import AccountLimits, KeyFileFault, RowLayout
 from remote_agents.ports.rollover_store import (
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
@@ -1521,6 +1521,14 @@ ends it, and a row has room for one phrase. `LimitsNote.OFF` has no phrase: it h
 """
 
 
+_NO_KEY = "no key found, set one in Settings"
+_KEY_REFUSED = "{label} was refused"
+_KEY_FILE_UNREADABLE = "the key file cannot be read"
+_KEY_FILE_NOT_PRIVATE = "the key file is not private"
+"""What a provider account's row says when no key could be used. Which way the file is not private
+is for `doctor` and the key's own step in Settings, which have the room."""
+
+
 WITHHELD_IN_SETTINGS = "withheld, see Settings"
 """What `UNQUALIFIED` reads as beside its switch's title: another of its values may answer."""
 
@@ -1546,6 +1554,13 @@ def _absence_phrase(entry: AccountLimits | None, name: str, switch: SwitchView |
         return f"{switch.title}: {WITHHELD_IN_SETTINGS}"
     if entry.note is LimitsNote.SIGN_IN:
         return _SIGN_IN.format(name=entry.login or name)
+    if entry.note is LimitsNote.NO_KEY:
+        return _NO_KEY
+    if entry.note is LimitsNote.KEY_REFUSED:
+        return _KEY_REFUSED.format(label=entry.key_label or "the key")
+    if entry.key_fault is not None:
+        unreadable = entry.key_fault is KeyFileFault.UNREADABLE
+        return _KEY_FILE_UNREADABLE if unreadable else _KEY_FILE_NOT_PRIVATE
     return _ABSENCE_WORDS[entry.absence]
 
 

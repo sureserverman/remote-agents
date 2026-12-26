@@ -819,12 +819,14 @@ section is the operator summary.
   state, and never runs `opencode pair --remote --yes` without an owner press for that call.
 - **The Ollama Cloud plan.** Settings **Ollama Cloud** toggles `ollama-cloud` in
   `[limit_accounts]` (`off` default). On reads the `ollama-cloud` key OpenCode stores in
-  `~/.local/share/opencode/auth.json`, in place and never copied, and asks
+  `~/.local/share/opencode/auth.json`, else the one Pi stores in `~/.pi/agent/auth.json`, in place
+  and never copied, else the owner's own in `~/.config/remote-agents/account-keys.json`, and asks
   `https://ollama.com/api/balance` at most once a minute in each process that shows limits (the
   service, and each open console, keeps its own minute); `doctor` reports it on its
-  `limit_accounts.ollama-cloud` line as `on (reads the ollama-cloud key in an agent's login store and calls ollama.com)`.
-  `sign in to Ollama Cloud` means OpenCode holds no `ollama-cloud` key, or
-  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the
+  `limit_accounts.ollama-cloud` line as `on (reads your stored Ollama Cloud key and calls ollama.com)`,
+  followed by the place the key is read from. `no key found` means that no place holds one (run
+  `opencode auth login` for Ollama Cloud), and `OpenCode's key was refused` that ollama.com
+  refused the one OpenCode holds. To turn it off, press the
   row until it reads `off`, or set the key to `"off"`; its limits row then goes away. Until
   0.97.0 this was OpenCode's switch at `ollama-cloud` (DEC-170). A file that still says so
   reads as this account on and OpenCode's own switch off, and the first press on either row

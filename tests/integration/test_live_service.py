@@ -760,6 +760,7 @@ class _DoctorPaths:
         self.config_path = config_path
         self.home = config_path.parent
         self.environment_path = config_path.parent / "telegram.env"
+        self.account_keys_path = config_path.parent / "account-keys.json"
         self.environment_path.write_text(
             "REMOTE_AGENTS_TELEGRAM_BOT_TOKEN=test-token\n"
             "REMOTE_AGENTS_OWNER_USER_ID=7\n"

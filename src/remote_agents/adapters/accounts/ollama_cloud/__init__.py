@@ -38,9 +38,7 @@ def descriptor() -> AccountDescriptor:
             default="off",
             report={
                 "off": "off",
-                "on": (
-                    "on (reads the ollama-cloud key in an agent's login store and calls ollama.com)"
-                ),
+                "on": "on (reads your stored Ollama Cloud key and calls ollama.com)",
             },
         ),
         entry_names=ENTRY_NAMES,

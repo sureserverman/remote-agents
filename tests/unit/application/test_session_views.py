@@ -28,7 +28,7 @@ from account_rows import agent_accounts, agent_rows
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
-from remote_agents.application.limit_accounts import agent_account
+from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short
 from remote_agents.application.rollover_book import RolloverBook
@@ -86,7 +86,12 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import RowLayout
+from remote_agents.ports.limit_account import (
+    AccountId,
+    AccountLimits,
+    KeyFileFault,
+    RowLayout,
+)
 from remote_agents.ports.rollover_store import TRUST_HOLD, TRUSTED_WAITING
 
 _NOW = datetime(2026, 8, 22, 12, 0, tzinfo=UTC)
@@ -1314,6 +1319,30 @@ def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:
     )
 
     assert row.absence == UNREADABLE
+
+
+@pytest.mark.parametrize(
+    ("said", "phrase"),
+    [
+        ({"note": LimitsNote.NO_KEY}, "no key found, set one in Settings"),
+        (
+            {"note": LimitsNote.KEY_REFUSED, "key_label": "OpenCode's key"},
+            "OpenCode's key was refused",
+        ),
+        ({"note": LimitsNote.KEY_REFUSED, "key_label": "own key"}, "own key was refused"),
+        ({"key_fault": KeyFileFault.LINK}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.NOT_OWNED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.SHARED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.UNREADABLE}, "the key file cannot be read"),
+    ],
+)
+def test_an_account_with_no_usable_key_says_which_way(said: dict, phrase: str) -> None:
+    account = AccountId("example")
+    reading = AccountLimits(account, absence=LimitsAbsence.UNREADABLE, **said)
+
+    (row,) = limit_rows([reading], [LimitAccountSetting(account, "Example", RowLayout.WINDOWS)])
+
+    assert row.absence == phrase
 
 
 def test_every_note_is_either_no_row_or_a_phrase_of_its_own() -> None:

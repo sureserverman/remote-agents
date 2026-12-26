@@ -212,7 +212,7 @@ class Source:
 def test_the_first_source_that_holds_a_key_answers_and_no_later_one_is_read() -> None:
     sources = Source(None), Source(KEY), Source("another")
 
-    assert first_key(sources, ("entry",)) == KEY
+    assert first_key(sources, ("entry",)) == (KEY, Source.label)
     assert [source.asked for source in sources] == [1, 1, 0]
     assert first_key(sources[:1], ("entry",)) is None
     assert first_key((), ("entry",)) is None
