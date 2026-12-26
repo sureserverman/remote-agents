@@ -189,16 +189,16 @@ async def test_a_drag_of_the_divider_moves_it_and_keeps_the_heights(tmp_path: Pa
                 (divider, start), [(divider - n, start - min(n, up)) for n in range(1, 14)]
             )
             divider -= 13
-            now = await console.until(
-                lambda now, before=before: (
-                    now[0]["pane_width"] < before[0]["pane_width"]
-                    and [pane["pane_height"] for pane in now] == heights
-                ),
-                f"the divider dragged from row {start}",
-            )
-            assert now[0]["pane_width"] == before[0]["pane_width"] - 13
             # Twice: tmux's own at the press, and ours at the release.
-            assert await console.tmux("show-options", "-gv", "@resized") == "xx"
+            for _ in range(100):
+                if await console.tmux("show-options", "-gv", "@resized") == "xx":
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError(f"the drag from row {start} was never let go")
+            now = await console.panes()
+            assert now[0]["pane_width"] == before[0]["pane_width"] - 13
+            assert [pane["pane_height"] for pane in now] == heights, f"from row {start}"
 
 
 async def test_another_session_s_borders_still_drag(tmp_path: Path) -> None:
@@ -206,6 +206,8 @@ async def test_another_session_s_borders_still_drag(tmp_path: Path) -> None:
     async with _attached(tmp_path, session="ra-other") as console:
         before = await console.panes()
         column, border = before[1]["pane_left"] + 20, before[2]["pane_top"] - 1
+        # At a height that is not its share, so a release that reached the console would show.
+        await console.tmux("resize-pane", "-t", "ra-console:0.1", "-y", "7")
 
         await console.drag((column, border), [(column, border - n) for n in range(1, 6)])
 
@@ -213,3 +215,8 @@ async def test_another_session_s_borders_still_drag(tmp_path: Path) -> None:
             lambda now: now[1]["pane_height"] == before[1]["pane_height"] - 5,
             "the border did not follow the pointer",
         )
+        await asyncio.sleep(0.3)
+        height = await console.tmux(
+            "display-message", "-p", "-t", "ra-console:0.1", "#{pane_height}"
+        )
+        assert height == "7", "a drag in another session resized the console"

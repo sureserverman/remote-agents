@@ -1639,8 +1639,10 @@ def console_border_drag_args(
     - **The release of the divider.** The border beside the projects pane still drags, and
       `resize-pane -M` also takes up a row border the pointer crosses on the way, or began on,
       where the two meet. So the end of such a drag issues the column's shares again. The
-      divider follows the pointer, so that release is on a border, unless the divider was
-      pulled to the window's edge: heights moved on that drag wait for the next resize.
+      divider follows the pointer, so that release is on a border, unless the pointer is let go
+      on the status bar or the divider was pulled to the window's edge: heights moved on that
+      drag wait for the next resize. Only the shares in *column* are issued; the limits pane
+      fits its own height again on the resize this makes.
 
     A mouse binding is the whole server's, so each names the console. `-t =` is the pane under
     the event, and in the console only the column's panes are `pane_at_right`; borders in every
