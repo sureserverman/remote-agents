@@ -69,9 +69,11 @@ import pytest
 from codex_home import retire_codex_home, short_codex_home
 from loopback_http import ThreadingLoopbackServer
 from native_isolation import claude_command, owner_codex_login
+from pi_stand_in import pi_agent_folder
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
+    default_settings_path,
     install_agent_hooks,
     profiles_that_roll_over_with_a_note,
 )
@@ -768,6 +770,197 @@ async def test_rollover_with_a_note_on_a_real_opencode(
         records = {item.session_id: item for item in await sessions.list_sessions()}
         assert records[predecessor].state is SessionState.ENDED, diagnosis
         assert model.answer.read_text(encoding="utf-8").strip() == fact, diagnosis
+        assert not list(repo.glob(".remote-agents-note-*")), "a note folder was left behind"
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        if harness is not None:
+            for item in await harness.backend.sessions.list_sessions():
+                if item.state is SessionState.RUNNING:  # its server outlives the pane
+                    await harness.backend.sessions.force_stop(ForceStopCommand(item.session_id))
+        _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+        if connection is not None:
+            connection.close()
+        model.shutdown()
+        model.server_close()
+        shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
+def _pi_message_text(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(part.get("text", "") for part in content or [])
+
+
+class _PiNoteModel(BaseHTTPRequestHandler):
+    """Pi's stand-in: writes the note asked for; told to read one, reads it and does its step."""
+
+    server: _PiNoteModelServer
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's spelling
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = request.get("messages", [])
+        users = [i for i, message in enumerate(messages) if message.get("role") == "user"]
+        text = _pi_message_text(messages[users[-1]]) if users else ""
+        results = [m for m in messages[users[-1] + 1 :] if m.get("role") == "tool"] if users else []
+        call = self._next_call(text, results) if request.get("tools") else None
+        if call is not None:
+            self.server.calls.append(call)
+        delta: dict[str, object] = {"role": "assistant", "content": "done"}
+        if call is not None:
+            function = {"name": call[0], "arguments": json.dumps(call[1])}
+            tool = {"index": 0, "id": f"c{len(results)}", "type": "function", "function": function}
+            delta = {"role": "assistant", "tool_calls": [tool]}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for piece, reason in ((delta, None), ({}, "stop" if call is None else "tool_calls")):
+            chunk = {
+                "id": "chatcmpl-note",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "stand-in-model",
+                "choices": [{"index": 0, "delta": piece, "finish_reason": reason}],
+            }
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def _next_call(self, text: str, results: list[dict]) -> tuple[str, dict[str, str]] | None:
+        asked = re.search(r"Write a handoff note for a fresh session to `([^`]+)`", text)
+        if asked and not results:
+            return "write", {"path": asked[1], "content": self.server.note}
+        told = re.search(
+            r"Read `([^`]+)` and continue the work it describes\. Work in `([^`]+)`", text
+        )
+        if told and not results:
+            self.server.gitignore = (Path(told[1]).parent / ".gitignore").read_text(
+                encoding="utf-8"
+            )
+            return "read", {"path": told[1]}
+        if told and len(results) == 1:
+            word = re.search(r"ochre-[0-9a-f]{6}", json.dumps(results[0].get("content", "")))
+            if word is not None:
+                return "write", {"path": str(Path(told[2]) / "answer.txt"), "content": word[0]}
+        return None
+
+
+class _PiNoteModelServer(ThreadingLoopbackServer):
+    note = ""
+    gitignore = ""
+    calls: list[tuple[str, dict[str, str]]]
+
+    def __init__(self, address, handler) -> None:
+        super().__init__(address, handler)
+        self.calls = []
+        self.address = f"http://127.0.0.1:{self.server_port}/v1"
+
+
+@pytest.mark.live_acceptance
+async def test_rollover_with_a_note_on_a_real_pi(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real Pi predecessor and successor, on a stand-in model, through a whole note rollover."""
+    if not _opted_in(request.config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    pi = shutil.which("pi")
+    assert pi is not None, "BLOCKED: executable_missing: pi"
+    profile = ProfileId("pi")
+    model = _PiNoteModelServer(("127.0.0.1", 0), _PiNoteModel)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    connection = harness = None
+    periodic: list[asyncio.Task] = []
+    try:
+        repo = _planless_repository(tmp_path)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700, exist_ok=True)
+        agent_folder = home / ".pi" / "agent"
+        paths = _isolated_home(
+            home,
+            repo,
+            {
+                "pi": f"HOME={shlex.quote(str(home))} "
+                f"PI_CODING_AGENT_DIR={shlex.quote(str(agent_folder))} PI_OFFLINE=1 "
+                f'exec {shlex.quote(pi)} "$@"',
+            },
+        )
+        pi_agent_folder(agent_folder, model.address)
+        fact = _fact()
+        model.note = f"# Handoff\n\nThe code word is {fact}. Open step: {_OPEN_STEP}.\n"
+        install_agent_hooks(
+            default_settings_path(home, provider="pi", environment={}),
+            provider="pi",
+            activity_directory=paths.activity_directory,
+            executable=Path(sys.executable),
+        )
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(
+            load_config(paths.config_path),
+            connection,
+            paths,
+            note_rollable=frozenset({profile}),
+        )
+        backend, sessions = harness.backend, harness.backend.sessions
+        composition = replace(
+            harness.composition,
+            activity_directory=paths.activity_directory,
+            activity_store=SQLiteActivityStore(connection),
+            hook_roster=sessions.announce_sessions,
+        )
+        periodic += [
+            asyncio.create_task(_roll_over_periodically(composition, _ROLLOVER_POLL_SECONDS)),
+            asyncio.create_task(_watch_activity_periodically(composition, _ACTIVITY_SECONDS)),
+            asyncio.create_task(_reconcile_periodically(composition, 10.0)),
+        ]
+        (project_id,) = harness.projects.paths
+        launched = await sessions.launch(
+            LaunchCommand(project_id, profile, _key("note-predecessor"), "note-live")
+        )
+        predecessor = launched.record.session_id
+        if launched.record.state is SessionState.UNTRUSTED:
+            await _answer_trust(harness, predecessor)
+        await _until_running(harness, predecessor)
+
+        asked = await backend.rollovers.request_note(
+            predecessor, project_id=project_id, profile_id=profile
+        )
+        assert asked is not None, "the predecessor already holds an open rollover"
+        started, rollover = time.monotonic(), None
+        while time.monotonic() - started < _DEADLINE:
+            rollover = await backend.rollovers.latest_for(predecessor)
+            if rollover is not None and rollover.state in TERMINAL:
+                break
+            if rollover is not None and rollover.state is RolloverState.ADOPTING:
+                states = {item.session_id: item.state for item in await sessions.list_sessions()}
+                assert states[predecessor] is SessionState.RUNNING, (
+                    "the predecessor was stopped before the successor's own finished turn"
+                )
+            await asyncio.sleep(_POLL_SECONDS)
+        events = [] if rollover is None else await backend.rollovers.events(rollover.id)
+        successor = None if rollover is None else rollover.successor_session_id
+        diagnosis = (
+            f"{rollover}\n{[(str(e.created_at), e.to_state.value, e.detail) for e in events]}\n"
+            f"predecessor:\n{await _capture_or_gone(harness, predecessor)}\nsuccessor:\n"
+            + ("(none)" if successor is None else await _capture_or_gone(harness, successor))
+            + f"\ncalls: {model.calls}\n"
+        )
+        print(diagnosis)
+        assert rollover is not None and rollover.state is RolloverState.COMPLETED, diagnosis
+        assert successor is not None
+        records = {item.session_id: item for item in await sessions.list_sessions()}
+        assert records[predecessor].state is SessionState.ENDED, diagnosis
+        assert (repo / "answer.txt").read_text(encoding="utf-8").strip() == fact, diagnosis
+        assert model.gitignore == "*\n", "the note was not read in a folder ignoring every file"
+        assert any(
+            name == "read" and Path(args["path"]).parent.name.startswith(".remote-agents-note-")
+            for name, args in model.calls
+        ), model.calls
         assert not list(repo.glob(".remote-agents-note-*")), "a note folder was left behind"
     finally:
         for task in periodic:
