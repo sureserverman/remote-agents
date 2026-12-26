@@ -300,7 +300,10 @@ async def test_the_console_bar_does_not_keep_an_on_that_a_broken_file_ended(tmp_
     """No session starts connected while the file is broken, so the bar may not go on saying it."""
     path = _file(tmp_path, ON)
     async with Console(path) as shown:
-        await shown.pilot.pause()
+        for _ in range(200):
+            await shown.pilot.pause(0.05)
+            if "agy on" in drawn_status(shown.app):
+                break
         assert "agy on" in drawn_status(shown.app)
         path.write_text(path.read_text() + "broken = = 1\n")
         await shown.app.screen._reload_remote_control_defaults()

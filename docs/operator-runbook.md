@@ -2364,7 +2364,7 @@ The four sentences this table used to quote ("The agent has finished its work.")
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is
 the drift a runbook is least able to afford — it is read when something is wrong.
 
-All five are the agent reporting on itself, and each may carry at most one bounded, escaped
+The five that are sent are the agent reporting on itself, and each may carry at most one bounded, escaped
 line of what it last said. **Since 2026-09-06 that line is drawn collapsed**, inside a
 `<blockquote expandable>` the owner opens with a tap, so it is one gesture away rather than on
 screen — the headline and the session's identity are what a glance gives them. A notification
