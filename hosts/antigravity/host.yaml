@@ -1,292 +1,116 @@
-# Antigravity: facts measured by scripts/probes/antigravity-probe.py in throwaway HOMEs
-# (agy 1.6.4, no login and no model). Probe keys only; the host layer's own keys are
-# added when that layer is built. Where these differ from the docs, the measurement
-# stands.
 host: antigravity
 out: plugins/antigravity/planning
 probe_script: scripts/probes/antigravity-probe.py
 probe_date: '2026-12-26'
-# Measured by `agy plugin validate --json`: a SKILL.md body over 24000 bytes warns and only
-# the first 24000 bytes are loaded. The build splits the two long trunks to fit.
 skill_load_max_bytes: 24000
-# Measured on 1.6.4 (antigravity-probe.py --case loader):
-#   - a root plugin.json with skills/<name>/SKILL.md, agents/<name>.md and a root
-#     hooks.json installs with `agy plugin install <dir>` and lists with
-#     `agy plugin list --json`; the listed path sits under
-#     ~/.gemini/config/plugins/<name> in a throwaway HOME;
-#   - strict validation rejects a scalar `tools:` field on an agent and warns for a
-#     skill body over 24000 bytes: only the first 24000 bytes are loaded;
-#   - a YAML tool array (native names read_file/run_command/search_web/...),
-#     excludeDefaultComponents: true and grouped Stop + PreInvocation hooks pass strict;
-#   - `agy plugin disable` / `enable` move the plugin's `enabled` flag;
-#   - two installed plugins carrying the same skill name are both listed, so the
-#     duplicate is visible from the listed origins.
-# Skill invocation is by bare slash name; skill files name the installed plugin folder
-# through <planning-plugin> because no environment variable substitutes it in prose.
 rewrites:
-  # Skills and agents name the plugin root through core's placeholder; each skill says
-  # below where that folder is.
-  - glob: '**/*.md'
-    pattern: '\$\{CLAUDE_PLUGIN_ROOT\}'
-    replace: '<planning-plugin>'
-  # This host's agents are registered by their bare names (no planning: namespace).
-  - glob: '**/*.md'
-    pattern: '\bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b'
-    replace: '\1'
-  # Native skill slash commands use the skill's bare name.
-  - glob: '**/*.md'
-    pattern: '/planning:([a-z][a-z0-9-]*)'
-    replace: '/\1'
-  # The handoff protocol names Claude Code's adopt command; say how this host asks.
-  - glob: references/handoff-protocol.md
-    pattern: '\(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)'
-    replace: '(on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)'
-  # Recovery and status-line instructions: keep Antigravity's route, not Claude Code's
-  # excluded hook scripts or transcript paths.
-  - glob: skills/executing-plans/references/session-handoff.md
-    pattern: '`\.\./scripts/context-usage\.py` reads this session''s transcript\s+\(`~/\.claude/projects/<cwd-slug>/<session>\.jsonl`\) and reports the exact context in use — the\s+last main-thread turn''s `input \+ cache_read \+ cache_creation` tokens, not a guess — against\s+the limit below, the point where Claude Code compacts, plus the context each `Stage N green`\s+commit in this session cost:'
-    replace: |-
-      `../scripts/context-usage.py` reads this session's recorded usage and reports the exact
-      context in use — input, cache-read and cache-write tokens from the last main-thread turn,
-      not a guess — against the limit below, the point where this host compacts, plus the
-      context each `Stage N green` commit in this session cost:
-  - glob: skills/executing-plans/references/session-handoff.md
-    pattern: '\*\*The window\.\*\* `--window N` wins\. Next comes the live window: on Claude Code 2\.1\.288\+ the\s+planning mod has `\.claude/plan-context\.json`[\s\S]*?Gitignore it with the state file\.'
-    replace: |-
-      **The window.** `--window N` wins. Next comes the live window: when host status-line
-      telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
-      pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
-      the window only when its `session_id` matches this session, its `window` is a positive
-      integer, and its `updated` is under 15 minutes old. Links and non-regular files are
-      refused. Gitignore it with the state file.
-  - glob: skills/executing-plans/references/session-handoff.md
-    pattern: 'the tokens at which Claude Code compacts\s+this session'
-    replace: the tokens at which this host compacts this session
-  - glob: skills/executing-plans/references/session-handoff.md
-    pattern: '- \*\*Claude Code:\*\* the card arrives by itself\.[\s\S]*?`run-card\.py --root <repo root>`\.'
-    replace: |-
-      - **Antigravity:** print the card with the command above; after a verified compaction
-        boundary the plugin's recovery adapter reads the same card on the next request once
-        (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`.
-  - glob: agents/design-handoff-reproducer.md
-    pattern: 'You have Read/Write/Edit/Bash\.'
-    replace: 'You have `read_file`/`write_file`/`edit_file`/`run_command`.'
-  # Skills name the plugin root as <planning-plugin>; nothing substitutes it on
-  # Antigravity, so each skill says where its installed folder is.
-  - glob: skills/*/SKILL.md
-    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n)'
-    replace: |-
-      \1
-      > On Antigravity, `<planning-plugin>` is this plugin's installed folder: the folder
-      > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
-      > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
-      > quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
-      > persist the pending question and stop safely. A timeout or cancellation is never
-      > consent.
-  # Agent research text names the native web tool before generic tool rewrites.
-  - glob: agents/architecture-researcher.md
-    pattern: 'a context7 doc fetch'
-    replace: a `search_web` fetch
-  - glob: agents/architecture-researcher.md
-    pattern: '\(use a context7 MCP tool only if one is\s+actually present in your tool set; your default research tools are WebFetch and\s+WebSearch\)'
-    replace: (use `search_web` only if it is actually present in your tool set; it is your default research tool)
-  - glob: agents/architecture-researcher.md
-    pattern: 'you never Write or Edit files\. Bash is for read-only'
-    replace: you never write or edit files. `run_command` is for read-only
-  # Antigravity's native tools replace Claude Code's names in instructions (the
-  # migration guide maps Read/Glob/Grep to read_file, Edit to edit_file, Write to
-  # write_file, Bash to run_command, WebSearch/WebFetch to search_web).
-  - glob: '**/*.md'
-    pattern: '\bWebSearch\s*/\s*WebFetch\b'
-    replace: search_web
-  - glob: '**/*.md'
-    pattern: '\bWebFetch\b'
-    replace: search_web
-  - glob: '**/*.md'
-    pattern: '\bWebSearch\b'
-    replace: search_web
-  - glob: '**/*.md'
-    pattern: '\bBash\b'
-    replace: run_command
-  # Agents resolve references through the installed plugin folder with read_file and
-  # run_command (quote a path with spaces); no Claude cache or Glob tool exists here.
-  - glob: agents/code-reviewer.md
-    pattern: '<!-- reference-resolution-contract -->[\s\S]*?<!-- /reference-resolution-contract -->'
-    replace: |
-      <!-- reference-resolution-contract -->
-      ## Reference resolution — check the path, not the placeholder
+- glob: '**/*.md'
+  pattern: \$\{CLAUDE_PLUGIN_ROOT\}
+  replace: <planning-plugin>
+- glob: '**/*.md'
+  pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
+  replace: \1
+- glob: '**/*.md'
+  pattern: /planning:([a-z][a-z0-9-]*)
+  replace: /\1
+- glob: references/handoff-protocol.md
+  pattern: \(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)
+  replace: (on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)
+- glob: skills/executing-plans/references/session-handoff.md
+  pattern: '`\.\./scripts/context-usage\.py` reads this session''s transcript\s+\(`~/\.claude/projects/<cwd-slug>/<session>\.jsonl`\) and reports the exact context in use — the\s+last main-thread turn''s `input \+ cache_read \+ cache_creation` tokens, not a guess — against\s+the limit below, the point where Claude Code compacts, plus the context each `Stage N green`\s+commit in this session cost:'
+  replace: '`../scripts/context-usage.py` reads this session''s recorded usage and reports the exact
 
-      `<planning-plugin>` is this plugin's installed folder (by default
-      `~/.gemini/config/plugins/planning`). **Confirm each named reference exists with
-      `read_file` before relying on it**; use `run_command` (`ls`, `find`, or `test -e`,
-      quoting any path that has spaces) when you need a directory check. If one is missing
-      — the folder is superseded or partially installed — fall back to the installed
-      plugin folder or a dev checkout found from the working directory, and say which one
-      you used:
+    context in use — input, cache-read and cache-write tokens from the last main-thread turn,
 
-      1. the **installed plugin** — `find ~/.gemini/config/plugins -path '*planning*/<the
-         reference path after <planning-plugin>/>'`
-      2. a **dev checkout** — `find <working directory> -path '*planning/<the same path>'`
+    not a guess — against the limit below, the point where this host compacts, plus the
 
-      Keep that suffix exactly as the reference is written in this file rather than
-      guessing a shape; this plugin keeps references at more than one depth.
+    context each `Stage N green` commit in this session cost:'
+- glob: skills/executing-plans/references/session-handoff.md
+  pattern: '\*\*The window\.\*\* `--window N` wins\. Next comes the live window: on Claude Code 2\.1\.288\+ the\s+planning mod has `\.claude/plan-context\.json`[\s\S]*?Gitignore it with the state file\.'
+  replace: '**The window.** `--window N` wins. Next comes the live window: when host status-line
 
-      **Open with `DEGRADED REVIEW — <references that could not be read>` as the FIRST LINE
-      of your output whenever any named reference went unread.** Not a closing caveat: a
-      degraded run and a complete one are otherwise identical in shape, so the disclosure
-      has to arrive before the content, not after it.
-      <!-- /reference-resolution-contract -->
-  - glob: agents/design-handoff-reproducer.md
-    pattern: '<!-- reference-resolution-contract -->[\s\S]*?<!-- /reference-resolution-contract -->'
-    replace: |
-      <!-- reference-resolution-contract -->
-      ## Reference resolution — check the path, not the placeholder
+    telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
 
-      `<planning-plugin>` is this plugin's installed folder (by default
-      `~/.gemini/config/plugins/planning`). **Confirm each named reference exists with
-      `read_file` before relying on it**; use `run_command` (`ls`, `find`, or `test -e`,
-      quoting any path that has spaces) when you need a directory check. If one is missing
-      — the folder is superseded or partially installed — fall back to the installed
-      plugin folder or a dev checkout found from the working directory, and say which one
-      you used:
+    pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
 
-      1. the **installed plugin** — `find ~/.gemini/config/plugins -path '*planning*/<the
-         reference path after <planning-plugin>/>'`
-      2. a **dev checkout** — `find <working directory> -path '*planning/<the same path>'`
+    the window only when its `session_id` matches this session, its `window` is a positive
 
-      Keep that suffix exactly as the reference is written in this file rather than
-      guessing a shape; this plugin keeps references at more than one depth.
+    integer, and its `updated` is under 15 minutes old. Links and non-regular files are
 
-      **Open with `DEGRADED REPRODUCTION — <references that could not be read>` as the
-      FIRST LINE of your output whenever any named reference went unread.** Not a closing
-      caveat: a degraded run and a complete one are otherwise identical in shape, so the
-      disclosure has to arrive before the content, not after it.
-      <!-- /reference-resolution-contract -->
-  # Agents carry no model or effort pin: an Antigravity agent has no such field (the
-  # migration guide says to drop them), so it runs on the session's model.
-  - glob: agents/*.md
-    pattern: '^(model|effort): .*\n'
-    replace: ''
-  # Explicit tool arrays with Antigravity's native tool names (measured by the migration
-  # guidance and accepted by `agy plugin validate --strict`). An omitted tools field
-  # gets only a small read-only default set, so every role lists its tools.
-  - glob: agents/code-reviewer.md
-    pattern: '^tools: .*$'
-    replace: |-
-      tools:
-        - read_file
-        - run_command
-        - search_web
-  - glob: agents/architecture-researcher.md
-    pattern: '^tools: .*$'
-    replace: |-
-      tools:
-        - read_file
-        - run_command
-        - search_web
-  - glob: agents/design-handoff-reproducer.md
-    pattern: '^tools: .*$'
-    replace: |-
-      tools:
-        - read_file
-        - write_file
-        - edit_file
-        - run_command
-  - glob: agents/code-reviewer.md
-    pattern: '^name: code-reviewer$'
-    replace: |-
-      name: code-reviewer
-      subagent: true
-      mainAgent: false
-      excludeDefaultComponents: true
-  - glob: agents/architecture-researcher.md
-    pattern: '^name: architecture-researcher$'
-    replace: |-
-      name: architecture-researcher
-      subagent: true
-      mainAgent: false
-      excludeDefaultComponents: true
-  - glob: agents/design-handoff-reproducer.md
-    pattern: '^name: design-handoff-reproducer$'
-    replace: |-
-      name: design-handoff-reproducer
-      subagent: true
-      mainAgent: false
-      excludeDefaultComponents: true
-  # Design-handoff delegation on Antigravity: spawn the reproducer with invoke_subagent;
-  # the Claude-only section gate and Playwright MCP line must not ship unchanged.
-  - glob: skills/applying-design-handoff/SKILL.md
-    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
-    replace: |-
-      ## Delegation
+    refused. Gitignore it with the state file.'
+- glob: skills/executing-plans/references/session-handoff.md
+  pattern: the tokens at which Claude Code compacts\s+this session
+  replace: the tokens at which this host compacts this session
+- glob: skills/executing-plans/references/session-handoff.md
+  pattern: '- \*\*Claude Code:\*\* the card arrives by itself\.[\s\S]*?`run-card\.py --root <repo root>`\.'
+  replace: "- **Antigravity:** print the card with the command above; after a verified compaction\n  boundary the plugin's recovery adapter reads the same card on the next request once\n  (wired in Stage 2). For a run in another repo, run `run-card.py --root <repo root>`."
+- glob: skills/*/SKILL.md
+  pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
+  replace: '\1
 
-      Keep input detection, normalization, the inventory, the fidelity map, the
-      reconciliation report, and its sign-off in this session — that's where the judgment
-      lives. Delegate with `invoke_subagent`:
+    > On Antigravity, `<planning-plugin>` is this plugin''s installed folder: the folder
 
-      - **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on
-        browser stacks it renders each slice with Playwright and follows the mock as it builds.
-      - **Platform best-practice** → an installed skill for the target stack where the session
-        has one; elsewhere the reproducer's own standard-components-first judgment. The plugin
-        ships no per-surface UI agent, so there is none to brief.
-      - **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the
-        rubric, and the **Playwright captures** (implementation ± the pack's reference render) —
-        never the implementation diff or this transcript.
-  - glob: skills/applying-design-handoff/references/playwright-capture.md
-    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
-    replace: |-
-      - **In the skill session:** prefer a **Playwright MCP** server if one is installed; if
-        none is loaded, fall back to the headless script.
-      - **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always
-        use the headless-script path via `npx playwright` (see below). It has `run_command`,
-        so it can serve, render, and screenshot without the MCP.
+    > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
+
+    > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
+
+    > quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+
+    > persist the pending question and stop safely. A timeout or cancellation is never
+
+    > consent.'
+- glob: '**/*.md'
+  pattern: \bBash\b
+  replace: run_command
+- glob: skills/applying-design-handoff/SKILL.md
+  pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+  replace: "## Delegation\n\nKeep input detection, normalization, the inventory, the fidelity map, the\nreconciliation report, and its sign-off in this session — that's where the judgment\nlives. Delegate with `invoke_subagent`:\n\n- **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on\n  browser stacks it renders each slice with Playwright and follows the mock as it builds.\n- **Platform best-practice** → an installed skill for the target stack where the session\n  has one; elsewhere the reproducer's own standard-components-first judgment. The plugin\n  ships no per-surface UI agent, so there is none to brief.\n- **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the\n  rubric, and the **Playwright captures** (implementation ± the pack's reference render) —\n  never the implementation diff or this transcript."
+- glob: skills/applying-design-handoff/references/playwright-capture.md
+  pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+  replace: "- **In the skill session:** prefer a **Playwright MCP** server if one is installed; if\n  none is loaded, fall back to the headless script.\n- **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always\n  use the headless-script path via `npx playwright` (see below). It has `run_command`,\n  so it can serve, render, and screenshot without the MCP."
 exclude:
-  # Claude Code's command hooks and status-line installer/chain: Antigravity uses its
-  # native root hooks.json (wired in Stage 2) and its own statusLine setup (Stage 3).
-  - hooks/plan-continue.sh
-  - hooks/run-card.sh
-  - skills/executing-plans/scripts/statusline-install.py
-  - skills/executing-plans/scripts/statusline-install-grok.py
-  - skills/executing-plans/scripts/statusline-chain.sh
-# What the host matrix reports for Antigravity. Provisional until the Stage 2/3 probes;
-# each note names what has and has not been measured.
+- hooks/plan-continue.sh
+- hooks/run-card.sh
+- skills/executing-plans/scripts/statusline-install.py
+- skills/executing-plans/scripts/statusline-install-grok.py
+- skills/executing-plans/scripts/statusline-chain.sh
 features:
-  - id: skills
-    status: native
-    note: 'agy 1.6.4 lists every skill folder an installed plugin ships (probe, loader); a skill body is loaded up to 24000 bytes and the build splits the two long trunks to fit'
-  - id: agents
-    status: equivalent
-    note: 'three core agent roles ship as Antigravity agents/<name>.md with validated tool arrays, subagent/mainAgent flags and excludeDefaultComponents; lost: the per-agent model and effort pins core agents carry, since 1.6.4 agent frontmatter has no such fields (provisional; dispatch is probed in Stage 2)'
-  - id: review-dispatch
-    status: equivalent
-    note: 'planned through Antigravity invoke_subagent with a narrow tool array and a fresh context; not yet exercised against a model (provisional)'
-  - id: parallel-dispatch
-    status: equivalent
-    note: 'planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)'
-  - id: stop-continue
-    status: equivalent
-    note: 'Antigravity Stop hooks answer decision continue with continuationActive and terminationReason; hooks are wired and bounded in Stage 2 (provisional)'
-  - id: handoff-envelope
-    status: native
-    note: 'core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host'
-  - id: plan-progress
-    status: native
-    note: 'core plan-state.py and plan-progress.py ship unchanged in the plugin; every host writes .claude/plan-progress.json'
-  - id: statusline
-    status: equivalent
-    note: 'planned opt-in statusLine command in Antigravity settings rendering the core bar stacked over any existing command; wired in Stage 3 (provisional)'
-  - id: band-pane-mod
-    status: absent
-    note: 'no in-client band or pane contribution verified in 1.6.4; no mod API is documented; Stage 3 offers a plan-view detail route and names any interactive loss'
-  - id: design-sync
-    status: equivalent
-    note: 'a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed'
-  - id: context-usage
-    status: equivalent
-    note: 'planned as a bounded session-reading adapter fed by the statusLine telemetry; calibrated in Stage 2 (provisional)'
-  - id: run-card
-    status: equivalent
-    note: 'planned PreInvocation injectSteps once after a verified compaction boundary; wired and exercised in Stage 2 (provisional)'
-  - id: commands
-    status: equivalent
-    note: 'skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)'
+- id: skills
+  status: native
+  note: agy 1.6.4 lists every skill folder an installed plugin ships (probe, loader); a skill body is loaded up to 24000 bytes and the build splits the two long trunks to fit
+- id: agents
+  status: equivalent
+  note: 'three core roles plus goal-evaluator and general-worker ship as Antigravity agents/<name>.md with validated tool arrays, subagent/mainAgent flags and excludeDefaultComponents; the reviewer declares only read_file and send_message; lost: the per-agent model and effort pins core agents carry, since 1.6.4 agent frontmatter has no such fields (provisional; dispatch is probed in Stage 2)'
+- id: review-dispatch
+  status: equivalent
+  note: planned through Antigravity invoke_subagent with a narrow tool array and a fresh context; not yet exercised against a model (provisional)
+- id: parallel-dispatch
+  status: equivalent
+  note: planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)
+- id: stop-continue
+  status: equivalent
+  note: Antigravity Stop hooks answer decision continue with continuationActive and terminationReason; hooks are wired and bounded in Stage 2 (provisional)
+- id: handoff-envelope
+  status: native
+  note: core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host
+- id: plan-progress
+  status: native
+  note: core plan-state.py and plan-progress.py ship unchanged in the plugin; every host writes .claude/plan-progress.json
+- id: statusline
+  status: equivalent
+  note: planned opt-in statusLine command in Antigravity settings rendering the core bar stacked over any existing command; wired in Stage 3 (provisional)
+- id: band-pane-mod
+  status: absent
+  note: no in-client band or pane contribution verified in 1.6.4; no mod API is documented; Stage 3 offers a plan-view detail route and names any interactive loss
+- id: design-sync
+  status: equivalent
+  note: a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed
+- id: context-usage
+  status: equivalent
+  note: planned as a bounded session-reading adapter fed by the statusLine telemetry; calibrated in Stage 2 (provisional)
+- id: run-card
+  status: equivalent
+  note: planned PreInvocation injectSteps once after a verified compaction boundary; wired and exercised in Stage 2 (provisional)
+- id: commands
+  status: equivalent
+  note: skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)

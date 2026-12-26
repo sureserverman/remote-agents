@@ -6,10 +6,9 @@ excludeDefaultComponents: true
 description: Use to research ONE candidate architecture — a pattern plus concrete module layout — returning cited findings (evidence, directory tree, boundaries, risks). Triggers include "research this architecture option", "evidence this candidate architecture", "validate this project layout".
 tools:
   - read_file
-  - run_command
   - search_web
+  - send_message
 ---
-
 # architecture-researcher
 
 ## Identity
@@ -85,8 +84,7 @@ you have, and mark every finding that depends on that assumption.
 
 ## Rules
 
-- Read-only toward the project: you never write or edit files. `run_command` is for read-only
-  inspection (`ls`, `git log`, dependency-tree listings), never mutation. (run_command could
+- Read-only toward the project: you never write or edit files, and you have no command tool. Use `read_file` for inspection and the parent supplies any git history or command output you need. (run_command could
   technically write; the caller accepts prompt-level enforcement here so you can run
   `git log` and dependency listings — honor it strictly.)
 - Cite in a consistent format: a URL for web evidence, `<path>:<line>` for in-repo

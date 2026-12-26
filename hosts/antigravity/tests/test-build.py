@@ -35,7 +35,8 @@ VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
 NATIVE_TOOLS = {"read_file", "write_file", "edit_file", "run_command", "manage_task",
                 "search_web", "view_file", "find", "glob", "ls", "ask_question",
                 "send_message", "invoke_subagent", "manage_subagents"}
-AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer")
+AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
+          "goal-evaluator", "general-worker")
 SKILLS = ("applying-design-handoff", "architecting-projects", "backlog", "brainstorming",
           "decisions", "executing-plans", "honest-gates", "migrating-plans",
           "planning-projects", "project-maturity", "workflow-spec")
@@ -125,6 +126,7 @@ def check_built_output(out, version):
         "skills/executing-plans/scripts/handoff-envelope.py",
         "skills/executing-plans/scripts/run-card.py",
         "references/handoff-protocol.md", "references/review-catalogs.md",
+        "scripts/dispatch.py",
     ]
     for rel in required_helpers:
         if not (out / rel).is_file():
@@ -159,7 +161,7 @@ def main():
         return 1
 
     problems = check_built_output(OUT, VERSION)
-    check("built layout: manifest version, 11 skills, 3 agents, helpers, resource targets",
+    check("built layout: manifest version, 11 skills, 5 agents, helpers, resource targets",
           not problems, "; ".join(problems[:8]))
 
     # Two fresh builds are byte-identical.

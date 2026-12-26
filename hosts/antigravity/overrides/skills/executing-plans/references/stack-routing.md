@@ -30,25 +30,26 @@ A `Dispatch: NO` task runs inline.
 ## Routing table
 
 Match by what the task touches. Pick the most specific row that fits; fall through to
-spawning a fresh agent when nothing does.
+`general-worker` when nothing does.
 
 Agent names are the bare names Antigravity dispatches with `invoke_subagent`: this
 plugin's agents (`code-reviewer`, `architecture-researcher`, `design-handoff-reproducer`)
 and any installed agent are bare. The table names no other plugin's agent or skill.
 Stack work goes to whatever is **installed**: read the agents and skills the session
 lists, and pick the one whose description matches the task's stack. When none matches,
-spawn a fresh agent working from the task brief alone, and say so in the brief.
+dispatch `general-worker` working from the task brief alone, and say so in the brief.
 `../scripts/validate-stack-routing.py` fails on any row naming an agent or skill this
 plugin does not ship.
 
 | Task / stack signal | Subagent type | Stack skill the subagent loads first |
 |---|---|---|
-| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed agent whose description matches the stack; otherwise a fresh spawned agent | the stack's skill, if one is installed |
+| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed agent whose description matches the stack; otherwise `general-worker` | the stack's skill, if one is installed |
 | Reproduce a Claude Design handoff pack (redesign to spec, any stack) | `design-handoff-reproducer` | `applying-design-handoff` |
 | Research ONE architecture candidate — evidence, layout, libraries (any stack) | `architecture-researcher` | `architecting-projects` (dispatching context only — the skill orchestrates, the agent researches) |
-| Find-and-fix investigation, unknown location | a fresh read-only agent then a fresh spawned agent | — |
+| Find-and-fix investigation, unknown location | `architecture-researcher` then `general-worker` | — |
 | Independent review of an integrated diff | `code-reviewer` | — |
-| Nothing above fits | a fresh spawned agent | — |
+| Fresh goal evaluation at the final gate | `goal-evaluator` | — |
+| Nothing above fits | `general-worker` | — |
 
 When the table names a stack skill, put it in the dispatched agent's prompt
 (`## Stack skill — invoke <skill> first`) so the delegate authors to the stack's
@@ -80,9 +81,9 @@ run the task's `Test:` and write the commit from this session.
 
 The table names this plugin's agents and skills. With `invoke_subagent`, use an
 Antigravity agent's bare role name and a clean brief. When a role is not installed or its
-plugin is disabled, spawn a fresh agent with the role's Markdown body from the installed
-plugin's `agents/` injected as its operating instructions (below its frontmatter), or with
-the skill's `skills/<name>/SKILL.md` text when a skill is needed. Skills load by their
+plugin is disabled, dispatch `general-worker` with the missing role's Markdown body from
+the installed plugin's `agents/` injected as its operating instructions (below its
+frontmatter), or with the skill's `skills/<name>/SKILL.md` text when a skill is needed. Skills load by their
 bare slash name when the plugin is enabled. Resolve the plugin folder through
 `<planning-plugin>` or the installed plugin directory, and confirm the file exists with
 `read_file` before relying on it.

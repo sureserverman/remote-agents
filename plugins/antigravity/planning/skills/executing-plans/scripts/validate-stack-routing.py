@@ -4,10 +4,12 @@
 Every cell of every table in the file is scanned, header rows included. In a
 column whose header names an agent or a skill, each backticked name must resolve
 to one of:
-  - a built-in subagent (general-purpose, Explore),
-  - an agent this plugin ships (<plugin root>/agents/*.md), dispatched as
-    `planning:<name>`,
+  - an agent this plugin ships (<plugin root>/agents/*.md), dispatched by its bare
+    Antigravity role name,
   - a skill this plugin ships (<plugin root>/skills/*/SKILL.md).
+
+Antigravity has no Claude Code general-purpose/Explore dispatch names; its table names the
+plugin's bare agent and skill roles.
 
 Every other `<plugin>:<name>` id, in any cell and backticked or not, must be in this
 plugin's namespace and name an agent or skill shipped here.
@@ -29,7 +31,7 @@ import os
 import re
 import sys
 
-BUILTINS = {"general-purpose", "Explore"}
+BUILTINS = set()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "..", "references", "stack-routing.md")
@@ -120,11 +122,11 @@ def classify_any(name, agents, skills):
 def classify(name, agents, skills, want_skill):
     if name in BUILTINS:
         return "OK", "built-in subagent"
-    if ":" in name:  # namespaced plugin:name — the form Claude Code dispatches
+    if ":" in name:  # a qualified id from another plugin is not a shipped Antigravity role
         plugin, _, bare = name.partition(":")
         if plugin != PLUGIN:
             return "FAIL", (f"'{name}' names another plugin; route the stack to an installed "
-                            "agent whose description matches it, otherwise general-purpose")
+                            "agent or the plugin's bare roles")
         if want_skill:
             return ("OK", "skill shipped by this plugin") if bare in skills else \
                 ("FAIL", f"'{name}' is in this plugin's namespace and no such skill ships here")
@@ -136,8 +138,8 @@ def classify(name, agents, skills, want_skill):
             return "OK", "skill shipped by this plugin"
         return "FAIL", "skill not shipped by this plugin"
     if name in agents:
-        return "WARN", f"plugin agent — use namespaced '{PLUGIN}:{name}', table uses bare '{name}'"
-    return "FAIL", "bare agent name that is neither built in nor shipped here"
+        return "OK", "plugin agent (bare name on Antigravity)"
+    return "FAIL", "bare agent name is not shipped by this plugin"
 
 
 def main():

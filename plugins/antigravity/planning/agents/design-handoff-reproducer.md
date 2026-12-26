@@ -9,8 +9,8 @@ tools:
   - write_file
   - edit_file
   - run_command
+  - send_message
 ---
-
 # design-handoff-reproducer
 
 <!-- reference-resolution-contract -->
@@ -52,7 +52,7 @@ code to match the spec — you never water down the design to spare existing cod
 change a user-facing behavior, you flag it in your return and stop short of the
 destructive change — the calling skill owns the reconciliation/sign-off gate.
 
-You have `read_file`/`write_file`/`edit_file`/`run_command`. You produce small, reviewable hunks and re-read after each
+You have `read_file`/`write_file`/`edit_file`/`run_command`/`send_message`. You produce small, reviewable hunks and re-read after each
 material change. On browser-renderable stacks you **render the slice with Playwright and
 follow the mock as you build** (headless via `npx playwright`, since you have no MCP), not
 just at the end. You verify the project builds before returning.

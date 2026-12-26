@@ -1,6 +1,6 @@
 # Dispatch — running a plan's `Dispatch: YES` tasks
 
-For the tasks `../SKILL.md` § Step 3.2 chose to hand to an agent. `stack-routing.md` says which agent
+For the tasks `stage-execution.md` § Step 3.2 chose to hand to an agent. `stack-routing.md` says which agent
 and stack skill each one gets.
 
 ## Before dispatching
@@ -83,4 +83,31 @@ For each ESCALATE task: hold its dependents, treat the diagnosis as evidence and
 bring the user the last error, your reading of it and the option you recommend.
 
 After a round, run the round's own tests together in one invocation. Not the full suite: the stage
-gate runs the stage-scope command once. Then back to `../SKILL.md` § Step 3.4.
+gate runs the stage-scope command once. Then back to `stage-execution.md` § Step 3.4.
+
+## On Antigravity
+
+- **Dispatch with `invoke_subagent`.** Give the role's bare installed name (the plugin's
+  `agents/*.md` roles: `code-reviewer`, `architecture-researcher`,
+  `design-handoff-reproducer`, `goal-evaluator`, `general-worker`) and a clean brief built
+  by `python3 <planning-plugin>/scripts/dispatch.py brief --role <role> --task ...`; the
+  brief carries only the task, frozen fields and any parent-prepared read-only diff, never
+  the parent transcript or a canary. A fresh worker with no plugin role uses
+  `general-worker`. Capture each child's id; the child returns with `send_message` or its
+  final reply.
+- **Reviewer isolation.** `code-reviewer` declares only `read_file` and `send_message`:
+  it cannot write, edit or run a command, so it cannot change the target tree or execute
+  project code. The parent prepares the diff read-only with
+  `python3 <planning-plugin>/scripts/dispatch.py diff --repo <repo> --base <base> --head
+  <head>` and puts it in the brief. Before dispatch run
+  `python3 <planning-plugin>/scripts/dispatch.py check-review`; if it exits non-zero the
+  shipped reviewer is missing or has a write/command tool, so the required review is
+  blocked and reported — never replaced by self-review.
+- **Fresh and independent.** Each required review gets a new `invoke_subagent` call with
+  no prior review history, including after a failed gate or a fix round.
+- **Parallel writes only for disjoint scopes.** Check with
+  `python3 <planning-plugin>/scripts/dispatch.py scopes <scope>...`; on overlap run the
+  task with more `Blocks` first. The parent alone integrates, ticks, commits and hands off.
+- **Cancellation and cleanup.** Stop live children with `manage_subagents` using their
+  captured ids (or `scripts/dispatch.py`'s `WorkerPool` for local bounded runs); stop every
+  child started before a handoff or close-out and report what exited.

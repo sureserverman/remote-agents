@@ -46,7 +46,8 @@ IDENTITY_FILE = "agent-plugin.json"
 NATIVE_TOOLS = {"read_file", "write_file", "edit_file", "run_command", "manage_task",
                 "search_web", "view_file", "find", "glob", "ls", "ask_question",
                 "send_message", "invoke_subagent", "manage_subagents"}
-AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer")
+AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
+          "goal-evaluator", "general-worker")
 EXAMPLE_LINKS = {
     "skills/workflow-spec/SKILL.md": {"skills/workflow-spec/auth.md"},
     "skills/planning-projects/references/plan-parser.md": {
@@ -268,7 +269,8 @@ def check_built(built, bin_path):
                 "skills/executing-plans/scripts/context-usage.py",
                 "skills/executing-plans/scripts/handoff-envelope.py",
                 "skills/executing-plans/scripts/run-card.py",
-                "references/handoff-protocol.md", "references/review-catalogs.md"]
+                "references/handoff-protocol.md", "references/review-catalogs.md",
+                "scripts/dispatch.py"]
     for rel in required:
         if not (built / rel).is_file():
             problems.append(f"missing required helper {rel}")

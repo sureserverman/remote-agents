@@ -76,7 +76,7 @@ def resolve_targets(rel, text):
     """(targets, missing): internal plugin file paths a built markdown file names."""
     base = Path(rel).parent
     out = set()
-    for m in re.finditer(r"<planning-plugin>/((?:skills|lib|hooks|references)/[A-Za-z0-9_./-]+)",
+    for m in re.finditer(r"<planning-plugin>/((?:skills|lib|hooks|references|scripts)/[A-Za-z0-9_./-]+)",
                          text):
         out.add(m.group(1))
     for m in re.finditer(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", text):
@@ -85,7 +85,7 @@ def resolve_targets(rel, text):
             continue
         if raw.endswith((".py", ".sh", ".md")):
             out.add(os.path.normpath(str(base / raw)))
-    for m in re.finditer(r"`((?:skills|lib|hooks|references)/[A-Za-z0-9_./-]+\.(?:py|sh|md))`",
+    for m in re.finditer(r"`((?:skills|lib|hooks|references|scripts)/[A-Za-z0-9_./-]+\.(?:py|sh|md))`",
                          text):
         raw = m.group(1)
         # A path without the plugin-root prefix may live at the plugin root or against
@@ -97,7 +97,7 @@ def resolve_targets(rel, text):
         if not raw.startswith(".."):
             out.add(raw if raw.split("/")[0] in ("skills", "lib", "hooks", "references")
                     else raw)
-    return {r for r in out if r and r.split("/")[0] in ("skills", "lib", "hooks", "references")}
+    return {r for r in out if r and r.split("/")[0] in ("skills", "lib", "hooks", "references", "scripts")}
 
 
 def main():
@@ -123,9 +123,9 @@ def main():
                if f.get("severity") in ("error", "warning")]
         check("agy plugin validate --strict --json accepts the generated tree",
               r.returncode == 0 and not bad, (r.stderr + str(bad))[:500])
-        check("validator counted 11 skills and 3 agents",
+        check("validator counted 11 skills and 5 agents",
               report.get("components", {}).get("skills") == 11
-              and report.get("components", {}).get("agents") == 3,
+              and report.get("components", {}).get("agents") == 5,
               repr(report.get("components")))
     else:
         print("SKIP  agy is not installed — strict loader validation not run here")
@@ -180,8 +180,9 @@ def main():
         rel = p.relative_to(OUT).as_posix()
         text = p.read_text()
         for target in sorted(resolve_targets(rel, text)):
-            if target in EXAMPLE_LINKS.get(rel, set()) or "/tests/" in f"/{target}":
-                continue  # tests are intentionally left out of generated host builds
+            if target in EXAMPLE_LINKS.get(rel, set()) or "/tests/" in f"/{target}" \
+                    or target == "scripts/run-tests.sh":
+                continue  # tests and the repo-level runner are outside the plugin build
             if not (OUT / target).exists():
                 missing.append(f"{rel}: {target}")
     check("every shipped script and reference target exists", not missing,
