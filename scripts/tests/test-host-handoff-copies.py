@@ -17,6 +17,7 @@ BUILDS = {
     "codex": os.path.join(REPO, "plugins", "codex", "planning"),
     "grok": os.path.join(REPO, "plugins", "grok", "planning"),
     "opencode": os.path.join(REPO, "packages", "opencode"),
+    "antigravity": os.path.join(REPO, "plugins", "antigravity", "planning"),
 }
 FAILURES = []
 

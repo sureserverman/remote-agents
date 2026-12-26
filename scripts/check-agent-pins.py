@@ -106,9 +106,12 @@ def frontmatter(text):
 
 
 # Hosts whose agent files take no model or effort field.
-UNPINNED_HOSTS = ("grok", "opencode")
+UNPINNED_HOSTS = ("grok", "opencode", "antigravity")
 # Where each of them ships its built agents (read with the HOST-PIN rule only).
-BUILT_AGENTS = {"grok": "plugins/grok/planning/agents", "opencode": "packages/opencode/agents"}
+BUILT_AGENTS = {"grok": "plugins/grok/planning/agents",
+                "opencode": "packages/opencode/agents",
+                "antigravity": "plugins/antigravity/planning/agents"}
+_BUILT_DISPLAY = {"grok": "Grok", "opencode": "OpenCode", "antigravity": "Antigravity"}
 
 
 def check_effort(rel, effort, field):
@@ -221,7 +224,8 @@ def main(argv=None):
 
     # honest-gates: name the population swept, so a run that found no agents at all
     # cannot read as a pass over all of them.
-    print(f"{len(files)} agent(s) swept, and {len(built)} built Grok/OpenCode agent(s); "
+    print(f"{len(files)} agent(s) swept, and {len(built)} built "
+          f"{'/'.join(_BUILT_DISPLAY[h] for h in BUILT_AGENTS)} agent(s); "
           f"{len(problems)} problem(s).")
     for p in problems:
         print(f"  {p}")

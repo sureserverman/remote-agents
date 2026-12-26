@@ -1,0 +1,151 @@
+# Antigravity: facts measured by scripts/probes/antigravity-probe.py in throwaway HOMEs
+# (agy 1.6.4, no login and no model). Probe keys only; the host layer's own keys are
+# added when that layer is built. Where these differ from the docs, the measurement
+# stands.
+host: antigravity
+out: plugins/antigravity/planning
+probe_script: scripts/probes/antigravity-probe.py
+probe_date: '2026-12-26'
+# Measured on 1.6.4 (antigravity-probe.py --case loader):
+#   - a root plugin.json with skills/<name>/SKILL.md, agents/<name>.md and a root
+#     hooks.json installs with `agy plugin install <dir>` and lists with
+#     `agy plugin list --json`; the listed path sits under
+#     ~/.gemini/config/plugins/<name> in a throwaway HOME;
+#   - strict validation rejects a scalar `tools:` field on an agent and warns for a
+#     skill body over 24000 bytes: only the first 24000 bytes are loaded;
+#   - a YAML tool array (native names read_file/run_command/search_web/...),
+#     excludeDefaultComponents: true and grouped Stop + PreInvocation hooks pass strict;
+#   - `agy plugin disable` / `enable` move the plugin's `enabled` flag;
+#   - two installed plugins carrying the same skill name are both listed, so the
+#     duplicate is visible from the listed origins.
+# Skill invocation is by bare slash name; skill files name the installed plugin folder
+# through <planning-plugin> because no environment variable substitutes it in prose.
+rewrites:
+  # Skills and agents name the plugin root through core's placeholder; each skill says
+  # below where that folder is.
+  - glob: '**/*.md'
+    pattern: '\$\{CLAUDE_PLUGIN_ROOT\}'
+    replace: '<planning-plugin>'
+  # This host's agents are registered by their bare names (no planning: namespace).
+  - glob: '**/*.md'
+    pattern: '\bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b'
+    replace: '\1'
+  # Native skill slash commands use the skill's bare name.
+  - glob: '**/*.md'
+    pattern: '/planning:([a-z][a-z0-9-]*)'
+    replace: '/\1'
+  # The handoff protocol names Claude Code's adopt command; say how this host asks.
+  - glob: references/handoff-protocol.md
+    pattern: '\(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)'
+    replace: '(on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)'
+  # Skills name the plugin root as <planning-plugin>; nothing substitutes it on
+  # Antigravity, so each skill says where its installed folder is.
+  - glob: skills/*/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n)'
+    replace: |-
+      \1
+      > On Antigravity, `<planning-plugin>` is this plugin's installed folder: the folder
+      > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
+      > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
+      > quoted.
+  # Agents carry no model or effort pin: an Antigravity agent has no such field (the
+  # migration guide says to drop them), so it runs on the session's model.
+  - glob: agents/*.md
+    pattern: '^(model|effort): .*\n'
+    replace: ''
+  # Explicit tool arrays with Antigravity's native tool names (measured by the migration
+  # guidance and accepted by `agy plugin validate --strict`). An omitted tools field
+  # gets only a small read-only default set, so every role lists its tools.
+  - glob: agents/code-reviewer.md
+    pattern: '^tools: .*$'
+    replace: |-
+      tools:
+        - read_file
+        - run_command
+        - search_web
+  - glob: agents/architecture-researcher.md
+    pattern: '^tools: .*$'
+    replace: |-
+      tools:
+        - read_file
+        - run_command
+        - search_web
+  - glob: agents/design-handoff-reproducer.md
+    pattern: '^tools: .*$'
+    replace: |-
+      tools:
+        - read_file
+        - write_file
+        - edit_file
+        - run_command
+  - glob: agents/code-reviewer.md
+    pattern: '^name: code-reviewer$'
+    replace: |-
+      name: code-reviewer
+      subagent: true
+      mainAgent: false
+      excludeDefaultComponents: true
+  - glob: agents/architecture-researcher.md
+    pattern: '^name: architecture-researcher$'
+    replace: |-
+      name: architecture-researcher
+      subagent: true
+      mainAgent: false
+      excludeDefaultComponents: true
+  - glob: agents/design-handoff-reproducer.md
+    pattern: '^name: design-handoff-reproducer$'
+    replace: |-
+      name: design-handoff-reproducer
+      subagent: true
+      mainAgent: false
+      excludeDefaultComponents: true
+exclude:
+  # Claude Code's command hooks and status-line installer/chain: Antigravity uses its
+  # native root hooks.json (wired in Stage 2) and its own statusLine setup (Stage 3).
+  - hooks/plan-continue.sh
+  - hooks/run-card.sh
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+# What the host matrix reports for Antigravity. Provisional until the Stage 2/3 probes;
+# each note names what has and has not been measured.
+features:
+  - id: skills
+    status: native
+    note: 'agy 1.6.4 lists every skill folder an installed plugin ships (probe, loader); a skill body is loaded up to 24000 bytes and the build splits the two long trunks to fit'
+  - id: agents
+    status: equivalent
+    note: 'three core agent roles ship as Antigravity agents/<name>.md with validated tool arrays, subagent/mainAgent flags and excludeDefaultComponents; lost: the per-agent model and effort pins core agents carry, since 1.6.4 agent frontmatter has no such fields (provisional; dispatch is probed in Stage 2)'
+  - id: review-dispatch
+    status: equivalent
+    note: 'planned through Antigravity invoke_subagent with a narrow tool array and a fresh context; not yet exercised against a model (provisional)'
+  - id: parallel-dispatch
+    status: equivalent
+    note: 'planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)'
+  - id: stop-continue
+    status: equivalent
+    note: 'Antigravity Stop hooks answer decision continue with continuationActive and terminationReason; hooks are wired and bounded in Stage 2 (provisional)'
+  - id: handoff-envelope
+    status: native
+    note: 'core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host'
+  - id: plan-progress
+    status: native
+    note: 'core plan-state.py and plan-progress.py ship unchanged in the plugin; every host writes .claude/plan-progress.json'
+  - id: statusline
+    status: equivalent
+    note: 'planned opt-in statusLine command in Antigravity settings rendering the core bar stacked over any existing command; wired in Stage 3 (provisional)'
+  - id: band-pane-mod
+    status: absent
+    note: 'no in-client band or pane contribution verified in 1.6.4; no mod API is documented; Stage 3 offers a plan-view detail route and names any interactive loss'
+  - id: design-sync
+    status: equivalent
+    note: 'a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed'
+  - id: context-usage
+    status: equivalent
+    note: 'planned as a bounded session-reading adapter fed by the statusLine telemetry; calibrated in Stage 2 (provisional)'
+  - id: run-card
+    status: equivalent
+    note: 'planned PreInvocation injectSteps once after a verified compaction boundary; wired and exercised in Stage 2 (provisional)'
+  - id: commands
+    status: equivalent
+    note: 'skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)'
