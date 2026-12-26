@@ -1553,8 +1553,7 @@ this. The terminal never does.
   or key reads as on. A value that is not `true` or `false`, or an unknown key in `[restart]`, is
   refused when `serve` or the terminal starts (`restart.resume_interrupted must be true or
   false`). `serve` reads the switch once at startup, and an unreadable file counts as off. The
-  Settings row reads the same file toward its default, so a file edited into a broken state
-  while `serve` runs can show *on* in the row and resume nothing at the next start. With the
+  Settings row then says *Could not read*, or *Last known* with the last value it read. With the
   switch off, nothing is resumed and nothing is written, so conversation marks and started
   marks wait until a start with it on.
 - **What counts as interrupted.** A record still `running`, or a `failed` one with a readable
@@ -1877,7 +1876,8 @@ second engine. The plugin matches the managed conversation before reporting
 as an interruption, or `permission.asked`/`form.created` as a wait; a permission ask carries its
 class and the command (`resources[0]`), a form ask carries its question, and transcript text
 stays out. A failed execution ends its marker and announces nothing (terminal failure remains
-unclaimed), and no limit kind is reported. **The session screen answers both asks** through that
+unclaimed), and no limit kind is reported. A `session.model.selected` that names another model is
+a line in the console's Feed, `new model`, with the names of both, and is sent to nobody. **The session screen answers both asks** through that
 server: complete command and grant pattern with Allow once / Always allow / Reject, or every
 form field with paging, option descriptions, custom entry, Review, Submit and Dismiss; unknown
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
@@ -2546,6 +2546,8 @@ window, and a new window ends later. A drop that keeps the old instant is a stal
 same window. Codex writes one into a session's first `token_count` after a start or resume, then
 corrects it seconds later (`5h 66% → 17% → 66%`). The rollout-file fallback and the status-line
 hop can both read such a copy, and before 0.66.0 either could report it as an early reset.
+Two readings of a provider account are compared only if the same key answered both. A new key
+may belong to another account, whose lower figure is no reset.
 Every detection now writes a journal line, `early limits reset detected for <provider> (source
 …): <window> <from>% -> <to>% (was to reset <instant>)`, so a message can be checked afterwards.
 

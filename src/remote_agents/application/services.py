@@ -986,7 +986,12 @@ class SessionService:
         port = self._remote_control_defaults.get(profile_id)
         if port is None:
             return False
-        return await port.read() is RemoteControlDefault.ON
+        try:
+            return await port.read() is RemoteControlDefault.ON
+        except Exception:
+            # What cannot be read opens nothing, and never costs the launch.
+            _LOG.warning("%s's Remote Control default could not be read; off", profile_id)
+            return False
 
     async def resume(self, command: ResumeCommand) -> ResumeOutcome:
         """Create one managed identity for a server-resolved provider conversation."""

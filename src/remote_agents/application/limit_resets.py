@@ -16,9 +16,10 @@ produce a message nobody could ever disprove.
 **Every guard fails towards silence, and the reason is the same asymmetry.** A missed early
 reset costs the owner nothing they had before; an invented one costs them their trust in every
 limits figure this service shows. So a reading that cannot be compared is not compared: a
-different source stamp, a reading that did not advance, an undated one, an absence, a window
-that appeared or vanished, a duplicate label, a drop whose window kept its reset instant. Each
-of those is a real reading this project has seen or can expect, not a hypothetical.
+different source stamp, a different key, a reading that did not advance, an undated one, an
+absence, a window that appeared or vanished, a duplicate label, a drop whose window kept its
+reset instant. Each of those is a real reading this project has seen or can expect, not a
+hypothetical.
 
 **Source stamps are never crossed (DEC-061, DEC-087).** Claude's limits come from the
 status-line hop's recording or, opt-in, from the usage API, and Codex's from its app server or
@@ -134,6 +135,9 @@ def detect(
     if previous.absence is not None or current.absence is not None:
         return ()
     if previous.stale_source != current.stale_source:
+        return ()
+    # Another key may be another account's, and its lower figure is that account's own.
+    if previous.key_mark != current.key_mark:
         return ()
     # Both stamps say when the *provider* recorded its figures. A file that has not been
     # rewritten carries the same stamp however often it is read, so a pair that did not advance

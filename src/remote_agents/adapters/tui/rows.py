@@ -96,6 +96,7 @@ KIND_GLYPH: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "⊘",
     ActivityKind.LIMIT_REACHED: "!",
     ActivityKind.OUTPUT_LIMIT: "!",
+    ActivityKind.MODEL_CHANGED: "⇄",
 }
 
 KIND_STYLE: dict[ActivityKind, str] = {
@@ -104,6 +105,7 @@ KIND_STYLE: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "$warning",
     ActivityKind.LIMIT_REACHED: "$warning",
     ActivityKind.OUTPUT_LIMIT: "$warning",
+    ActivityKind.MODEL_CHANGED: "$warning",
 }
 
 #: A feed row older than this is drawn entirely muted: it is history, and the eye should land

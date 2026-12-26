@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from remote_agents.ports.agent_activity import (
+    FEED_ONLY,
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
@@ -32,6 +33,10 @@ _OVERFETCH = 8
 #: Reaching it means returning fewer rows than asked for, which is the honest answer at that
 #: point — there genuinely are not that many readable observations within reach.
 _MAXIMUM_SCAN = 500
+
+#: What a query passes over when it asks for a session's newest news.
+FEED_ONLY_VALUES = tuple(sorted(kind.value for kind in FEED_ONLY))
+FEED_ONLY_MARKS = ",".join("?" * len(FEED_ONLY_VALUES))
 
 
 class SQLiteActivityStore:
@@ -156,11 +161,12 @@ class SQLiteActivityStore:
         return None if report is None else report[0]
 
     async def newest(self, session_id: str) -> tuple[ActivityKind, int] | None:
-        """`newest_kind` with the row's own id, which a later row's exceeds."""
+        """`newest_kind` with the row's own id, which a later row's exceeds. A `FEED_ONLY` row
+        is passed over: it is no word on what the session is doing."""
         row = self._connection.execute(
             "SELECT kind, activity_id FROM agent_activity WHERE session_id = ?"
-            " ORDER BY activity_id DESC LIMIT 1",
-            (session_id,),
+            f" AND kind NOT IN ({FEED_ONLY_MARKS}) ORDER BY activity_id DESC LIMIT 1",
+            (session_id, *FEED_ONLY_VALUES),
         ).fetchone()
         if row is None:
             return None

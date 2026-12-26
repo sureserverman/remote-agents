@@ -71,8 +71,12 @@ class Daemon:
 
     #: How long a reading takes.
     slow = 0.0
+    #: Holds every reading until the test sets it, however long the machine takes to draw.
+    lands: asyncio.Event | None = None
 
     async def status(self) -> HostRemoteControlStatus:
+        if self.lands is not None:
+            await self.lands.wait()
         await asyncio.sleep(self.slow)
         return _reading(self.now)
 
@@ -414,12 +418,13 @@ async def test_the_console_acts_only_in_a_direction_its_row_had_drawn(drawn, now
 async def test_a_press_before_the_first_reading_acts_in_no_direction(now) -> None:
     """The row has claimed nothing yet, so the press cannot have meant what is read after it."""
     daemon = Daemon(now, "on")
-    daemon.slow = 1.5
+    daemon.lands = asyncio.Event()
     app = _app(daemon)
     async with app.run_test(size=(120, 60)) as pilot:
         await _open(app, pilot)
         assert "unavailable" in _row(app)
         await _enter(app)
+        daemon.lands.set()
         started = time.monotonic()
         while "unavailable" in _row(app) and time.monotonic() - started < 20:
             await pilot.pause(0.05)
@@ -432,11 +437,11 @@ async def test_a_press_before_the_first_reading_acts_in_no_direction(now) -> Non
 async def test_a_press_as_the_first_reading_lands_acts_in_no_direction(now) -> None:
     """The owner saw no reading when they pressed; the row was drawn before the key was handled."""
     daemon = Daemon(now, "on")
-    daemon.slow = 1.5
+    daemon.lands = asyncio.Event()
     app = _app(daemon)
     async with app.run_test(size=(120, 60)) as pilot:
         await _open(app, pilot)
-        daemon.slow = 0.0
+        daemon.lands.set()
         started = time.monotonic()
         while "unavailable" in _row(app) and time.monotonic() - started < 20:
             await asyncio.sleep(0.01)
@@ -448,7 +453,7 @@ async def test_a_press_as_the_first_reading_lands_acts_in_no_direction(now) -> N
 
 async def test_the_bar_draws_a_slow_reading_when_it_lands() -> None:
     daemon = Daemon("on", "off")
-    daemon.slow = 1.5
+    daemon.lands = asyncio.Event()
     app = _app(daemon)
     async with app.run_test(size=(120, 60)) as pilot:
         await pilot.pause()
@@ -457,6 +462,7 @@ async def test_the_bar_draws_a_slow_reading_when_it_lands() -> None:
             return drawn_status(app)
 
         assert "unavailable" in words()
+        daemon.lands.set()
         started = time.monotonic()
         while "unavailable" in words() and time.monotonic() - started < 20:
             await pilot.pause(0.05)

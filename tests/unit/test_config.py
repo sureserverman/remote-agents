@@ -2044,3 +2044,46 @@ def test_the_shipped_example_config_lists_every_provider_account_and_turns_none_
     shipped = tomllib.loads(Path("config/remote-agents.example.toml").read_text(encoding="utf-8"))
 
     assert shipped["limit_accounts"] == {str(each.id): "off" for each in account_descriptors()}
+
+
+@pytest.mark.parametrize("spelled", ['"{}"', "'{}'"])
+@pytest.mark.parametrize(
+    ("table", "key", "before", "after"),
+    [
+        ("limit_accounts", "ollama-cloud", "on", "off"),
+        ("limits", "claude_limits_source", "status-line", "usage-api"),
+    ],
+)
+def test_a_key_in_quotes_is_rewritten_in_place(
+    tmp_path: Path, spelled: str, table: str, key: str, before: str, after: str
+) -> None:
+    """The owner's spelling of the key, its spacing and the comment behind it all stay."""
+    from remote_agents.config import write_config_key
+
+    named = spelled.format(key)
+    path = tmp_path / "config.toml"
+    path.write_text(f'[{table}]\n  {named}  = "{before}"  # mine\nother = 1\n', encoding="utf-8")
+
+    write_config_key(path, table, key, after)
+
+    assert path.read_text(encoding="utf-8") == (
+        f'[{table}]\n  {named}  = "{after}"  # mine\nother = 1\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "stated", ['limit_accounts = { ollama-cloud = "on" }\n', 'limit_accounts.ollama-cloud = "on"\n']
+)
+def test_a_table_the_writer_cannot_edit_is_refused_by_the_form_it_needs(
+    tmp_path: Path, stated: str
+) -> None:
+    from remote_agents.config import write_config_key
+
+    path = tmp_path / "config.toml"
+    path.write_text(stated, encoding="utf-8")
+
+    with pytest.raises(
+        ConfigError, match=r"needs a \[limit_accounts\] line .*one key on each line"
+    ):
+        write_config_key(path, "limit_accounts", "ollama-cloud", "off")
+    assert path.read_text(encoding="utf-8") == stated

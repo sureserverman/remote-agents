@@ -4,8 +4,9 @@
 `config.toml` (`limits.early_reset_notice`), read afresh and written through the one config
 writer (DEC-088). One of `off`, `1h`, `6h`; `1h` by default.
 
-**A total read.** It answers the default for a file that is absent or malformed, and never
-raises. A failed `write` is one log line, and the read-back is what reports it, but over a file
+A read answers the default for a file that is absent, and raises for one that cannot be read, so
+that no Settings row states a value nobody read. The watch takes that for the default. A failed
+`write` is one log line, and the read-back is what reports it, but over a file
 that cannot be read, where it raises.
 """
 
@@ -18,7 +19,7 @@ class EarlyResetSettingPort(Protocol):
     """What the stored early-reset notice choice can be asked."""
 
     async def read(self) -> str:
-        """The choice as the file states it now, or the default for every way reading fails."""
+        """The choice as the file states it now. Raises where the file cannot be read."""
         ...
 
     async def write(self, value: str) -> None:

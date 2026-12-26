@@ -195,8 +195,8 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "instead, and does not say so.",
     ),
     ('An "edits without asking" choice', _MODES): (
-        "BL-177",
-        "It would be a fifth choice, and the database holds four.",
+        "DEC-201",
+        "The owner does not want it. It would be a fifth choice beside four.",
     ),
     ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent", "agy")): (
         "BL-174",

@@ -87,8 +87,7 @@ def _stated[**P, T](
 
 
 async def _raise_if_unreadable(path: Path) -> None:
-    """After a refused write, for a choice whose read answers its default over a broken file: read
-    back, that default would be told as what the file holds, which counts again once repaired."""
+    """After a refused write: over a file that cannot be read, the refusal is the answer."""
     await asyncio.to_thread(require_readable, path)
 
 
@@ -217,7 +216,8 @@ class ConfigEarlyResetSetting:
 
     `ConfigResumeSetting`'s twin for `limits.early_reset_notice`, in this module for its
     reason, and through the same one writer. Read afresh on every call: it is the Settings
-    rows' read and the limits watch's, which asks it on every pass.
+    rows' read and the limits watch's, which asks it on every pass and takes a file that cannot
+    be read for the default.
     """
 
     _KEY = "early_reset_notice"
@@ -226,7 +226,7 @@ class ConfigEarlyResetSetting:
         self._path = path
 
     async def read(self) -> str:
-        return await asyncio.to_thread(read_early_reset_notice, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_early_reset_notice)
 
     async def write(self, value: str) -> None:
         """Record the choice, or log why not. Raises only where the file cannot be read."""
@@ -245,9 +245,9 @@ class ConfigRolloverSetting:
     """`ports.rollover_setting.RolloverSettingPort` over the operator's `config.toml`.
 
     `ConfigResumeSetting`'s twin for `rollover.auto_rollover`, in this module for its reason,
-    and through the same one writer. Read afresh on every call: it is the Settings rows' read
-    and the rollover pass's, which asks it on every run. Off is both the default and the answer
-    to every doubt, so one read serves both.
+    and through the same one writer. Read afresh on every call. It is the Settings rows' read;
+    the rollover pass reads the switch itself (`composition.service._rollover_switch`), where off
+    is the answer to every doubt.
     """
 
     _TABLE = "rollover"
@@ -257,7 +257,7 @@ class ConfigRolloverSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_auto_rollover, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_auto_rollover)
 
     async def write(self, value: bool) -> None:
         """Record the choice, or log why not. Raises only where the file cannot be read."""
@@ -304,8 +304,8 @@ class ConfigRemoteControlDefault:
     """`ports.remote_control_default.RemoteControlDefaultPort` over the operator's `config.toml`.
 
     For an agent with no setting of its own to keep it in (`RemoteControlDefaultSpec.config_key`).
-    The launch and the Settings rows read the one instance. A file that cannot be read is off for
-    both, and that is what the row should say: no session starts connected while it is so.
+    The launch and the Settings rows read the one instance. A file that cannot be read raises:
+    the row says so, and the launch starts nothing connected.
     """
 
     _TABLE = "remote_control"
@@ -315,7 +315,7 @@ class ConfigRemoteControlDefault:
         self._key = key
 
     async def read(self) -> RemoteControlDefault:
-        stored = await asyncio.to_thread(read_start_connected, self._path, self._key)
+        stored = await asyncio.to_thread(_stated, self._path, read_start_connected, self._key)
         return RemoteControlDefault.ON if stored else RemoteControlDefault.OFF
 
     async def write(self, value: RemoteControlDefault) -> None:

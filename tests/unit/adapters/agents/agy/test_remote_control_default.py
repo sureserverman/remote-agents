@@ -71,9 +71,15 @@ def test_what_is_neither_is_refused_at_load(tmp_path, stored) -> None:
         assert any(NAME in line for line in describe_schema_drift(path)["invalid"])
 
 
-@pytest.mark.parametrize("stored", [*STORED, "no file", "not TOML"])
+@pytest.mark.parametrize("stored", [*STORED, "no file"])
 async def test_only_a_stated_true_reads_on(tmp_path, stored) -> None:
     assert await _port(_file(tmp_path, stored)).read() is (ON if stored == "true" else OFF)
+
+
+async def _reads_as_nothing(path: Path) -> None:
+    """No row may say "off" of a file that nobody could read (BL-192)."""
+    with pytest.raises(ConfigError, match="cannot read config.toml"):
+        await _port(path).read()
 
 
 @pytest.mark.parametrize("wanted", [ON, OFF])
@@ -104,7 +110,10 @@ async def test_a_write_that_cannot_land_changes_nothing_and_says_why(
         else:
             await _port(path).write(ON)
     assert (path.read_text() if path.exists() else None) == before
-    assert await _port(path).read() is OFF
+    if stored == "not TOML":
+        await _reads_as_nothing(path)
+    else:
+        assert await _port(path).read() is OFF
     assert "agy_start_connected" in caplog.text
 
 
@@ -176,7 +185,7 @@ async def test_a_value_that_breaks_the_file_over_several_lines_says_where(
     with pytest.raises(ConfigError, match=where) as refused:
         load_config(path)
     assert "hunter2" not in str(refused.value)
-    assert await _port(path).read() is OFF
+    await _reads_as_nothing(path)
 
 
 @pytest.mark.parametrize(
@@ -254,7 +263,7 @@ async def test_what_the_parser_gives_up_on_is_refused_like_any_broken_file(tmp_p
         load_config(path)
     assert value[:50] not in str(refused.value)
     assert describe_schema_drift(path)["readable"] is False
-    assert await _port(path).read() is OFF
+    await _reads_as_nothing(path)
 
 
 @pytest.mark.parametrize("value", ['"on', "", "[1"])
@@ -325,11 +334,11 @@ async def test_a_spelling_the_writer_does_not_know_is_refused_whole(tmp_path, sp
 
 
 async def test_an_off_that_could_not_be_written_is_not_taken_for_one(tmp_path) -> None:
-    """A file broken since still holds `true`. It reads off only until somebody repairs it."""
+    """A file broken since still holds `true`, so no reading says that it is off."""
     path = _file(tmp_path, "true")
     path.write_text(path.read_text() + "broken = = 1\n")
     before = path.read_text()
-    assert await _port(path).read() is OFF
+    await _reads_as_nothing(path)
     with pytest.raises(ConfigError):
         await _port(path).write(OFF)
     assert path.read_text() == before

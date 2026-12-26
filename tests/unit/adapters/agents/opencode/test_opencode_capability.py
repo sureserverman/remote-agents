@@ -47,6 +47,7 @@ _KIND_BY_EVENT = {
     "session.execution.interrupted": ActivityKind.INTERRUPTED,
     "permission.asked": ActivityKind.NEEDS_ANSWER,
     "form.created": ActivityKind.NEEDS_ANSWER,
+    "session.model.selected": ActivityKind.MODEL_CHANGED,
 }
 
 

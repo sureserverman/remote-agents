@@ -152,3 +152,20 @@ def test_a_standing_row_written_before_the_limit_key_still_loads(tmp_path: Path)
     (line,) = recalled.activities
     assert line.kind is ActivityKind.LIMIT_REACHED
     assert line.limit == LimitHit(None, None)
+
+
+async def test_a_model_change_after_a_limit_stop_leaves_the_stop_standing(tmp_path: Path) -> None:
+    """Nothing ran since: a change of model is no word on what the agent is doing (BL-200)."""
+    from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
+
+    connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
+    try:
+        store = SQLiteActivityStore(connection)
+        await store.append(_stop(LimitHit("5h", _RESETS)))
+        await store.append(AgentActivity(_SESSION, ActivityKind.MODEL_CHANGED, "a", _OBSERVED))
+
+        assert await store.newest_kind(_SESSION) is ActivityKind.LIMIT_REACHED
+        (standing,) = await SQLiteLimitStopStore(connection).unresolved((_SESSION,))
+        assert standing.hit == LimitHit("5h", _RESETS)
+    finally:
+        connection.close()

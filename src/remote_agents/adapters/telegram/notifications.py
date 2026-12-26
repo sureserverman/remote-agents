@@ -135,6 +135,7 @@ _HEADLINES: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "Interrupted",
     ActivityKind.LIMIT_REACHED: "Hit a usage limit",
     ActivityKind.OUTPUT_LIMIT: "Hit its output ceiling",
+    ActivityKind.MODEL_CHANGED: "Changed its model",
 }
 """One headline per kind, the redesign's first line: what happened, with the subject dropped.
 
@@ -173,6 +174,7 @@ _KIND_EMOJI: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "\u23f9",  # ⏹
     ActivityKind.LIMIT_REACHED: "\u26fd",  # ⛽
     ActivityKind.OUTPUT_LIMIT: "\U0001f4cf",  # 📏
+    ActivityKind.MODEL_CHANGED: "\U0001f500",  # 🔀
 }
 
 

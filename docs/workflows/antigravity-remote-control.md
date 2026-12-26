@@ -72,14 +72,14 @@ still required before these become canonical.
 - **Refusals:**
   - `config.toml` cannot be written, or spells the key in a way that Settings does not rewrite (a dotted
     key, an inline table): nothing changes, and the answer says what it still is and which key to change by
-    hand. Where the file is broken, nothing changes and the row reads off, but what the file holds counts
-    again once it is repaired: so the answer says that the change could not be confirmed, never that it is
-    off. A console row that was drawn before the file broke is only drawn again by the first press.
+    hand. Where the file is broken, nothing changes, and what the file holds counts again once it is
+    repaired: so the row says `Could not read` or `Last known:`, never off, and a press on the console says
+    that the change could not be confirmed. The bot draws no button.
   - The file holds something else than `true` or `false`: the service and the console do not start, and
     they and `doctor` name the key. Where the value breaks the file over several lines, they say only where
-    the file breaks. In those that already run, the row reads off and no session starts connected. A file that
-    is no longer TOML reads as off too. Until it is repaired, no start works that has to look up the
-    agent's launch permissions there.
+    the file breaks. In those that already run, the row reads off and no session starts connected. With a
+    file that is no longer TOML no session starts connected either, and the row says that it could not be
+    read. Until it is repaired, no start works that has to look up the agent's launch permissions there.
   - The other surface changed it since the row was drawn: the bot's button writes the value it named. The
     console changes nothing, draws the row again and asks for another press.
   - A second quick press does not undo the first. The console ignores presses for two seconds after a

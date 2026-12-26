@@ -10,7 +10,12 @@ import sqlite3
 from collections.abc import Collection
 from datetime import UTC, datetime
 
-from remote_agents.adapters.sqlite.activity_store import _instant, _limit
+from remote_agents.adapters.sqlite.activity_store import (
+    FEED_ONLY_MARKS,
+    FEED_ONLY_VALUES,
+    _instant,
+    _limit,
+)
 from remote_agents.domain.state_machine import TERMINAL_STATES
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.limit_stop_outcomes import NUDGING, RESUMED, LimitStop
@@ -34,19 +39,20 @@ class SQLiteLimitStopStore:
         stops: list[LimitStop] = []
         for session_id in session_ids:
             row = self._connection.execute(
-                """
+                f"""
                 SELECT a.observed_at, a.limit_window, a.limit_resets_at
                 FROM agent_activity AS a
                 WHERE a.activity_id = (
-                    SELECT MAX(activity_id) FROM agent_activity WHERE session_id = ?
+                    SELECT MAX(activity_id) FROM agent_activity
+                    WHERE session_id = ? AND kind NOT IN ({FEED_ONLY_MARKS})
                 )
                 AND a.kind = ?
                 AND NOT EXISTS (
                     SELECT 1 FROM limit_stop_outcomes AS o
                     WHERE o.session_id = a.session_id AND o.stopped_at = a.observed_at
                 )
-                """,
-                (session_id, ActivityKind.LIMIT_REACHED.value),
+                """,  # noqa: S608 -- only `?` placeholders are interpolated
+                (session_id, *FEED_ONLY_VALUES, ActivityKind.LIMIT_REACHED.value),
             ).fetchone()
             if row is None:
                 continue

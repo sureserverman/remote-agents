@@ -91,6 +91,7 @@ def test_an_account_reading_carries_every_field_of_an_agents() -> None:
         "account",
         "figures",
         "key_label",
+        "key_mark",
         "key_fault",
     }
     for field in dataclasses.fields(AccountLimits):

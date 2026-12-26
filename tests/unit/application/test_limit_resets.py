@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import pathlib
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -305,6 +306,20 @@ def test_readings_from_different_sources_are_not_compared() -> None:
     )
 
     assert results == ()
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "told"), [("a", "b", False), (None, "b", False), ("a", "a", True)]
+)
+def test_readings_with_different_keys_are_not_compared(before, after, told) -> None:
+    """A new key may be another account's, whose lower figure is no reset (BL-198)."""
+    results = detect(
+        replace(_reading(_window("5h", 91.0)), key_mark=before),
+        replace(_reading(_window("5h", 2.0, resets_in=FRESH), minute=5), key_mark=after),
+        now=NOW,
+    )
+
+    assert bool(results) is told
 
 
 def test_an_unstamped_reading_is_not_compared_with_a_stamped_one() -> None:

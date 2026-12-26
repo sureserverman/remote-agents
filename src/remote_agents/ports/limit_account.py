@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from datetime import datetime
 from enum import Enum
 from string import ascii_lowercase, digits
@@ -171,6 +171,10 @@ class AccountLimits:
 
     key_label: str | None = None
     """The `KeySource.label` of the place whose key was used, or None when none was."""
+
+    key_mark: str | None = field(default=None, repr=False, compare=False)
+    """Tells one key from another within this process, or None when none was used. No key can be
+    worked out from it."""
 
     key_fault: KeyFileFault | None = None
     """Why the file of the owner's own keys was not read, when no other place held a key."""
