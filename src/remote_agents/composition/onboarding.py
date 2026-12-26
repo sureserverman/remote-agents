@@ -1009,10 +1009,7 @@ def _run_upgrade(arguments) -> int:
     # here would be run by the old version and arrive one upgrade late. Its own output says what
     # happened (`restarted: pid A -> B`, or the failure and the command to run), and its exit
     # status -- non-zero when the restart could not be proved -- is this command's.
-    print(
-        "Re-onboarding with the new version: "
-        "re-registers the daemon and restarts it if running."
-    )
+    print("Re-onboarding with the new version: re-registers the daemon and restarts it if running.")
     return _run_command(
         (_installed_executable(), "onboard", "--install-daemon"), timeout=_ONBOARD_SECONDS
     )
