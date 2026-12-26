@@ -163,8 +163,15 @@ class PromptRelay:
         return self._queue.pending(str(session_id))
 
     def waiting_sessions(self) -> tuple[SessionId, ...]:
-        """Every session with a waiting message, for the fast check's activity wake (BL-185)."""
-        return tuple(SessionId.parse(waiting.session_id) for waiting in self._queue.waiting())
+        """Every session with a waiting message, for the fast check's activity wake (BL-185).
+        A malformed stored row is skipped rather than failing every session's wake."""
+        sessions: list[SessionId] = []
+        for waiting in self._queue.waiting():
+            try:
+                sessions.append(SessionId.parse(waiting.session_id))
+            except ValueError:
+                continue
+        return tuple(sessions)
 
     async def sweep(self) -> None:
         """Drop every waiting message, and every turn marker, whose session stopped, ended or is

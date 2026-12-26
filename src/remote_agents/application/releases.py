@@ -32,8 +32,9 @@ approximately — a tag this cannot parse is one no automatic upgrade should eve
 OLDEST_RELEASE = "v0.80.0"
 """The oldest release this tool may install or roll back to (DEC-185).
 
-Below 0.80.0 the store layout is one this release cannot open, so an upgrade to an older tag
-would leave the owner with a daemon that cannot start.
+A daemon older than 0.80.0 cannot open this host's current store, so installing one would leave
+the service unable to start; 0.80.0 is the supported floor rather than a limit on what this
+release itself can read.
 """
 
 

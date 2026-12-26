@@ -1851,6 +1851,8 @@ async def _wake_activity_for_waiting_sessions(
     except Exception:
         _LOG.exception("reading waiting sessions for the activity wake failed")
         return
+    for name in [name for name in woken if not (spool / name).exists()]:
+        woken.discard(name)
     for session in waiting:
         key = str(session)
         if key in marked:
@@ -2300,7 +2302,7 @@ def compose_service(
         thread_binder=thread_binder,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
-        opencode_containment=opencode_server_containment(paths.home),
+        opencode_containment=opencode_server_containment(paths.home, paths.state_directory),
         screen_check_pass=ScreenCheckPass(
             descriptors=descriptors,
             installed=partial(

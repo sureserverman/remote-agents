@@ -34,6 +34,7 @@ so a test or drill server in a private home is left alone.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -43,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from remote_agents.domain.models import ProfileId
+from remote_agents.ports.private_directory import open_private_directory
 
 _LOG = logging.getLogger(__name__)
 
@@ -239,6 +241,7 @@ class SharedServerContainment:
         clock: Callable[[], float] = time.monotonic,
         own_group: str | None = None,
         profile_id: ProfileId = PROFILE_ID,
+        origin_file: Path | None = None,
     ) -> None:
         self._home = home
         self._memory_max = memory_max
@@ -246,9 +249,13 @@ class SharedServerContainment:
         self._run = run
         self._own_group = _current_cgroup() if own_group is None else own_group
         self.profile_id = profile_id
-        #: The cgroup each adopted server came from, so a straggler forked there during the
-        #: move is recognised -- and nothing an agent put in a scope of its own is pulled in.
-        self._origins: dict[int, str] = {}
+        self._origin_file = origin_file
+        #: The cgroup each adopted server came from and its start ticks, so a straggler forked
+        #: there during or before the move is recognised across service restarts too -- and
+        #: nothing an agent put in a scope of its own is pulled in.
+        self._origins: dict[int, tuple[int, str]] = {}
+        if origin_file is not None:
+            self._load_origins()
         #: When a move was asked for, per server. `StartTransientUnit` answers once the job is
         #: queued, so success is only known when a later pass finds the server in the scope.
         self._asked: dict[int, float] = {}
@@ -261,6 +268,51 @@ class SharedServerContainment:
         self._attach_refused: dict[int, float] = {}
         self._clock = clock
 
+    def _load_origins(self) -> None:
+        assert self._origin_file is not None
+        try:
+            document = json.loads(self._origin_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(document, dict):
+            return
+        for key, value in document.items():
+            try:
+                pid = int(key)
+                started = int(value["started"])
+                origin = str(value["origin"])
+            except (ValueError, TypeError, KeyError):
+                continue
+            if pid > 0 and started >= 0 and origin:
+                self._origins[pid] = (started, origin)
+
+    def _save_origins(self) -> None:
+        if self._origin_file is None:
+            return
+        directory = open_private_directory(self._origin_file.parent)
+        if directory is None:
+            return
+        document = {
+            str(pid): {"started": started, "origin": origin}
+            for pid, (started, origin) in self._origins.items()
+        }
+        temporary = directory / f".pending-{os.urandom(6).hex()}"
+        try:
+            descriptor = os.open(
+                temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(document, handle, sort_keys=True)
+                    handle.write("\n")
+                os.replace(temporary, self._origin_file)
+            except OSError:
+                temporary.unlink(missing_ok=True)
+        except OSError:
+            _LOG.debug("could not save OpenCode containment origins", exc_info=True)
+
     async def run_once(self, managed_roots: Collection[int] = ()) -> None:
         # Off the event loop: the scan reads three files per process of this user.
         processes = await asyncio.to_thread(self._processes)
@@ -268,6 +320,7 @@ class SharedServerContainment:
         managed_scopes = {
             p.cgroup for p in processes if p.pid in managed_pids and _PANE_SCOPE.search(p.cgroup)
         }
+        origins_changed = False
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
             family = descendants(processes, server.pid)
@@ -295,7 +348,8 @@ class SharedServerContainment:
                 pids = [server.pid, *(p.pid for p in family if p.cgroup == origin)]
                 # Recorded before the call, so a call that raises waits out the backoff too
                 # rather than being retried, with a traceback, every pass.
-                self._origins[server.pid] = origin
+                self._origins[server.pid] = (server.started, origin)
+                self._save_origins()
                 self._asked[server.pid] = self._clock()
                 self._warned.discard(server.pid)
                 self._refused.pop(server.pid, None)
@@ -334,7 +388,11 @@ class SharedServerContainment:
                 continue
             self._warned.discard(server.pid)
             self._refused.pop(server.pid, None)
-            origin = self._origins.get(server.pid)
+            adopted = self._origins.get(server.pid)
+            origin = adopted[1] if adopted is not None and adopted[0] == server.started else None
+            if adopted is not None and origin is None:
+                del self._origins[server.pid]
+                origins_changed = True
             stragglers = [p.pid for p in family if origin is not None and p.cgroup == origin]
             if origin is not None and origin in managed_scopes and origin != self._own_group:
                 family_pids = {p.pid for p in family}
@@ -368,6 +426,9 @@ class SharedServerContainment:
         live = {p.pid for p in processes}
         for pid in [pid for pid in self._origins if pid not in live]:
             del self._origins[pid]
+            origins_changed = True
+        if origins_changed:
+            self._save_origins()
         for pid in [pid for pid in self._asked if pid not in live]:
             del self._asked[pid]
         for pid in [pid for pid in self._refused if pid not in live]:

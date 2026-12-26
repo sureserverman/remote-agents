@@ -327,20 +327,35 @@ def spool_agent_event(
         edge = None if entry is None or within else entry.turn
         if edge is TurnEdge.STARTS:
             starter = owner if isinstance(owner, str) else None
-            follow_terminal = (
-                found is not None and found.keeps_its_terminal and not recovered_from_prefix
-            )
+            keeps_terminal = found is not None and found.keeps_its_terminal
             previous_owner = None
-            if follow_terminal:
+            if keeps_terminal:
                 try:
                     previous_owner = turns.owner(session_id)
                 except Exception:
                     previous_owner = None
+            follow_terminal = keeps_terminal and not recovered_from_prefix
+            if keeps_terminal and recovered_from_prefix:
+                # A recovered prefix cannot prove it is no helper subagent, so it may never
+                # take over a different owner; it may only keep its own conversation's
+                # terminal session on the same owner's turn.
+                try:
+                    marked = FileConversationMarks(activity_directory).latest(session_id)
+                except Exception:
+                    marked = None
+                follow_terminal = (
+                    previous_owner in (None, starter) and marked is not None and marked == starter
+                )
             if follow_terminal:
                 turns.start(session_id, owner=starter, terminal=terminal())
             else:
                 turns.start(session_id, owner=starter)
-            takeover = follow_terminal and previous_owner is not None and previous_owner != starter
+            takeover = (
+                keeps_terminal
+                and not recovered_from_prefix
+                and previous_owner is not None
+                and previous_owner != starter
+            )
             # The turn's owner names its own conversation, kept for the resume after a restart.
             # Only the agent that holds the marker after `start` writes it: a nested agent lands
             # on its parent's running turn and never owns it (DEC-104), so it never replaces

@@ -963,7 +963,8 @@ def _run_upgrade(arguments) -> int:
         if older_than_floor(target):
             print(
                 f"'{target}' is older than {OLDEST_RELEASE}. This tool refuses to install a "
-                "release whose store it cannot open.",
+                "release older than the supported floor: a daemon older than v0.80.0 cannot "
+                "open this host's current store.",
                 file=sys.stderr,
             )
             return 2

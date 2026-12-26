@@ -1952,7 +1952,9 @@ def _publish_inventory_capability(reader: object, answer: AgentLimits) -> AgentL
     return answer
 
 
-def opencode_server_containment(home: Path) -> SharedServerContainment | None:
+def opencode_server_containment(
+    home: Path, state_directory: Path | None = None
+) -> SharedServerContainment | None:
     """OpenCode's shared-server containment (DEC-182), or None off Linux or without `busctl`.
 
     Here rather than in the composition, because only this module may import a provider's
@@ -1960,4 +1962,11 @@ def opencode_server_containment(home: Path) -> SharedServerContainment | None:
     """
     if not sys.platform.startswith("linux") or shutil.which("busctl") is None:
         return None
-    return SharedServerContainment(home)
+    return SharedServerContainment(
+        home,
+        origin_file=(
+            None
+            if state_directory is None
+            else state_directory / "opencode-containment-origins.json"
+        ),
+    )

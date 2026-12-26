@@ -351,6 +351,21 @@ def test_a_helper_subagent_in_the_pane_is_ignored(started):
     assert _completions(spool) == Counter({"A": 1})
 
 
+def test_an_oversized_owner_prompt_keeps_the_marker_terminal_and_new_moves_it(started):
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    spool = started
+    huge = _payload("UserPromptSubmit", "A", turn="t1", prompt="x" * 40_000)
+    assert len(huge) > 32_768
+    _fire(spool, "A", huge, terminal=1)
+    markers, marks = FileTurnMarkers(spool), FileConversationMarks(spool)
+    assert markers.owner(_id("pane-A")) == _id("A")
+    assert markers.ran_in(_id("pane-A")) == 1
+    _fire(spool, "A", _payload("SessionStart", "A-new", source="new"), terminal=1)
+    assert markers.owner(_id("pane-A")) is None
+    assert marks.latest(_id("pane-A")) == _id("A-new")
+
+
 def test_an_oversized_helper_submit_cannot_take_the_parents_marker_or_mark(started):
     """The prefix recovery drops the subagent fields, so a recovered submit never takes over."""
     from remote_agents.adapters.agents.turn_markers import FileConversationMarks

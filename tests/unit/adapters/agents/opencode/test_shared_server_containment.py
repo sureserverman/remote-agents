@@ -117,6 +117,54 @@ async def test_a_detached_daemon_follows_its_server_out_of_a_managed_panes_scope
     assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
 
 
+async def test_an_already_contained_server_keeps_its_origin_across_a_restart(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
+    first = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await first.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _detached(200, _PANE, started=1500),
+    )
+    restarted = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await restarted.run_once(managed_roots=(90,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
+
+
+async def test_a_reused_pid_different_start_does_not_inherit_the_origin(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    state = {"processes": (_pane_root(), _server(started=1000))}
+    first = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await first.run_once(managed_roots=(90,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(),
+        _server(_SCOPE, started=9000),
+        _detached(200, _PANE, started=9500),
+    )
+    restarted = SharedServerContainment(
+        _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
+    )
+    await restarted.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+
+
 async def test_a_process_started_before_the_server_stays() -> None:
     calls = _Calls()
     state = {"processes": (_pane_root(), _server(started=1000), _child(101, 100))}
