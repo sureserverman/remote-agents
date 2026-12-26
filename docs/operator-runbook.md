@@ -833,6 +833,14 @@ section is the operator summary.
   moves it. Before rolling back below 0.97.0, delete the `[limit_accounts]` table, and below 0.86.0
   also set `opencode_limits_source` to `off` if it still reads `ollama-cloud`: older versions
   refuse each and the service would not start.
+- **The OpenCode Go plan.** Settings **OpenCode Go** toggles `opencode-go` in `[limit_accounts]` (`off`
+  default). On reads the `opencode-go` key from the same places as Ollama Cloud's, in the same order, and asks
+  `https://opencode.ai/zen/go/v1/usage` at most once a minute in each process that shows limits. The row has the
+  five hours and the week, and names the month when it is the nearest its limit. **OpenCode does not document
+  this call, and it may stop answering**: the row then reads `unreadable`, and nothing here needs repair. What
+  it answered on 2026-12-26, and what was not seen, is in
+  [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md). It is not OpenCode's own switch below, which
+  asks OpenCode's service.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
   `limits.opencode_limits_source` (`off` default; `usage-api` opt-in) on both surfaces. Off
   makes zero account requests, and OpenCode then has no limits row. (Whatever the

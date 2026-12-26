@@ -23,6 +23,8 @@ whichever agent spends it. Human review is still required before these become ca
   | | | `"usage-command"` | on (reads `agy usage`, which calls Google with your login) |
   | Ollama Cloud | `ollama-cloud` in `[limit_accounts]` | `"off"` | off |
   | | | `"on"` | on (reads your stored Ollama Cloud key, calls ollama.com) |
+  | OpenCode Go | `opencode-go` in `[limit_accounts]` | `"off"` | off |
+  | | | `"on"` | on (reads your stored OpenCode Go key, calls opencode.ai, which does not document this call and may stop answering) |
   | OpenRouter | `openrouter` in `[limit_accounts]` | `"off"` | off |
   | | | `"on"` | on (reads your stored OpenRouter key, calls openrouter.ai) |
 
@@ -32,6 +34,9 @@ whichever agent spends it. Human review is still required before these become ca
   2. One press writes the next value and asks nothing. The rules of a press are WF-SET-001's.
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
+- **OpenCode Go is asked one thing**, `/zen/go/v1/usage`, which sends no prompt. OpenCode does not document it:
+  what it answered on 2026-12-26 is in [its record](../acceptance-opencode-go-usage.md). A window that is not
+  what was measured then is left out, and with none left the row reads `unreadable`. No figure is guessed.
 - **OpenRouter is asked two things**, `/api/v1/key` and `/api/v1/credits`. Neither sends a prompt. Where the
   second refuses the key, the row says what was spent and not what is left. The credit and the free requests are
   the whole account's. What was spent `today` and this `month`, and the spend shown where the second refuses, are
@@ -91,8 +96,8 @@ whichever agent spends it. Human review is still required before these become ca
 - **An account with no figures** keeps its place and says why in words: `no reading yet`, `unreadable`,
   `sign in to …`, `… limits: withheld, see Settings`, or what is wrong with its key (WF-LIM-001).
 - **Postconditions:** none.
-- **Side effects:** A reload asks each account that is on. Ollama Cloud, OpenRouter, Grok's and Antigravity's are asked at
-  most once a minute.
+- **Side effects:** A reload asks each account that is on. Ollama Cloud, OpenCode Go, OpenRouter, Grok's and
+  Antigravity's are asked at most once a minute.
 - **Invariants:**
   - The order never follows what was read.
   - Both surfaces draw the same accounts in the same order, with the same figures.
@@ -106,7 +111,7 @@ whichever agent spends it. Human review is still required before these become ca
 ## WF-LIM-003 — Give an account a key of your own
 
 - **Entry:** Console: Settings → Usage limits → the row of an account that takes a key (Ollama Cloud,
-  OpenRouter). Only the console takes a key. The bot's Usage limits page says so and offers on and off alone.
+  OpenCode Go, OpenRouter). Only the console takes a key. The bot's Usage limits page says so and offers on and off alone.
 - **Preconditions:** none. A key can be entered while the account is off.
 - **Steps:**
   1. The row says `off`, or `on` and whose key is read: `on · OpenCode's key`, `on · Pi's key`, `on · own key`,

@@ -91,6 +91,7 @@ from keyed_accounts import FakeKeys, FakeSwitch, KeyedAccount
 from textual.widgets import Input
 from tui_positions import position
 
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import ALL_SCREENS
@@ -1261,8 +1262,11 @@ def _accounts_context() -> TuiContext:
     async def read() -> tuple[AccountLimits, ...]:
         return readings
 
+    provided = {account.id: account for account in account_descriptors()}
     names = {"cursor-agent": "Grok", "agy": "Antigravity"}
-    named = {"cursor-agent", "openrouter"}
+    names |= {str(account): declared.name for account, declared in provided.items()}
+    named = {"cursor-agent"}
+    named |= {str(a) for a, declared in provided.items() if declared.layout is RowLayout.CELLS}
     accounts = {
         entry.account: LimitAccountSetting(
             entry.account,

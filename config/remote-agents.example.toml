@@ -61,6 +61,11 @@ agy_limits_source = "off"
 # https://ollama.com/api/balance, at most once a minute.
 ollama-cloud = "off"
 
+# OpenCode Go: the five hours, the week and the month. "on" lets the service and the console each read
+# that key and call https://opencode.ai/zen/go/v1/usage, at most once a minute. opencode.ai
+# does not document this call and may stop answering.
+opencode-go = "off"
+
 # OpenRouter: the free requests used today and the credit. "on" lets the service and the console each
 # read that key and call https://openrouter.ai/api/v1/key and https://openrouter.ai/api/v1/credits, at
 # most once a minute. Neither call sends a prompt.

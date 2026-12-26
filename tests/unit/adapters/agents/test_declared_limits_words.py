@@ -170,6 +170,11 @@ def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
 #: 0.98.0 (DEC-170), an account's switch since (DEC-200).
 _ACCOUNTS = {
     "ollama-cloud": ("Ollama Cloud", "on (reads your stored Ollama Cloud key, calls ollama.com)"),
+    "opencode-go": (
+        "OpenCode Go",
+        "on (reads your stored OpenCode Go key, calls opencode.ai, "
+        "which does not document this call and may stop answering)",
+    ),
     "openrouter": ("OpenRouter", "on (reads your stored OpenRouter key, calls openrouter.ai)"),
 }
 

@@ -524,25 +524,40 @@ def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:
 # --- A key of the owner's own, both surfaces, and a host on this machine ----------------------
 
 ROUTER = AccountId("openrouter")
+GO = AccountId("opencode-go")
+
+
+def _later(**ahead: int) -> str:
+    """A reset some minutes past `ahead`, so the countdown reads whole however long a test takes."""
+    return (datetime.now(UTC) + timedelta(minutes=30, **ahead)).isoformat()
 
 
 class _Host(BaseHTTPRequestHandler):
-    """OpenRouter's documented answers, with figures no fixture has."""
+    """What each account's host answers, with figures no fixture has."""
 
     seen: list[str] = []
     answers = {
         "/openrouter.ai/api/v1/key": {
-            "usage": 4.25,
-            "usage_daily": 0.5,
-            "usage_monthly": 3.75,
-            "free_model_daily_requests": {"used": 250, "limit": 1000, "remaining": 750},
+            "data": {
+                "usage": 4.25,
+                "usage_daily": 0.5,
+                "usage_monthly": 3.75,
+                "free_model_daily_requests": {"used": 250, "limit": 1000, "remaining": 750},
+            }
         },
-        "/openrouter.ai/api/v1/credits": {"total_credits": 25, "total_usage": 4.25},
+        "/openrouter.ai/api/v1/credits": {"data": {"total_credits": 25, "total_usage": 4.25}},
+        "/opencode.ai/zen/go/v1/usage": {
+            "usage": {
+                "rolling": {"status": "ok", "percent": 34, "resetsAt": _later(hours=1)},
+                "weekly": {"status": "ok", "percent": 48, "resetsAt": _later(days=3)},
+                "monthly": {"status": "ok", "percent": 71, "resetsAt": _later(days=12)},
+            }
+        },
     }
 
     def do_GET(self) -> None:  # noqa: N802
         self.seen.append(self.path)
-        body = json.dumps({"data": self.answers[self.path]}).encode()
+        body = json.dumps(self.answers[self.path]).encode()
         allowed = self.headers["Authorization"] == f"Bearer {KEY}"
         self.send_response(200 if allowed else 401)
         self.send_header("Content-Length", str(len(body)))
@@ -596,11 +611,13 @@ async def _limits(backend: Backend) -> str:
     return unescape(re.sub(r"<[^>]+>", "", "\n".join(m.text for m in chat.bot_messages)))
 
 
-async def _switch_in_the_console(backend: Backend, preferences: Path) -> None:
+async def _switch_in_the_console(
+    backend: Backend, preferences: Path, account: AccountId = ROUTER
+) -> None:
     """Settings, the account's row, and the row of its step that turns it on or off."""
     app = RemoteAgentsTui(TuiContext(backend, (), lambda _id: (), preferences_path=preferences))
     async with app.run_test(size=(120, 40)) as pilot:
-        await app.push_screen(SettingsScreen(limits_row(backend.limit_accounts[ROUTER])))
+        await app.push_screen(SettingsScreen(limits_row(backend.limit_accounts[account])))
         await pilot.pause()
         await pilot.press("enter")
         await pilot.pause()
@@ -635,7 +652,9 @@ async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces
         assert "250 of 1,000 free requests used today · 750 left" in said
         assert "credit: $20.75 left of $25 · $4.25 spent" in said
         assert "today: $0.50 spent" in said and "month: $3.75 spent" in said
-        assert host == list(_Host.answers), "two calls, and one reading a minute"
+        assert host == [path for path in _Host.answers if path.startswith("/openrouter.ai/")], (
+            "two calls, and one reading a minute"
+        )
 
         await _switch_in_the_console(backend, preferences)
         asked = len(host)
@@ -644,3 +663,34 @@ async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces
         assert "openrouter" not in "\n".join(await _pane(backend, preferences))
         assert "openrouter" not in await _limits(backend)
         assert len(host) == asked
+
+
+async def test_opencode_go_follows_ollama_cloud_and_names_its_nearer_month_on_both_surfaces(
+    tmp_path: Path, host: list[str]
+) -> None:
+    """Red if the month, which has no column, is not said where it is nearer than the week."""
+    limits = '\n[limit_accounts]\nollama-cloud = "on"\nopenrouter = "on"\n'
+    preferences = tmp_path / "preferences.json"
+    with _home(tmp_path, {}, limits) as compose:
+        config, backend = compose()
+        await backend.limit_accounts[GO].keys.set(GO, KEY)
+        assert "opencode go" not in "\n".join(await _pane(backend, preferences))
+        assert "opencode go" not in await _limits(backend) and host == []
+
+        await _switch_in_the_console(backend, preferences, GO)
+
+        assert 'opencode-go = "on"' in config.read_text(encoding="utf-8")
+        drawn = await _pane(backend, preferences)
+        named = [line for line in drawn if line.startswith(("ollama", "opencode", "openrouter"))]
+        assert [line.split("  ")[0] for line in named] == [
+            "ollama cloud",
+            "opencode go",
+            "openrouter",
+        ]
+        row = named[1]
+        assert "34%" in row and "48%" in row and row.rstrip().endswith("month 71%"), row
+        (said,) = [part for part in (await _limits(backend)).split("\n\n") if "opencode go" in part]
+        assert said.splitlines()[0] == "opencode go · via OpenCode Go API · own key"
+        assert [line.split()[0] for line in said.splitlines()[1:]] == ["5h", "wk", "mo"], said
+        assert "71%  ↻ 12d" in said
+        assert host == ["/opencode.ai/zen/go/v1/usage"], "one request, and one reading a minute"

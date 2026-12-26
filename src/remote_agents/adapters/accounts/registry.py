@@ -6,9 +6,9 @@ an account is handed its key sources there. A new account is its package and one
 
 from __future__ import annotations
 
-from remote_agents.adapters.accounts import ollama_cloud, openrouter
+from remote_agents.adapters.accounts import ollama_cloud, opencode_go, openrouter
 from remote_agents.ports.limit_account import AccountDescriptor
 
 
 def account_descriptors() -> tuple[AccountDescriptor, ...]:
-    return (ollama_cloud.descriptor(), openrouter.descriptor())
+    return (ollama_cloud.descriptor(), opencode_go.descriptor(), openrouter.descriptor())
