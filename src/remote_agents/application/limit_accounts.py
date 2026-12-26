@@ -139,7 +139,7 @@ def key_in_use(held: KeysHeld) -> str:
 
 def ask_for_key(setting: LimitAccountSetting, state: AccountState) -> str:
     """What stands over the field the owner's key is typed into."""
-    ask = f"Type or paste your {setting.spec.row} key, then press enter. Escape keeps nothing."
+    ask = f"Type or paste your {setting.spec.row} key, then press enter. Escape stores nothing."
     first = state.held.places[0] if state.held.places else None
     if first is None or first == setting.key_labels[-1]:
         return ask

@@ -11,19 +11,29 @@ from __future__ import annotations
 import gc
 import json
 import logging
+import threading
 import urllib.error
-from collections.abc import Callable
+import urllib.request
+from collections.abc import Callable, Iterator
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from fake_telegram import FakeChat
+from tui_feedback import announcements
 
 from remote_agents.adapters.accounts import http
 from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.settings import SettingsScreen, limits_row
 from remote_agents.composition.backend import compose_backend
 from remote_agents.config import load_config
+from remote_agents.ports.agent_usage import LimitsAbsence
 from remote_agents.production import ProductionPaths
 
 #: Synthetic (GDEC-SEC-001).
@@ -87,6 +97,13 @@ def place(request: pytest.FixtureRequest) -> str:
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str) -> Path:
     """A scratch home where `place` alone has a key for every account, each turned on."""
+    root = _scratch_home(tmp_path, monkeypatch)
+    _PLACES[place](root)
+    return root
+
+
+def _scratch_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """One with every account turned on and no key for any."""
     monkeypatch.setenv("PATH", str(tmp_path / "no-programs"))
     root = tmp_path / "home"
     (root / "dev").mkdir(parents=True)
@@ -95,7 +112,6 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str) -> Path:
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(root / "pi-agent"))
     accounts = account_descriptors()
     assert accounts, "no account is registered; this file proves nothing"
-    _PLACES[place](root)
     (root / "registry.yaml").write_text("version: 1\nprojects: []\n", encoding="utf-8")
     switched = "\n".join(f'{a.id} = "{a.switch.cycle[-1]}"' for a in accounts)
     (root / "config.toml").write_text(
@@ -190,3 +206,116 @@ def test_a_doctor_line_names_the_place_and_never_the_key(home: Path, place: str)
     for account in account_descriptors():
         assert lines[f"limit_accounts.{account.id}"].endswith(f" · uses {place}")
     assert KEY not in json.dumps(lines)
+
+
+# --- The whole route: typed in the console, stored, and read by the account's reader ----------
+
+
+_FIXTURES = Path(__file__).resolve().parents[1] / "account_contract" / "fixtures"
+
+
+class _StandIn(BaseHTTPRequestHandler):
+    """Every account's host, on this machine: its documented answers, and what it was sent."""
+
+    answers: dict[str, object] = {}
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def do_GET(self) -> None:  # noqa: N802
+        address = "https:/" + self.path
+        self.seen.append((address, dict(self.headers)))
+        answer = json.dumps(self.answers[address]).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def log_message(self, *_args: object) -> None: ...
+
+
+@pytest.fixture
+def stand_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_StandIn]]:
+    """The readers' own opener, sent to a server on this machine."""
+    recorded = (json.loads(f.read_text(encoding="utf-8")) for f in _FIXTURES.rglob("*.json"))
+    _StandIn.answers = {url: said for each in recorded for url, said in each["answers"].items()}
+    _StandIn.seen = []
+    server = HTTPServer(("127.0.0.1", 0), _StandIn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    real = http._open
+
+    def here(request: urllib.request.Request, timeout: float) -> object:
+        address = f"http://127.0.0.1:{server.server_port}/{request.host}{request.selector}"
+        sent = urllib.request.Request(address, headers=request.headers)
+        for name, value in request.unredirected_hdrs.items():
+            sent.add_unredirected_header(name, value)
+        return real(sent, timeout)
+
+    monkeypatch.setattr(http, "_open", here)
+    yield _StandIn
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("account", account_descriptors(), ids=lambda account: str(account.id))
+async def test_a_typed_key_is_in_its_file_and_its_requests_and_nowhere_else(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stand_in: type[_StandIn],
+    account,
+) -> None:
+    from remote_agents.bootstrap import _limits_source_lines
+
+    home = _scratch_home(tmp_path, monkeypatch)
+    paths = ProductionPaths.for_home(home)
+    connection = open_database(home / "sessions.sqlite3")
+    shown: list[str] = []
+    try:
+        config = load_config(home / "config.toml")
+        backend = compose_backend(config, connection, paths)
+        context = TuiContext(
+            backend=backend,
+            profiles=(),
+            attach_argv=lambda _session: (),
+            preferences_path=home / "preferences.json",
+        )
+        with caplog.at_level(logging.DEBUG):
+            app = RemoteAgentsTui(context)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await app.push_screen(
+                    SettingsScreen(limits_row(backend.limit_accounts[account.id]))
+                )
+                await pilot.pause()
+                for keys in (["enter"], ["down", "enter"], [*KEY], ["enter"], ["escape"]):
+                    await pilot.press(*keys)
+                    await pilot.pause()
+                    shown.append(app.export_screenshot())
+                shown += announcements(app)
+            readings = await backend.account_limits()
+            bot = build_private_bot(7, 11, backend=backend)
+            chat = FakeChat()
+            await bot.limits_command(chat.message_update("/limits"), None)
+            page = await bot.settings.limits()
+            shown += [m.text for m in chat.bot_messages] + [page.text]
+            shown += [button.text for row in page.keyboard for button in row]
+        shown.append(json.dumps(_limits_source_lines(config, paths)))
+        rows = [str(line) for line in connection.iterdump()]
+    finally:
+        connection.close()
+
+    reading = next(entry for entry in readings if entry.account == account.id)
+    # The recorded answers are of a day gone by, so a window may read as lapsed.
+    assert reading.absence is not LimitsAbsence.UNREADABLE and reading.key_label == "own key"
+    assert json.loads(paths.account_keys_path.read_text()) == {str(account.id): KEY}
+    assert stand_in.seen, "no request was made"
+    for address, headers in stand_in.seen:
+        assert headers.pop("Authorization") == f"Bearer {KEY}"
+        assert KEY not in address and KEY not in repr(headers)
+
+    formatter = logging.Formatter()
+    shown += [formatter.format(record) for record in caplog.records]
+    assert len(shown) > 8 and all(KEY not in said for said in shown)
+    assert KEY not in repr(readings) and all(KEY not in row for row in rows)
+    kept = [
+        path for path in home.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()
+    ]
+    assert kept == [paths.account_keys_path]
