@@ -6,6 +6,7 @@ each and have no room for that, so the strip says it for the row the cursor is o
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -14,6 +15,7 @@ import pytest
 import settings_page
 from rich.cells import cell_len
 from settings_backend import whole_backend
+from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -23,6 +25,7 @@ from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
 from remote_agents.application.permission_presets import PERMISSION_EFFECT
 from remote_agents.application.resume_setting import RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_TITLE
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
     RemoteControlDefault,
@@ -159,27 +162,29 @@ async def test_a_row_that_could_not_be_read_says_so_and_claims_no_next_value(
     ],
     ids=["off", "on", "unknown"],
 )
-async def test_the_strip_is_at_most_four_lines_at_80x24_and_says_where_it_was_cut(
+async def test_the_strip_is_four_lines_and_more_only_for_a_row_that_needs_them(
     hosts, tmp_path: Path
 ) -> None:
     app = _app(tmp_path, hosts=hosts)
     async with app.run_test(size=(80, 24)) as pilot:
         await _open(app, pilot)
-        heights, cut = set(), 0
         for row in settings_page.rows(app):
             assert settings_page.highlighted(app) == row.id
             lines = settings_page.strip_lines(app)
-            assert 1 <= len(lines) <= 4, lines
             assert max(map(cell_len, lines)) <= 78, lines
-            cut += lines[-1].endswith("…")
-            heights.add(app.screen.query_one("#strip").size.height)
-            # What Enter sets is above whatever was cut.
-            if "Enter sets" in " ".join(app.screen._rows[row.id].said):
-                assert "Enter sets: " in settings_page.strip(app)
+            assert app.screen.query_one("#strip").size.height == max(4, len(lines)) <= 12
             await pilot.press("down")
             await pilot.pause()
-        assert cut, "no text here is long enough to test the cut"
-        assert len(heights) == 1, "the list changes its height as the cursor moves"
+
+
+async def test_a_terminal_too_small_for_the_text_says_where_it_was_cut(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    async with app.run_test(size=(40, 14)) as pilot:
+        await _open(app, pilot)
+        await settings_page.move_to(app, pilot, AGY.title)
+        lines = settings_page.strip_lines(app)
+        assert len(lines) == 7 and lines[-1].endswith("…"), lines
+        assert "Enter sets: on. " in settings_page.strip(app), "the cost is what is said first"
 
 
 async def test_a_narrow_pane_still_says_the_whole_cost(tmp_path: Path) -> None:
@@ -188,3 +193,63 @@ async def test_a_narrow_pane_still_says_the_whole_cost(tmp_path: Path) -> None:
         await _open(app, pilot)
         await settings_page.move_to(app, pilot, CODEX.title)
         assert CODEX.cautions[RemoteControlState.ACTIVE] in settings_page.strip(app)
+
+
+async def _click(app: RemoteAgentsTui, pilot, title: str, *, times: int = 1) -> None:  # noqa: ANN001
+    choices = app.screen.query_one("#choices", OptionList)
+    line = choices.get_option_index(settings_page.row_id(app, title)) - choices.scroll_offset.y
+    # The list's border takes the first line and the first cell.
+    await pilot.click("#choices", offset=(6, line + 1), times=times)
+    await pilot.pause()
+
+
+@pytest.mark.parametrize("times", [1, 2], ids=["click", "double click"])
+async def test_a_click_on_another_row_says_what_it_costs_and_changes_nothing(
+    tmp_path: Path, times: int
+) -> None:
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _open(app, pilot)
+        setting = app._services.backend.limits_sources[ProfileId("opencode")]
+        title = setting.spec.title
+        await _click(app, pilot, title, times=times)
+        assert settings_page.highlighted(app) == settings_page.row_id(app, title)
+        assert "Enter sets: on" in settings_page.strip(app)
+        assert await setting.port.read() == "off", "a press acted before its cost was drawn"
+
+        # Now it has been said, and one more click is the press.
+        await asyncio.sleep(0.6)
+        await _click(app, pilot, title)
+        assert await setting.port.read() == "usage-api"
+
+
+@pytest.mark.parametrize(
+    "state", [HostConnection.CONNECTED, HostConnection.DISABLED, HostConnection.ERRORED]
+)
+async def test_no_row_loses_a_word_on_the_smallest_terminal(
+    tmp_path: Path, state: HostConnection
+) -> None:
+    app = _app(tmp_path, hosts={"codex": state, "agy": state})
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _open(app, pilot)
+        for row in settings_page.rows(app):
+            title = settings_page.full_title(app, row.id)
+            await settings_page.move_to(app, pilot, title)
+            await pilot.pause()
+            whole = " ".join(" ".join(app.screen._rows[row.id].said).split())
+            assert settings_page.strip(app) == whole
+            strip = app.screen.query_one("#strip")
+            assert strip.region.height == strip.styles.height.value, "it is drawn past the edge"
+            choices = app.screen.query_one("#choices", OptionList)
+            line = choices.highlighted - choices.scroll_offset.y
+            assert 0 <= line < choices.scrollable_content_region.height, "the row is out of sight"
+
+
+async def test_page_up_keeps_the_cursor_on_a_row(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _open(app, pilot)
+        await pilot.press("down", "down", "pageup")
+        await pilot.pause()
+        first = settings_page.rows(app)[0]
+        assert settings_page.highlighted(app) == first.id

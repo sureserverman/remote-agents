@@ -330,6 +330,8 @@ class ChoiceScreen(Screen[None]):
     #: fails any screen still carrying it. That is what makes the check exhaustive rather than
     #: a list of the four screens someone thought of: adding a screen forces the question.
     empty_state: str | None = None
+    #: The widget its rows are drawn in.
+    choices_list: type[OptionList] = OptionList
     #: What this position is called in the header's breadcrumb. A screen whose name depends on
     #: what it was opened with overrides this as a property — the session detail is called
     #: after its session, not after its class.
@@ -421,7 +423,7 @@ class ChoiceScreen(Screen[None]):
             # with `visualize(self, option.prompt, markup=self._markup)`, so the flag lives
             # on the widget and `Option` has no `markup` argument at all. Passing it to
             # `Option` would be a `TypeError`; forgetting it here is silent.
-            yield OptionList(id="choices", markup=False)
+            yield self.choices_list(id="choices", markup=False)
             with VerticalScroll(id="output-pane"):
                 # A read-only `TextArea` rather than the `Static` this used to be. The pane
                 # carries up to `_INSPECT_MAX_LINES` (2000) lines of captured agent output,

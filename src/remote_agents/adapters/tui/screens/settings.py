@@ -460,10 +460,9 @@ _GUTTER = 2
 _LIST_FRAME = 6
 #: How far a title is cut to keep the values on a narrow terminal.
 _LEAST_TITLE = 12
-#: The lines of an 80x24 terminal that the strip may take. A taller one gives it a fifth of its
-#: height and a narrower one a third, so that what a press costs can be read whole there.
+#: The lines of the strip, which only a row with more to say makes taller: what a press costs is
+#: read whole (DEC-169), up to half of the terminal.
 _STRIP_LINES = 4
-_STRIP_COLUMNS = 80
 
 
 def _cell(text: str, width: int) -> str:
@@ -482,6 +481,26 @@ def _strip_lines(said: tuple[str, ...], width: int, most: int) -> list[str]:
         return lines
     last = lines[most - 1]
     return [*lines[: most - 1], f"{last}…" if cell_len(last) < width else _cut(last, width)]
+
+
+class _SettingsList(OptionList):
+    """The rows, where a press acts only on the row the strip is about (DEC-169)."""
+
+    async def _on_click(self, event: events.Click) -> None:
+        """A click on another row brings the cursor there, and so does the double click that began
+        on one: what the press costs is read first, and the next click is the press."""
+        clicked = event.style.meta.get("option")
+        if clicked is None or (clicked == self.highlighted and event.chain == 1):
+            return
+        event.prevent_default()
+        if not self.get_option_at_index(clicked).disabled:
+            self.highlighted = clicked
+
+    def action_page_up(self) -> None:
+        super().action_page_up()
+        if self.highlighted is None:
+            # A page up that ends on the first heading finds no row above it.
+            self.action_first()
 
 
 SETTINGS_INSTRUCTION = "Press enter on a row to change it."
@@ -504,6 +523,8 @@ class SettingsScreen(ChoiceScreen):
     #: (ARCH-10). So there is no emptiness for an empty state to describe (DEC-009's
     #: `NEVER_EMPTY` case).
     empty_state = NEVER_EMPTY
+
+    choices_list = _SettingsList
 
     position = "SETTINGS"
     crumb = "Settings"
@@ -757,21 +778,20 @@ class SettingsScreen(ChoiceScreen):
         self._draw_strip()
 
     def _draw_strip(self) -> None:
-        """Say the rest about the row the cursor is on. Its height is that of the longest text
-        any row has, so that the list keeps its own as the cursor moves."""
+        """Say the rest about the row the cursor is on."""
         found = self.query("#strip")
         if not found or not self._rows:
             return
-        width = max(self.size.width - 2, 1)
-        share = 3 if self.size.width < _STRIP_COLUMNS else 5
-        most = max(_STRIP_LINES, self.size.height // share)
-        texts = {key: _strip_lines(row.said, width, most) for key, row in self._rows.items()}
-        strip = found.first(Static)
-        strip.styles.height = 1 + max(map(len, texts.values()))
         choices = self.query_one("#choices", OptionList)
         at = choices.highlighted
-        key = None if at is None else choices.get_option_at_index(at).id
-        strip.update("\n".join(texts.get(key or "", [])))
+        row = None if at is None else self._rows.get(choices.get_option_at_index(at).id or "")
+        most = max(_STRIP_LINES, self.size.height // 2)
+        lines = _strip_lines(row.said, max(self.size.width - 2, 1), most) if row else []
+        strip = found.first(Static)
+        strip.styles.height = 1 + max(_STRIP_LINES, len(lines))
+        strip.update("\n".join(lines))
+        # A taller strip leaves the list fewer lines, and the cursor may be on one of those.
+        self.call_after_refresh(choices.scroll_to_highlight)
 
     def on_option_list_option_highlighted(self, _event: OptionList.OptionHighlighted) -> None:
         self._draw_strip()
