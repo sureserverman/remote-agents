@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -204,8 +205,10 @@ def check_cleanup(root, leftover_sessions):
 # ---- process helpers ----
 
 def tree_hashes(root):
+    def fail(err):
+        raise err
     out = {}
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=fail):
         dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
         for name in sorted(filenames):
             p = Path(dirpath) / name
@@ -375,17 +378,27 @@ def tmux_stop(name):
 def tmux_start_pi(root, home, project, bin_path):
     session = TMUX_PREFIX + uuid.uuid4().hex[:8]
     kick = Path(root) / f".{session}.sh"
+    env = base_env(home)
+    clean_names = sorted(
+        k for k in os.environ
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
+        and (k.startswith(("STAGED_PLANNING_", "PI_PLAN_", "ANTIGRAVITY_PLAN_",
+                           "AGY_PLAN_", "PLANNING_SUPERVISOR"))
+             or k in ("XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "CODEX_HOME",
+                      "CLAUDE_CONFIG_DIR")))
+    unset_line = ("unset " + " ".join(clean_names) + "\n") if clean_names else ""
     kick.write_text(
         "#!/bin/sh\n"
-        f"cd {shlex_quote(str(project))} || exit 1\n"
-        f"export HOME={shlex_quote(str(home))}\n"
-        f"export TMPDIR={shlex_quote(str(Path(home) / 'tmp'))}\n"
+        f"cd {shlex.quote(str(project))} || exit 1\n"
+        + unset_line
+        + f"export HOME={shlex.quote(str(home))}\n"
+        f"export TMPDIR={shlex.quote(str(Path(home) / 'tmp'))}\n"
         "export PI_OFFLINE=1 TERM=xterm-256color\n"
-        f"exec {shlex_quote(str(bin_path))} --offline --no-mcp --tui-mode regular\n",
+        f"exec {shlex.quote(str(bin_path))} --offline --no-mcp --tui-mode regular\n",
         encoding="utf-8")
     kick.chmod(0o755)
     r = subprocess.run(["tmux", "new-session", "-d", "-s", session, "-x", "140",
-                        "-y", "40", str(kick)], capture_output=True, text=True)
+                        "-y", "40", str(kick)], capture_output=True, text=True, env=env)
     if r.returncode != 0:
         try:
             kick.unlink()
@@ -394,11 +407,6 @@ def tmux_start_pi(root, home, project, bin_path):
         raise ProbeError("tmux could not start the Pi interactive capture")
     ACTIVE_SESSIONS.append(session)
     return session, kick
-
-
-def shlex_quote(text):
-    import shlex
-    return shlex.quote(text)
 
 
 def tmux_capture(session, wait_text, timeout):
@@ -529,12 +537,15 @@ def owner_fingerprint(real_home):
     for rel in (".gemini/config", ".gemini/antigravity-cli/settings.json",
                 ".pi/agent/settings.json", ".pi/agent/trust.json"):
         p = Path(real_home) / rel
-        if p.is_file():
-            h.update(f"F {rel}\0".encode())
-            h.update(hashlib.sha256(p.read_bytes()).hexdigest().encode())
-        elif p.is_dir():
-            for relp, digest in sorted(tree_hashes(p).items()):
-                h.update(f"D {rel}/{relp}\0{digest}\n".encode())
+        try:
+            if p.is_file():
+                h.update(f"F {rel}\0".encode())
+                h.update(hashlib.sha256(p.read_bytes()).hexdigest().encode())
+            elif p.is_dir():
+                for relp, digest in sorted(tree_hashes(p).items()):
+                    h.update(f"D {rel}/{relp}\0{digest}\n".encode())
+        except OSError as e:
+            raise ProbeError(f"cannot read invoking user's profile {rel}: {e}") from None
     return h.hexdigest()
 
 
@@ -614,14 +625,14 @@ def run_probe(agy_bin, pi_bin, keep=False):
     root = Path(tempfile.mkdtemp(prefix="host-coexistence-",
                                  dir=os.environ.get("TMPDIR") or None))
     real_home = Path(os.environ.get("HOME", str(Path.home())))
-    owner_before = owner_fingerprint(real_home)
-    built_before = {"antigravity": tree_hashes(AGY_SRC), "pi": tree_hashes(PI_SRC)}
     error = None
     cleanup_result = {}
     home = root / "home"
     project = root / "project"
     clone = root / "clone"
     try:
+        owner_before = owner_fingerprint(real_home)
+        built_before = {"antigravity": tree_hashes(AGY_SRC), "pi": tree_hashes(PI_SRC)}
         # Scratch clone carries copies of the packaged build bytes; the repository's
         # built outputs are never modified.
         agy_src_copy = clone / "plugins" / "antigravity" / "planning"
@@ -796,7 +807,7 @@ def run_probe(agy_bin, pi_bin, keep=False):
         r, diag = pi_diagnostic(pi_bin, home, project)
         pi_up = r.returncode == 0 and f"version: {bumped}" in diag \
             and "helpers: reachable" in diag
-        record("Pi reload sees the bumped package version", pi_up, diag[-200:])
+        record("Pi fresh process reports the bumped package version", pi_up, diag[-200:])
         reload_ui = capture_pi_reload(root, home, project, pi_bin)
         if tmux_available():
             record("Pi interactive /reload completes", reload_ui is True,
@@ -823,10 +834,6 @@ def run_probe(agy_bin, pi_bin, keep=False):
         pi_comms_r, pi_comms = pi_commands(pi_bin, home, project)
         survivor_pi_ok = pi_comms_r.returncode == 0 and not check_command_registration(
             pi_comms, [str(pi_src_copy)], True)
-        survivor_pi_tick = progress_case(installed_agy, pi_src_copy, project, home, 2, 2) \
-            if installed_agy.is_dir() else {"ok": False, "problems": ["installed tree gone"]}
-        # The removed Antigravity tree must not be used after removal; use the scratch
-        # source copy as a renderer? No: the survivor check uses Pi's installed tree only.
         pi_render = run_proc(
             [sys.executable, "-B", str(pi_src_copy / "skills" / "executing-plans"
                                         / "scripts" / "plan-progress.py"), "--json"],

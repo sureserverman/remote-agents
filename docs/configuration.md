@@ -73,7 +73,7 @@ core scripts from one built package:
 **Upgrading and pinning.** Update the clone, then repeat the host's install command (or
 use the host's plugin update route, such as `claude plugin update
 planning@staged-planning`). Check the loaded version with `agy plugin list --json`,
-`pi /planning-diagnose` or the host's list command. Grok's documented upgrade is to
+`/planning-diagnose` on Pi, or the host's list command. Grok's documented upgrade is to
 `grok plugin uninstall planning` and install again because its copy otherwise reports
 already live. Pin the host CLI versions tested by this release: Antigravity 1.6.4, Pi
 1.11.0, Claude Code 2.1.288 or later (the progress band tests pin 2.1.303), and OpenCode 2

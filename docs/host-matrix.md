@@ -21,7 +21,7 @@ Each feature's status per host: `native` (the host does it as the identity host 
 
 ## Notes
 
-- **antigravity / `skills`** (native): probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; a same-named skill in a second installed plugin lists under both owners with no warning prompt, so duplicate detection reads plugin list owners; offline only (provisional: live behavior unverified)
+- **antigravity / `skills`** (native): probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; a same-named skill in a second installed plugin lists under both owners, so duplicate detection reads plugin list owners; offline only (provisional: live behavior unverified)
 - **codex / `skills`** (native): each skill appears as planning:<skill> and is invoked as $planning:<skill>
 - **grok / `skills`** (native): grok inspect lists each plugin skill by its bare name with source.plugin_name planning (agents carry planning:<name>); the install is named after its folder, so the build folder is planning (grok probe, load)
 - **opencode / `skills`** (native): the plugin's setup registers each skill the package ships through ctx.skill.transform, and the server's skill list held every one (probe, 2.5.1); each is invoked by its bare name (the names ruling), since natural-language auto-trigger is unreliable on OpenCode; a permission evaluate hook allows reads across the package folder, which OpenCode otherwise asks about as an external directory
