@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 
 import pytest
 import segno
+import settings_page
 from backends import (
     CODEX_HOST,
     FakeHostPairingService,
@@ -400,8 +401,7 @@ async def test_one_press_acts_in_the_one_open_direction() -> None:
         await _act(app, pilot)
         assert _set_calls(control) == ["set_state:active"], control.calls
         assert _is_settings(app), "no question was put in front of it"
-        firsts = [row.splitlines()[0] for row in _settings_rows(app)]
-        assert f"{CODEX_HOST.title} · on" in firsts, firsts
+        assert settings_page.reading(app, CODEX_HOST.title) == f"{CODEX_HOST.title} · on"
 
 
 async def test_the_real_key_leaves_the_surface_answering() -> None:
@@ -443,8 +443,8 @@ async def test_the_real_key_leaves_the_surface_answering() -> None:
 )
 async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, offered) -> None:
     """The dashboard has no room for the warning, so the key acts on nothing there: it opens
-    Settings with the cursor on the Codex row, whose lines say what each direction costs, and
-    the press is made there (DEC-169)."""
+    Settings with the cursor on the Codex row, where the strip says what each direction costs,
+    and the press is made there (DEC-169)."""
     control = FakeHostRemoteControl(connection)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test(size=(120, 40)) as pilot:
@@ -452,12 +452,9 @@ async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, 
         await pilot.press(HOST_REMOTE_CONTROL_KEY)
         await _settle(app, pilot)
         assert _is_settings(app)
-        choices = app.screen.query_one("#choices", OptionList)
-        assert choices.highlighted is not None
-        row = str(choices.get_option_at_index(choices.highlighted).prompt)
-        assert row.startswith(CODEX_HOST.title), row
+        told = settings_page.told(app, CODEX_HOST.title)
         for direction in offered:
-            assert CODEX_HOST.cautions[direction] in row, row
+            assert CODEX_HOST.cautions[direction] in told, told
         assert not _set_calls(control), "opening the row acts on nothing"
 
         await pilot.press("enter")
@@ -1157,15 +1154,10 @@ async def test_settings_keeps_the_full_remote_control_wording_under_console_host
     async with app.run_test(size=(120, 30)) as pilot:
         await app.push_screen(SettingsScreen())
         await _settle(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        rows = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-    # Settings keeps both lines whole under console hosting (DEC-084/DEC-085): the limits pane
-    # gave them up to the bar, so this is where the full wording lives.
-    # The Codex row's own line is its first; the lines under it say what its press costs
-    # (DEC-169), which `test_the_settings_codex_row_says_what_its_press_costs` pins.
-    firsts = [row.splitlines()[0] for row in rows]
-    assert "Claude Remote Control · on" in firsts, rows
-    assert "Codex Remote Control · on" in firsts, rows
+        # Settings keeps both whole under console hosting (DEC-084/DEC-085): the limits pane gave
+        # them up to the bar, so this is where the full wording lives.
+        for title in ("Claude Remote Control", CODEX_HOST.title):
+            assert f"{title} · on" in await settings_page.read(app, pilot, title)
 
 
 @pytest.mark.parametrize(
@@ -1178,7 +1170,7 @@ async def test_settings_keeps_the_full_remote_control_wording_under_console_host
     ids=lambda value: getattr(value, "value", None),
 )
 async def test_the_settings_codex_row_says_what_its_press_costs(connection, offered) -> None:
-    """One press acts (DEC-169, OD-19), so the row carries the warning before the press: for
+    """One press acts (DEC-169, OD-19), so the strip has the warning before the press: for
     each direction the reading opens, the shared sentence (DEC-091), and no other."""
     from remote_agents.adapters.tui.screens.settings import SettingsScreen
 
@@ -1187,7 +1179,7 @@ async def test_the_settings_codex_row_says_what_its_press_costs(connection, offe
     async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(SettingsScreen())
         await _settle(app, pilot)
-        row = next(row for row in _settings_rows(app) if row.startswith(CODEX_HOST.title))
+        row = await settings_page.read(app, pilot, CODEX_HOST.title)
     for direction in RemoteControlState.ACTIVE, RemoteControlState.INACTIVE:
         said = CODEX_HOST.cautions[direction] in row
         assert said is (direction in offered), (direction, row)
@@ -1255,11 +1247,6 @@ def _pairing_context(pairing: FakeHostPairingService | None) -> TuiContext:
     )
 
 
-def _settings_rows(app: RemoteAgentsTui) -> list[str]:
-    choices = app.screen.query_one("#choices", OptionList)
-    return [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-
-
 async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
     from remote_agents.adapters.tui.screens.settings import SettingsScreen
 
@@ -1269,15 +1256,7 @@ async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
 
 
 async def _open_opencode_actions(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    choices = app.screen.query_one("#choices", OptionList)
-    target = next(
-        i
-        for i in range(choices.option_count)
-        if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-    )
-    while (choices.highlighted or 0) != target:
-        await pilot.press("down")
-        await pilot.pause()
+    await settings_page.move_to(app, pilot, OPENCODE_PAIRING_TITLE)
     task = asyncio.create_task(pilot.press("enter"))
     await _until(
         lambda: _shown(app, OpenCodePairingActionModal),
@@ -1305,14 +1284,15 @@ async def test_the_settings_row_shows_the_shared_status_and_reachability() -> No
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        rows = _settings_rows(app)
-    assert any(opencode_pairing_line(reading) in row for row in rows), rows
+        told = await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
+    assert opencode_pairing_line(reading) in told, told
 
     app = RemoteAgentsTui(_pairing_context(None))
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        assert any(opencode_pairing_line(None) in row for row in _settings_rows(app))
+        told = await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
+        assert opencode_pairing_line(None) in told, told
 
 
 def _qr_modules(drawn: Text) -> list[list[bool]]:
@@ -1447,7 +1427,9 @@ async def test_starting_the_shared_service_runs_once_on_the_choice_the_list_expl
             ("confirm", PairingAction.START_SERVICE, True)
         ]
         assert type(app.screen).__name__ == "SettingsScreen", "no question followed the choice"
-        assert any(opencode_pairing_line(pairing.current) in row for row in _settings_rows(app))
+        assert opencode_pairing_line(pairing.current) in settings_page.told(
+            app, OPENCODE_PAIRING_TITLE
+        )
 
 
 async def test_remote_exposure_runs_on_each_choice_and_shows_an_ephemeral_link_modal(
@@ -1563,17 +1545,7 @@ async def test_an_inaccessible_reading_offers_no_action_and_explains_itself() ->
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        target = next(
-            i
-            for i in range(choices.option_count)
-            if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-        )
-        while (choices.highlighted or 0) != target:
-            await pilot.press("down")
-            await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
+        await settings_page.press(app, pilot, OPENCODE_PAIRING_TITLE)
         assert not isinstance(app.screen, OpenCodePairingActionModal)
         said = announcements(app)
         assert any(OPENCODE_PAIRING_STATE_NOTES[PairingState.FOREIGN_LISTENER] in m for m in said)

@@ -1225,15 +1225,12 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
     """
     _live_or_skip()
 
-    from limits_words import LIMITS_SOURCE_TITLE
-
     from remote_agents.adapters.tmux.codec import attach_argv, console_attach_argv
     from remote_agents.adapters.tui.screens.settings import (
         PROJECT_ORDER_TITLE,
         SETTINGS_INSTRUCTION,
         THEME_TITLE,
     )
-    from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_TITLE
     from remote_agents.domain.models import SessionState
 
     #: What a terminal sends for each key this presses, as the bytes a pane's pty receives.
@@ -1242,9 +1239,9 @@ async def test_the_function_keys_reach_the_pane_the_owner_is_in_and_the_agent_th
     #: that answers "which pty did it land in".
     sequences = {"F2": "\x1bOQ", "F5": "\x1b[15~", "F8": "\x1b[19~"}
     settings_titles = (
-        REMOTE_CONTROL_DEFAULT_TITLE,
-        CODEX_HOST.title,
-        LIMITS_SOURCE_TITLE,
+        "Claude · new sessions",
+        CODEX_HOST.row,
+        "Early reset notice",
         THEME_TITLE,
         PROJECT_ORDER_TITLE,
     )

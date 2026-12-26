@@ -690,7 +690,9 @@ def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doct
 
     fourth = LimitsSourceSpec(
         title="Fourth limits",
+        row="Fourth",
         labels={"off": "Off", "on": "On"},
+        short={"off": "off", "on": "on"},
         cycle=("off", "on"),
         config_key="fourth_limits_source",
         default="off",

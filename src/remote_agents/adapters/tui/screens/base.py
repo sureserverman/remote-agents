@@ -76,6 +76,9 @@ _LIST_KEY_ACTIONS = frozenset({"list_down", "list_up", "list_first", "list_last"
 #: newly added screen on. Left as a plain `None` default, a sixteenth screen would inherit
 #: silence and the exhaustiveness check would pass over it.
 NEVER_EMPTY = "\x00never-empty"
+#: What the key of a row that is a heading starts with. It is drawn disabled, so the cursor steps
+#: over it and a press on it is no press.
+HEADING = "\x00heading:"
 
 #: How often a pane re-renders the ages it drew, from what it last read. An age under a minute
 #: reads in seconds (BL-149), and the panes re-read their sources once a minute (the feed every
@@ -327,6 +330,8 @@ class ChoiceScreen(Screen[None]):
     #: fails any screen still carrying it. That is what makes the check exhaustive rather than
     #: a list of the four screens someone thought of: adding a screen forces the question.
     empty_state: str | None = None
+    #: The widget its rows are drawn in.
+    choices_list: type[OptionList] = OptionList
     #: What this position is called in the header's breadcrumb. A screen whose name depends on
     #: what it was opened with overrides this as a property — the session detail is called
     #: after its session, not after its class.
@@ -418,7 +423,7 @@ class ChoiceScreen(Screen[None]):
             # with `visualize(self, option.prompt, markup=self._markup)`, so the flag lives
             # on the widget and `Option` has no `markup` argument at all. Passing it to
             # `Option` would be a `TypeError`; forgetting it here is silent.
-            yield OptionList(id="choices", markup=False)
+            yield self.choices_list(id="choices", markup=False)
             with VerticalScroll(id="output-pane"):
                 # A read-only `TextArea` rather than the `Static` this used to be. The pane
                 # carries up to `_INSPECT_MAX_LINES` (2000) lines of captured agent output,
@@ -1256,7 +1261,10 @@ class ChoiceScreen(Screen[None]):
         # back as `option_id`. It replaces the attribute this used to bolt onto each mounted
         # row: `OptionList` mounts no widget per row, so there is nothing to attach to, and
         # row identity is first-class rather than monkey-patched.
-        choices.add_options(Option(text, id=key, disabled=key == _EMPTY) for key, text in entries)
+        choices.add_options(
+            Option(text, id=key, disabled=key == _EMPTY or key.startswith(HEADING))
+            for key, text in entries
+        )
         if entries and highlight is None:
             # Resting on nothing, and **cleared whether or not this fill takes the keyboard**.
             # The `focus` flag says where the *keyboard* goes; the cursor is a different

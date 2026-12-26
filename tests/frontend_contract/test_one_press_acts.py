@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
+import settings_page
 from backends import (
     FakeHostPairingService,
     FakeHostRemoteControl,
@@ -48,7 +49,6 @@ from fake_telegram import FakeChat
 from schedule_fakes import MemoryScheduleStore
 from stop_results import a_clean_stop
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
@@ -430,7 +430,9 @@ async def _session_tui(row: Row) -> Pressed:
 _EXAMPLE = ProfileId("example-agent")
 _SPEC = LimitsSourceSpec(
     title="Example agent limits",
+    row="Example agent",
     labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
+    short={"off": "off", "on": "example account"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
@@ -512,12 +514,7 @@ async def _limits_tui(_row: Row) -> Pressed:
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
         screen = app.screen
-        choices = screen.query_one("#choices", OptionList)
-        key = next(
-            str(option.id)
-            for option in (choices.get_option_at_index(i) for i in range(choices.option_count))
-            if str(option.prompt).startswith(_SPEC.title)
-        )
+        key = settings_page.row(app, _SPEC.title).id
         return await _console(app, pilot, lambda: screen.choose(key), lambda: len(switch.writes))
 
 

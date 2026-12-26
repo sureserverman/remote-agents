@@ -164,7 +164,7 @@ def test_an_unwired_default_says_unavailable_rather_than_guessing_a_state() -> N
 
 def _spec(**changes) -> RemoteControlDefaultSpec:
     fields = {"config_key": "example", "states": (ON, OFF), "cautions": {ON: "opens", OFF: "ends"}}
-    return RemoteControlDefaultSpec("Example", **{**fields, **changes})
+    return RemoteControlDefaultSpec("Example", "Example row", **{**fields, **changes})
 
 
 def test_two_states_step_between_themselves_and_nowhere_else() -> None:

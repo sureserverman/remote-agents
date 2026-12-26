@@ -148,6 +148,7 @@ class ClaudeRemoteControlDefault:
 #: resolves for this provider.
 REMOTE_CONTROL_DEFAULT = RemoteControlDefaultSpec(
     title="Claude Remote Control",
+    row="Claude · new sessions",
     port=ClaudeRemoteControlDefault,
     summary="Claude sets the default for future sessions.",
 )

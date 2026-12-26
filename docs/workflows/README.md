@@ -13,3 +13,5 @@
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
 - [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch
   it on or off for this computer, and start sessions connected.
+- [Settings](settings.md) — WF-SET-001: the five sections, what a row says before the press, and one
+  press that acts only on the value it showed.

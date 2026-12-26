@@ -12,6 +12,8 @@ from __future__ import annotations
 
 #: What the switch is called on both surfaces.
 RESUME_TITLE = "Resume after a limit lifts"
+#: The same title where the row has one line of at most 30 cells.
+RESUME_ROW = RESUME_TITLE
 
 #: What each state is called. On is the default, so its label is the short one.
 RESUME_LABELS: dict[bool, str] = {True: "on", False: "off"}

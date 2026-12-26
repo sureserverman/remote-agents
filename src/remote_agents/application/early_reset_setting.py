@@ -17,6 +17,8 @@ from datetime import timedelta
 
 #: What the choice is called on both surfaces.
 EARLY_RESET_TITLE = "Early limits reset notice"
+#: The same title where the row has one line of at most 30 cells.
+EARLY_RESET_ROW = "Early reset notice"
 
 #: What each state is called on screen.
 EARLY_RESET_LABELS: dict[str, str] = {"off": "off", "1h": "for 1 hour", "6h": "for 6 hours"}

@@ -65,6 +65,13 @@ def permission_label(value: PermissionPreset | None) -> str:
     return next(choice.label for choice in PERMISSION_CHOICES if choice.value == value)
 
 
+def permission_word(value: PermissionPreset | None) -> str:
+    """The choice in at most 24 cells, where the row has one line."""
+    if value is PermissionPreset.PROVIDER_DEFAULT:
+        return "agent's own"
+    return permission_label(value)
+
+
 @dataclass(frozen=True, slots=True)
 class PermissionChange:
     """What a live change did. `reason` is owner-readable, holds no secret, and is None only
@@ -117,6 +124,14 @@ class PermissionSettings:
         """What both surfaces call one agent's row, such as "Codex launch permissions"."""
         return f"{self._name(profile_id)} {PERMISSION_TITLE.lower()}"
 
+    def row(self, profile_id: ProfileId) -> str:
+        """What the row is called under the heading Launch permissions: the agent alone."""
+        return self._name(profile_id)
+
+    def word(self, profile_id: ProfileId, value: PermissionPreset | None) -> str:
+        """The value of that row: the preset, or "none" for an agent that takes none."""
+        return permission_word(value) if profile_id in self.profiles else "none"
+
     def value_label(self, profile_id: ProfileId, value: PermissionPreset | None) -> str:
         """The preset a row shows, and the choices its agent has no equivalent for."""
         lacking = self._lacking(profile_id)
@@ -143,10 +158,6 @@ class PermissionSettings:
             for profile_id, name in self._names.items()
             if profile_id not in self.profiles
         }
-
-    def unoffered_line(self, profile_id: ProfileId) -> str:
-        """The row the terminal draws for such an agent, where the others show their default."""
-        return f"{self.title(profile_id)} · none, it {self._as_it_is(profile_id)}"
 
     def _as_it_is(self, profile_id: ProfileId) -> str:
         return f"runs with the access {self._name(profile_id)} gives"

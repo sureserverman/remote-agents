@@ -49,8 +49,24 @@ def _key_on_the_line(path: Path, error: Exception) -> str:
     if len(line) > _LONGEST_NAMED:
         return ""
     # What is above does not end where the line starts: the line goes on with a longer value.
-    key = "" if _as_toml(above) is None else _key_stated_by(line)
+    rest = _as_toml(above)
+    key = "" if rest is None else _account_stated_by(rest, above, line) or _key_stated_by(line)
     return f", the line of {key}" if key else ""
+
+
+def _account_stated_by(rest: Mapping[str, object], above: str, line: str) -> str:
+    """The `[limit_accounts]` key that a line, cut off at its fault, gives a value to.
+
+    That table's keys are account ids, which this schema does not list, so its place in the file
+    and its form say that the name is one.
+    """
+    name, sign, _ = line.partition("=")
+    stated = _as_toml(f"{above}\n{name}= 0") if sign else None
+    accounts = stated.get("limit_accounts") if stated else None
+    if not isinstance(accounts, dict) or accounts == rest.get("limit_accounts"):
+        return ""
+    account = next(reversed(accounts))
+    return f"limit_accounts.{account}" if _ACCOUNT_KEY.fullmatch(account) else ""
 
 
 def _as_toml(text: str) -> dict[str, object] | None:
@@ -401,7 +417,15 @@ class AppConfig:
 
 
 _OPTIONAL_TOP_LEVEL_KEYS = frozenset(
-    {"rollover", "restart", "worktrees", "codex", "permissions", "remote_control"}
+    {
+        "rollover",
+        "restart",
+        "worktrees",
+        "codex",
+        "permissions",
+        "remote_control",
+        "limit_accounts",
+    }
 )
 _TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
 _CODEX_KEYS = {"default_permissions"}
@@ -502,6 +526,10 @@ _OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
 """Every `[remote_control]` key is optional: a file without the table connects no session."""
 
 _WORKTREE_KEYS = {"copy", "projects"}
+
+_ACCOUNT_KEY = re.compile(r"[a-z0-9-]+")
+"""The form of a `[limit_accounts]` key: an account id. The ids themselves are not listed here,
+so that a file naming an account of a later release still loads."""
 
 _KEYS = frozenset().union(
     _TOP_LEVEL_KEYS,
@@ -712,6 +740,7 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
+    _require_limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -895,6 +924,21 @@ def _require_exact_keys(
     missing = allowed - set(values) - optional
     if unknown or missing:
         raise ConfigError(f"{name} has unknown or missing keys: {sorted(unknown | missing)}")
+
+
+def _require_limit_accounts(accounts: Mapping[str, object]) -> None:
+    """Accept `[limit_accounts]`, which the next release writes and nothing reads yet.
+
+    A refusal names the key and never the value, which could be a pasted account key.
+    """
+    for account, value in accounts.items():
+        if not _ACCOUNT_KEY.fullmatch(account):
+            raise ConfigError(
+                f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
+                f" {account!r}"
+            )
+        if not isinstance(value, str):
+            raise ConfigError(f"limit_accounts.{account} must be text in quotes")
 
 
 def _walk_keys(value: object) -> list[str]:

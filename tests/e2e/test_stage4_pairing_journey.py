@@ -12,6 +12,7 @@ import asyncio
 from dataclasses import replace
 from html import unescape
 
+import settings_page
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from textual.widgets import OptionList, Static
@@ -210,12 +211,7 @@ async def _settings_row(app: RemoteAgentsTui, pilot) -> str:
         await pilot.press(SETTINGS_KEY)
         await pilot.pause()
     assert isinstance(app.screen, SettingsScreen)
-    choices = app.screen.query_one("#choices", OptionList)
-    return next(
-        str(choices.get_option_at_index(i).prompt)
-        for i in range(choices.option_count)
-        if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-    )
+    return await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
 
 
 async def _open_action(

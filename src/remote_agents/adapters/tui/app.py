@@ -321,6 +321,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
        the design system, not a grey literal — and it is the *second* signal here too: the
        row is a disabled `Option`, so it is unselectable whatever the palette does. */
     ChoiceScreen OptionList > .option-list--option-disabled { color: $text-muted; }
+    /* A disabled row of Settings is a section's heading, which is to be read. Its rows are one
+       line each; what a line has no room for is in the strip under the list. */
+    SettingsScreen #choices { text-wrap: nowrap; text-overflow: ellipsis; }
+    SettingsScreen #choices > .option-list--option-disabled {
+        color: $foreground; text-style: bold;
+    }
+    SettingsScreen #strip { border-top: solid $secondary; padding: 0 1; }
     /* The highlighted row sits on `$selection`, a variable this surface's two themes define
        and `get_theme_variable_defaults` backstops for every other theme. The cursor is the
        band; the row's own colours stay, which is what lets a preserved row read muted under

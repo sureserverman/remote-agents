@@ -38,6 +38,7 @@ from sqlite3 import Connection
 from uuid import uuid4
 
 import pytest
+import settings_page
 from textual.css.query import NoMatches
 from textual.widgets import OptionList, TextArea
 from tui_feedback import status as _status
@@ -465,12 +466,9 @@ async def test_the_terminal_shows_five_settings_rows(
                 lambda: position(app) == "SETTINGS" and _rows(app),
                 "opened the Settings position",
             )
-            drawn = _rows(app)
+            drawn = [row.id for row in settings_page.rows(app)]
             declared = list(settings_rows(app.screen.services.backend))
-            lines = [
-                str(app.screen.query_one("#choices", OptionList).get_option_at_index(index).prompt)
-                for index in range(len(drawn))
-            ]
+            lines = [row.text for row in settings_page.drawn(app)]
 
         assert drawn == declared, (
             f"the composed surface drew {drawn}, and the screen declares {declared}"

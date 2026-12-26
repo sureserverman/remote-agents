@@ -13,9 +13,9 @@ from html import unescape
 from pathlib import Path
 
 import pytest
+import settings_page
 from backends import SessionUseCaseDouble, backend_for, declared_remote_defaults
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.agy.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.claude.remote_control_default import (
@@ -145,10 +145,8 @@ class Console:
         await self._running.__aexit__(*error)
 
     def _row(self) -> tuple[str, str]:
-        choices = self.app.screen.query_one("#choices", OptionList)
-        options = [choices.get_option_at_index(i) for i in range(choices.option_count)]
-        drawn = [(str(option.id), str(option.prompt)) for option in options]
-        return next(row for row in drawn if row[1].startswith(self.title))
+        """The row, which the cursor opens on, and all that is told of it."""
+        return settings_page.row(self.app, self.title).id, settings_page.told(self.app, self.title)
 
     async def open(self) -> str:
         await self.pilot.pause()
@@ -199,12 +197,13 @@ async def test_the_row_says_what_a_press_writes_and_the_answer_says_what_it_hold
     async with surface(path) as shown:
         before = await shown.open()
         assert f"{TITLE}: {stored.value}" in before or f"{TITLE} · {stored.value}" in before
-        assert f"A press sets: {written.value}. {CAUTIONS[written]}" in before
+        sets = "Enter sets" if surface is Console else "A press sets"
+        assert f"{sets}: {written.value}. {CAUTIONS[written]}" in before
         assert CAUTIONS[stored] not in before
         after = await shown.press()
     assert _stored(path) is written
     assert f"{TITLE} is now {written.value}. {HOLDS_FOR}" in after
-    assert f"A press sets: {stored.value}. {CAUTIONS[stored]}" in after
+    assert f"{sets}: {stored.value}. {CAUTIONS[stored]}" in after
 
 
 @both

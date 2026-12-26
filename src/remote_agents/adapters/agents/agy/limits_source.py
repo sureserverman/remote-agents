@@ -30,10 +30,12 @@ USAGE_COMMAND = "usage-command"
 #: One press moves it and asks nothing (DEC-169), so the label says what it runs and calls.
 LIMITS_SOURCE = LimitsSourceSpec(
     title="Antigravity limits",
+    row="Antigravity",
     labels={
         "off": "off",
         USAGE_COMMAND: "on (reads `agy usage`, which calls Google with your login)",
     },
+    short={"off": "off", USAGE_COMMAND: "usage command"},
     cycle=("off", USAGE_COMMAND),
     config_key="agy_limits_source",
     default="off",

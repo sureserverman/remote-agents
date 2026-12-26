@@ -562,12 +562,12 @@ def _surfaces() -> list[type[RemoteAgentsTui]]:
 
 
 async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
-    """One key, five processes, the same Settings rows plus Back (BL-057).
+    """One key, five processes, the same Settings rows (BL-057).
 
     Started with ten rows for the then-current settings; OpenCode's remote control, limits
     source, early reset and restart rows brought the shared list to thirteen, and this test
     asserts the rendered list equals `settings_rows` rather than restating each addition."""
-    from textual.widgets import OptionList
+    import settings_page
 
     from remote_agents.adapters.tui.screens.settings import SettingsScreen, settings_rows
 
@@ -581,8 +581,7 @@ async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
             assert isinstance(app.screen, SettingsScreen), (
                 f"F2 on {surface.__name__} left us on {type(app.screen).__name__}"
             )
-            choices = app.screen.query_one("#choices", OptionList)
-            drawn = [choices.get_option_at_index(index).id for index in range(choices.option_count)]
+            drawn = [row.id for row in settings_page.rows(app)]
             expected = list(settings_rows(app.screen.services.backend))
             assert drawn == expected, f"{surface.__name__} drew {drawn}"
             assert len(drawn) == len(set(drawn))

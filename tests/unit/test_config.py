@@ -6,9 +6,11 @@ import pytest
 
 from remote_agents.config import (
     ConfigError,
+    describe_schema_drift,
     load_config,
     load_secrets,
     read_permission_default,
+    write_limits_key,
 )
 
 
@@ -1772,3 +1774,92 @@ def test_read_limits_choice_is_the_one_total_reader_of_a_limits_key(tmp_path: Pa
     assert read_limits_choice(path, "some_switch", ("a", "c"), "a") == "a"
     assert read_limits_choice(path, "other_switch", ("a", "b"), "a") == "a"
     assert read_limits_choice(tmp_path / "absent.toml", "some_switch", ("a", "b"), "b") == "b"
+
+
+# --- [limit_accounts]: a table the next release writes and this one only accepts ----------------
+
+
+def test_a_file_with_limit_accounts_loads_and_nothing_reads_it(tmp_path: Path) -> None:
+    """The next release writes the table, and a rollback to this one has to start over it."""
+    before = load_config(write_config(tmp_path, example(tmp_path)))
+    path = write_config(
+        tmp_path, example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\nx2 = "later"\n'
+    )
+
+    assert load_config(path) == before
+    drift = describe_schema_drift(path)
+    assert drift["readable"] is True
+    assert drift["unknown"] == drift["missing"] == drift["invalid"] == []
+
+
+def test_a_file_without_limit_accounts_is_not_drift(tmp_path: Path) -> None:
+    drift = describe_schema_drift(write_config(tmp_path, example(tmp_path)))
+
+    assert drift["readable"] is True
+    assert drift["missing"] == []
+
+
+@pytest.mark.parametrize("value", ["true", "1", '["hunter2"]', '{ key = "hunter2" }'])
+def test_a_limit_account_that_is_not_text_is_named_and_its_value_is_not(
+    tmp_path: Path, value: str
+) -> None:
+    path = write_config(
+        tmp_path, example(tmp_path) + f"\n[limit_accounts]\nollama-cloud = {value}\n"
+    )
+
+    with pytest.raises(ConfigError, match=r"limit_accounts\.ollama-cloud") as refusal:
+        load_config(path)
+    assert "hunter2" not in str(refusal.value)
+    drift = describe_schema_drift(path)
+    assert drift["readable"] is False
+    assert drift["invalid"] == [str(refusal.value)]
+
+
+@pytest.mark.parametrize("key", ["Ollama-Cloud", "ollama_cloud", '"ollama cloud"', '"é"', '""'])
+def test_a_limit_account_key_that_is_not_an_account_id_is_named(tmp_path: Path, key: str) -> None:
+    path = write_config(tmp_path, example(tmp_path) + f'\n[limit_accounts]\n{key} = "hunter2"\n')
+
+    with pytest.raises(ConfigError, match="limit_accounts") as refusal:
+        load_config(path)
+    assert repr(key.strip('"')) in str(refusal.value)
+    assert "hunter2" not in str(refusal.value)
+
+
+def test_limit_accounts_must_be_a_table(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="limit_accounts must be a TOML table"):
+        load_config(write_config(tmp_path, 'limit_accounts = "on"\n' + example(tmp_path)))
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        ("[limit_accounts]\nollama-cloud = on\n", ", the line of limit_accounts.ollama-cloud"),
+        ('[limit_accounts]\nx = "on"\ny-2 = off\n', ", the line of limit_accounts.y-2"),
+        ("limit_accounts = { ollama-cloud = on }\n", ", the line of limit_accounts"),
+        # An account may have the name of a table or a key of another table.
+        ("[limit_accounts]\ncodex = on\n", ", the line of limit_accounts.codex"),
+        ("[limit_accounts]\nclaude = on\n", ", the line of limit_accounts.claude"),
+        # Outside the table, and for a name no account has, nothing typed is repeated.
+        ("[codex]\nollama-cloud = on\n", ""),
+        ("[limit_accounts]\nHunter2 = on\n", ""),
+    ],
+)
+def test_an_unquoted_limit_account_is_named_too(tmp_path: Path, body: str, named: str) -> None:
+    """`ollama-cloud = on` breaks the file rather than the key, and is the likely slip."""
+    path = write_config(tmp_path, body)
+
+    with pytest.raises(ConfigError) as refusal:
+        load_config(path)
+    said = str(refusal.value)
+    assert said.partition(")")[2] == named
+    assert describe_schema_drift(path)["detail"] == said
+
+
+def test_a_settings_press_keeps_the_limit_accounts_table(tmp_path: Path) -> None:
+    body = example(tmp_path) + '\n[limit_accounts]\nollama-cloud = "on"\n'
+    path = write_config(tmp_path, body)
+
+    write_limits_key(path, "claude_limits_source", "usage-api")
+
+    assert path.read_text().endswith('\n[limit_accounts]\nollama-cloud = "on"\n')
+    assert load_config(path).claude_limits_source == "usage-api"

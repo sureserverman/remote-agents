@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from html import unescape
 
 import pytest
+import settings_page
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from textual.widgets import OptionList
@@ -23,6 +24,7 @@ from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
     PERMISSION_TITLE,
     PermissionSettings,
+    permission_word,
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -204,11 +206,9 @@ async def test_settings_on_both_surfaces_persist_the_same_explicit_choices(
     async with app.run_test() as pilot:
         await app.show_settings()
         await pilot.pause()
-        options = app.screen.query_one("#choices", OptionList)
-        assert any(
-            choice.label in str(options.get_option_at_index(i).prompt)
-            for i in range(options.option_count)
-        )
+        row = settings_page.row(app, CODEX_ROW)
+        assert row.word == permission_word(choice.value)
+        assert choice.label in await settings_page.read(app, pilot, CODEX_ROW)
         await select(app, pilot, "settings:codex-permissions")
         # The current value is selected; Back/Escape never saves a different choice.
         options = app.screen.query_one("#choices", OptionList)
@@ -552,7 +552,8 @@ async def test_both_surfaces_say_that_an_agent_with_no_choice_runs_as_it_is(tmp_
     async with app.run_test() as pilot:
         await app.show_settings()
         await pilot.pause()
-        assert _app_rows(app)["Pi launch permissions"] == "none, it runs with the access Pi gives"
+        assert settings_page.row(app, "Pi launch permissions").word == "none"
+        assert said in await settings_page.read(app, pilot, "Pi launch permissions")
         await select(app, pilot, "settings:pi-permissions")
         assert app.screen.position == "SETTINGS"
         assert announcements(app)[-1] == said

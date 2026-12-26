@@ -1,17 +1,20 @@
 """Settings: what this machine does, and what this terminal remembers.
 
-Two groups of rows, listed by `settings_rows`. The first group has the **machine** as its
+Five sections of rows, listed by `settings_rows`. The first four have the **machine** as their
 subject -- whether each provider's next session starts remote-controlled, where Claude's
 account limits are read from, whether Cursor's are read at all, whether a limit-stopped
 session is resumed, whether an early limits reset is told and for how long, and whether an
 interrupted one is resumed after a restart -- and the last
-two rows have this **terminal** as theirs: its theme and
+has this **terminal** as its own: its theme and
 the order it lists projects in. Nothing here is about a session or a launch, which is what
 makes it a screen and not a line on one of the panes.
 
-The groups are the draw order and nothing else. No headings and no separators: the screen is
-short enough that a heading would be a bigger thing to read than the rows it introduced, and
-the subjects are legible from the row titles.
+The sections, their order and what is in each are `application/settings_sections.py`'s, which the
+bot draws as buttons (ARCH-07). Here each is a heading, a disabled option that the cursor steps
+over. Under it every row is one line, a short title and a short value, because one agent has a
+row in up to four sections and rows of three and four lines hid the next one. What the value
+reads and calls, and what a press costs, are in the strip under the list, for the row the cursor
+is on: a press acts at once, so that is on the screen before it (DEC-169).
 
 **Why this is a screen of its own rather than a line on an existing pane.** The first facts it
 carries have the *machine* as their subject, not a session and not a launch. Claude resolves
@@ -36,14 +39,10 @@ the one Claude itself resolves at startup. The narrower claim was found by the S
 evaluator, which was right about the code as it stood then.
 
 **No word on any row is this screen's own.** A provider's declared rows take their words
-from its vertical's spec (ARCH-10): a limits switch's title and labels from its
-`LimitsSourceSpec`, a stored default's title from its `RemoteControlDefaultSpec`.
-`REMOTE_CONTROL_DEFAULT_LABELS` and `remote_control_default_line`, which assembles a stored
-default's row, live in `application/remote_control_default.py`, not here, because the bot's
-`/settings` screen renders that same row and `tests/architecture/check_imports.py` confines
-each driver adapter to its own subtree, so a line the bot must also draw cannot live in the
-terminal's. `HostRemoteControlSpec.title` and `host_remote_control_line` spell a switch's
-one. The bot's `/settings` screen draws the shared settings from the same words; the two
+from its vertical's spec (ARCH-10): the short title and values of the row, and the full ones of
+the strip. `REMOTE_CONTROL_DEFAULT_LABELS` live in `application/remote_control_default.py`, not
+here, because the bot's `/settings` screen draws the same words and
+`tests/architecture/check_imports.py` confines each driver adapter to its own subtree. The two
 terminal rows are this terminal's alone.
 That is DEC-007's point rather than a tidiness preference:
 two surfaces that *agreed* about a wording would be free to stop agreeing, and this row's
@@ -63,7 +62,8 @@ modal drawn correctly because the modal is the last thing it manages to draw. Th
 row is the one that most looks like it should confirm and deliberately does not -- turning it to
 the API makes this service read the owner's Claude credential and call Anthropic -- because that
 consequence needs to be *visible before the press*, not confirmed after it, so it is spelled
-into the row's own label. The Grok limits row does the same:
+into the value's own label, which the strip shows before the press. The Grok limits row does the
+same:
 on reads a login this project does not own, so it is off until the owner turns it on
 (limit-lifecycle sub-plan 3). The two preference rows ask nothing and cost nothing outside this
 process, and they alone report a failure as "changed, but not remembered": for them the change
@@ -75,22 +75,26 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from functools import partial
 
-from textual.widgets import OptionList
+from rich.cells import cell_len, set_cell_size
+from textual import events
+from textual.content import Content
+from textual.widgets import OptionList, Static
 
 from remote_agents.adapters.tui.preferences import (
     PROJECT_ORDER_LABELS,
     PROJECT_ORDER_TITLE,
     THEME_LABELS,
     THEME_TITLE,
+    next_project_order,
     next_theme,
     read_project_order,
     read_theme,
 )
-from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
+from remote_agents.adapters.tui.screens.base import HEADING, NEVER_EMPTY, ChoiceScreen
 
 # From the dashboard rather than re-spelled here, and the direction of the import is what keeps
 # it honest: the dashboard draws the Codex *reading* on its limits pane, so that module owns the
@@ -102,8 +106,10 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 # by identity rather than by agreement.
 from remote_agents.adapters.tui.screens.dashboard import (
     _HOST_AMBIGUOUS_REMEDY,
+    _HOST_CONNECTION_WORDS,
     HOST_READ_PATIENCE,
     HostReads,
+    _host_word,
     host_explanation,
     host_remote_control_line,
     host_settings_row,
@@ -111,11 +117,13 @@ from remote_agents.adapters.tui.screens.dashboard import (
 from remote_agents.application.backend import Backend
 from remote_agents.application.early_reset_setting import (
     EARLY_RESET_LABELS,
+    EARLY_RESET_ROW,
     EARLY_RESET_TITLE,
     next_early_reset_notice,
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
+    OPENCODE_PAIRING_ROW,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
@@ -126,8 +134,9 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
+    opencode_pairing_word,
 )
-from remote_agents.application.permission_presets import PermissionSettings
+from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
 from remote_agents.application.provider_settings import (
     LimitsSourceSetting,
     RemoteControlDefaultSetting,
@@ -138,24 +147,30 @@ from remote_agents.application.remote_control_default import (
     UNAVAILABLE,
     next_remote_control_default,
     remote_control_default_by_hand,
-    remote_control_default_line,
-    remote_control_default_press,
     remote_control_default_word,
 )
 from remote_agents.application.restart_resume_setting import (
     RESTART_RESUME_LABELS,
+    RESTART_RESUME_ROW,
     RESTART_RESUME_TITLE,
 )
-from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
-from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_ROW, RESUME_TITLE
+from remote_agents.application.rollover_setting import (
+    ROLLOVER_LABELS,
+    ROLLOVER_ROW,
+    ROLLOVER_TITLE,
+)
+from remote_agents.application.settings_sections import SettingKind, settings_sections
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import (
+    HostConnection,
     HostRemoteControlStatus,
     RemoteControlDefault,
     RemoteControlState,
 )
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 _LOG = logging.getLogger(__name__)
 
@@ -201,104 +216,189 @@ def permissions_row(profile_id: ProfileId) -> str:
     return f"settings:{profile_id}-permissions"
 
 
-#: The rows that do not come from a vertical's declaration, by the group they sit in.
-_MACHINE_ROWS = (_OPENCODE_ROW,)
-_RECOVERY_ROWS = (_RESUME_ROW, _EARLY_RESET_ROW, _ROLLOVER_ROW, _RESTART_RESUME_ROW)
-_TERMINAL_ROWS = (_THEME_ROW, _ORDER_ROW)
+#: The rows that do not come from a vertical's declaration, one for each kind.
+_SINGLE_ROWS = {
+    SettingKind.HOST_PAIRING: _OPENCODE_ROW,
+    SettingKind.EARLY_RESET: _EARLY_RESET_ROW,
+    SettingKind.RESUME_AFTER_LIMIT: _RESUME_ROW,
+    SettingKind.RESUME_INTERRUPTED: _RESTART_RESUME_ROW,
+    SettingKind.ROLLOVER: _ROLLOVER_ROW,
+    SettingKind.THEME: _THEME_ROW,
+    SettingKind.PROJECT_ORDER: _ORDER_ROW,
+}
+
+
+def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
+    """The rows of one kind: one for each agent that declares it, or the only one."""
+    if kind is SettingKind.SESSION_DEFAULT:
+        return tuple(map(remote_default_row, backend.remote_control_defaults.values()))
+    if kind is SettingKind.HOST_SWITCH:
+        return tuple(map(host_settings_row, backend.host_remote_controls))
+    if kind is SettingKind.LAUNCH_PERMISSIONS:
+        presets = backend.permission_presets
+        agents = (*presets.profiles, *presets.unoffered) if presets is not None else ()
+        return tuple(map(permissions_row, agents))
+    if kind is SettingKind.LIMITS_SOURCE:
+        return tuple(map(limits_row, backend.limits_sources.values()))
+    return (_SINGLE_ROWS[kind],)
 
 
 def settings_rows(backend: Backend) -> tuple[str, ...]:
-    """The rows this screen draws for `backend`, in the order it draws them: each declared
-    stored default, each declared switch of this computer, OpenCode's pairing, each agent's
-    launch permissions, each declared limits switch in registry order (ARCH-10), recovery, then
-    the two the terminal keeps for itself.
+    """The rows this screen draws for `backend`, in the order it draws them: section by section
+    (`settings_sections`), and the declared rows of one kind in registry order (ARCH-10).
 
     A function rather than a counted tuple, for the reason `ALL_SCREENS` gives next door -- a
     numeral written once is a numeral the list grows past in silence -- and because the
     declared rows are the backend's to say. The tests sweep this instead of counting a render.
     """
-    presets = backend.permission_presets
-    return (
-        *(remote_default_row(s) for s in backend.remote_control_defaults.values()),
-        *map(host_settings_row, backend.host_remote_controls),
-        *_MACHINE_ROWS,
-        *map(
-            permissions_row, (*presets.profiles, *presets.unoffered) if presets is not None else ()
-        ),
-        *(limits_row(s) for s in backend.limits_sources.values()),
-        *_RECOVERY_ROWS,
-        *_TERMINAL_ROWS,
+    return tuple(
+        row
+        for section in settings_sections(backend)
+        for kind in section.rows
+        for row in _rows_of(kind, backend)
     )
 
 
-def _limits_line(setting: LimitsSourceSetting) -> Callable[[str | None], str]:
-    """A limits row's line, in its vertical's words.
+@dataclass(frozen=True, slots=True)
+class _Said:
+    """What one value reads as: a short word on its row, and the rest in the strip.
 
-    Assembled here rather than in `application/`: the bot draws this choice as a *button*
-    carrying its own label and emoji, never as a ` · ` row, so a shared renderer would have one
-    caller. What the two surfaces share, and what DEC-007 asks for, is the words -- the spec's
-    title and labels. `None`, a row whose first read failed and which has no reading to keep,
-    is *unavailable* rather than the default's word: a row that could not be read must not
-    tell the owner their limits come from a source that is not running. (A switch nobody
-    declared has no row at all.)
+    `label` is the value in full. `then` is what Enter does and costs, and after it what the
+    value means: a strip that is too small loses its end, and the cost is not to be lost first.
     """
+
+    word: str
+    label: str
+    then: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    """One row as it is drawn: its line in the list, and what the strip says of it."""
+
+    title: str
+    word: str
+    said: tuple[str, ...]
+
+
+def _enter_sets(label: str, cost: str = "") -> str:
+    return f"Enter sets: {label}. {cost}" if cost else f"Enter sets: {label}"
+
+
+_OPENS_A_LIST = "Enter opens a list to pick from."
+
+
+def _limits_said(setting: LimitsSourceSetting) -> Callable[[str], _Said]:
+    """A limits switch, in its vertical's words. What a value reads and calls is in its label, so
+    the label of the next value is what tells the owner before the press (`press_label`)."""
     spec = setting.spec
 
-    def line(value: str | None) -> str:
-        if value is None:
-            return f"{spec.title} · {UNAVAILABLE}"
-        # The second line is what the press writes, drawn before it (`press_label`).
-        word = spec.labels.get(value, value)
-        return f"{spec.title} · {word}\nA press sets: {press_label(spec, value)}"
+    def said(value: str) -> _Said:
+        return _Said(
+            spec.short.get(value, value),
+            spec.labels.get(value, value),
+            (_enter_sets(press_label(spec, value)),),
+        )
 
-    return line
+    return said
 
 
-def _remote_default_line(
+def _remote_default_said(
     setting: RemoteControlDefaultSetting,
-) -> Callable[[RemoteControlDefault | None], str]:
-    def line(value: RemoteControlDefault | None) -> str:
-        held = remote_control_default_line(value, setting.title)
-        # What the press writes and opens, drawn before it, where the agent declares it.
-        press = remote_control_default_press(setting.spec, value)
-        return f"{held}\n{press}" if press else held
+) -> Callable[[RemoteControlDefault], _Said]:
+    spec = setting.spec
 
-    return line
+    def said(value: RemoteControlDefault) -> _Said:
+        word = remote_control_default_word(value)
+        target = next_remote_control_default(value, spec.states)
+        cost = spec.cautions.get(target, "")
+        return _Said(word, word, (_enter_sets(remote_control_default_word(target), cost),))
 
-
-def _resume_line(value: bool | None) -> str:
-    """The resume row, or *unavailable* for a composition that wired no switch."""
-    if value is None:
-        return f"{RESUME_TITLE} · {UNAVAILABLE}"
-    return f"{RESUME_TITLE} · {RESUME_LABELS[value]}"
+    return said
 
 
-def _early_reset_line(value: str | None) -> str:
-    """The early-reset notice row, or *unavailable* for a composition that wired no choice."""
-    if value is None:
-        return f"{EARLY_RESET_TITLE} · {UNAVAILABLE}"
-    return f"{EARLY_RESET_TITLE} · {EARLY_RESET_LABELS.get(value, value)}"
+def _host_press(
+    spec: HostRemoteControlSpec, directions: tuple[RemoteControlState, ...]
+) -> tuple[str, ...]:
+    """What Enter does on a switch of this computer, and what it costs (DEC-169).
+
+    Two directions are a question, so Enter sets neither and both are said."""
+    if len(directions) == 1:
+        (only,) = directions
+        lands = (
+            HostConnection.CONNECTED
+            if only is RemoteControlState.ACTIVE
+            else HostConnection.DISABLED
+        )
+        return (_enter_sets(_HOST_CONNECTION_WORDS[lands], spec.cautions[only]),)
+    return tuple(
+        f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {spec.cautions[direction]}"
+        for direction in directions
+    )
 
 
-def _rollover_line(value: bool | None) -> str:
-    """The auto-rollover row, or *unavailable* for a composition that wired no switch."""
-    if value is None:
-        return f"{ROLLOVER_TITLE} · {UNAVAILABLE}"
-    return f"{ROLLOVER_TITLE} · {ROLLOVER_LABELS[value]}"
+def _host_said(spec: HostRemoteControlSpec) -> Callable[[HostRemoteControlStatus], _Said]:
+    """One switch of this computer: its reading, what the press it offers costs, and, for a
+    switch that declares it, what the reading means, with the name the computer has there."""
+
+    def said(status: HostRemoteControlStatus) -> _Said:
+        meaning = []
+        if spec.explanations:
+            meaning.append(host_explanation(status, spec))
+            if status.server_name:
+                meaning.append(f"This computer's name there: {status.server_name}")
+        word = _host_word(status)
+        press = _host_press(spec, host_remote_control_directions(status))
+        return _Said(word, word, (*press, *meaning))
+
+    return said
 
 
-def _restart_resume_line(value: bool | None) -> str:
-    """The restart-resume row, or *unavailable* for a composition that wired no switch."""
-    if value is None:
-        return f"{RESTART_RESUME_TITLE} · {UNAVAILABLE}"
-    return f"{RESTART_RESUME_TITLE} · {RESTART_RESUME_LABELS[value]}"
+def _pairing_said(reading: PairingReading) -> _Said:
+    return _Said(
+        opencode_pairing_word(reading),
+        opencode_pairing_line(reading).removeprefix(f"{OPENCODE_PAIRING_TITLE} · "),
+        (_OPENS_A_LIST, OPENCODE_PAIRING_STATE_NOTES[reading.state], OPENCODE_PAIRING_SCOPE),
+    )
+
+
+def _permissions_said(
+    settings: PermissionSettings, profile_id: ProfileId
+) -> Callable[[PermissionPreset], _Said]:
+    def said(value: PermissionPreset) -> _Said:
+        return _Said(
+            settings.word(profile_id, value),
+            settings.value_label(profile_id, value),
+            (_OPENS_A_LIST, PERMISSION_EFFECT),
+        )
+
+    return said
+
+
+def _switch_said(labels: Mapping[bool, str]) -> Callable[[bool], _Said]:
+    """A switch with an on and an off and nothing more to say of either."""
+
+    def said(value: bool) -> _Said:
+        return _Said(labels[value], labels[value], (_enter_sets(labels[not value]),))
+
+    return said
+
+
+def _early_reset_said(value: str) -> _Said:
+    word = EARLY_RESET_LABELS.get(value, value)
+    target = next_early_reset_notice(value)
+    return _Said(word, word, (_enter_sets(EARLY_RESET_LABELS.get(target, target)),))
 
 
 @dataclass
 class _Reading[T]:
     """A backend row keeps the most recent successful observation across read failures."""
 
-    format_line: Callable[[T | None], str]
+    title: str
+    row: str
+    say: Callable[[T], _Said]
+    #: What a press may cost while nothing was read yet.
+    unread: tuple[str, ...] = ()
     value: T | None = None
     stale: bool = False
     #: What the row last showed, for a press that steps on from it.
@@ -328,28 +428,84 @@ class _Reading[T]:
         if self.drawn is not None and self.value != self.drawn:
             self.turned_over = time.monotonic()
 
-    def draw(self) -> str:
-        """The line, remembered as what the owner sees."""
+    def draw(self) -> _Row:
+        """The row, remembered as what the owner sees.
+
+        A capability nobody wired is *unavailable* and one that could not be read says that, never
+        a value's word: a row must not claim a state that nothing measured."""
         self.drawn = self.value
-        return self.line()
+        if self.value is None:
+            if self.stale:
+                return _Row(self.row, _UNREAD, (f"{self.title} could not be read.", *self.unread))
+            return _Row(self.row, UNAVAILABLE, (f"{self.title}: {UNAVAILABLE}", *self.unread))
+        said = self.say(self.value)
+        known = _LAST_KNOWN if self.stale else ""
+        return _Row(
+            self.row, f"{known}{said.word}", (f"{self.title}: {known}{said.label}", *said.then)
+        )
 
     def line(self) -> str:
-        line = self.format_line(self.value)
-        if not self.stale:
-            return line
-        title, separator, word = line.partition(" · ")
-        detail = "Could not read" if self.value is None else f"Last known: {word}"
-        return f"{title}{separator}{detail}"
+        """The reading in one line, for the status and the log."""
+        if self.value is None:
+            return f"{self.title} · {_UNREAD if self.stale else UNAVAILABLE}"
+        known = _LAST_KNOWN if self.stale else ""
+        return f"{self.title} · {known}{self.say(self.value).label}"
 
 
-def _permissions_line(
-    settings: PermissionSettings, profile_id: ProfileId
-) -> Callable[[PermissionPreset | None], str]:
-    def line(value: PermissionPreset | None) -> str:
-        word = UNAVAILABLE if value is None else settings.value_label(profile_id, value)
-        return f"{settings.title(profile_id)} · {word}"
+_UNREAD = "Could not read"
+_LAST_KNOWN = "Last known: "
 
-    return line
+#: The cells before a row's title, which set the rows in under their heading.
+_INDENT = 2
+#: The cells between the titles and the values.
+_GUTTER = 2
+#: The cells of the list's own border, padding and scroll bar.
+_LIST_FRAME = 6
+#: How far a title is cut to keep the values on a narrow terminal.
+_LEAST_TITLE = 12
+#: The lines of the strip, which only a row with more to say makes taller: what a press costs is
+#: read whole (DEC-169), up to half of the terminal.
+_STRIP_LINES = 4
+#: The footer's own line, under the strip.
+_FOOTER_LINES = 1
+
+
+def _cell(text: str, width: int) -> str:
+    """`text` in exactly `width` cells, cut with an ellipsis."""
+    return set_cell_size(text, width) if cell_len(text) <= width else _cut(text, width)
+
+
+def _cut(text: str, width: int) -> str:
+    return set_cell_size(text, max(width - 1, 0)).rstrip() + "…"
+
+
+def _strip_lines(said: tuple[str, ...], width: int, most: int) -> list[str]:
+    """The strip's text in at most `most` lines, cut with an ellipsis where it is longer."""
+    lines = [line.plain.rstrip() for text in said for line in Content(text).wrap(width)]
+    if len(lines) <= most:
+        return lines
+    last = lines[most - 1]
+    return [*lines[: most - 1], f"{last}…" if cell_len(last) < width else _cut(last, width)]
+
+
+class _SettingsList(OptionList):
+    """The rows, where a press acts only on the row the strip is about (DEC-169)."""
+
+    async def _on_click(self, event: events.Click) -> None:
+        """A click on another row brings the cursor there, and so does the double click that began
+        on one: what the press costs is read first, and the next click is the press."""
+        clicked = event.style.meta.get("option")
+        if clicked is None or (clicked == self.highlighted and event.chain == 1):
+            return
+        event.prevent_default()
+        if not self.get_option_at_index(clicked).disabled:
+            self.highlighted = clicked
+
+    def action_page_up(self) -> None:
+        super().action_page_up()
+        if self.highlighted is None:
+            # A page up that ends on the first heading finds no row above it.
+            self.action_first()
 
 
 SETTINGS_INSTRUCTION = "Press enter on a row to change it."
@@ -362,12 +518,9 @@ where a row changes a fact about the machine without navigating anywhere.
 
 
 class SettingsScreen(ChoiceScreen):
-    """Every setting this machine has, in two groups the owner does not have to be told about.
+    """Every setting this machine has, one line each, under the five shared section headings.
 
-    The first rows name a provider and the state its next session starts in; the last two name
-    what this terminal remembers about itself. The grouping is the draw order and nothing more
-    -- no headings, no separators -- because the screen is short enough that a heading would be
-    a bigger thing to read than the rows it introduced.
+    The strip under the list says the rest about the row the cursor is on (the module docstring).
     """
 
     #: Never empty: the machine, recovery and terminal rows are drawn whatever their
@@ -375,6 +528,8 @@ class SettingsScreen(ChoiceScreen):
     #: (ARCH-10). So there is no emptiness for an empty state to describe (DEC-009's
     #: `NEVER_EMPTY` case).
     empty_state = NEVER_EMPTY
+
+    choices_list = _SettingsList
 
     position = "SETTINGS"
     crumb = "Settings"
@@ -407,12 +562,18 @@ class SettingsScreen(ChoiceScreen):
         #: The same for a stored default whose agent says what a press opens. The others are walked
         #: with quick presses.
         self._default_settled: dict[ProfileId, float] = {}
-        self._opencode_pairing = _Reading[PairingReading](opencode_pairing_line)
+        #: The rows as last drawn, by id, for the strip and for a new width.
+        self._rows: dict[str, _Row] = {}
+        self._opencode_pairing = _Reading[PairingReading](
+            OPENCODE_PAIRING_TITLE, OPENCODE_PAIRING_ROW, _pairing_said
+        )
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
-        self._resume = _Reading[bool](_resume_line)
-        self._early_reset = _Reading[str](_early_reset_line)
-        self._rollover = _Reading[bool](_rollover_line)
-        self._restart_resume = _Reading[bool](_restart_resume_line)
+        self._resume = _Reading[bool](RESUME_TITLE, RESUME_ROW, _switch_said(RESUME_LABELS))
+        self._early_reset = _Reading[str](EARLY_RESET_TITLE, EARLY_RESET_ROW, _early_reset_said)
+        self._rollover = _Reading[bool](ROLLOVER_TITLE, ROLLOVER_ROW, _switch_said(ROLLOVER_LABELS))
+        self._restart_resume = _Reading[bool](
+            RESTART_RESUME_TITLE, RESTART_RESUME_ROW, _switch_said(RESTART_RESUME_LABELS)
+        )
         #: The two terminal preferences, as last read. Plain strings rather than `None`-able
         #: readings: `read_theme` and `read_project_order` are total and always answer one of
         #: the values this surface knows, so there is no absence for these two rows to render.
@@ -422,6 +583,10 @@ class SettingsScreen(ChoiceScreen):
     async def populate(self) -> None:
         self.hide_entry()
         self.set_status(SETTINGS_INSTRUCTION)
+        if not self.query("#strip"):
+            # Mounted, for the reason `SessionsScreen._mount_action_line` gives.
+            strip = Static("", id="strip", markup=False)
+            await self.query_one("#body").mount(strip, after=self.query_one("#choices"))
         await self._read_every_row()
         self._draw_settings_rows()
 
@@ -474,13 +639,24 @@ class SettingsScreen(ChoiceScreen):
         backend = self.services.backend
         for setting in backend.remote_control_defaults.values():
             reading = self._remote_defaults.setdefault(
-                setting.profile_id, _Reading(_remote_default_line(setting))
+                setting.profile_id,
+                _Reading(setting.title, setting.spec.row, _remote_default_said(setting)),
             )
             await reading.refresh(setting.port.read)
         reads: dict[ProfileId, Callable[[], Coroutine[object, object, None]]] = {}
         for profile_id, switch in backend.host_remote_controls.items():
+            spec = switch.spec
             status = self._host_statuses.setdefault(
-                profile_id, _Reading(partial(host_remote_control_line, title=switch.spec.title))
+                profile_id,
+                # With no reading yet both directions are said, and a press then reads and draws
+                # the row again without acting: nothing had been claimed, so it cannot have meant
+                # what was read after it.
+                _Reading(
+                    spec.title,
+                    spec.row,
+                    _host_said(spec),
+                    unread=_host_press(spec, tuple(spec.cautions)),
+                ),
             )
             reads[profile_id] = partial(status.refresh, switch.status)
         await self._host_reads.run(reads, patience)
@@ -489,11 +665,19 @@ class SettingsScreen(ChoiceScreen):
         permissions = backend.permission_presets
         for profile_id in permissions.profiles if permissions is not None else ():
             preset = self._permissions.setdefault(
-                profile_id, _Reading(_permissions_line(permissions, profile_id))
+                profile_id,
+                _Reading(
+                    permissions.title(profile_id),
+                    permissions.row(profile_id),
+                    _permissions_said(permissions, profile_id),
+                ),
             )
             await preset.refresh(partial(permissions.read, profile_id))
         for setting in backend.limits_sources.values():
-            limits = self._limits.setdefault(setting.profile_id, _Reading(_limits_line(setting)))
+            limits = self._limits.setdefault(
+                setting.profile_id,
+                _Reading(setting.spec.title, setting.spec.row, _limits_said(setting)),
+            )
             await limits.refresh(setting.port.read)
         resume = backend.resume_after_limit
         await self._resume.refresh(resume.read if resume is not None else None)
@@ -508,9 +692,7 @@ class SettingsScreen(ChoiceScreen):
         self._read_preferences()
 
     def _draw_settings_rows(self) -> None:
-        """Draw every row in `settings_rows` order: the declared stored defaults first, then the
-        machine's subjects, the declared limits switches in registry order, recovery and the
-        terminal's two.
+        """Draw every row in `settings_rows` order, under its section's heading.
 
         The tests sweep `settings_rows`, so a row drawn here and not there fails rather than
         silently renumbering what every cursor-walking test thinks it is pressing.
@@ -528,50 +710,109 @@ class SettingsScreen(ChoiceScreen):
             if warned and self._default_drawn.get(agent, row.value) is not row.value:
                 self._default_settled[agent] = time.monotonic()
             self._default_drawn[agent] = row.value
-        entries: tuple[tuple[str, str], ...] = (
-            *(
-                (remote_default_row(setting), self._remote_defaults[setting.profile_id].line())
-                for setting in backend.remote_control_defaults.values()
-                if setting.profile_id in self._remote_defaults
-            ),
-            *(
-                (host_settings_row(profile_id), self._host_row_line(profile_id))
-                for profile_id in backend.host_remote_controls
-                if profile_id in self._host_statuses
-            ),
-            (_OPENCODE_ROW, self._opencode_pairing.line()),
-            *(
-                (permissions_row(profile_id), self._permissions[profile_id].line())
-                for profile_id in (
-                    backend.permission_presets.profiles
-                    if backend.permission_presets is not None
-                    else ()
+        for agent in self._host_statuses:
+            self._note_drawn_directions(agent)
+        self._rows = {
+            **{
+                remote_default_row(backend.remote_control_defaults[agent]): reading.draw()
+                for agent, reading in self._remote_defaults.items()
+            },
+            **{host_settings_row(a): reading.draw() for a, reading in self._host_statuses.items()},
+            _OPENCODE_ROW: self._opencode_pairing.draw(),
+            **{permissions_row(a): reading.draw() for a, reading in self._permissions.items()},
+            **{
+                permissions_row(agent): _Row(
+                    presets.row(agent),
+                    presets.word(agent, None),
+                    (f"{presets.title(agent)}: {presets.word(agent, None)}", said),
                 )
-                if profile_id in self._permissions
+                for agent, said in (presets.unoffered if presets is not None else {}).items()
+            },
+            **{
+                limits_row(backend.limits_sources[agent]): reading.draw()
+                for agent, reading in self._limits.items()
+            },
+            _RESUME_ROW: self._resume.draw(),
+            _EARLY_RESET_ROW: self._early_reset.draw(),
+            _ROLLOVER_ROW: self._rollover.draw(),
+            _RESTART_RESUME_ROW: self._restart_resume.draw(),
+            _THEME_ROW: self._preference_row(
+                THEME_TITLE, THEME_LABELS, self._theme, next_theme(self._theme)
             ),
-            *(
-                (permissions_row(profile_id), presets.unoffered_line(profile_id))
-                for profile_id in (presets.unoffered if presets is not None else ())
+            _ORDER_ROW: self._preference_row(
+                PROJECT_ORDER_TITLE,
+                PROJECT_ORDER_LABELS,
+                self._project_order,
+                next_project_order(self._project_order),
             ),
-            *(
-                (limits_row(setting), self._limits[setting.profile_id].draw())
-                for setting in backend.limits_sources.values()
-                if setting.profile_id in self._limits
-            ),
-            (_RESUME_ROW, self._resume.draw()),
-            (_EARLY_RESET_ROW, self._early_reset.draw()),
-            (_ROLLOVER_ROW, self._rollover.draw()),
-            (_RESTART_RESUME_ROW, self._restart_resume.draw()),
-            (_THEME_ROW, f"{THEME_TITLE} · {THEME_LABELS.get(self._theme, self._theme)}"),
-            (
-                _ORDER_ROW,
-                f"{PROJECT_ORDER_TITLE} · "
-                f"{PROJECT_ORDER_LABELS.get(self._project_order, self._project_order)}",
-            ),
-        )
-        self.show_choices(entries, highlight=self._highlighted_row(entries))
+        }
+        self._lay_rows()
 
-    def _highlighted_row(self, entries: tuple[tuple[str, str], ...]) -> int:
+    @staticmethod
+    def _preference_row(title: str, labels: Mapping[str, str], held: str, then: str) -> _Row:
+        word = labels.get(held, held)
+        return _Row(title, word, (f"{title}: {word}", _enter_sets(labels.get(then, then))))
+
+    def _lay_rows(self) -> None:
+        """Set the rows as last drawn into two columns of this terminal's width."""
+        width = max(self.size.width - _LIST_FRAME, 0)
+        value = max(cell_len(row.word) for row in self._rows.values())
+        title = max(cell_len(row.title) for row in self._rows.values())
+        title = min(title, max(width - _INDENT - _GUTTER - value, _LEAST_TITLE))
+
+        def line(name: str, word: str) -> str:
+            return f"{name}{' ' * _GUTTER}{word}"
+
+        entries: list[tuple[str, str]] = []
+        for section in settings_sections(self.services.backend):
+            keys = [
+                key
+                for kind in section.rows
+                for key in _rows_of(kind, self.services.backend)
+                if key in self._rows
+            ]
+            heading = section.title.upper()
+            if not keys:
+                heading = line(_cell(heading, _INDENT + title), UNAVAILABLE)
+            entries.append((f"{HEADING}{section.key}", heading))
+            entries += [
+                (key, " " * _INDENT + line(_cell(row.title, title), row.word))
+                for key, row in ((key, self._rows[key]) for key in keys)
+            ]
+        self.show_choices(tuple(entries), highlight=self._highlighted_row(entries))
+        self._draw_strip()
+
+    def _draw_strip(self) -> None:
+        """Say the rest about the row the cursor is on."""
+        found = self.query("#strip")
+        if not found or not self._rows:
+            return
+        choices = self.query_one("#choices", OptionList)
+        at = choices.highlighted
+        row = None if at is None else self._rows.get(choices.get_option_at_index(at).id or "")
+        most = max(_STRIP_LINES, self.size.height // 2)
+        lines = _strip_lines(row.said, max(self.size.width - 2, 1), most) if row else []
+        strip = found.first(Static)
+        strip.styles.height = 1 + max(_STRIP_LINES, len(lines))
+        strip.update("\n".join(lines))
+        # A notice stands over the list, never over the strip: what a press costs is read there.
+        for rack in self.query("ToastRack"):
+            rack.styles.margin = (0, 0, _FOOTER_LINES + int(strip.styles.height.value), 0)
+        # A taller strip leaves the list fewer lines, and the cursor may be on one of those.
+        self.call_after_refresh(choices.scroll_to_highlight)
+
+    def on_option_list_option_highlighted(self, _event: OptionList.OptionHighlighted) -> None:
+        self._draw_strip()
+        choices = self.query_one("#choices", OptionList)
+        if choices.highlighted == 1:
+            # The cursor cannot rest on the first heading, so nothing else scrolls back to it.
+            choices.scroll_home(animate=False)
+
+    def on_resize(self, _event: events.Resize) -> None:
+        if self.showing and self._rows:
+            self._lay_rows()
+
+    def _highlighted_row(self, entries: list[tuple[str, str]]) -> int:
         """Keep the cursor on the row the owner is acting on across a redraw.
 
         A press redraws every row, and `show_choices` rests on row 0 by default -- so pressing
@@ -585,11 +826,13 @@ class SettingsScreen(ChoiceScreen):
         if self._at_row in keys:
             at, self._at_row = keys.index(self._at_row), None
             return at
-        found = self.query("#choices")
-        if not found:
-            return 0
-        highlighted = found.first(OptionList).highlighted
-        return 0 if highlighted is None else highlighted
+        choices = self.query_one("#choices", OptionList)
+        highlighted = choices.highlighted
+        if highlighted is not None:
+            held = choices.get_option_at_index(highlighted).id
+            if held in keys:
+                return keys.index(held)
+        return next(at for at, key in enumerate(keys) if not key.startswith(HEADING))
 
     async def choose(self, key: str) -> None:
         """Act on the row the owner pressed.
@@ -1023,46 +1266,25 @@ class SettingsScreen(ChoiceScreen):
                     f"{title} could not be changed; it is still {word}. {by_hand}".rstrip()
                 )
 
-    def _host_row_line(self, profile_id: ProfileId) -> str:
-        """One switch of this computer: its reading, then what the press it offers costs (DEC-169).
+    def _note_drawn_directions(self, profile_id: ProfileId) -> None:
+        """The directions a switch's row is about to be drawn with, which a press is held to.
 
-        A switch that declares what its readings mean has that drawn between the two, with the
-        name the computer has there. It is the page before a press and its result after one.
-
-        The toggle acts on one press, so the warning a confirmation used to carry is drawn
-        here, under the row, before the press -- for the one direction the drawn reading
-        opens, or for both where it opens both. With no reading yet both are drawn, and a press
-        then reads and draws the row again without acting: nothing had been claimed, so it cannot
-        have meant what was read after it.
-        """
-        spec = self.services.backend.host_remote_controls[profile_id].spec
-        cautions = spec.cautions
-        line = self._host_statuses[profile_id].line()
+        With no reading yet it is both; `_read_every_row` says why."""
         reading = self._host_statuses[profile_id].value
+        cautions = self.services.backend.host_remote_controls[profile_id].spec.cautions
         directions = (
             host_remote_control_directions(reading) if reading is not None else tuple(cautions)
         )
         if self._host_drawn.get(profile_id, directions) != directions:
             self._host_settled[profile_id] = time.monotonic()
         self._host_drawn[profile_id] = directions
-        meaning = []
-        if reading is not None and spec.explanations:
-            if reading.server_name:
-                meaning.append(f"This computer's name there: {reading.server_name}")
-            meaning.append(host_explanation(reading, spec))
-        return "\n".join(
-            [line, *meaning]
-            + [
-                f"{HOST_REMOTE_CONTROL_LABELS[direction]}: {cautions[direction]}"
-                for direction in directions
-            ]
-        )
 
     async def press_host_remote_control(self, profile_id: ProfileId) -> None:
         """Re-read the daemon and act in the direction its reading opens, on the press.
 
-        One press acts (DEC-169, OD-19): the row itself carries what each direction costs
-        (`HostRemoteControlSpec.cautions`, drawn under it), so nothing is asked after the press.
+        One press acts (DEC-169, OD-19): the strip says what each direction costs while the
+        cursor is on the row (`HostRemoteControlSpec.cautions`), so nothing is asked after the
+        press.
         The one press that sets this machine's host toggle in the terminal: the dashboard's `h`
         key opens this row rather than acting (`DashboardScreen.open_host_remote_control`),
         because this row is where what each direction costs is drawn before the press.
