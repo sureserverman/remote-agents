@@ -14,6 +14,6 @@
 - [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch
   it on or off for this computer, and start sessions connected.
 - [Account limits](account-limits.md) — WF-LIM-001 through WF-LIM-003: switch an account's limits on or
-  off, and read them.
+  off, read them, and give an account a key of your own.
 - [Settings](settings.md) — WF-SET-001: the five sections, what a row says before the press, and one
   press that acts only on the value it showed.

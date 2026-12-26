@@ -750,6 +750,42 @@ are text in quotes, such as `ollama-cloud = "on"`. With any other value there, `
 or console that is started does not open, and `remote-agents doctor` names the key. A name that holds `token` or
 `secret` is refused, as anywhere in the file.
 
+**Where a provider account's key comes from.** Three places are looked in, in this order, and the first key found
+is the one read:
+
+1. OpenCode's login store, `~/.local/share/opencode/auth.json`.
+2. Pi's, `~/.pi/agent/auth.json`, or `auth.json` in the folder `PI_CODING_AGENT_DIR` names. A value Pi would run
+   or expand (`!…`, `$NAME`) is no key.
+3. A key of your own, in `~/.config/remote-agents/account-keys.json`.
+
+| Account | Its entry in the agents' stores | What it reads and calls |
+|---|---|---|
+| Ollama Cloud | `ollama-cloud` | The plan's windows, from `https://ollama.com/api/balance` |
+| OpenCode Go | `opencode-go` | The five hours, the week and the month, from `https://opencode.ai/zen/go/v1/usage` |
+| OpenRouter | `openrouter` | The free requests used today and the credit, from `https://openrouter.ai/api/v1/key` and `https://openrouter.ai/api/v1/credits` |
+
+Each account is off until you turn it on. An account that is on is asked at most once a minute by each process
+that shows limits, its key goes to its own host only, and no call sends a prompt. The account's row in Settings
+says whose key is read, and so does its `limit_accounts.<account>` line in `remote-agents doctor`.
+
+**To enter a key of your own**, open the account's row in the console's Settings
+([WF-LIM-003](workflows/account-limits.md)). The bot takes no key. The file maps each account's name to its key.
+It must be yours, no link, and mode 0600: one that others can read is not read, and the limits row then says `the key file is not
+private`. `chmod 600 ~/.config/remote-agents/account-keys.json` closes it to others.
+
+**To remove a key by hand**, when the console cannot be opened, name the account in the last word:
+
+```bash
+python3 -c 'import json, sys
+path, account = sys.argv[1:]
+keys = json.load(open(path))
+keys.pop(account, None)
+open(path, "w").write(json.dumps(keys, indent=2) + "\n")' ~/.config/remote-agents/account-keys.json openrouter
+```
+
+`rm ~/.config/remote-agents/account-keys.json` removes them all. Nothing is restarted: the next reading does without
+the key. It is still valid at the provider, so revoke it there if it got out.
+
 ## OpenCode 2 control
 
 The full workflow contracts are in
@@ -825,7 +861,7 @@ section is the operator summary.
   service, and each open console, keeps its own minute); `doctor` reports it on its
   `limit_accounts.ollama-cloud` line as `on (reads your stored Ollama Cloud key and calls ollama.com)`,
   followed by the place the key is read from. `no key found` means that no place holds one (run
-  `opencode auth login` for Ollama Cloud), and `OpenCode's key was refused` that ollama.com
+  `opencode auth login` for Ollama Cloud, or enter a key in the console's Settings), and `OpenCode's key was refused` that ollama.com
   refused the one OpenCode holds. To turn it off, press the
   row until it reads `off`, or set the key to `"off"`; its limits row then goes away. Until
   0.97.0 this was OpenCode's switch at `ollama-cloud` (DEC-170). A file that still says so
@@ -841,6 +877,12 @@ section is the operator summary.
   it answered on 2026-12-26, and what was not seen, is in
   [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md). It is not OpenCode's own switch below, which
   asks OpenCode's service.
+- **The OpenRouter credit.** Settings **OpenRouter** toggles `openrouter` in `[limit_accounts]` (`off` default). On
+  reads the `openrouter` key from the same places, in the same order, and asks `https://openrouter.ai/api/v1/key` and
+  `https://openrouter.ai/api/v1/credits` at most once a minute in each process that shows limits. The row has the
+  free requests used today, which start again at midnight UTC, and the credit. Where OpenRouter refuses the
+  second call to this key, the row says what the key spent and not what is left. What was spent today and this
+  month is that one key's, not the account's.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
   `limits.opencode_limits_source` (`off` default; `usage-api` opt-in) on both surfaces. Off
   makes zero account requests, and OpenCode then has no limits row. (Whatever the
@@ -3051,9 +3093,9 @@ not require the Telegram environment file, so it starts where `serve` would refu
 uv run --locked remote-agents tui
 ```
 
-1. Check the `Limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud
-   and Grok; Pi publishes none and has no row — with the
-   window columns aligned by kind. Claude's and Codex's are always there. The other four are off by default, and
+1. Check the `Limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud,
+   OpenCode Go, Grok and OpenRouter; Pi publishes none and has no row — with the
+   window columns aligned by kind. Claude's and Codex's are always there. The others are off by default, and
    an account that is off has no row: switch it on in Settings, under Usage limits. OpenCode's row then reads `OpenCode limits:
    withheld, see Settings` while no measured sample qualifies its account shape. Enter on
    such a row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
@@ -3211,6 +3253,32 @@ durable idempotency keys. That is sound for a single owner on one host and would
 concurrent operators. Drive a given session from one surface at a time, and let the other
 surface's next list read the result.
 
+## Adding a provider account
+
+For a developer: a provider whose limits are read with a bare key. The pattern to copy is
+`src/remote_agents/adapters/accounts/openrouter/`, and the decision is DEC-200.
+
+1. **Measure or cite the answer.** Use the provider's document, or one request the owner agreed to. Where the
+   provider documents nothing, record the address, the date and the shape in a file under `docs/`, as
+   [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md) does, and cite it here.
+2. **Write the package** `src/remote_agents/adapters/accounts/<account>/`. `reader.py` holds a `KeyedReader` that
+   maps the answer and guesses nothing. `ENTRY_NAMES` there holds the names the key is stored under in OpenCode's
+   and Pi's stores: check them in each agent's documents. `__init__.py` holds `descriptor()`: the account's id, its
+   layout, and the words of its switch, which is off by default and says what it reads and calls. No id may hold
+   `token` or `secret`.
+3. **Add its line** to `src/remote_agents/adapters/accounts/registry.py`, where its row stands among the
+   accounts. That is the only shared code that changes. The key's places, the key step, both Settings screens, the
+   limits rows and `doctor` follow from it.
+4. **Record its answers** as `tests/account_contract/fixtures/<account>/*.json`, with made-up figures and no real key.
+   The reader contract and the sweep for leaked keys drive every registered account from them.
+5. **Pin its words** in `tests/unit/adapters/agents/test_declared_limits_words.py`, and test its refusals beside
+   the other readers in `tests/unit/adapters/accounts/`.
+6. **Write it down**: its rows in [WF-LIM-001](workflows/account-limits.md), its key in
+   `config/remote-agents.example.toml`, and its line in the table under [Settings](#settings).
+
+While one of its windows is full, a rollover waits for the reset if that agent's store holds the account's key.
+Check that this is right for the new account.
+
 ## Project creation and de-registration
 
 Create a project from this host with:
@@ -3316,6 +3384,11 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.99.0 stops the OpenCode Go and OpenRouter readings**, and Ollama Cloud's key is then
+read from OpenCode's store alone: not from Pi's, and not one you entered yourself. Nothing has to be undone
+first: from 0.97.0 an older version loads their lines in `[limit_accounts]` and ignores them. The keys stay
+in `~/.config/remote-agents/account-keys.json`; delete that file if you do not mean to come back.
 
 **Rolling back to 0.97.0 stops the Ollama Cloud reading** once a press moved it to `[limit_accounts]`: that
 version accepts the table and reads nothing from it. To have it back there, press OpenCode's limits row until

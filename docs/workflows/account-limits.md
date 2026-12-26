@@ -64,10 +64,11 @@ whichever agent spends it. Human review is still required before these become ca
     a session waits for the reset if that agent's login store holds the account's key.
 - **Rollback:** delete the `[limit_accounts]` table before going below 0.97.0: an older version refuses the file.
 - **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200.
-- **Last verified:** 2026-12-26 on branch `limit-accounts`, by `tests/account_contract`,
+- **Last verified:** 2026-12-26 on branch `account-keys`, by `tests/account_contract`,
   `tests/integration/test_limit_accounts_composition.py`,
   `tests/frontend_contract/test_provider_settings_surfaces.py`,
-  `tests/security/test_account_keys_are_never_kept.py` and one run of `tests/live/test_ollama_cloud_balance.py`.
+  `tests/security/test_account_keys_are_never_kept.py` and one run each of `tests/live/test_ollama_cloud_balance.py`
+  and `tests/live/test_opencode_go_limits.py`. OpenRouter's real answer was not seen: no key was at hand.
 
 ## WF-LIM-002 — Read the limits
 
@@ -103,7 +104,7 @@ whichever agent spends it. Human review is still required before these become ca
   - Both surfaces draw the same accounts in the same order, with the same figures.
   - One account that fails costs no other account its row.
 - **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200.
-- **Last verified:** 2026-12-26 on branch `limit-accounts`, by
+- **Last verified:** 2026-12-26 on branch `account-keys`, by
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.
