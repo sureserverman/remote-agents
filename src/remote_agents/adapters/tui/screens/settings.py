@@ -142,7 +142,7 @@ from remote_agents.application.limit_accounts import (
     AccountState,
     LimitAccountSetting,
     account_state,
-    key_line,
+    key_in_use,
     state_word,
     switched_accounts,
 )
@@ -320,7 +320,7 @@ def _account_said(setting: LimitAccountSetting) -> Callable[[AccountState], _Sai
         return _Said(
             state_word(setting, state),
             setting.spec.labels.get(state.value, state.value),
-            (OPENS_ACCOUNT, f"Its key: {key_line(state.held)}"),
+            (OPENS_ACCOUNT, key_in_use(state.held)),
         )
 
     return said

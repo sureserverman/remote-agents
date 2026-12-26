@@ -25,6 +25,7 @@ from backends import (
     declared_remote_defaults,
 )
 from fake_telegram import FakeChat
+from keyed_accounts import KeyedAccount
 from telegram.error import BadRequest
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -568,3 +569,27 @@ async def test_cursor_and_opencode_turn_on_with_one_press() -> None:
         state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
         await boundary._reply_for(state.action, state.entity_id, token=token, message_id=number)
         assert switches[name].writes == ["usage-api"], name
+
+
+async def test_a_message_sent_over_the_accounts_page_is_handled_as_any_other() -> None:
+    """The bot takes no key (DEC-200): one typed at it is stored nowhere and answered nothing."""
+    typed = "key-not-real-bot-000"
+    account = KeyedAccount()
+    chat = FakeChat()
+    bot = build_private_bot(7, 11, backend=account.on(backend_for(sessions=_NoSessions())))
+    await bot.sessions_command(chat.message_update("/sessions"), None)
+    anchor = chat.content_messages[0]
+    await bot.text(chat.message_update("Settings"), None)
+
+    async def left_after(text: str) -> tuple[str, int]:
+        await bot.text(chat.message_update(text), None)
+        return anchor.text, len(chat.bot_messages)
+
+    elsewhere = await left_after(typed)
+    await bot.callback(chat.press(_button(anchor, "Usage limits")), None)
+    page = anchor.text
+    assert "Ollama Cloud" in page
+
+    assert await left_after(typed) == (page, elsewhere[1])
+    assert account.keys.sets == 0
+    assert all(typed not in message.text for message in chat.bot_messages)

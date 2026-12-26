@@ -87,9 +87,10 @@ class AccountState:
     """Whether the owner entered a key for it."""
 
 
-async def account_state(setting: LimitAccountSetting) -> AccountState:
-    """Read afresh. Raises what reading the switch raises."""
-    value = await setting.port.read()
+async def account_state(setting: LimitAccountSetting, value: str | None = None) -> AccountState:
+    """Read afresh, but for a `value` of the switch just read. Raises what reading it raises."""
+    if value is None:
+        value = await setting.port.read()
     return AccountState(value, await setting.keys_held(), await setting.keys.held(setting.account))
 
 
@@ -126,7 +127,14 @@ KEY_PLACES_TITLE = "WHERE ITS KEY IS LOOKED FOR"
 ENTER_KEY = "Enter a key of your own"
 REPLACE_KEY = "Replace your own key"
 REMOVE_KEY = "Remove your own key"
+KEY_IN_CONSOLE = "A key of your own is entered in the console: Settings, Usage limits, {row}."
 OPENS_ACCOUNT = "Enter opens it: turn it on or off, or enter a key of your own."
+
+
+def key_in_use(held: KeysHeld) -> str:
+    """The same as `key_line`, for the page a switch is on."""
+    said = f"Key: {held.used or 'none found'}"
+    return said if held.fault is None else f"{said}; the key file {held.fault.value}"
 
 
 def ask_for_key(setting: LimitAccountSetting, state: AccountState) -> str:
