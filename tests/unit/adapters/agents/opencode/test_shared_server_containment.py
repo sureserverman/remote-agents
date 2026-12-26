@@ -12,6 +12,7 @@ from remote_agents.adapters.agents.opencode.containment import (
 
 _HOME = Path("/home/owner")
 _PANE = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-aaaa.scope"
+_PANE_B = "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-bbbb.scope"
 _SCOPE = "/user.slice/user-1000.slice/user@1000.service/app.slice/ra-opencode-shared-100.scope"
 _OWN = "/user.slice/user-1000.slice/user@1000.service/app.slice/run-agent-own.scope"
 _SERVICE = "/user.slice/user-1000.slice/user@1000.service/app.slice/remote-agents.service"
@@ -176,15 +177,61 @@ async def test_a_reused_pid_different_start_does_not_inherit_the_origin(tmp_path
 
     state["processes"] = (
         _pane_root(),
+        _pane_root(pid=91, cgroup=_PANE_B),
         _server(_SCOPE, started=9000),
-        _detached(200, _PANE, started=8000),
+        _detached(200, _PANE, started=9500),
+        _detached(201, _PANE_B, started=9600),
     )
     restarted = SharedServerContainment(
         _HOME, processes=lambda: state["processes"], run=calls, origin_file=origin_file
     )
-    await restarted.run_once(managed_roots=(90,))
+    await restarted.run_once(managed_roots=(90, 91))
 
     assert calls.argv == []
+    assert '"100"' not in origin_file.read_text()
+
+
+async def test_an_adopted_origin_is_saved_even_when_the_attach_fails(tmp_path) -> None:
+    origin_file = tmp_path / "origins.json"
+    state = {
+        "processes": (
+            _pane_root(),
+            _server(_SCOPE, started=1000),
+            _detached(200, _PANE, started=1500),
+        )
+    }
+
+    async def failing(argv) -> None:
+        if "AttachProcessesToUnit" in argv:
+            raise TimeoutError("attach timed out")
+
+    first = SharedServerContainment(
+        _HOME,
+        processes=lambda: state["processes"],
+        run=failing,
+        origin_file=origin_file,
+    )
+    await first.run_once(managed_roots=(90,))
+    assert _PANE in origin_file.read_text()
+
+    calls = _Calls()
+    state["processes"] = (
+        _pane_root(),
+        _pane_root(pid=91, cgroup=_PANE_B),
+        _server(_SCOPE, started=1000),
+        _detached(200, _PANE, started=1500),
+        _detached(201, _PANE_B, started=1600),
+    )
+    restarted = SharedServerContainment(
+        _HOME,
+        processes=lambda: state["processes"],
+        run=calls,
+        origin_file=origin_file,
+    )
+    await restarted.run_once(managed_roots=(90, 91))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("", "1", "200")
 
 
 async def test_a_process_started_before_the_server_stays() -> None:

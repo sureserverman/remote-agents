@@ -411,7 +411,8 @@ class SharedServerContainment:
                 if len(scopes) == 1:
                     origin = next(iter(scopes))
                     self._origins[server.pid] = (server.started, origin)
-                    origins_changed = True
+                    self._save_origins()
+                    origins_changed = False
                     _LOG.info(
                         "adopted %s as the origin of already-contained OpenCode server %d",
                         origin,
