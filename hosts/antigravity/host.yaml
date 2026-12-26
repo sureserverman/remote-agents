@@ -49,7 +49,7 @@ exclude:
 features:
   - id: skills
     status: native
-    note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; offline only (provisional: live behavior unverified)'
+    note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; a same-named skill in a second installed plugin lists under both owners with no warning prompt, so duplicate detection reads plugin list owners; offline only (provisional: live behavior unverified)'
   - id: agents
     status: equivalent
     note: 'probe: test-loader.py,test-dispatch.py — five agents ship with explicit tool arrays, subagent/mainAgent flags and excludeDefaultComponents; reviewer only read_file+send_message; no model/effort pins (provisional: live model dispatch not exercised)'

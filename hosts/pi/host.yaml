@@ -156,7 +156,7 @@ exclude:
 features:
   - id: skills
     status: native
-    note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; offline only (provisional: live model use not exercised)'
+    note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; when two packages share a skill name the first listed wins and interactive startup reports the skipped loser, while RPC lists only the winner; offline only (provisional: live model use not exercised)'
   - id: agents
     status: equivalent
     note: 'probe: test-build.py,test-dispatch.py — five unpinned Pi role definitions ship in agents/ with Pi tool names; code-reviewer declares only read/grep/find/ls; planning_dispatch supplies named role briefs into fresh children (provisional: live model dispatch not exercised)'

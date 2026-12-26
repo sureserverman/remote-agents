@@ -1,0 +1,7 @@
+{
+  "unrelatedSetting": "keep-me",
+  "theme": "dark",
+  "customKey": {
+    "nested": [1, 2, 3]
+  }
+}
