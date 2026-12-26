@@ -10,7 +10,8 @@ import logging
 import pytest
 
 from account_contract.kit import KEY, HeldKey, Host, key_places, read, recorded, refusal
-from remote_agents.ports.agent_usage import LimitsAbsence
+from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote
+from remote_agents.ports.limit_account import KeyFileFault, KeyFileRefused
 
 
 def test_an_account_has_a_recorded_answer(account) -> None:
@@ -38,6 +39,7 @@ def test_a_documented_answer_is_a_reading(monkeypatch, account, reading) -> None
     assert answer.windows or answer.figures
     assert answer.observed_at == reading.read_at
     assert answer.stale_source
+    assert answer.key_label == source.label
     assert source.asked == [account.entry_names]
 
 
@@ -72,8 +74,36 @@ def test_with_no_key_nothing_is_sent(monkeypatch, account, reading) -> None:
     answer = read(monkeypatch, account, host, HeldKey(None), at=reading.read_at)
 
     assert host.requests == []
-    assert answer.absence is not None
+    assert (answer.absence, answer.note) == (LimitsAbsence.UNREADABLE, LimitsNote.NO_KEY)
+    assert answer.key_label is None
     assert not answer.windows and not answer.figures
+
+
+@pytest.mark.parametrize("fault", KeyFileFault)
+def test_a_key_file_that_is_not_private_is_said_and_nothing_is_sent(
+    monkeypatch, account, reading, fault
+) -> None:
+    class Refusing(HeldKey):
+        def read(self, entry_names: tuple[str, ...]) -> str | None:
+            raise KeyFileRefused(fault)
+
+    host = Host(reading.answers.__getitem__)
+
+    answer = read(monkeypatch, account, host, HeldKey(None), Refusing(), at=reading.read_at)
+
+    assert host.requests == []
+    assert (answer.absence, answer.key_fault) == (LimitsAbsence.UNREADABLE, fault)
+    # A key in an earlier place is used, and the file is not opened.
+    held = read(monkeypatch, account, host, HeldKey(), Refusing(), at=reading.read_at)
+    assert held.absence is None and held.key_fault is None
+
+
+def test_a_refused_key_is_said_with_where_it_came_from(monkeypatch, account, reading) -> None:
+    host = Host(lambda url: refusal(url, 401))
+
+    answer = read(monkeypatch, account, host, at=reading.read_at)
+
+    assert (answer.note, answer.key_label) == (LimitsNote.KEY_REFUSED, HeldKey.label)
 
 
 @pytest.mark.parametrize("code", [401, 403, 302, 429, 500])

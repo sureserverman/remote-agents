@@ -4,3 +4,4 @@ antigra…  wk ██┃░░░░░ 28% 4d  ▼2
 ollama …  wk ██████┃░ 68% 2d  ▼3
 opencod…  mo ██████░░ 71% 12d
 grok      mo ██████┃░ 76% 6d  ▼1
+openrou…     ███░░░░░ 31% 4h

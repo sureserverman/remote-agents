@@ -332,6 +332,8 @@ class ChoiceScreen(Screen[None]):
     empty_state: str | None = None
     #: The widget its rows are drawn in.
     choices_list: type[OptionList] = OptionList
+    #: The widget its text is typed into.
+    entry_input: type[Input] = Input
     #: What this position is called in the header's breadcrumb. A screen whose name depends on
     #: what it was opened with overrides this as a property — the session detail is called
     #: after its session, not after its class.
@@ -409,7 +411,7 @@ class ChoiceScreen(Screen[None]):
             # The hint row: what the keys do here, muted, under the facts. Hidden by the
             # `-empty` class until a screen gives it words (`set_hint`).
             yield Static("", id="hint", classes="-empty", markup=False)
-            yield Input(placeholder=self.filter_placeholder or "", id="filter")
+            yield self.entry_input(placeholder=self.filter_placeholder or "", id="filter")
             # `markup=False` because row text is displayed, never interpreted. Three sources
             # reach the rows that console markup would otherwise consume or act on: the
             # project list's `[Registered]` tag, which vanished outright; the owner's own

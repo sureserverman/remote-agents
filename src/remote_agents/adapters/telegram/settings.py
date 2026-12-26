@@ -41,7 +41,14 @@ from remote_agents.application.host_remote_control import (
     pair_available,
     pairing_profile,
 )
-from remote_agents.application.limit_accounts import LimitAccountSetting, switched_accounts
+from remote_agents.application.limit_accounts import (
+    KEY_IN_CONSOLE,
+    LimitAccountSetting,
+    account_state,
+    key_in_use,
+    state_word,
+    switched_accounts,
+)
 from remote_agents.application.permission_presets import (
     PERMISSION_EFFECT,
     PERMISSION_INHERIT_LABEL,
@@ -645,10 +652,18 @@ class SettingsScreens(ScreenActions):
                     f"{escape(spec.title)} — a press sets: "
                     f"<i>{escape(press_label(spec, chosen))}</i>"
                 )
+                word = spec.labels.get(chosen, chosen)
+                if setting.keys is not None:
+                    # Whose key it is, and where one is entered: never here (DEC-200).
+                    state = await account_state(setting, chosen)
+                    word = state_word(setting, state)
+                    lines.append(
+                        escape(f"{key_in_use(state.held)}. {KEY_IN_CONSOLE.format(row=spec.row)}")
+                    )
                 rows.append(
                     (
                         Button(
-                            f"{_LIMITS_EMOJI} {spec.title}: {spec.labels.get(chosen, chosen)}",
+                            f"{_LIMITS_EMOJI} {spec.title}: {word}",
                             self._callback(
                                 _LIMITS_STEP,
                                 f"{setting.account}|{_shown(chosen)}",

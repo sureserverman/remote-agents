@@ -2,11 +2,11 @@
 
 Ollama documents one call for what is left of a plan: `GET https://ollama.com/api/balance` with
 `Authorization: Bearer <key>` (docs.ollama.com/api/balance, read 2026-12-18). This reader asks
-it, with the key of the first source that holds one.
+it, with the key of the first place that holds one.
 
-**This crosses the boundary DEC-061 and DEC-087 draw**, so it is opt-in and off by default. The
-key is read at call time, held in a local for one request, and never stored on the instance,
-logged or put in an exception; `accounts/http.py` sends it.
+**This crosses the boundary DEC-061 and DEC-087 draw**, so it is opt-in and off by default.
+`accounts/http.py` reads the key, sends it and keeps to one request a minute, as Ollama asks ("We
+recommend polling once per minute").
 
 **Two documented answers.** A plan with session and weekly limits answers `included.session`
 and `included.weekly`, each with `remaining_percent` (0 to 100) and `resets_at`; they fill the
@@ -23,31 +23,16 @@ half-read plan drawn as a whole one is the worse failure. `limits` never raises.
 
 **Not live** (DEC-118): the reading is shown, and it starts no limit stop and lifts none. Every
 answer is stamped `"Ollama API"` (DEC-061).
-
-**At most one request a minute, whatever the answer**, as Ollama asks ("We recommend polling
-once per minute"), and a 429 is not asked again before its `Retry-After`, held to an hour. With
-no key nothing was sent, so that answer is not remembered and the sources are read again at once.
 """
 
 from __future__ import annotations
 
-import logging
-import threading
-from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from remote_agents.adapters.accounts.http import (
-    HOLD_SECONDS,
-    Opener,
-    RequestFault,
-    fetch,
-    first_key,
-)
-from remote_agents.ports.agent_usage import LimitsAbsence, LimitsNote, UsageWindow
-from remote_agents.ports.agent_usage_support import _finite, _instant, _loads, _moment, _window
-from remote_agents.ports.limit_account import AccountId, AccountLimits, KeySource
-
-_LOG = logging.getLogger(__name__)
+from remote_agents.adapters.accounts.http import Ask, KeyedReader, RequestFault
+from remote_agents.ports.agent_usage import LimitsAbsence, UsageWindow
+from remote_agents.ports.agent_usage_support import _finite, _instant, _loads, _window
+from remote_agents.ports.limit_account import AccountId, AccountLimits
 
 ACCOUNT = AccountId("ollama-cloud")
 NAME = "Ollama Cloud"
@@ -68,51 +53,15 @@ _LEGACY: tuple[tuple[str, str], ...] = (("session", "5h"), ("weekly", "week"))
 _MONTH = "month"
 
 
-class OllamaCloudReader:
+class OllamaCloudReader(KeyedReader):
     """Read what is left of the Ollama Cloud plan."""
 
-    def __init__(
-        self, sources: Sequence[KeySource], *, opener: Opener | None = None, now: object = None
-    ) -> None:
-        self._sources = tuple(sources)
-        self._opener = opener
-        self._now = now
-        self._remembered: tuple[datetime, float, AccountLimits] | None = None
-        #: Held across one whole read, so callers arriving together share one request.
-        self._lock = threading.Lock()
+    account = ACCOUNT
+    entry_names = ENTRY_NAMES
+    stamp = _STAMP
 
-    def limits(self) -> AccountLimits:
-        """Ask once, map the plan's windows, and date the answer when it was read."""
-        with self._lock:
-            return self._limits()
-
-    def _limits(self) -> AccountLimits:
-        asked_at = _moment(self._now)
-        if self._remembered is not None:
-            remembered_at, hold, answer = self._remembered
-            if timedelta(0) <= asked_at - remembered_at < timedelta(seconds=hold):
-                return answer
-        hold = HOLD_SECONDS
-        try:
-            body = self._body()
-            if body is None:
-                return _absent(sign_in=True)
-            answer = self._limits_from(body, asked_at)
-        except RequestFault as fault:
-            _LOG.debug("%s; answering unreadable", fault.bare())
-            # A 401 is a key ollama.com refused.
-            answer = _absent(sign_in=fault.code == 401)
-            hold = fault.hold
-        self._remembered = (asked_at, hold, answer)
-        return answer
-
-    def _body(self) -> bytes | None:
-        """The host's answer, or None with no key to ask with. The key lives in this frame."""
-        key = first_key(self._sources, ENTRY_NAMES)
-        return None if key is None else fetch(_BALANCE_URL, key, _STAMP, opener=self._opener)
-
-    def _limits_from(self, body: bytes, asked_at: datetime) -> AccountLimits:
-        document = _loads(body)
+    def _reading(self, ask: Ask, asked_at: datetime) -> AccountLimits:
+        document = _loads(ask(_BALANCE_URL))
         included = document.get("included") if isinstance(document, dict) else None
         if not isinstance(included, dict):
             raise RequestFault(_MALFORMED)
@@ -125,16 +74,6 @@ class OllamaCloudReader:
         if not windows:
             return AccountLimits(ACCOUNT, absence=LimitsAbsence.NO_READING, stale_source=_STAMP)
         return AccountLimits(ACCOUNT, windows, observed_at=asked_at, stale_source=_STAMP)
-
-
-def _absent(*, sign_in: bool) -> AccountLimits:
-    return AccountLimits(
-        ACCOUNT,
-        absence=LimitsAbsence.UNREADABLE,
-        stale_source=_STAMP,
-        note=LimitsNote.SIGN_IN if sign_in else None,
-        login=NAME if sign_in else None,
-    )
 
 
 def _legacy(included: dict, now: object) -> tuple[UsageWindow, ...]:

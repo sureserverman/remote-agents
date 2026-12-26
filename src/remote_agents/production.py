@@ -41,6 +41,13 @@ class ProductionPaths:
         return self.config_directory / "telegram.env"
 
     @property
+    def account_keys_path(self) -> Path:
+        """The keys the owner entered for provider accounts (DEC-200), private like
+        `environment_path`. Written and read by `adapters/accounts/entered_keys.py` alone, and
+        not in `config.toml`, which `doctor` reports on."""
+        return self.config_directory / "account-keys.json"
+
+    @property
     def database_path(self) -> Path:
         return self.state_directory / "sessions.sqlite3"
 

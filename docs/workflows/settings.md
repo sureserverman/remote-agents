@@ -18,16 +18,18 @@ does is in the contract that owns it. Human review is still required before this
   3. Under the console's list a strip speaks of the row the cursor is on: the setting's full title and the
      full words of its value, then `Enter sets:` with the full words of the next value. Those words say what
      a value reads and where it calls. What a press costs is there too. A row that opens a list says that
-     Enter opens it, and a switch that asks which way says what each way costs. On the bot the pages of
+     Enter opens it, an account that takes a key also says while it is off what turning it on reads and calls,
+     and a switch that asks which way says what each way costs. On the bot the pages of
      Remote Control and Usage limits say above the buttons what a press does where it reads, calls or opens
      something. A button itself shows the value held.
   4. One press acts and nothing is asked after it. On the console that is Enter, or a click on the row the
      cursor is on. A click on another row only moves the cursor there, so that the strip is read first.
-     Three kinds of row open a list to pick from instead: launch permissions, OpenCode's pairing, and a
-     switch of this computer where more than one direction is open. A bot button for a switch of this
+     Four kinds of row open a list to pick from instead: launch permissions, OpenCode's pairing, a switch
+     of this computer where more than one direction is open, and an account that takes a key
+     ([WF-LIM-003](account-limits.md)). A bot button for a switch of this
      computer opens a page of its own.
   5. A press that steps on from the value held reads the stored value again and writes only where that is
-     the value the row showed. That is every row of the console but the three kinds above, the theme and the
+     the value the row showed. That is every row of the console but the four kinds above, the theme and the
      project order. A bot button carries either the value it showed, under the same rule, or the value that
      its page said it sets, and then it writes that one. A pick from a list writes what was picked. Then the
      setting is read back and drawn.

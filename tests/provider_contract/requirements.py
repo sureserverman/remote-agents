@@ -229,7 +229,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             UNSUPPORTED,
             "Pi publishes no account limits; the registry declares None",
         ),
-        "key_store": (UNSUPPORTED, "its store is not read yet; the registry declares None"),
+        "key_store": (SUPPORTED, "auth.json, one entry per provider; 1.11.0, 2026-12-26"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
     },

@@ -1,5 +1,6 @@
 """Closed-schema and secret-separation tests."""
 
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
@@ -2035,3 +2036,11 @@ def test_nothing_writes_the_moved_value_back(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="opencode_limits_source"):
         write_limits_key(path, "opencode_limits_source", "ollama-cloud")
     assert path.read_bytes() == before
+
+
+def test_the_shipped_example_config_lists_every_provider_account_and_turns_none_on() -> None:
+    from remote_agents.adapters.accounts.registry import account_descriptors
+
+    shipped = tomllib.loads(Path("config/remote-agents.example.toml").read_text(encoding="utf-8"))
+
+    assert shipped["limit_accounts"] == {str(each.id): "off" for each in account_descriptors()}

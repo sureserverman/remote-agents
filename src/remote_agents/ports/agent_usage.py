@@ -253,6 +253,12 @@ class LimitsNote(Enum):
     """The read is one the owner has to switch on, and the switch is off. Beside
     `NOT_REPORTED` it separates "nothing to read without your say" from "nothing, ever"."""
 
+    NO_KEY = "no_key"
+    """No place the account's key may be kept holds one, so nothing was asked (DEC-200)."""
+
+    KEY_REFUSED = "key_refused"
+    """The provider refused the account's key. `AccountLimits.key_label` says where it is kept."""
+
 
 @dataclass(frozen=True, slots=True)
 class ResetGrant:

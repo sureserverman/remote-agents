@@ -1,0 +1,41 @@
+{
+  "read_at": "2026-12-26T19:30:00+00:00",
+  "answers": {
+    "https://openrouter.ai/api/v1/key": {
+      "data": {
+        "label": "sk-or-v1-000...000",
+        "limit": 100,
+        "limit_remaining": 74.5,
+        "limit_reset": "monthly",
+        "include_byok_in_limit": false,
+        "usage": 2.4,
+        "usage_daily": 0.12,
+        "usage_weekly": 0.9,
+        "usage_monthly": 1.9,
+        "byok_usage": 0,
+        "byok_usage_daily": 0,
+        "byok_usage_weekly": 0,
+        "byok_usage_monthly": 0,
+        "is_free_tier": false,
+        "is_management_key": false,
+        "is_provisioning_key": false,
+        "free_model_daily_requests": {
+          "used": 312,
+          "limit": 1000,
+          "remaining": 688
+        },
+        "rate_limit": {
+          "interval": "1h",
+          "note": "This field is deprecated and safe to ignore.",
+          "requests": 1000
+        }
+      }
+    },
+    "https://openrouter.ai/api/v1/credits": {
+      "data": {
+        "total_credits": 10,
+        "total_usage": 2.4
+      }
+    }
+  }
+}

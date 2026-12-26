@@ -38,14 +38,22 @@ STAMP = "Ollama API"
 
 URL = "https://ollama.com/api/balance"
 
-UNREADABLE = AccountLimits(ACCOUNT, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP)
+LABEL = "a test's key"
 
-SIGN_IN = AccountLimits(
+UNREADABLE = AccountLimits(
+    ACCOUNT, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP, key_label=LABEL
+)
+
+NO_KEY = AccountLimits(
+    ACCOUNT, absence=LimitsAbsence.UNREADABLE, stale_source=STAMP, note=LimitsNote.NO_KEY
+)
+
+REFUSED = AccountLimits(
     ACCOUNT,
     absence=LimitsAbsence.UNREADABLE,
     stale_source=STAMP,
-    note=LimitsNote.SIGN_IN,
-    login="Ollama Cloud",
+    note=LimitsNote.KEY_REFUSED,
+    key_label=LABEL,
 )
 
 _FIXTURES = Path(__file__).resolve().parents[4] / "account_contract/fixtures/ollama_cloud"
@@ -106,7 +114,7 @@ class Clock:
 class Source:
     """A key source that holds `key`, or nothing."""
 
-    label = "a test's key"
+    label = LABEL
 
     def __init__(self, key: str | None = KEY) -> None:
         self.key = key
@@ -152,6 +160,7 @@ def test_a_plan_with_session_and_weekly_limits_fills_the_5h_and_week_columns() -
         observed_at=NOW,
         stale_source=STAMP,
         live=False,
+        key_label=LABEL,
     )
     assert len(opener.requests) == 1
 
@@ -172,6 +181,7 @@ def test_a_monthly_allowance_draws_one_month_window_from_its_period() -> None:
         observed_at=NOW,
         stale_source=STAMP,
         live=False,
+        key_label=LABEL,
     )
 
 
@@ -255,7 +265,7 @@ def test_a_period_that_has_already_ended_is_no_reading() -> None:
     api, _ = reader(FakeResponse(200, body("monthly", period=period)))
 
     assert api.limits() == AccountLimits(
-        ACCOUNT, absence=LimitsAbsence.NO_READING, stale_source=STAMP
+        ACCOUNT, absence=LimitsAbsence.NO_READING, stale_source=STAMP, key_label=LABEL
     )
 
 
@@ -276,11 +286,11 @@ def test_the_request_carries_the_stored_key_as_an_unredirected_bearer_header() -
     assert opener.timeouts == [5.0]
 
 
-def test_with_no_key_the_row_asks_for_a_sign_in_and_no_connection_is_opened() -> None:
+def test_with_no_key_the_row_says_so_and_no_connection_is_opened() -> None:
     source = Source(None)
     api, opener = reader(source=source)
 
-    assert api.limits() == SIGN_IN
+    assert api.limits() == NO_KEY
     assert opener.requests == []
     assert source.asked == [("ollama-cloud",)]
 
@@ -288,7 +298,7 @@ def test_with_no_key_the_row_asks_for_a_sign_in_and_no_connection_is_opened() ->
 def test_a_missing_key_is_not_remembered_so_a_new_login_is_read_at_once() -> None:
     source = Source(None)
     api, opener = reader(source=source)
-    assert api.limits() == SIGN_IN
+    assert api.limits() == NO_KEY
 
     source.key = KEY
 
@@ -299,10 +309,10 @@ def test_a_missing_key_is_not_remembered_so_a_new_login_is_read_at_once() -> Non
 # --- refusals --------------------------------------------------------------------------------
 
 
-def test_a_refused_key_asks_for_a_sign_in() -> None:
+def test_a_refused_key_is_said_with_where_it_came_from() -> None:
     api, _ = reader(http_error(401))
 
-    assert api.limits() == SIGN_IN
+    assert api.limits() == REFUSED
 
 
 @pytest.mark.parametrize("code", [400, 403, 404, 500, 503, 302])
@@ -483,7 +493,7 @@ def test_an_integer_too_large_for_a_float_is_unreadable_and_never_raises(
 def test_a_fault_carries_no_traceback_that_could_reach_the_key(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from remote_agents.adapters.accounts.ollama_cloud import reader as module
+    from remote_agents.adapters.accounts import http as module
 
     seen: list[BaseException] = []
     original = module._LOG.debug

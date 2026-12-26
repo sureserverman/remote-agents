@@ -2339,7 +2339,8 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
         connection.close()
 
     accounts = [str(account) for account in backend.limit_accounts]
-    assert accounts == ["claude", "codex", "opencode", "cursor-agent", "agy", "ollama-cloud"]
+    keyed = [str(account.id) for account in account_descriptors()]
+    assert accounts == ["claude", "codex", "opencode", "cursor-agent", "agy", *keyed]
     declared = {
         str(d.profile_id): (d.name, d.limits_layout, d.limits_source)
         for d in provider_descriptors()
@@ -2354,7 +2355,7 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
         "opencode",
         "cursor-agent",
         "agy",
-        "ollama-cloud",
+        *keyed,
     ]
     for setting in switched:
         spec = setting.spec
@@ -2391,6 +2392,7 @@ async def test_the_backend_answers_the_same_readings_by_account(
 ) -> None:
     """Red if the account read asks other readers than `Backend.limits`, or drops one's answer.
     A provider account follows them, and `Backend.limits` never has it (DEC-118)."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.application.limit_accounts import agent_account
     from remote_agents.bootstrap import local_context
@@ -2422,7 +2424,9 @@ async def test_the_backend_answers_the_same_readings_by_account(
     agents = tuple(map(agent_account, readings))
     accounts = await backend.account_limits()
     assert accounts[: len(agents)] == agents
-    assert [str(entry.account) for entry in accounts[len(agents) :]] == ["ollama-cloud"]
+    assert [str(entry.account) for entry in accounts[len(agents) :]] == [
+        str(account.id) for account in account_descriptors()
+    ]
 
 
 async def test_the_composed_terminal_resumes_antigravity_connected(

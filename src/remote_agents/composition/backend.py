@@ -14,6 +14,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
@@ -639,6 +640,7 @@ def compose_backend(
     # descriptors, so the registry — not a second table — decides who answers.
     provider_usage = usage_readers(descriptors)
     read_limits = _limits_reader(provider_usage)
+    entered_keys = EnteredKeyFile(paths.account_keys_path)
     # One store and one lock set for the session use case and the host one, so a host toggle
     # in flight is counted by the same drain that finishes a stop (DEC-046). Built here
     # rather than defaulted inside each service, because two services defaulting
@@ -820,7 +822,7 @@ def compose_backend(
         # file, and a row that wrote the default path would flip a switch the running process
         # never consults. The Remote Control ports are the very objects `SessionService` reads
         # at launch.
-        limit_accounts=limit_accounts(config.path or paths.config_path, descriptors),
+        limit_accounts=limit_accounts(config.path or paths.config_path, descriptors, entered_keys),
         remote_control_defaults={
             descriptor.profile_id: RemoteControlDefaultSetting(
                 descriptor.profile_id,
@@ -870,7 +872,10 @@ def compose_backend(
         shared_server=partial(_shares_server, runtime.servers),
         limits=read_limits,
         account_limits=account_limits_reader(
-            config.path or paths.config_path, descriptors, read_limits
+            config.path or paths.config_path,
+            descriptors,
+            read_limits,
+            entered_keys,
         ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),

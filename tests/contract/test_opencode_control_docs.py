@@ -73,7 +73,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-ASK-001 through WF-ASK-003" in index
     assert "WF-AGY-001 through WF-AGY-002" in index
     assert "WF-SET-001" in index
-    assert "WF-LIM-001 through WF-LIM-002" in index
+    assert "WF-LIM-001 through WF-LIM-003" in index
 
     assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]
     assert _workflow_ids(_WORKFLOWS / "session-continuation.md") == [
@@ -83,7 +83,11 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
         f"WF-PROJ-{number:03d}" for number in range(1, 5)
     ]
     assert _workflow_ids(_WORKFLOWS / "settings.md") == ["WF-SET-001"]
-    assert _workflow_ids(_WORKFLOWS / "account-limits.md") == ["WF-LIM-001", "WF-LIM-002"]
+    assert _workflow_ids(_WORKFLOWS / "account-limits.md") == [
+        "WF-LIM-001",
+        "WF-LIM-002",
+        "WF-LIM-003",
+    ]
     assert _workflow_ids(_WORKFLOWS / "agent-controls.md") == [
         f"WF-CTRL-{number:03d}" for number in range(1, 4)
     ]

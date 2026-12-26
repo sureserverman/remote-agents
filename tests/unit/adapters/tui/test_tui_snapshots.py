@@ -87,9 +87,11 @@ from backends import (
     declared_limits,
     declared_remote_defaults,
 )
+from keyed_accounts import FakeKeys, FakeSwitch, KeyedAccount
 from textual.widgets import Input
 from tui_positions import position
 
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import ALL_SCREENS
@@ -138,7 +140,7 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import AccountId, AccountLimits, RowLayout
+from remote_agents.ports.limit_account import AccountId, AccountLimits, Count, Money, RowLayout
 
 _SNAPSHOTS = Path(__file__).parent / "snapshots"
 
@@ -204,6 +206,8 @@ _POSITIONS = (
     # `_settings_context`, which is also where the reason it needs a host of its own is -- so
     # the baseline is a picture of the screen rather than of five rows saying "unavailable".
     "SETTINGS",
+    # An account's step in Settings, with a key half typed: the picture is of its mask.
+    "ACCOUNT_KEY_STEP",
     "PERMISSIONS",
     "PROJECT_SESSIONS",
     "PROFILES",
@@ -660,6 +664,12 @@ def _context(
     )
 
 
+#: An account that takes a key, with one in Pi's store and one of the owner's own.
+_OLLAMA = KeyedAccount(
+    switch=FakeSwitch("on"), agents=("Pi's key",), keys=FakeKeys({"ollama-cloud": "-"})
+)
+
+
 def _settings_context() -> TuiContext:
     """The host the SETTINGS capture is driven against: every host row wired.
 
@@ -707,11 +717,14 @@ def _settings_context() -> TuiContext:
             host_pairing=FakeHostPairingService(),
             # Every declared switch, for the rule above: production wires each one, so a
             # baseline missing one would photograph a screen no host shows.
-            limit_accounts=declared_limits(
-                claude=_ClaudeLimitsSource(),
-                cursor_agent=_CursorLimitsSource(),
-                opencode=_OpenCodeLimitsSource(),
-            ),
+            limit_accounts={
+                **declared_limits(
+                    claude=_ClaudeLimitsSource(),
+                    cursor_agent=_CursorLimitsSource(),
+                    opencode=_OpenCodeLimitsSource(),
+                ),
+                _OLLAMA.account: _OLLAMA.setting,
+            },
             # The three stored switches, for the same rule: production wires each one
             # unconditionally (`composition/backend.py`), so `unavailable` is never its row.
             resume_after_limit=_Switch(True),
@@ -772,6 +785,7 @@ _POSITION_CONTEXTS: dict[str, Callable[[], TuiContext]] = {
     "SESSIONS_PANE": _sessions_pane_context,
     "SETTINGS": _settings_context,
     "PERMISSIONS": _settings_context,
+    "ACCOUNT_KEY_STEP": _settings_context,
     "SESSION_FORM": _form_context,
     "QUEUE_REPLACE": _queue_context,
 }
@@ -855,7 +869,7 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         await app.push_screen(panes[step]())
         await pilot.pause()
         return None
-    if step in {"SETTINGS", "PERMISSIONS"}:
+    if step in {"SETTINGS", "PERMISSIONS", "ACCOUNT_KEY_STEP"}:
         # Through the app's own entry point rather than by pushing the class, because that is
         # what the one key on every position calls -- and `show_settings` refuses to stack a
         # second copy, so a driver that pushed would be capturing a screen the surface itself
@@ -865,6 +879,10 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         if step == "PERMISSIONS":
             await app.screen.choose("settings:codex-permissions")
             await pilot.pause()
+        if step == "ACCOUNT_KEY_STEP":
+            await _to_account(app, pilot)
+            await app.screen.choose("enter")
+            await pilot.press(*"key-not-real")
         return None
     if step in {"SCHEDULE", "SCHEDULES"}:
         # Through the project screen's own rows, as the launch flow is reached above.
@@ -1206,7 +1224,7 @@ def _cursor_off_reader():
 
 
 def _accounts_context() -> TuiContext:
-    """Five accounts on the fixed grid and one whose cells are named: the mixed table."""
+    """Five accounts on the fixed grid and two whose cells are named: the mixed table."""
     soon, later = datetime.now(UTC) + timedelta(hours=2, minutes=1), _in_days(3)
 
     def reading(account: str, five_hour: float | None, week: float, *more: UsageWindow):
@@ -1232,17 +1250,28 @@ def _accounts_context() -> TuiContext:
         reading("agy", None, 28.0),
         reading("ollama-cloud", 0.0, 68.0),
         reading("opencode-go", 34.0, 48.0, UsageWindow("month", 71.0, resets_at=_in_days(12))),
+        AccountLimits(
+            AccountId("openrouter"),
+            figures=(
+                Count("free today", 312, 1000, soon + timedelta(hours=2)),
+                Money("credit", 2.4, 10.0),
+            ),
+        ),
     )
 
     async def read() -> tuple[AccountLimits, ...]:
         return readings
 
+    provided = {account.id: account for account in account_descriptors()}
     names = {"cursor-agent": "Grok", "agy": "Antigravity"}
+    names |= {str(account): declared.name for account, declared in provided.items()}
+    named = {"cursor-agent"}
+    named |= {str(a) for a, declared in provided.items() if declared.layout is RowLayout.CELLS}
     accounts = {
         entry.account: LimitAccountSetting(
             entry.account,
             names.get(str(entry.account), str(entry.account).replace("-", " ")),
-            RowLayout.CELLS if str(entry.account) == "cursor-agent" else RowLayout.WINDOWS,
+            RowLayout.CELLS if str(entry.account) in named else RowLayout.WINDOWS,
         )
         for entry in readings
     }
@@ -1262,6 +1291,13 @@ async def _to_settings(app: RemoteAgentsTui, _pilot) -> None:
     await app.show_settings()
 
 
+async def _to_account(app: RemoteAgentsTui, pilot) -> None:
+    await app.show_settings()
+    await pilot.pause()
+    await app.screen.choose("settings:ollama-cloud")
+    await pilot.pause()
+
+
 #: Only the states that photograph Grok's limits row have its account: every other baseline is of
 #: a host with two, and a third would move all of them.
 _WITH_GROK = ("claude", "codex", "cursor-agent")
@@ -1270,6 +1306,8 @@ _WITH_GROK = ("claude", "codex", "cursor-agent")
 _STATES = (
     # The smallest terminal: the list scrolls, and the strip under it still says what Enter does.
     _State("SETTINGS_80x24", "SETTINGS", _settings_context, _to_settings, (80, 24)),
+    # What an account's row opens on: the places its key is looked for, and what can be done.
+    _State("ACCOUNT_KEY_PLACES", "ACCOUNT_KEY_STEP", _settings_context, _to_account),
     _State(
         "LIMITS_PANE_CURSOR_POOLS",
         "LIMITS_PANE",

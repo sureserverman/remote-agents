@@ -9,19 +9,34 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import threading
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from email.message import Message
+from html import unescape
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from fake_telegram import FakeChat
+from loopback_http import LoopbackServer
+from textual.widgets import OptionList
 
 from remote_agents.adapters.accounts import http, registry
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import LimitsPaneScreen
+from remote_agents.adapters.tui.screens.settings import SettingsScreen, limits_row
 from remote_agents.application.backend import Backend
+from remote_agents.application.limit_accounts import KeysHeld
 from remote_agents.application.limit_stops import limit_reset_reader
 from remote_agents.application.session_views import LimitRow, limit_rows
 from remote_agents.composition.backend import compose_backend
@@ -33,6 +48,7 @@ from remote_agents.ports.limit_account import (
     AccountDescriptor,
     AccountId,
     AccountLimits,
+    KeyFileFault,
     KeySource,
     RowLayout,
 )
@@ -124,6 +140,10 @@ def _home(tmp_path: Path, stored: dict[str, object], limits: str = "") -> Iterat
         connection.close()
 
 
+def _key_file(config: Path) -> Path:
+    return ProductionPaths.for_home(config.parent).account_keys_path
+
+
 @pytest.fixture(autouse=True)
 def _no_agent_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reading every account would otherwise start the installed Codex."""
@@ -196,8 +216,36 @@ async def test_an_account_is_handed_the_store_of_every_agent_that_has_one(
     await composed.press("on")
     await composed.readings()
 
-    assert [source.label for source in composed.account.sources] == ["OpenCode's key"]
+    labels = [source.label for source in composed.account.sources]
+    assert labels == ["OpenCode's key", "Pi's key", "own key"]
     assert composed.account.keys == [KEY]
+    assert composed.backend.limit_accounts[ACCOUNT].key_labels == tuple(labels)
+
+
+async def test_the_places_that_hold_a_key_are_named_and_the_first_is_the_one_read(
+    composed: Composed,
+) -> None:
+    setting = composed.backend.limit_accounts[ACCOUNT]
+    store = composed.config.parent / ".local/share/opencode/auth.json"
+    assert await setting.keys_held() == KeysHeld(("OpenCode's key",))
+
+    await setting.keys.set(ACCOUNT, "key-not-real-own")
+
+    assert await setting.keys_held() == KeysHeld(("OpenCode's key", "own key"))
+    assert (await setting.keys_held()).used == "OpenCode's key"
+
+    store.write_text("{}")
+
+    assert (await setting.keys_held()).used == "own key"
+    _key_file(composed.config).chmod(0o644)
+    assert await setting.keys_held() == KeysHeld((), KeyFileFault.SHARED)
+    assert (await setting.keys_held()).used is None
+
+
+async def test_an_agents_own_plan_takes_no_key(composed: Composed) -> None:
+    for account, setting in composed.backend.limit_accounts.items():
+        if account != ACCOUNT:
+            assert (setting.keys, setting.key_labels, setting.keys_held) == (None, (), None)
 
 
 async def test_a_reader_that_raises_costs_its_own_row_and_no_other(
@@ -319,12 +367,64 @@ async def test_opencodes_own_switch_brings_its_row_back_beside_ollama_cloud(move
 
 
 @pytest.mark.parametrize("moved", [{}], indirect=True)
-async def test_with_no_ollama_key_the_row_says_to_sign_in_and_nothing_is_sent(
-    moved: Moved,
-) -> None:
+async def test_with_no_ollama_key_the_row_says_so_and_nothing_is_sent(moved: Moved) -> None:
     row = (await moved.rows())["ollama-cloud"]
 
-    assert "sign in to Ollama Cloud" in (row.absence or "")
+    assert row.absence == "no key found, set one in Settings"
+    assert moved.requests == []
+
+
+@pytest.mark.parametrize("moved", [{}], indirect=True)
+async def test_an_owner_signed_in_from_pi_alone_sees_the_row_filled(
+    moved: Moved, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path / "pi"
+    folder.mkdir()
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(folder))
+    entry = {"type": "api_key", "key": "!echo x"}
+    (folder / "auth.json").write_text(json.dumps({"ollama-cloud": entry}))
+    assert (await moved.rows())["ollama-cloud"].absence == "no key found, set one in Settings"
+
+    (folder / "auth.json").write_text(json.dumps({"ollama-cloud": entry | {"key": KEY}}))
+
+    assert (await moved.rows())["ollama-cloud"].windows
+    assert [sent.unredirected_hdrs["Authorization"] for sent in moved.requests] == [f"Bearer {KEY}"]
+
+
+@pytest.mark.parametrize("moved", [{}], indirect=True)
+async def test_a_key_entered_now_is_used_at_the_next_reading(
+    moved: Moved, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader keeps an answer for a minute. Red if the answer to the old key outlives it."""
+    keys = moved.backend.limit_accounts[OLLAMA].keys
+    recorded = http._open
+
+    def only_the_second(sent: urllib.request.Request, timeout: float) -> object:
+        answer = recorded(sent, timeout)
+        if sent.unredirected_hdrs["Authorization"] == "Bearer key-not-real-old":
+            raise urllib.error.HTTPError(sent.full_url, 401, "refused", Message(), None)
+        return answer
+
+    monkeypatch.setattr(http, "_open", only_the_second)
+    await keys.set(OLLAMA, "key-not-real-old")
+    assert (await moved.rows())["ollama-cloud"].absence == "own key was refused"
+    assert (await moved.rows())["ollama-cloud"].absence == "own key was refused"
+    assert len(moved.requests) == 1, "the same key was asked with again inside the minute"
+
+    await keys.set(OLLAMA, KEY)
+
+    assert (await moved.rows())["ollama-cloud"].windows
+    assert len(moved.requests) == 2
+    await keys.clear(OLLAMA)
+    assert (await moved.rows())["ollama-cloud"].absence == "no key found, set one in Settings"
+
+
+@pytest.mark.parametrize("moved", [{}], indirect=True)
+async def test_a_key_file_open_to_others_is_said_and_not_used(moved: Moved) -> None:
+    await moved.backend.limit_accounts[OLLAMA].keys.set(OLLAMA, KEY)
+    _key_file(moved.config).chmod(0o644)
+
+    assert (await moved.rows())["ollama-cloud"].absence == "the key file is not private"
     assert moved.requests == []
 
 
@@ -419,3 +519,178 @@ def test_the_service_hands_its_rollover_pass_the_accounts_too() -> None:
         if isinstance(call, ast.Call) and ast.unparse(call.func) == "limit_reset_reader"
     ]
     assert handed == ["rollover_limits(descriptors, backend.account_limits)"]
+
+
+# --- A key of the owner's own, both surfaces, and a host on this machine ----------------------
+
+ROUTER = AccountId("openrouter")
+GO = AccountId("opencode-go")
+
+
+def _later(**ahead: int) -> str:
+    """A reset some minutes past `ahead`, so the countdown reads whole however long a test takes."""
+    return (datetime.now(UTC) + timedelta(minutes=30, **ahead)).isoformat()
+
+
+class _Host(BaseHTTPRequestHandler):
+    """What each account's host answers, with figures no fixture has."""
+
+    seen: list[str] = []
+    answers = {
+        "/openrouter.ai/api/v1/key": {
+            "data": {
+                "usage": 4.25,
+                "usage_daily": 0.5,
+                "usage_monthly": 3.75,
+                "free_model_daily_requests": {"used": 250, "limit": 1000, "remaining": 750},
+            }
+        },
+        "/openrouter.ai/api/v1/credits": {"data": {"total_credits": 25, "total_usage": 4.25}},
+        "/opencode.ai/zen/go/v1/usage": {
+            "usage": {
+                "rolling": {"status": "ok", "percent": 34, "resetsAt": _later(hours=1)},
+                "weekly": {"status": "ok", "percent": 48, "resetsAt": _later(days=3)},
+                "monthly": {"status": "ok", "percent": 71, "resetsAt": _later(days=12)},
+            }
+        },
+    }
+
+    def do_GET(self) -> None:  # noqa: N802
+        self.seen.append(self.path)
+        body = json.dumps(self.answers[self.path]).encode()
+        allowed = self.headers["Authorization"] == f"Bearer {KEY}"
+        self.send_response(200 if allowed else 401)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None: ...
+
+
+@pytest.fixture
+def host(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The readers' own opener, sent to a server on this machine; yields what it was asked."""
+    _Host.seen = []
+    server = LoopbackServer(("127.0.0.1", 0), _Host)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    real = http._open
+
+    def here(request: urllib.request.Request, timeout: float) -> object:
+        address = f"http://127.0.0.1:{server.server_port}/{request.host}{request.selector}"
+        sent = urllib.request.Request(address, headers=request.headers)
+        for name, value in request.unredirected_hdrs.items():
+            sent.add_unredirected_header(name, value)
+        return real(sent, timeout)
+
+    monkeypatch.setattr(http, "_open", here)
+    yield _Host.seen
+    server.shutdown()
+    server.server_close()
+
+
+async def _pane(backend: Backend, preferences: Path) -> list[str]:
+    """The console's limits pane, drawn by the real screen at the owner's 73 cells."""
+    app = RemoteAgentsTui(TuiContext(backend, (), lambda _id: (), preferences_path=preferences))
+    async with app.run_test(size=(77, 30)) as pilot:
+        await app.push_screen(LimitsPaneScreen())
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        for _ in range(200):  # the accounts are asked beside the screen
+            await pilot.pause(0.02)
+            drawn = [str(pane.get_option_at_index(at).prompt) for at in range(pane.option_count)]
+            if any("no key found" in line for line in drawn):  # Ollama Cloud's, on with no key
+                return drawn
+        raise AssertionError(f"the pane drew no reading: {drawn}")
+
+
+async def _limits(backend: Backend) -> str:
+    """The bot's `/limits`, as text."""
+    chat = FakeChat()
+    await build_private_bot(7, 11, backend=backend).limits_command(
+        chat.message_update("/limits"), None
+    )
+    return unescape(re.sub(r"<[^>]+>", "", "\n".join(m.text for m in chat.bot_messages)))
+
+
+async def _switch_in_the_console(
+    backend: Backend, preferences: Path, account: AccountId = ROUTER
+) -> None:
+    """Settings, the account's row, and the row of its step that turns it on or off."""
+    app = RemoteAgentsTui(TuiContext(backend, (), lambda _id: (), preferences_path=preferences))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(SettingsScreen(limits_row(backend.limit_accounts[account])))
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        choices.highlighted = choices.get_option_index("switch")
+        await pilot.press("enter")
+        await pilot.pause()
+
+
+async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces_and_off_is_silent(
+    tmp_path: Path, host: list[str]
+) -> None:
+    """Red if either surface draws another figure, or an account that is off is asked."""
+    limits = '\n[limit_accounts]\nollama-cloud = "on"\n'
+    preferences = tmp_path / "preferences.json"
+    with _home(tmp_path, {}, limits) as compose:
+        config, backend = compose()
+        await backend.limit_accounts[ROUTER].keys.set(ROUTER, KEY)
+        assert "openrouter" not in "\n".join(await _pane(backend, preferences))
+        assert "openrouter" not in await _limits(backend) and host == []
+
+        await _switch_in_the_console(backend, preferences)
+
+        assert 'openrouter = "on"' in config.read_text(encoding="utf-8")
+        *_, header, row = await _pane(backend, preferences)
+        assert header.split() == ["free", "today", "↻", "credit"], header
+        assert row.split()[:3] == ["openrouter", "██░░░░░░", "25%"], row
+        assert row.rstrip().endswith("$20.75 left of $25"), row
+        said = (await _limits(backend)).split("\n\n")[-1]
+        assert "openrouter · via OpenRouter API · own key" in said, said
+        assert "free today ██░░░░░░  25%" in said
+        assert "250 of 1,000 free requests used today · 750 left" in said
+        assert "credit: $20.75 left of $25 · $4.25 spent" in said
+        assert "today: $0.50 spent" in said and "month: $3.75 spent" in said
+        assert host == [path for path in _Host.answers if path.startswith("/openrouter.ai/")], (
+            "two calls, and one reading a minute"
+        )
+
+        await _switch_in_the_console(backend, preferences)
+        asked = len(host)
+
+        assert 'openrouter = "off"' in config.read_text(encoding="utf-8")
+        assert "openrouter" not in "\n".join(await _pane(backend, preferences))
+        assert "openrouter" not in await _limits(backend)
+        assert len(host) == asked
+
+
+async def test_opencode_go_follows_ollama_cloud_and_names_its_nearer_month_on_both_surfaces(
+    tmp_path: Path, host: list[str]
+) -> None:
+    """Red if the month, which has no column, is not said where it is nearer than the week."""
+    limits = '\n[limit_accounts]\nollama-cloud = "on"\nopenrouter = "on"\n'
+    preferences = tmp_path / "preferences.json"
+    with _home(tmp_path, {}, limits) as compose:
+        config, backend = compose()
+        await backend.limit_accounts[GO].keys.set(GO, KEY)
+        assert "opencode go" not in "\n".join(await _pane(backend, preferences))
+        assert "opencode go" not in await _limits(backend) and host == []
+
+        await _switch_in_the_console(backend, preferences, GO)
+
+        assert 'opencode-go = "on"' in config.read_text(encoding="utf-8")
+        drawn = await _pane(backend, preferences)
+        named = [line for line in drawn if line.startswith(("ollama", "opencode", "openrouter"))]
+        assert [line.split("  ")[0] for line in named] == [
+            "ollama cloud",
+            "opencode go",
+            "openrouter",
+        ]
+        row = named[1]
+        assert "34%" in row and "48%" in row and row.rstrip().endswith("month 71%"), row
+        (said,) = [part for part in (await _limits(backend)).split("\n\n") if "opencode go" in part]
+        assert said.splitlines()[0] == "opencode go · via OpenCode Go API · own key"
+        assert [line.split()[0] for line in said.splitlines()[1:]] == ["5h", "wk", "mo"], said
+        assert "71%  ↻ 12d" in said
+        assert host == ["/opencode.ai/zen/go/v1/usage"], "one request, and one reading a minute"

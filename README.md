@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.98.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -327,16 +327,19 @@ sessions and notifications panes. The three-pane console does not carry that pan
 are separate processes and the dashboard is not one of them.
 
 **The terminal's pane carries one row per account.** That is an agent's own plan — Claude, Codex,
-OpenCode, Antigravity and Grok — or the plan of a provider, today Ollama Cloud, whichever agent spends it.
+OpenCode, Antigravity and Grok — or the plan of a provider, whichever agent spends it: Ollama Cloud, OpenCode Go
+and OpenRouter.
 Pi publishes no limits, so it has no row. Codex and Claude are always read. The others are off until you
 switch them on in Settings, and an account that is off has no row. Antigravity's asks its own command,
-`agy usage --json`, which uses your own login and the network. Ollama Cloud's asks ollama.com with the key
-OpenCode stores for it. With OpenCode's switch
+`agy usage --json`, which uses your own login and the network. A provider's asks that
+provider's own host with the key OpenCode or Pi stores for it, or with one you enter in the console's Settings;
+the [runbook](docs/operator-runbook.md#settings) says where that key is kept. OpenRouter's row has the free requests used today and
+the credit. With OpenCode's switch
 on, its row reads *OpenCode limits: withheld, see Settings* while that shape has no
 authorized measured sample. Enter on such a row, or `/limits` in the bot, lists what else the
 switch can be. OpenCode's per-session
 context still comes from local token accounting, not the account route. Cursor, whose account Grok spends, meters its month as two pools, each a percent of its own pool. Its row
-comes last. With figures it has a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
+comes after those with a `5h` and a `week`, and only OpenRouter's follows it. With figures it has a header line of its own, `Cursor pool` and `other pool`, and the month's one countdown is
 drawn once. The month's total is not drawn. Every other window is keyed by its kind, so a weekly
 window is always under the weekly column. A window an agent did not publish is a dotted track,
 not an empty bar, and an agent with no figure is its name and a phrase, with no bars at all.

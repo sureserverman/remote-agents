@@ -217,10 +217,11 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ),
     (
         "A provider's key it stores can fill that provider's own limits row",
-        ("claude", "codex", "cursor-agent", "pi", "agy"),
+        ("claude", "codex", "cursor-agent", "agy"),
     ): (
         "DEC-200",
-        "Only OpenCode's stored keys are read. Each agent's own plan has a row whatever it stores.",
+        "Only the keys OpenCode and Pi store are read. "
+        "Each agent's own plan has a row whatever it stores.",
     ),
     ("A usage limit is read off its screen", ("opencode",)): (
         "DEC-107",

@@ -61,18 +61,52 @@ class KeySource(Protocol):
     """The place in the owner's words, as "OpenCode's key"."""
 
     def read(self, entry_names: tuple[str, ...]) -> str | None:
-        """The key of the first named entry this place holds, or None."""
+        """The key of the first named entry this place holds, or None.
+
+        Raises `KeyFileRefused`, and nothing else, for a file of ours that is not private.
+        """
         ...
+
+
+class KeyFileFault(Enum):
+    """Why the file of the owner's own keys is not read. The value is what is said of the file."""
+
+    LINK = "is a link"
+    NOT_OWNED = "belongs to another user"
+    SHARED = "is open to other users"
+    UNREADABLE = "cannot be read"
+
+
+class KeyFileRefused(Exception):
+    """A `KeySource` whose file is there and is not one to take a key from. It names no key."""
+
+    def __init__(self, fault: KeyFileFault) -> None:
+        super().__init__(f"the key file {fault.value}")
+        self.fault = fault
+
+
+class KeyNotAccepted(Exception):
+    """What was entered is no key. The text says why, and holds nothing of what was entered."""
+
+
+class KeyNotStored(Exception):
+    """The file of the owner's own keys was left as it was. The text says why, and names no key."""
 
 
 class EnteredKeys(Protocol):
     """The keys the owner entered, as a frontend is given them: it cannot read one back."""
 
-    async def held(self, account: AccountId) -> bool: ...
+    async def held(self, account: AccountId) -> bool:
+        """Whether a key is held that a reader could use now. Never raises."""
+        ...
 
-    async def set(self, account: AccountId, key: str) -> None: ...
+    async def set(self, account: AccountId, key: str) -> None:
+        """Keep `key` for `account`, or raise `KeyNotAccepted` or `KeyNotStored`."""
+        ...
 
-    async def clear(self, account: AccountId) -> None: ...
+    async def clear(self, account: AccountId) -> None:
+        """Drop the account's key where one is held, or raise `KeyNotStored`."""
+        ...
 
 
 def _require_label(label: str) -> None:
@@ -88,6 +122,8 @@ class Count:
     used: int
     limit: int
     resets_at: datetime | None
+    title: str | None = None
+    """What a sentence calls them, as "free requests used today", or None for `label`."""
 
     def __post_init__(self) -> None:
         _require_label(self.label)
@@ -132,6 +168,12 @@ class AccountLimits:
     setting: str | None = None
     live: bool = False
     qualified: bool = True
+
+    key_label: str | None = None
+    """The `KeySource.label` of the place whose key was used, or None when none was."""
+
+    key_fault: KeyFileFault | None = None
+    """Why the file of the owner's own keys was not read, when no other place held a key."""
 
 
 class AccountReader(Protocol):

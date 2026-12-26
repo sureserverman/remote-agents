@@ -550,8 +550,8 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
   regression evidence only. The Ollama Cloud plan is an account of its own since
-  0.98.0 (DEC-200): its switch is in `[limit_accounts]`, and it reads the key OpenCode stores and
-  calls ollama.com at most once a minute (DEC-170). Before rolling back below 0.97.0, delete that
+  0.98.0 (DEC-200): its switch is in `[limit_accounts]`, and it reads the key OpenCode
+  or Pi stores, else one the owner entered, and calls ollama.com at most once a minute (DEC-170). Before rolling back below 0.97.0, delete that
   table, and below 0.86.0 also turn OpenCode's switch off if it still reads `ollama-cloud`, because older
   versions refuse each. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. Run

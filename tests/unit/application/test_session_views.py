@@ -28,7 +28,7 @@ from account_rows import agent_accounts, agent_rows
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
-from remote_agents.application.limit_accounts import agent_account
+from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short
 from remote_agents.application.rollover_book import RolloverBook
@@ -39,12 +39,14 @@ from remote_agents.application.session_views import (
     NO_READING,
     NOT_REPORTED,
     UNREADABLE,
+    LimitRow,
     LimitWindow,
     Lineage,
     RolloverMark,
     StateGroup,
     column_cells,
     context_gauge,
+    dollars,
     expiry_label,
     group_counts,
     group_emoji,
@@ -56,6 +58,7 @@ from remote_agents.application.session_views import (
     pace_cell,
     percent_gauge,
     rollover_marks,
+    row_cells,
     selectable_area,
     session_identity,
     session_lines,
@@ -63,6 +66,7 @@ from remote_agents.application.session_views import (
     session_row_parts,
     state_emoji,
     state_group,
+    summary_label,
     summary_window,
     with_project_names,
 )
@@ -86,7 +90,14 @@ from remote_agents.ports.agent_usage import (
     UsagePart,
     UsageWindow,
 )
-from remote_agents.ports.limit_account import RowLayout
+from remote_agents.ports.limit_account import (
+    AccountId,
+    AccountLimits,
+    Count,
+    KeyFileFault,
+    Money,
+    RowLayout,
+)
 from remote_agents.ports.rollover_store import TRUST_HOLD, TRUSTED_WAITING
 
 _NOW = datetime(2026, 8, 22, 12, 0, tzinfo=UTC)
@@ -1316,6 +1327,30 @@ def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:
     assert row.absence == UNREADABLE
 
 
+@pytest.mark.parametrize(
+    ("said", "phrase"),
+    [
+        ({"note": LimitsNote.NO_KEY}, "no key found, set one in Settings"),
+        (
+            {"note": LimitsNote.KEY_REFUSED, "key_label": "OpenCode's key"},
+            "OpenCode's key was refused",
+        ),
+        ({"note": LimitsNote.KEY_REFUSED, "key_label": "own key"}, "own key was refused"),
+        ({"key_fault": KeyFileFault.LINK}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.NOT_OWNED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.SHARED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.UNREADABLE}, "the key file cannot be read"),
+    ],
+)
+def test_an_account_with_no_usable_key_says_which_way(said: dict, phrase: str) -> None:
+    account = AccountId("example")
+    reading = AccountLimits(account, absence=LimitsAbsence.UNREADABLE, **said)
+
+    (row,) = limit_rows([reading], [LimitAccountSetting(account, "Example", RowLayout.WINDOWS)])
+
+    assert row.absence == phrase
+
+
 def test_every_note_is_either_no_row_or_a_phrase_of_its_own() -> None:
     """A note with no word would fall back to the bare absence and hide what would mend it."""
     for note in LimitsNote:
@@ -2111,3 +2146,74 @@ def test_both_renderers_ask_the_one_mark_function(monkeypatch: pytest.MonkeyPatc
 
     assert "※" in bot, bot
     assert "※" in console, console
+
+
+# --- counts and dollars -------------------------------------------------------------------
+
+
+def _figures_row(*figures: Count | Money, **about: object) -> LimitRow:
+    account = AccountId("counted")
+    reading = AccountLimits(account, figures=figures, **about)
+    (row,) = limit_rows([reading], [LimitAccountSetting(account, "Counted", RowLayout.CELLS)])
+    return row
+
+
+def test_a_count_is_a_window_that_also_says_what_was_counted() -> None:
+    resets = datetime.now(UTC) + timedelta(hours=4, minutes=1)
+    row = _figures_row(Count("free today", 312, 1000, resets, "free requests used today"))
+
+    (window,) = row.windows
+    assert (window.label, window.percent, window.resets_in) == ("free today", 31, "4h")
+    assert window.counted == "312 of 1,000 free requests used today · 688 left"
+    assert window.expected_percent is None and window.pace_delta is None
+    assert not is_pooled(row) and not row.silent and row.absence is None
+    assert row_cells(row) == (window, None)
+    assert summary_label(row, window) == "", "its words would take the countdown from every line"
+
+
+@pytest.mark.parametrize(
+    "used, limit, percent", [(0, 50, 0), (999, 1000, 99), (1000, 1000, 100), (1, 3, 33)]
+)
+def test_only_a_spent_count_is_full(used: int, limit: int, percent: int) -> None:
+    (window,) = _figures_row(Count("free today", used, limit, None)).windows
+
+    assert window.percent == percent
+    assert window.counted == f"{used:,} of {limit:,} free today · {limit - used:,} left"
+
+
+@pytest.mark.parametrize(
+    "spent, total, text, short, full",
+    [
+        (2.4, 10.0, "$7.60 left of $10", "$7.60 left", "$7.60 left of $10 · $2.40 spent"),
+        (2.4, None, "$2.40 spent", "$2.40 spent", "$2.40 spent"),
+        (0.0, 12.5, "$12.50 left of $12.50", "$12.50 left", "$12.50 left of $12.50 · $0.00 spent"),
+        (10.5, 10.0, "$0.00 left of $10", "$0.00 left", "$0.00 left of $10 · $10.50 spent"),
+        (10.0, 1510.0, "$1,500 left of $1,510", "$1,500 left", None),
+    ],
+)
+def test_dollars_say_what_is_left_of_a_total_and_else_what_was_spent(
+    spent: float, total: float | None, text: str, short: str, full: str | None
+) -> None:
+    row = _figures_row(Money("credit", spent, total))
+
+    (amount,) = row.amounts
+    assert (amount.label, amount.text, amount.short) == ("credit", text, short)
+    assert full is None or amount.full == full
+    assert not row.windows and not row.silent and row.absence is None
+    assert row_cells(row) == (None, amount), "it keeps the last column when no count was answered"
+
+
+@pytest.mark.parametrize(
+    "amount, said",
+    [(0.0, "$0.00"), (99.99, "$99.99"), (99.999, "$100"), (100.0, "$100"), (1234.5, "$1,234")],
+)
+def test_dollars_have_cents_below_a_hundred_alone(amount: float, said: str) -> None:
+    assert dollars(amount) == said
+
+
+def test_a_row_names_the_key_that_gave_its_figures_and_no_other() -> None:
+    assert _figures_row(Money("credit", 1.0, None), key_label="Pi's key").key == "Pi's key"
+    refused = _figures_row(
+        absence=LimitsAbsence.UNREADABLE, note=LimitsNote.KEY_REFUSED, key_label="Pi's key"
+    )
+    assert refused.key is None and refused.absence == "Pi's key was refused" and refused.silent

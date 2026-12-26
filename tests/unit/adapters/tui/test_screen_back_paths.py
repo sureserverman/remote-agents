@@ -32,6 +32,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import (
     ALL_SCREENS,
+    AccountKeyScreen,
     AreasScreen,
     DashboardScreen,
     FeedScreen,
@@ -76,6 +77,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
+from remote_agents.ports.limit_account import AccountId
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION_ID = SessionId.new()
@@ -215,6 +217,7 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     # every row renders its absent capability as a reading (DEC-061), so the back path is
     # driven against the host this file already builds.
     SettingsScreen: SettingsScreen,
+    AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     PermissionsScreen: lambda: PermissionsScreen(None, _save_permission, allow_inherit=True),
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),

@@ -19,8 +19,10 @@ from html import unescape
 import pytest
 import settings_page
 from backends import SessionUseCaseDouble, backend_for
+from keyed_accounts import FakeKeys, FakeSwitch, KeyedAccount
 from surfaces import surface_pairs
 
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -274,3 +276,53 @@ async def test_opencode_s_values_each_move_on_one_press_to_the_next(
     assert switch.writes == [expected], f"{surface} wrote {switch.writes} from {start!r}"
     assert spec.labels[expected] in after, f"{surface}: {after!r}"
     assert spec.labels[expected] in before or expected == "off", f"{surface}: {before!r}"
+
+
+# --- An account that takes a key: the same short value, and where a key is entered -------------
+
+
+async def _telegram_word(account: KeyedAccount) -> str:
+    bot = build_private_bot(
+        OWNER, CHAT, backend=account.on(_backend(_Switch("off"), _StoredDefault()))
+    )
+    screen = await bot.settings.limits()
+    title = account.setting.spec.title
+    labels = [unmarked(unpadded(b.text)) for row in screen.keyboard for b in row]
+    said = _plain(screen.text)
+    assert f"entered in the console: Settings, Usage limits, {account.setting.name}." in said
+    return next(label for label in labels if label.startswith(title)).removeprefix(f"{title}: ")
+
+
+async def _tui_word(account: KeyedAccount) -> str:
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=account.on(_backend(_Switch("off"), _StoredDefault())),
+            profiles=(),
+            attach_argv=lambda session_id: ("tmux",),
+        )
+    )
+    async with app.run_test() as pilot:
+        await _open_settings(app, pilot)
+        return settings_page.row(app, account.setting.spec.title).word
+
+
+KEYED = surface_pairs(telegram=_telegram_word, tui=_tui_word)
+
+
+@pytest.mark.parametrize(("surface", "drive"), KEYED, ids=[name for name, _ in KEYED])
+@pytest.mark.parametrize("id", [str(account.id) for account in account_descriptors()])
+@pytest.mark.parametrize(
+    ("switch", "agents", "own", "word"),
+    [
+        ("off", ("Pi's key",), False, "off"),
+        ("on", ("Pi's key",), True, "on · Pi's key"),
+        ("on", (), True, "on · own key"),
+        ("on", (), False, "on · no key"),
+    ],
+)
+async def test_both_surfaces_say_whose_key_an_account_uses(
+    surface, drive, id: str, switch: str, agents: tuple[str, ...], own: bool, word: str
+) -> None:
+    keys = FakeKeys({id: "k"} if own else {})
+    account = KeyedAccount(id, FakeSwitch(switch), keys, agents)
+    assert await drive(account) == word, surface

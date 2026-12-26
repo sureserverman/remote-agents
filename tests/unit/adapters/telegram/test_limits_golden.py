@@ -167,6 +167,15 @@ async def test_the_limits_screen_is_the_golden_text(
     assert _starred(rendered.text) == _golden(name).rstrip("\n")
 
 
+@pytest.mark.parametrize("stale, said", [(None, "$7.60 left"), ("3h", "$7.60 left as of 3h")])
+def test_an_account_with_dollars_alone_says_them_in_one_line(stale, said) -> None:
+    row = replace(MIXED_ROWS[-1], windows=(), stale_for=stale)
+
+    assert limits_block((row,)).split("\n")[1:] == [f"<code>openrou…  {said}</code>"]
+    (page,) = limits_pages((row,))
+    assert "credit: $7.60 left of $10 · $2.40 spent" in page and "░" not in page
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True], ids=["read", "failed-read"])
 async def test_both_limits_screens_call_the_agent_by_its_name(fails: bool) -> None:

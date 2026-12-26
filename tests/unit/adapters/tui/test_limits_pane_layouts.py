@@ -36,6 +36,7 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.session_views import (
     BankedView,
     GrantView,
+    LimitAmount,
     LimitRow,
     LimitWindow,
     column_cells,
@@ -131,6 +132,7 @@ CASES: dict[str, tuple[tuple[LimitRow, ...], int, dict[str, object]]] = {
     "tui-stacked-38-states": (STATES, 38, {}),
     "tui-wide-73-accounts": (MIXED_ROWS, 73, {}),
     "tui-wide-73-accounts-expanded-go": (MIXED_ROWS, 73, {"expanded": "opencode-go"}),
+    "tui-wide-73-accounts-expanded-openrouter": (MIXED_ROWS, 73, {"expanded": "openrouter"}),
     "tui-stacked-38-accounts": (MIXED_ROWS, 38, {}),
     "tui-compact-38-accounts": (MIXED_ROWS, 38, {"compact": True}),
     "tui-compact-28": (ROWS, 28, {"compact": True}),
@@ -200,6 +202,14 @@ def test_each_layout_keys_the_first_line_of_an_agent() -> None:
         assert [plain.split()[0] for _profile, plain in keyed] == ["claude", "codex", "grok"]
 
 
+@pytest.mark.parametrize("row", [row for row in MIXED_ROWS if row.key], ids=lambda r: r.account)
+def test_an_opened_row_says_whose_key_was_read(row: LimitRow) -> None:
+    opened = _drawn(MIXED_ROWS, 73, expanded=row.account)
+
+    assert any(line.endswith(f"via {row.borrowed} · {row.key}") for line in opened), opened
+    assert not any(row.key in line for line in _drawn(MIXED_ROWS, 73))
+
+
 def test_a_note_is_in_the_opened_row_and_nowhere_else() -> None:
     """No layout writes a line under the table: red if a closed pane names a banked reset."""
     for width, how in ((73, {}), (38, {}), (38, {"compact": True})):
@@ -218,10 +228,13 @@ def test_each_header_is_drawn_once_and_the_reset_arrow_only_in_a_header() -> Non
     lines = _drawn(MIXED_ROWS, 73)
     fixed = [at for at, line in enumerate(lines) if "5h" in line and "week" in line]
     pools = [at for at, line in enumerate(lines) if "Cursor pool" in line]
+    counts = [at for at, line in enumerate(lines) if "free today" in line]
     grok = next(at for at, line in enumerate(lines) if line.startswith("grok"))
 
-    assert fixed == [0] and pools == [grok - 1] == [len(lines) - 2], lines
-    assert [at for at, line in enumerate(lines) if "↻" in line] == [0, grok - 1], lines
+    assert fixed == [0] and pools == [grok - 1], lines
+    assert counts == [grok + 1] == [len(lines) - 2], lines
+    assert [at for at, line in enumerate(lines) if "↻" in line] == [0, grok - 1, grok + 1], lines
+    assert lines[counts[0]].count("↻") == 1, "dollars have no countdown to head"
 
 
 def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
@@ -292,6 +305,48 @@ def test_a_named_cell_row_leaves_the_column_it_does_not_use_blank() -> None:
 
     assert header.split() == ["month", "↻"], header
     assert "·" not in line and line.split() == ["grok", "█░░░░░░░", "9%", "20d"], line
+
+
+def _dollars(text: str, short: str) -> LimitAmount:
+    return LimitAmount("credit", text, short, text)
+
+
+def test_an_amount_with_no_count_beside_it_keeps_its_own_column() -> None:
+    (count_row,) = MIXED_ROWS[-1:]
+    header, line = _drawn((*MIXED_ROWS[:1], replace(count_row, windows=())), 73)[-2:]
+    whole = _drawn((*MIXED_ROWS[:1], count_row), 73)
+
+    assert header.split() == ["credit"] and header.index("credit") == whole[-2].index("credit")
+    assert line.split(maxsplit=1) == ["openrouter", "$7.60 left of $10"]
+    assert line.index("$") == whole[-1].index("$")
+
+
+@pytest.mark.parametrize("stale", [None, "3h"])
+def test_a_long_amount_never_widens_the_table(stale: str | None) -> None:
+    """It runs on under an empty slot, and beside a slot that is taken it leaves the total out."""
+    amount = _dollars("$123,456 left of $1,000,000", "$123,456 left")
+    spent = replace(MIXED_ROWS[-1].windows[0], percent=100, resets_in="23h")
+    row = replace(MIXED_ROWS[-1], amounts=(amount,), stale_for=stale)
+    for width in range(28, 100):
+        rows = (*MIXED_ROWS[:-1], replace(row, windows=(spent,)))
+        lines = [content.plain for content in limit_rows_content(rows, width)]
+        assert all(cell_len(line) <= width for line in lines), (width, lines)
+        assert any("$123,456 left" in line for line in lines), (width, lines)
+    (line,) = _drawn((*MIXED_ROWS[:-1], row), 60)[-1:]
+    if stale:
+        assert line.endswith("as of 3h") and " of $" not in line, line
+    else:
+        assert line.endswith("$123,456 left of $1,000,000"), line
+
+
+@pytest.mark.parametrize("stale, said", [(None, "$7.60 left"), ("3h", "$7.60 left as of 3h")])
+def test_an_account_with_dollars_alone_says_them_in_one_line(stale, said) -> None:
+    row = replace(MIXED_ROWS[-1], windows=(), stale_for=stale)
+
+    (line,) = _drawn((row,), 38, compact=True)
+
+    assert line == f"openrou…  {said}"
+    assert [each.account for each in limit_rows_lines((row,), 38, compact=True)] == ["openrouter"]
 
 
 # --- widths -------------------------------------------------------------------------------

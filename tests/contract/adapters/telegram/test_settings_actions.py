@@ -15,6 +15,7 @@ from backends import (
     declared_remote_defaults,
 )
 from fake_telegram import FakeChat
+from keyed_accounts import FakeSwitch, KeyedAccount
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
@@ -37,6 +38,7 @@ from remote_agents.domain.remote_control import (
     RemoteControlDefault,
     RemoteControlState,
 )
+from remote_agents.ports.limit_account import KeyFileFault
 
 OWNER = 7
 CHAT = 11
@@ -1509,3 +1511,36 @@ async def test_a_button_an_older_bot_sent_still_steps_on(
     token = bot.callbacks.create(action, entity, OWNER, CHAT, 1, mutation=True)
     await bot._reply_for(action, entity, token=token, message_id=1)
     assert setting.value != shown
+
+
+# --- An account that takes a key (DEC-200) ----------------------------------------------------
+
+
+async def test_an_accounts_row_turns_it_on_and_off_and_takes_no_key() -> None:
+    """Every button of the page is pressed: red if one of them reaches the owner's keys."""
+    account = KeyedAccount(agents=("Pi's key",))
+    bot = _bot(None, None)
+    bot.backend = account.on(bot.backend)
+    drawn = []
+    for _ in range(2):
+        screen = await bot.settings.limits()
+        drawn += [label for row in _rows(screen) for label in row if "Ollama" in label]
+        await _press_token(bot, _token(screen, drawn[-1]))
+
+    assert drawn == ["Ollama Cloud limits: off", "Ollama Cloud limits: on · Pi's key"]
+    assert account.switch.writes == ["on", "off"]
+    assert account.keys.sets == 0 and account.keys.kept == {}
+
+
+async def test_a_key_file_that_is_not_private_is_said_on_the_page() -> None:
+    account = KeyedAccount(switch=FakeSwitch("on"), fault=KeyFileFault.LINK)
+    bot = _bot(None, None)
+    bot.backend = account.on(bot.backend)
+
+    assert "Key: none found; the key file is a link." in (await bot.settings.limits()).text
+
+
+async def _press_token(bot: PrivateBotBoundary, token: str) -> None:
+    bot.callbacks.bind_pending(CHAT, 1)
+    state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
+    await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
