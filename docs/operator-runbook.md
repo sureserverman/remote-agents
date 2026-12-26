@@ -173,7 +173,8 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 
 ### Upgrading (DEC-057)
 
-**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). On an older host,
+**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). A tag older than
+v0.80.0 is refused: `remote-agents upgrade --version` exits 2 and installs nothing. On an older host,
 run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
 service start once.
 
