@@ -24,28 +24,31 @@ and search noise.
 `Dispatch: YES` tasks are the only tasks this table routes. A `Dispatch: NO` task runs
 inline.
 
-Pi has no native subagent types. This Stage 1 build has no dispatch adapter yet: the
-role files in `<planning-plugin>/agents/` are data, and a `Dispatch: YES` task runs
-inline in the parent session. A later build's extension will expose those roles through
-its dispatch adapter; until then, inline execution is the ordinary outcome.
+On Pi the package extension registers the typed `planning_dispatch` tool. Each request
+names one of the shipped roles below; the tool starts a fresh installed Pi child for each
+request with `--no-session --no-extensions --no-context-files --no-skills
+--no-prompt-templates --no-mcp --no-approve` and a positive `--tools` allowlist taken
+from the role file. No project prompt files, skills, extensions or recursive dispatch
+reach the child. The pool is bounded (default two concurrent children).
 
 ---
 
 ## Routing table
 
 Match by what the task touches. Pick the most specific row that fits. Stack work goes to
-whatever is **installed** — an installed skill or a role whose description matches the
-task's stack; when none matches, the parent runs the task inline from the brief alone and
-says so in the brief. `<planning-plugin>` is the installed package folder.
+whatever is **installed**: use an installed stack skill when one matches, and fall back
+to `general-worker` from the task brief alone when none does; say so in the brief.
+`<planning-plugin>` is the installed package folder.
 
 | Task / stack signal | Agent role | Stack skill the child loads first |
 |---|---|---|
-| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed skill's stack role when present; otherwise inline in the parent session | the stack's skill, if one is installed |
+| A language, framework, platform or domain stack — source files, build files, UI screens, game design, catalog translation | an installed skill's stack role when present; otherwise `general-worker` | the stack's skill, if one is installed |
 | Reproduce a Claude Design handoff pack (redesign to spec, any stack) | `design-handoff-reproducer` | `applying-design-handoff` |
 | Research ONE architecture candidate — evidence, layout, libraries (any stack) | `architecture-researcher` | `architecting-projects` (dispatching context only — the skill orchestrates, the role researches) |
-| Find-and-fix investigation, unknown location | `architecture-researcher`, then inline in the parent session | — |
+| Find-and-fix investigation, unknown location | `architecture-researcher` then `general-worker` | — |
 | Independent review of an integrated diff | `code-reviewer` | — |
-| No other fit | inline in the parent session | — |
+| Fresh goal evaluation at the final gate | `goal-evaluator` | — |
+| Nothing above fits | `general-worker` | — |
 
 When the table names a stack skill, put it in the dispatched role's prompt
 (`## Stack skill — invoke <skill> first`) so the delegate authors to the stack's
@@ -59,26 +62,33 @@ informed by an installed skill matching the TARGET stack — not this row, which
 judgment; there is no separate per-surface UI agent to pair it with.
 
 **Exception — Garmin Connect IQ / Monkey C** (`*.mc`, `monkey.jungle`, `manifest.xml`, watch
-face / data field / widget / glance). A Claude Design handoff pack is a visual
-HTML/component spec; it does **not** map onto Monkey C's resource-layout / `Dc` model. Do
-not drive Connect IQ work through `applying-design-handoff` for precise reproduction —
+face, data field, widget or glance). A Claude Design handoff pack is a visual
+HTML/component spec; it does **not** map onto Monkey C's resource-layout or `Dc` model.
+Do not drive Connect IQ work through `applying-design-handoff` for precise reproduction —
 treat a handoff pack there as loose visual inspiration, not a fidelity target.
 
 ---
 
 ## Not every routed role can commit
 
-A role product's `tools:` line may hold no shell or no git write. Read it before
-dispatch. Such a task can still be dispatched: tell the role to make the edits and
-report, then run the task's `Test:` and write the commit from this session. The parent
+A role's `tools:` line may hold no write or shell tool. Read it before dispatch. Such a
+task can still be dispatched: tell the role to make the edits and report, then run the
+task's `Test:` and write the commit from this session. Workers never commit; the parent
 alone integrates, ticks, commits and hands off.
+
+`code-reviewer` declares only `read`, `grep`, `find` and `ls`: it cannot create or change
+a file in the target tree and cannot execute project code. Its brief carries the parent's
+read-only diff and any history the parent chooses; a missing role or any write, edit or
+shell tool blocks required review instead of replacing it with self-review.
+
+---
 
 ## Keeping this table honest
 
 Every agent and skill this table names must resolve to a role or skill this package
-ships. `<planning-plugin>/skills/executing-plans/scripts/validate-stack-routing.py` ships
-with the package, checks this table and fails on drift (renamed/removed role, typo, a
-name from another package). Run it with:
+ships. `<planning-plugin>/skills/executing-plans/scripts/validate-stack-routing.py` checks
+this table and fails on drift (renamed/removed role, typo, a name from another package).
+Run it with:
 
 ```
 python3 <planning-plugin>/skills/executing-plans/scripts/validate-stack-routing.py

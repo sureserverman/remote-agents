@@ -67,19 +67,17 @@ rewrites:
 
       Keep input detection, normalization, the inventory, the fidelity map, the
       reconciliation report, and its sign-off in this session — that's where the judgment
-      lives. This Stage 1 build has no dispatch adapter yet: do the reproduction inline
-      in the parent session using the `design-handoff-reproducer` role data in
-      `<planning-plugin>/agents/`. A later build's adapter will delegate:
+      lives. Delegate with the `planning_dispatch` tool and the `design-handoff-reproducer`
+      role data in `<planning-plugin>/agents/`:
 
       - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
         browser stacks it renders each slice with Playwright and follows the mock as it builds.
       - **Platform best-practice** → an installed skill for the target stack where the session
         has one; elsewhere the reproducer's own standard-components-first judgment. The package
         ships no per-surface UI agent, so there is none to brief.
-      - **Fidelity grading** → when the adapter lands, a fresh evaluator briefed ONLY with the
+      - **Fidelity grading** → a fresh `goal-evaluator` child briefed ONLY with the
         normalized pack, the rubric, and the **Playwright captures** (implementation ± the
-        pack's reference render) — never the implementation diff or this transcript. Until
-        then state that independent evaluation is unavailable; never self-grade as if it ran.
+        pack's reference render) — never the implementation diff or this transcript.
 
   - glob: skills/applying-design-handoff/SKILL.md
     pattern: '## What the skill owns vs delegates[\s\S]*?(?=\n## Reference map)'
@@ -89,10 +87,9 @@ rewrites:
       - **This skill owns the judgment:** input detection, pack normalization, app +
         behavior inventory, the design→app fidelity map, the reconciliation report and its
         sign-off gate, platform-aware delegation, and the fidelity verify loop.
-      - **This Stage 1 build has no dispatch adapter yet:** the `design-handoff-reproducer`
-        role ships as data in `<planning-plugin>/agents/`. Until a later adapter lands, do
-        the reproduction inline in the parent session using that role file as guidance;
-        routing is the shared table at
+      - **Dispatch:** the extension's `planning_dispatch` tool runs a fresh
+        `design-handoff-reproducer` child from `<planning-plugin>/agents/` per slice with a
+        clean brief; routing is the shared table at
         [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md).
 
   - glob: skills/applying-design-handoff/SKILL.md
@@ -107,15 +104,14 @@ rewrites:
   - glob: skills/applying-design-handoff/SKILL.md
     pattern: '3\. \*\*Per component/screen\*\*, dispatch `design-handoff-reproducer` with the[\s\S]*?(?=\n4\. \*\*Assets\.\*\*)'
     replace: |
-      3. **Per component/screen**, in this build reproduce the slice inline in the parent
-         session using the `design-handoff-reproducer` role data in `<planning-plugin>/agents/`
-         with the normalized spec slice (the component/screen + its referenced tokens + asset
-         refs), the target stack, and the exact file paths. Self-check against the fidelity
-         rubric before returning. On **browser-renderable stacks** render the slice with
-         Playwright and compare it to the mock/spec **as it builds** — following the mocks is a
-         tight render loop, not a final gate. Where step 1 found a stack skill, apply that
-         standard-component idiom; where it found none, say so and apply standard-components-first
-         judgment. Wait on any background job by its own completion
+      3. **Per component/screen**, dispatch the `design-handoff-reproducer` role through
+         `planning_dispatch` with the normalized spec slice (the component/screen + its
+         referenced tokens + asset refs), the target stack, and the exact file paths. Self-check
+         against the fidelity rubric before returning. On **browser-renderable stacks** render
+         the slice with Playwright and compare it to the mock/spec **as it builds** — following
+         the mocks is a tight render loop, not a final gate. Where step 1 found a stack skill,
+         apply that standard-component idiom; where it found none, say so and apply
+         standard-components-first judgment. Wait on any background job by its own completion
          (`../executing-plans/references/task-execution.md` § Waiting on background work).
   - glob: skills/applying-design-handoff/SKILL.md
     pattern: 'the brief says\s+so instead of naming a skill that is not there\.'
@@ -125,10 +121,10 @@ rewrites:
     replace: '## Phase 6 — Implement'
   - glob: skills/applying-design-handoff/SKILL.md
     pattern: 'The evaluator is a fresh agent briefed ONLY\s+with the normalized pack, the rubric, and the captures — never this session''s\s+transcript\.'
-    replace: 'This Stage 1 build has no evaluator dispatch adapter: state that independent evaluation is unavailable rather than grading your own reproduction. Once the adapter lands, the evaluator is a fresh agent briefed ONLY with the normalized pack, the rubric, and the captures — never this session''s transcript.'
+    replace: 'The evaluator is a fresh `goal-evaluator` child dispatched through `planning_dispatch` and briefed ONLY with the normalized pack, the rubric, and the captures — never this session''s transcript.'
   - glob: skills/applying-design-handoff/SKILL.md
     pattern: '- \*\*executing-plans\*\* — its `stack-routing\.md` picks the reproducer\s+subagent and the stack skill it loads\.'
-    replace: '- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a later dispatch adapter will load.'
+    replace: '- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a dispatch loads.'
   - glob: skills/honest-gates/SKILL.md
     pattern: 'consent\.(# Honest Gates)'
     replace: "consent.\n\n\\1"
@@ -162,14 +158,14 @@ features:
     status: native
     note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; offline only (provisional: live model use not exercised)'
   - id: agents
-    status: absent
-    note: 'lost until the Stage 2 extension role catalog and child runner are built; three unpinned role definitions ship as data in agents/ with Pi tool names, and code-reviewer declares read/grep/find/ls only, but no dispatch mechanism exists yet'
+    status: equivalent
+    note: 'probe: test-build.py,test-dispatch.py — five unpinned Pi role definitions ship in agents/ with Pi tool names; code-reviewer declares only read/grep/find/ls; planning_dispatch supplies named role briefs into fresh children (provisional: live model dispatch not exercised)'
   - id: review-dispatch
-    status: absent
-    note: 'lost until the Stage 2 extension dispatch adapter is built; the reviewer role data ships now, with no isolated child runner yet'
+    status: equivalent
+    note: 'probe: test-dispatch.py — planning_dispatch spawns isolated Pi children with read-only reviewer allowlist and parent-prepared diff; missing/unsafe reviewer blocks required review (provisional: live model reviewer not exercised)'
   - id: parallel-dispatch
-    status: absent
-    note: 'lost until the Stage 2 bounded child pool is built; no parallel worker runner ships in the Task 1.2 build'
+    status: equivalent
+    note: 'probe: test-dispatch.py — bounded WorkerPool overlaps two children, reports ids and cancels process groups on cancel or handoff; overlapping parallel scopes refused (provisional: live child overlap not exercised)'
   - id: stop-continue
     status: absent
     note: 'lost until the Stage 2 agent_before_settle adapter is built; no continuation hook ships in the Task 1.2 build'

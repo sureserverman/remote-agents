@@ -44,7 +44,8 @@ SKILL_CMD = "skill" + ":"
 SKILLS = ("applying-design-handoff", "architecting-projects", "backlog", "brainstorming",
           "decisions", "executing-plans", "honest-gates", "migrating-plans",
           "planning-projects", "project-maturity", "workflow-spec")
-AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer")
+AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
+          "goal-evaluator", "general-worker")
 EXAMPLE_LINKS = {
     "skills/workflow-spec/SKILL.md": {"skills/workflow-spec/auth.md"},
     "skills/planning-projects/references/plan-parser.md": {
@@ -174,8 +175,9 @@ def main():
         expected = {SKILL_CMD + s for s in SKILLS} | {"planning-diagnose"}
         check("installed pi lists all 11 skill commands and planning-diagnose",
               expected <= set(commands or []), f"missing {sorted(expected - set(commands or []))}")
-        check("planning-diagnose reports the ask_owner tool registered in the extension",
-              "ask_owner" in diag and "tools:" in diag and "helpers: reachable" in diag,
+        check("planning-diagnose reports ask_owner and planning_dispatch registered in the extension",
+              "ask_owner" in diag and "planning_dispatch" in diag
+              and "tools:" in diag and "helpers: reachable" in diag,
               diag[-300:] or "no extension_ui_request notify received")
 
     # Real limits: read truncation and explicit /skill:<name> expansion via the probe.
@@ -309,7 +311,7 @@ def main():
           not leaks, "; ".join(leaks[:8]))
 
     routing = (OUT / "skills" / "executing-plans" / "references" / "stack-routing.md").read_text()
-    check("stack routing names all three shipped roles and no missing role",
+    check("stack routing names all five shipped roles and no missing role",
           all(a in routing for a in AGENTS)
           and "general-purpose" not in routing and "Explore" not in routing
           and "planning:" not in routing)

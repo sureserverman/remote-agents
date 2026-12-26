@@ -1,9 +1,9 @@
 /**
  * pi-staged-planning — the package's one Pi extension entry.
  *
- * The extension factory registers the ask_owner tool and the planning-diagnose
- * command; later stages add the dispatch, usage and lifecycle adapters through the same
- * Pi extension API. Helpers are resolved relative to this installed module
+ * The extension factory registers the ask_owner and planning_dispatch tools and the
+ * planning-diagnose command; later stages add the usage and lifecycle adapters through
+ * the same Pi extension API. Helpers are resolved relative to this installed module
  * (packageRoot()), never against the project working directory. The factory fails
  * visibly when the Pi extension API is incompatible instead of loading a partial
  * toolset.
@@ -14,6 +14,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import {
+  DispatchError,
+  formatResults,
+  runDispatchRequests,
+  type DispatchRequest,
+} from "./dispatch.ts";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -21,6 +27,43 @@ const ASK_OWNER_PARAMS = Type.Object({
   question: Type.String({ description: "The question for the owner." }),
   options: Type.Optional(Type.Array(Type.String({ description: "One answer choice." }), {
     description: "Optional fixed choices; omit for free-form input.",
+  })),
+});
+
+const DISPATCH_REQUEST = Type.Object({
+  role: Type.String({
+    description:
+      "Named role brief: architecture-researcher, code-reviewer, design-handoff-reproducer, goal-evaluator or general-worker.",
+  }),
+  task: Type.String({ description: "The task for the fresh child worker." }),
+  scopes: Type.Optional(Type.Array(Type.String(), {
+    description: "Disjoint file or directory scopes: required for parallel write-capable roles.",
+  })),
+  files: Type.Optional(Type.Array(Type.String(), {
+    description: "Relevant file paths the worker may read or change.",
+  })),
+  diff: Type.Optional(Type.String({
+    description: "Parent-prepared read-only diff or history for a reviewer; never the parent transcript.",
+  })),
+  stage_goal: Type.Optional(Type.String({ description: "The stage goal, verbatim." })),
+  decisions: Type.Optional(Type.String({ description: "Decisions in force for this task." })),
+  stack_skill: Type.Optional(Type.String({ description: "An installed stack skill to load first." })),
+  timeout_ms: Type.Optional(Type.Integer({ minimum: 1, description: "Optional per-worker timeout in milliseconds." })),
+});
+
+const DISPATCH_PARAMS = Type.Object({
+  requests: Type.Array(DISPATCH_REQUEST, {
+    minItems: 1,
+    description: "One or more named role briefs to run in a bounded pool (default two).",
+  }),
+  concurrency: Type.Optional(Type.Integer({
+    minimum: 1,
+    maximum: 8,
+    description: "Maximum concurrent children (default two).",
+  })),
+  timeout_ms: Type.Optional(Type.Integer({
+    minimum: 1,
+    description: "Default per-worker timeout in milliseconds.",
   })),
 });
 
@@ -109,12 +152,51 @@ export default function (pi: ExtensionAPI): void {
       };
     },
   });
+  pi.registerTool({
+    name: "planning_dispatch",
+    label: "Planning dispatch",
+    description:
+      "Dispatch one or more fresh Pi child workers with named role briefs from the installed package. Each child runs in an isolated process with only its role's allowlisted tools, no session history, no project extensions, skills or prompt files, and no recursive dispatch. Use for review, research, reproduction, goal evaluation or a bounded worker slice; the parent alone integrates, ticks, commits and hands off.",
+    parameters: DISPATCH_PARAMS,
+    async execute(
+      _toolCallId,
+      params: { requests?: DispatchRequest[]; concurrency?: number; timeout_ms?: number },
+      signal: AbortSignal | undefined,
+      _onUpdate,
+      ctx,
+    ) {
+      const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
+      try {
+        const results = await runDispatchRequests(Array.isArray(params?.requests) ? params.requests : [], {
+          root,
+          cwd,
+          signal,
+          concurrency: params?.concurrency,
+          timeoutMs: params?.timeout_ms,
+        });
+        const failed = results.some((result) => result.status !== "completed");
+        return {
+          content: [{ type: "text" as const, text: formatResults(results) }],
+          details: { results, failed },
+        };
+      } catch (error) {
+        const reason = error instanceof DispatchError
+          ? error.message
+          : error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: "text" as const, text: `Dispatch blocked: ${reason}` }],
+          details: { blocked: true, error: reason },
+        };
+      }
+    },
+  });
   pi.registerCommand("planning-diagnose", {
     description: "Show staged-planning package path, extension API and helper reachability",
     handler: async (_args, ctx) => {
       const required = [
         "skills",
         "agents",
+        "src/dispatch.ts",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",

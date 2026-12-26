@@ -31,12 +31,19 @@ Pi discovers every skill in the package manifest. Each skill is invoked explicit
 `applying-design-handoff`, `honest-gates`, `backlog`, `decisions`, `workflow-spec`,
 `project-maturity` and `migrating-plans`.
 
-## Agent roles
+## Agent roles and dispatch
 
-`architecture-researcher`, `code-reviewer` and `design-handoff-reproducer` ship as
-unpinned role data with Pi tool names; `code-reviewer` declares only `read`, `grep`,
-`find` and `ls`. A dispatch adapter is not built yet: until it ships, `Dispatch: YES`
-tasks run inline in the parent session and the role files are documentation data.
+`architecture-researcher`, `code-reviewer`, `design-handoff-reproducer`, `goal-evaluator`
+and `general-worker` ship as unpinned role data with Pi tool names. `code-reviewer`
+declares only `read`, `grep`, `find` and `ls`, so it cannot write or execute project code.
+The extension registers the typed `planning_dispatch` tool: each request names a role and
+task, and the tool spawns a fresh installed Pi child with an isolated argv
+(`--no-session --no-extensions --no-context-files --no-skills --no-prompt-templates
+--no-mcp --no-approve` and a positive `--tools` allowlist) in a bounded pool (default
+two), parses JSON events, accounts usage, enforces disjoint write scopes, times out hung
+children and cancels whole process groups. Workers never commit; the parent alone
+integrates, ticks, commits and hands off. Live model dispatch is not exercised until the
+later qualification stage.
 
 ## Diagnostic command
 

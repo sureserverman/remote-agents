@@ -44,7 +44,8 @@ HOST_YAML = REPO / "hosts" / "pi" / "host.yaml"
 IDENTITY = "planning@staged-planning"
 IDENTITY_FILE = "agent-plugin.json"
 PI_TOOLS = {"read", "bash", "edit", "write", "grep", "find", "ls"}
-AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer")
+AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
+          "goal-evaluator", "general-worker")
 SKILL_CMD = "skill" + ":"
 EXAMPLE_LINKS = {
     "skills/workflow-spec/SKILL.md": {"skills/workflow-spec/auth.md"},
@@ -145,7 +146,10 @@ def resolve_targets(out, rel, text):
 FEATURE_COMPONENTS = {
     "skills": ["skills/executing-plans/SKILL.md", "skills/planning-projects/SKILL.md"],
     "agents": ["agents/code-reviewer.md", "agents/architecture-researcher.md",
-               "agents/design-handoff-reproducer.md"],
+               "agents/design-handoff-reproducer.md", "agents/goal-evaluator.md",
+               "agents/general-worker.md"],
+    "review-dispatch": ["agents/code-reviewer.md", "src/dispatch.ts"],
+    "parallel-dispatch": ["src/dispatch.ts"],
     "handoff-envelope": ["skills/executing-plans/scripts/handoff-envelope.py"],
     "plan-progress": ["skills/executing-plans/scripts/plan-state.py",
                       "skills/executing-plans/scripts/plan-progress.py"],
@@ -338,7 +342,7 @@ def check_built(built, bin_path):
             if needle not in src:
                 problems.append(f"src/index.ts lacks {needle!r}")
 
-    # Roles: three agents with Pi tool names and no inherited pins.
+    # Roles: five agents with Pi tool names and no inherited pins.
     for name in AGENTS:
         p = built / "agents" / f"{name}.md"
         if not p.is_file():
@@ -391,7 +395,8 @@ def check_built(built, bin_path):
             if len(p.read_text(encoding="utf-8").splitlines()) > limit_l:
                 problems.append(f"skill {s} is over {limit_l} lines")
 
-    required = ["lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
+    required = ["src/dispatch.ts",
+                "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
                 "hooks/plan_continue_classify.py",
                 "skills/executing-plans/scripts/plan-state.py",
                 "skills/executing-plans/scripts/plan-progress.py",
@@ -445,8 +450,8 @@ def check_built(built, bin_path):
                     or f"version: {version}" not in diag:
                 problems.append(f"planning-diagnose did not report reachable helpers and "
                                 f"version {version}: {diag[-200:]!r}")
-            if "ask_owner" not in diag or "tools:" not in diag:
-                problems.append("planning-diagnose did not list the ask_owner tool")
+            if "ask_owner" not in diag or "planning_dispatch" not in diag or "tools:" not in diag:
+                problems.append("planning-diagnose did not list ask_owner and planning_dispatch")
             for rec in records:
                 if rec.get("type") == "response" and rec.get("id") == "c1":
                     for cmd in (rec.get("data") or {}).get("commands", []):
@@ -571,7 +576,8 @@ class Run:
                         origin = (cmd.get("sourceInfo") or {}).get("path")
         prov_ok = (proc.returncode == 0 and expected <= set(names)
                    and origin and under(origin, self.plugin)
-                   and "ask_owner" in diag and "tools:" in diag
+                   and "ask_owner" in diag and "planning_dispatch" in diag
+                   and "tools:" in diag
                    and "helpers: reachable" in diag and "missing:" not in diag
                    and f"version: {version}" in diag)
         self.record("rpc-provenance", bool(prov_ok),

@@ -6,9 +6,9 @@ Guarantees before the loader tests mean anything:
   - `build.py --host pi --check` matches the committed output, and two independent
     builds are byte-identical;
   - the installed package carries a stamped explicit pi manifest (name, version,
-    engines, files, skills, one extension entry), all 11 skill names, the three core
-    roles as unpinned data with translated Pi tool names, and every required helper and
-    role the build needs;
+    engines, files, skills, one extension entry), all 11 skill names, the five
+    role definitions as unpinned data with translated Pi tool names, and every
+    required helper and role the build needs;
   - `tests`, fixtures and excluded foreign hooks/installers are absent;
   - a missing helper, a wrong manifest version, an inherited model/effort pin, a
     missing extension entry and a missing role are caught by the built-output check;
@@ -39,11 +39,13 @@ OUT = REPO / "packages" / "pi"
 BUILD = REPO / "build" / "build.py"
 VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
 PI_TOOLS = {"read", "bash", "edit", "write", "grep", "find", "ls"}
-AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer")
+AGENTS = ("architecture-researcher", "code-reviewer", "design-handoff-reproducer",
+          "goal-evaluator", "general-worker")
 SKILLS = ("applying-design-handoff", "architecting-projects", "backlog", "brainstorming",
           "decisions", "executing-plans", "honest-gates", "migrating-plans",
           "planning-projects", "project-maturity", "workflow-spec")
 REQUIRED_HELPERS = [
+    "src/dispatch.ts",
     "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
     "hooks/plan_continue_classify.py",
     "skills/executing-plans/scripts/plan-state.py",
@@ -219,20 +221,21 @@ def ask_owner_behavior_checks():
         tmp = Path(t)
         (tmp / "node_modules").mkdir()
         os.symlink(typebox.resolve(), tmp / "node_modules" / "typebox")
-        shutil.copy(OUT / "src" / "index.ts", tmp / "index.ts")
+        shutil.copytree(OUT / "src", tmp / "src")
         project = tmp / "project"
         project.mkdir()
         script = r"""
 import fs from "node:fs";
 import path from "node:path";
-import factory from "./index.ts";
+import factory from "./src/index.ts";
 const commands = {}, tools = {};
 factory({
   on() {}, registerCommand(n, d) { commands[n] = d; },
   registerTool(d) { tools[d.name] = d; },
-  getAllTools() { return [{ name: "ask_owner" }]; },
+  getAllTools() { return [{ name: "ask_owner" }, { name: "planning_dispatch" }]; },
 });
-if (!commands["planning-diagnose"] || !tools["ask_owner"]) throw new Error("registration missing");
+if (!commands["planning-diagnose"] || !tools["ask_owner"] || !tools["planning_dispatch"])
+  throw new Error("registration missing");
 const out = {};
 const project = process.argv[2];
 const ask = tools["ask_owner"];
@@ -386,9 +389,10 @@ def npm_pack_checks():
               f"exit {lr.returncode}, commands {commands_seen[:8]}: "
               f"{(lr.stderr or lr.stdout)[-400:]}")
         output = "\n".join(json.dumps(rec) for rec in records)
-        check("the diagnostic command reports helpers reachable and ask_owner registered",
+        check("the diagnostic command reports helpers reachable and tools registered",
               "helpers: reachable" in output and "missing:" not in output
-              and "ask_owner" in output and "tools:" in output,
+              and "ask_owner" in output and "planning_dispatch" in output
+              and "tools:" in output,
               output[-600:])
 
 
@@ -401,7 +405,7 @@ def main():
         return 1
 
     problems = check_built_output(OUT, VERSION)
-    check("built layout: manifest, 11 skills, 3 pinned-free Pi roles, helpers, resources",
+    check("built layout: manifest, 11 skills, 5 pinned-free Pi roles, helpers, resources",
           not problems, "; ".join(problems[:8]))
 
     with tempfile.TemporaryDirectory() as t:

@@ -29,10 +29,9 @@ allowed to change functionality to fit the design.
 - **This skill owns the judgment:** input detection, pack normalization, app +
   behavior inventory, the design→app fidelity map, the reconciliation report and its
   sign-off gate, platform-aware delegation, and the fidelity verify loop.
-- **This Stage 1 build has no dispatch adapter yet:** the `design-handoff-reproducer`
-  role ships as data in `<planning-plugin>/agents/`. Until a later adapter lands, do
-  the reproduction inline in the parent session using that role file as guidance;
-  routing is the shared table at
+- **Dispatch:** the extension's `planning_dispatch` tool runs a fresh
+  `design-handoff-reproducer` child from `<planning-plugin>/agents/` per slice with a
+  clean brief; routing is the shared table at
   [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md).
 
 ## Reference map
@@ -149,15 +148,14 @@ Apply the design in code, standard-components-first within each platform.
    reproducer works standard-components-first from its own judgment, and say so instead of naming a skill that is not there.
 2. **Tokens first.** Realize the pack's tokens as the project's theme tokens (not
    one-off hardcoded values) so every component inherits them.
-3. **Per component/screen**, in this build reproduce the slice inline in the parent
-   session using the `design-handoff-reproducer` role data in `<planning-plugin>/agents/`
-   with the normalized spec slice (the component/screen + its referenced tokens + asset
-   refs), the target stack, and the exact file paths. Self-check against the fidelity
-   rubric before returning. On **browser-renderable stacks** render the slice with
-   Playwright and compare it to the mock/spec **as it builds** — following the mocks is a
-   tight render loop, not a final gate. Where step 1 found a stack skill, apply that
-   standard-component idiom; where it found none, say so and apply standard-components-first
-   judgment. Wait on any background job by its own completion
+3. **Per component/screen**, dispatch the `design-handoff-reproducer` role through
+   `planning_dispatch` with the normalized spec slice (the component/screen + its
+   referenced tokens + asset refs), the target stack, and the exact file paths. Self-check
+   against the fidelity rubric before returning. On **browser-renderable stacks** render
+   the slice with Playwright and compare it to the mock/spec **as it builds** — following
+   the mocks is a tight render loop, not a final gate. Where step 1 found a stack skill,
+   apply that standard-component idiom; where it found none, say so and apply
+   standard-components-first judgment. Wait on any background job by its own completion
    (`../executing-plans/references/task-execution.md` § Waiting on background work).
 
 4. **Assets.** Copy/convert referenced assets into the stack's asset pipeline.
@@ -189,7 +187,7 @@ never saw the implementation.
    - **Only when no render path exists at all:** fall back to the final code/state, and
      say so explicitly.
 2. **Grade** against [references/fidelity-rubric.md](references/fidelity-rubric.md): four
-   weighted dimensions, pass threshold 85. This Stage 1 build has no evaluator dispatch adapter: state that independent evaluation is unavailable rather than grading your own reproduction. Once the adapter lands, the evaluator is a fresh agent briefed ONLY with the normalized pack, the rubric, and the captures — never this session's transcript.
+   weighted dimensions, pass threshold 85. The evaluator is a fresh `goal-evaluator` child dispatched through `planning_dispatch` and briefed ONLY with the normalized pack, the rubric, and the captures — never this session's transcript.
 3. **Iterate** on a below-threshold verdict: apply the fix list (smallest change to the
    lowest-scoring dimension first), re-capture, re-grade. **Max 3 iterations**, then
    present scores + remaining fix list to the user instead of looping.
@@ -237,19 +235,17 @@ exists — say so explicitly rather than skipping silently.
 
 Keep input detection, normalization, the inventory, the fidelity map, the
 reconciliation report, and its sign-off in this session — that's where the judgment
-lives. This Stage 1 build has no dispatch adapter yet: do the reproduction inline
-in the parent session using the `design-handoff-reproducer` role data in
-`<planning-plugin>/agents/`. A later build's adapter will delegate:
+lives. Delegate with the `planning_dispatch` tool and the `design-handoff-reproducer`
+role data in `<planning-plugin>/agents/`:
 
 - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
   browser stacks it renders each slice with Playwright and follows the mock as it builds.
 - **Platform best-practice** → an installed skill for the target stack where the session
   has one; elsewhere the reproducer's own standard-components-first judgment. The package
   ships no per-surface UI agent, so there is none to brief.
-- **Fidelity grading** → when the adapter lands, a fresh evaluator briefed ONLY with the
+- **Fidelity grading** → a fresh `goal-evaluator` child briefed ONLY with the
   normalized pack, the rubric, and the **Playwright captures** (implementation ± the
-  pack's reference render) — never the implementation diff or this transcript. Until
-  then state that independent evaluation is unavailable; never self-grade as if it ran.
+  pack's reference render) — never the implementation diff or this transcript.
 
 ## Integration
 
@@ -265,7 +261,7 @@ in the parent session using the `design-handoff-reproducer` role data in
   reconciles against those declarations.
 - **workflow-spec** — the gate for behavior changes (`Changes`/`Removes` declarations,
   close-out audit).
-- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a later dispatch adapter will load.
+- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a dispatch loads.
 - **DesignSync tool** — the live input path (read-only here).
 - **Playwright** — the render/capture path for browser-renderable stacks (Phases 6–7),
   via a Playwright MCP server, if one is installed, or a headless `npx playwright`

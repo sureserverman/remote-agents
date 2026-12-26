@@ -6,6 +6,8 @@ agents/code-reviewer.md:
   base_sha256: d04d373307bd3802261fdad18695cae486686d7a428e41b2762cd61f29e8b927
 agents/design-handoff-reproducer.md:
   base_sha256: 73089a291824b2d23d08bdd2a3ddaa6bdd45722c4973cf921fe2b33522c2d334
+skills/executing-plans/references/dispatch.md:
+  base_sha256: f0a8847ba9507549218580535b8635245988468c35a03bb3b105906ec7c9e4a1
 skills/executing-plans/references/plan-continue-hook.md:
   base_sha256: 01d9caef17b3e0338ac8761d021c50abdb3f09b55054dbacacf9f5801ad73b1c
 skills/executing-plans/references/progress-state-file.md:
