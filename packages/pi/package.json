@@ -35,6 +35,7 @@
     "references/",
     "scripts/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "agent-plugin.json"
   ]
 }

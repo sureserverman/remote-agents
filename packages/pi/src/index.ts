@@ -8,7 +8,7 @@
  * incompatible instead of loading a partial toolset.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,6 +16,15 @@ const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as
 
 export function packageRoot(): string {
   return dirname(dirname(fileURLToPath(import.meta.url)));
+}
+
+function packageVersion(root: string): string {
+  try {
+    const doc = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
+    return typeof doc?.version === "string" ? doc.version : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 function requireApi(pi: ExtensionAPI): void {
@@ -32,6 +41,7 @@ function requireApi(pi: ExtensionAPI): void {
 export default function (pi: ExtensionAPI): void {
   requireApi(pi);
   const root = packageRoot();
+  const version = packageVersion(root);
   pi.registerCommand("planning-diagnose", {
     description: "Show staged-planning package path, extension API and helper reachability",
     handler: async (_args, ctx) => {
@@ -45,6 +55,7 @@ export default function (pi: ExtensionAPI): void {
       const missing = required.filter((rel) => !existsSync(join(root, rel)));
       const lines = [
         `package: ${root}`,
+        `version: ${version}`,
         `api: ${REQUIRED_API.join(",")}`,
         missing.length > 0 ? `missing: ${missing.join(", ")}` : "helpers: reachable",
       ];

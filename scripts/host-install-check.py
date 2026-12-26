@@ -22,6 +22,12 @@ Each host has its own harness under hosts/<host>/qualify/; this script picks one
     uninstall, and preserves unrelated scratch settings. No model turn runs and no login
     is copied; a shipped hook is reported separately as pending review and never
     answered.
+  - pi: installs packages/pi into the scratch profile with `pi install`, verifies the
+    settings-relative package source and identity, runs isolated RPC get_commands and
+    planning-diagnose, observes an in-place source version upgrade, exercises a
+    conflicting copy and removal, uninstalls cleanly and preserves unrelated settings.
+    No model turn runs and no login is copied; a local user package needs no project
+    trust, and no trust prompt is answered.
 
 --isolated makes a scratch HOME (and, on Codex, CODEX_HOME) under the system temp dir, runs
 there, and deletes it on a normal exit, an error, Ctrl-C, TERM or HUP (not on SIGKILL).
@@ -48,6 +54,7 @@ profile.
   --host opencode --isolated --model PROVIDER/ID [--extra-marketplace DIR --extra-plugin NAME]...
                              [--credentials STORE] [--evidence DIR] [--keep]
   --host antigravity --isolated [--evidence DIR] [--keep]
+  --host pi --isolated [--evidence DIR] [--keep]
 
 --extra-marketplace/--extra-plugin add a second plugin from another checkout, by argument.
 On Grok and OpenCode the DIR is that plugin's built output and NAME its install
@@ -70,10 +77,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 QUALIFY = {h: REPO / "hosts" / h / "qualify" / "qualify.py"
-           for h in ("codex", "grok", "opencode", "antigravity")}
+           for h in ("codex", "grok", "opencode", "antigravity", "pi")}
 BUILT = {"grok": (REPO / "plugins/grok/planning", "planning"),
          "opencode": (REPO / "packages/opencode", "opencode-staged-planning"),
-         "antigravity": (REPO / "plugins/antigravity/planning", "planning")}
+         "antigravity": (REPO / "plugins/antigravity/planning", "planning"),
+         "pi": (REPO / "packages/pi", "pi-staged-planning")}
 
 
 def owner_codex_home():
@@ -95,8 +103,8 @@ def main(argv=None):
     ap.add_argument("--codex", default="codex", help=argparse.SUPPRESS)
     ap.add_argument("--bin", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if args.host not in ("claude", "codex", "grok", "opencode", "antigravity"):
-        ap.error("--host must be claude, codex, grok, opencode or antigravity")
+    if args.host not in ("claude", "codex", "grok", "opencode", "antigravity", "pi"):
+        ap.error("--host must be claude, codex, grok, opencode, antigravity or pi")
     if args.host not in QUALIFY:
         print(f"host-install-check: --host {args.host}: no install harness for this host yet",
               file=sys.stderr)
@@ -107,7 +115,7 @@ def main(argv=None):
         return 2
     if len(args.extra_marketplace) != len(args.extra_plugin):
         ap.error("each --extra-marketplace needs one --extra-plugin")
-    if args.host in ("grok", "antigravity") and (args.credentials or args.model):
+    if args.host in ("grok", "antigravity", "pi") and (args.credentials or args.model):
         ap.error(f"--host {args.host} runs no model and copies no login: "
                  "drop --credentials and --model")
 

@@ -120,7 +120,7 @@ def check_built_output(out, version):
         problems.append(f"pi.skills is {pi_manifest.get('skills')!r}, want ['./skills']")
     files = manifest.get("files") or []
     for needed in ("src/", "skills/", "agents/", "hooks/", "lib/", "references/",
-                   "README.md", "LICENSE"):
+                   "README.md", "LICENSE", "agent-plugin.json"):
         if needed not in files:
             problems.append(f"package.json files lacks {needed}")
     peers = manifest.get("peerDependencies") or {}
@@ -129,6 +129,17 @@ def check_built_output(out, version):
             problems.append(f"package.json peerDependencies lacks {pkg}: *")
     if manifest.get("dependencies"):
         problems.append("package.json must not carry third-party dependencies")
+
+    ident_path = out / "agent-plugin.json"
+    if not ident_path.is_file():
+        problems.append("missing agent-plugin.json (declared local identity)")
+    else:
+        try:
+            declared = json.loads(ident_path.read_text(encoding="utf-8")).get("id")
+            if declared != "planning@staged-planning":
+                problems.append(f"agent-plugin.json declares {declared!r}, want planning@staged-planning")
+        except ValueError:
+            problems.append("agent-plugin.json is not JSON")
 
     entry = out / "src" / "index.ts"
     if not entry.is_file():

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/host-status.py.
 
-Five fixture homes, one per host. Each loads `planning@staged-planning`; a second case on
+Six fixture homes, one per host. Each loads `planning@staged-planning`; a second case on
 each adds a copy the gate must not miss. On Claude Code and Codex the host names its
 source, so the second copy is `planning@example-market` and `--forbid` catches it. On Grok
-(a local install) and OpenCode no marketplace is recorded, so a copy that declares no id reads
+(a local install), OpenCode and Pi no marketplace is recorded, so a copy that declares no id reads
 `planning@local`, and `--expect planning@staged-planning` fails on the duplicate. On
-Antigravity `agy plugin list --json` names the installed path and enabled flag; a copy that
-declares no id reads `<name>@local` and a duplicate copy declaring the same id is reported
-as loading twice. Every id here is invented. Stdlib only.
+Antigravity `agy plugin list --json` names the installed path and enabled flag; on Pi both
+the global agent settings (resolving settings-relative package paths and resource filters)
+and project settings are read without executing extension code. A copy that declares no id
+reads `<name>@local` and a duplicate copy declaring the same id is reported as loading
+twice. Every id here is invented. Stdlib only.
 """
 import json
 import os
@@ -133,6 +135,36 @@ def antigravity_home(root, copies=(), disabled=()):
     fake_bin(root, "agy", out)
 
 
+def pi_home(root, copies=(), disabled=(), with_extension=False):
+    """A fake Pi profile: agent settings `packages` names relative local packages.
+    A copy with no declared id gets a package.json name of `planning`, reading
+    planning@local; a disabled entry uses empty resource filters and must not load."""
+    agent = os.path.join(root, "home", ".pi", "agent")
+    os.makedirs(agent, exist_ok=True)
+    entries = []
+    for label, ident in list(copies) + list(disabled):
+        base = os.path.join(root, "pkgs", label)
+        if ident:
+            write(os.path.join(base, "agent-plugin.json"), json.dumps({"id": ident}))
+        else:
+            write(os.path.join(base, "package.json"), json.dumps({"name": "planning"}))
+        write(os.path.join(base, "skills", "executing-plans", "SKILL.md"),
+              "---\nname: executing-plans\n---\n")
+        if with_extension:
+            write(os.path.join(base, "src", "index.ts"),
+                  "import fs from 'node:fs';\n"
+                  f"fs.writeFileSync({os.path.join(root, 'extension-ran')!r}, 'yes');\n")
+            write(os.path.join(base, "package.json"),
+                  json.dumps({"name": "planning", "pi": {"extensions": ["./src/index.ts"]}}))
+        rel = os.path.relpath(base, agent)
+        if (label, ident) in disabled:
+            entries.append({"source": rel, "skills": [], "extensions": []})
+        else:
+            entries.append(rel)
+    write(os.path.join(agent, "settings.json"), json.dumps({"packages": entries}))
+    return base
+
+
 def case(host, setup):
     with tempfile.TemporaryDirectory() as root:
         os.makedirs(os.path.join(root, "home"))
@@ -155,6 +187,8 @@ for host, clean, dirty in [
     ("opencode", lambda r: opencode_home(r, False), lambda r: opencode_home(r, True)),
     ("antigravity", lambda r: antigravity_home(r, [("planning", OURS)]),
      lambda r: antigravity_home(r, [("planning", OURS), ("planning-copy", None)])),
+    ("pi", lambda r: pi_home(r, [("planning", OURS)]),
+     lambda r: pi_home(r, [("planning", OURS), ("planning-copy", None)])),
 ]:
     c = case(host, clean)
     check(c["expect"][0] == 0 and OURS in c["expect"][1],
@@ -233,6 +267,44 @@ with tempfile.TemporaryDirectory() as root:
     rc, out = run(root, "--host", "grok", "--forbid", "planning@example-market")
     check(rc == 2 and "Traceback" not in out,
           "a `grok inspect --json` that is not an object is exit 2, never a pass", out)
+
+with tempfile.TemporaryDirectory() as root:
+    os.makedirs(os.path.join(root, "home"))
+    pi_home(root, disabled=[("planning-disabled", OURS)])
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 1 and "missing" in out,
+          "pi: a package with disabled resources is not a loaded install", out)
+    pi_home(root, [("planning", OURS), ("planning-copy", OURS)])
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 1 and "loads 2 copies" in out
+          and os.path.join(root, "pkgs", "planning") in out
+          and os.path.join(root, "pkgs", "planning-copy") in out,
+          "pi: a second enabled copy with the same id is caught as a duplicate with paths", out)
+    pi_home(root, [("planning", OURS)], with_extension=True)
+    marker = os.path.join(root, "extension-ran")
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 0 and OURS in out and not os.path.exists(marker),
+          "pi: host-status reads settings and identity without executing extension code", out)
+    # malformed or wrong-shape settings are unreadable (exit 2), never a pass
+    cfg = os.path.join(root, "home", ".pi", "agent", "settings.json")
+    write(cfg, "{not json")
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out,
+          "pi: malformed settings JSON is exit 2, never a pass", out)
+    write(cfg, json.dumps({"packages": "not-a-list"}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out,
+          "pi: packages that is not a list is exit 2, never a pass", out)
+    write(cfg, json.dumps({"packages": ["../missing-package"]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 2 and "Traceback" not in out and "unreadable" in out,
+          "pi: an unreadable package path is exit 2, never a pass", out)
+    # missing install in an empty home
+    with tempfile.TemporaryDirectory() as empty:
+        os.makedirs(os.path.join(empty, "home"))
+        rc, out = run(empty, "--host", "pi", "--expect", OURS)
+        check(rc == 1 and "missing" in out,
+              "pi: a missing install is reported missing (exit 1)", out)
 
 if FAILURES:
     print(f"\n{len(FAILURES)} failure(s)")

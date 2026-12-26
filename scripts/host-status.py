@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Which plugin ids each host loads, checked against what must and must not be there.
 
-    host-status.py --host <claude|codex|grok|opencode|antigravity> | --all
+    host-status.py --host <claude|codex|grok|opencode|antigravity|pi> | --all
                    --expect <id> [--expect <id>]... [--forbid <id>,<id>...]
 
 An id is `<plugin>@<marketplace>`. Each host is read where it keeps its plugins, with its
 home taken from the environment (HOME, CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME,
-XDG_CONFIG_HOME), so
+XDG_CONFIG_HOME, PI_CODING_AGENT_DIR), so
 the same code reads a throwaway home and a real one:
 
   claude    `claude plugin list --json`, the enabled entries
@@ -20,6 +20,11 @@ the same code reads a throwaway home and a real one:
             `agent-plugin.json` of the package it names
   antigravity `agy plugin list --json` enabled entries, each by the `agent-plugin.json` of
             its installed path, else `<name>@local`; disabled entries do not load
+  pi        `settings.json` `packages` entries (agent dir from PI_CODING_AGENT_DIR or
+            ~/.pi/agent), local paths resolved relative to that settings file, each by
+            the `agent-plugin.json` of its package path, else `<package.json name>@local`;
+            `autoload: false` or empty per-resource filters do not load, and no
+            extension code is executed
 
 Claude Code and Codex record the marketplace a plugin came from, and Grok does for a
 marketplace install. OpenCode and a local Grok install do not, and a name plus a
@@ -42,7 +47,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-HOSTS = ("claude", "codex", "grok", "opencode", "antigravity")
+HOSTS = ("claude", "codex", "grok", "opencode", "antigravity", "pi")
 IDENT = "agent-plugin.json"
 
 
@@ -226,8 +231,111 @@ def antigravity():
     return out
 
 
+PI_ORIGINS = {}
+
+
+def _pi_package_path(source, agent_dir):
+    """The local package directory a Pi package source names, or None for a remote source."""
+    if source.startswith("npm:"):
+        spec = source[4:]
+        if spec.startswith("@"):
+            name, _, rest = spec.partition("/")
+            name = name + "/" + rest.split("@", 1)[0] if rest else spec
+        else:
+            name = spec.split("@", 1)[0]
+        if not name or "/" in name.strip("/").replace("@", "", 1).split("/", 1)[-1]:
+            return None
+        return (Path(agent_dir) / "npm" / "node_modules" / name)
+    if source.startswith(("git:", "http://", "https://")):
+        return None
+    p = Path(os.path.expanduser(source))
+    if not p.is_absolute():
+        p = Path(agent_dir) / p
+    return p
+
+
+def _pi_resources_disabled(pkg_dir, entry):
+    """True when settings filters disable every resource type this package ships."""
+    if entry.get("autoload") is False:
+        return True
+    try:
+        manifest = json.loads((Path(pkg_dir) / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    pi = manifest.get("pi") if isinstance(manifest, dict) else {}
+    pi = pi if isinstance(pi, dict) else {}
+    kinds = [k for k in ("skills", "extensions", "prompts", "themes")
+             if isinstance(pi.get(k), list) and pi.get(k)]
+    if not kinds:
+        # Conventional package layout: skills/ or extensions/ directories.
+        if (Path(pkg_dir) / "skills").is_dir():
+            kinds.append("skills")
+        if (Path(pkg_dir) / "extensions").is_dir() or (Path(pkg_dir) / "src" / "index.ts").is_file():
+            kinds.append("extensions")
+    if not kinds:
+        return False
+    for kind in kinds:
+        if kind not in entry:
+            return False
+        val = entry.get(kind)
+        if not isinstance(val, list):
+            return False
+        if not val:
+            continue
+        if any(isinstance(x, str) and not x.startswith(("-", "!")) for x in val):
+            return False
+        # Only exclusions: assume at least something remains unless every entry is
+        # a negation of the whole manifest pattern; the conservative reading keeps it loaded.
+        return False
+    return True
+
+
+def pi():
+    agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR")
+                     or (_home() / ".pi" / "agent")).expanduser()
+    cfg = agent_dir / "settings.json"
+    if not cfg.is_file():
+        return []
+    try:
+        doc = json.loads(cfg.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Unreadable(f"{cfg}: {e}")
+    if not isinstance(doc, dict):
+        raise Unreadable(f"{cfg}: not a JSON object")
+    packages = doc.get("packages", [])
+    if not isinstance(packages, list):
+        raise Unreadable(f"{cfg}: packages is not a list")
+    out = []
+    for entry in packages:
+        if isinstance(entry, str):
+            source, opts = entry, {}
+        elif isinstance(entry, dict) and isinstance(entry.get("source"), str):
+            source, opts = entry["source"], entry
+        else:
+            raise Unreadable(f"{cfg}: a packages entry is neither a source string nor an object")
+        pkg = _pi_package_path(source, agent_dir)
+        if pkg is None:
+            raise Unreadable(f"{cfg}: cannot read package source {source!r} without loading it")
+        if not pkg.is_dir() or not os.access(pkg, os.R_OK | os.X_OK):
+            raise Unreadable(f"{cfg}: package path is unreadable: {pkg}")
+        if _pi_resources_disabled(pkg, opts):
+            continue
+        ident = _declared(pkg)
+        if ident is None:
+            try:
+                name = json.loads((pkg / "package.json").read_text(encoding="utf-8")).get("name")
+            except (OSError, ValueError, AttributeError) as e:
+                raise Unreadable(f"{pkg}: package.json is unreadable: {e}")
+            if not isinstance(name, str) or not name:
+                raise Unreadable(f"{pkg}: package.json declares no package name")
+            ident = f"{name}@local"
+        out.append(ident)
+        PI_ORIGINS.setdefault(ident, []).append(str(pkg.resolve()))
+    return out
+
+
 READERS = {"claude": claude, "codex": codex, "grok": grok,
-           "opencode": opencode, "antigravity": antigravity}
+           "opencode": opencode, "antigravity": antigravity, "pi": pi}
 
 
 def main(argv=None):
@@ -258,6 +366,8 @@ def main(argv=None):
                 where = ""
                 if host == "antigravity":
                     where = ": " + ", ".join(ANTIGRAVITY_ORIGINS.get(ident, []))
+                elif host == "pi":
+                    where = ": " + ", ".join(PI_ORIGINS.get(ident, []))
                 problems.append(f"{host}: {ident} loads {copies} copies (duplicate install){where}")
             others = [i for i in loaded if i.split("@")[0] == name and i != ident]
             if ident in loaded and others:
@@ -266,6 +376,10 @@ def main(argv=None):
                     where = " (" + ", ".join(
                         p for i in [ident, *others]
                         for p in ANTIGRAVITY_ORIGINS.get(i, [])) + ")"
+                elif host == "pi":
+                    where = " (" + ", ".join(
+                        p for i in [ident, *others]
+                        for p in PI_ORIGINS.get(i, [])) + ")"
                 problems.append(f"{host}: {ident} loads beside {', '.join(others)}{where}")
         problems += [f"{host}: {f} present" for f in forbid if f in loaded]
     for p in problems:
