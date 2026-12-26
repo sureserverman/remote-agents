@@ -1,5 +1,37 @@
 # Changelog
 
+## 6.0.0 — 2026-12-26
+
+- **Two more hosts: Antigravity and Pi.** Both are additive builds from the shared core,
+  bringing the delivery to six hosts. Antigravity installs as a local plugin with split
+  skill trunks under its measured 24,000-byte load limit, five tool-scoped unpinned
+  agents, opt-in hooks and a static plan view where the host exposes no panel. Pi installs
+  as a local package with eleven skills under its 51,200-byte/2,000-line read limit, five
+  unpinned roles, a progress widget and keyboard-navigable plan view, opt-in continuation
+  and extension diagnostics. Both ship read-only local design-pack intake that probes for
+  a connector without assuming one.
+- **Handoffs and run state cross all six hosts.** Every built writer and reader is covered
+  by the cross-host progress and handoff-adoption suites, including same-root and
+  destination-aware v2 adoption, held runs, one-shot acceptance, refusal paths and no
+  copied state pointers.
+- **One offline parity sweep guards release readiness.** `scripts/check-host-parity.py`
+  checks the six-host inventory, 78 feature cells, matrix, version mirrors and templates,
+  skill/role routes, measured budgets and built trees (`--committed` runs in the existing
+  Linux CI job). `scripts/probes/host-coexistence.py` runs a model-free joint lifecycle in
+  one isolated HOME and git project: collision reporting, both installs, 0/2–1/2–2/2
+  progress from each installed tree, upgrade/reload, removal in both orders, preserved
+  preferences and cleanup.
+- **User guides, workflow drafts and configuration.** The root and host READMEs document
+  the shortest tested setup path, upgrade, pinning, disablement, removal, fallbacks and
+  IDE/headless differences. `docs/configuration.md` covers host trust, coexistence and 5.x
+  compatibility; `docs/workflows/` captures nine pending-observation workflow drafts and a
+  shared synthetic local design fixture.
+- **Known limits.** Live signed-in provider runs, the standalone Antigravity IDE window
+  and a real connected design connector were not exercised and remain unverified; the
+  model-free and offline evidence is recorded separately. Antigravity's interactive
+  band/pane parity is lost on 1.6.4, and duplicate skill names are only surfaced by plugin
+  listings there. A Pi same-named skill collision is won by the first listed package.
+
 ## 5.7.0 — 2026-12-25
 
 - **Running a plan no longer keeps records about itself.** Removed: the record audit

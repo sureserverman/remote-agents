@@ -1,6 +1,6 @@
 {
   "name": "staged-planning",
-  "description": "The planning plugin: staged, gate-checked plans for coding agents, built from one core for Claude Code, Codex, Grok Build and OpenCode.",
+  "description": "The planning plugin: staged, gate-checked plans for coding agents, built from one core for Claude Code, Codex, Grok Build, OpenCode, Antigravity and Pi.",
   "owner": {
     "name": "Sure Serverman"
   },

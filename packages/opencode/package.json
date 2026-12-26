@@ -1,6 +1,6 @@
 {
   "name": "opencode-staged-planning",
-  "version": "5.7.0",
+  "version": "6.0.0",
   "description": "Staged planning for OpenCode: plans with stage gates, Red-Green task loops and proof-backed commits, as skills, agents and commands.",
   "author": "Sure Serverman",
   "license": "MIT",
