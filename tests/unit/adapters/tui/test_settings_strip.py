@@ -7,34 +7,24 @@ each and have no room for that, so the strip says it for the row the cursor is o
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 import settings_page
-from backends import (
-    FakeHostPairingService,
-    SessionUseCaseDouble,
-    backend_for,
-    declared_remote_defaults,
-    with_declared_limits,
-)
 from rich.cells import cell_len
+from settings_backend import whole_backend
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.application.early_reset_setting import EARLY_RESET_TITLE
 from remote_agents.application.host_remote_control import OPENCODE_PAIRING_TITLE
-from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
+from remote_agents.application.permission_presets import PERMISSION_EFFECT
 from remote_agents.application.resume_setting import RESUME_TITLE
 from remote_agents.application.rollover_setting import ROLLOVER_TITLE
-from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import (
     HostConnection,
-    HostRemoteControlStatus,
     RemoteControlDefault,
     RemoteControlState,
 )
@@ -45,90 +35,15 @@ CLAUDE, GROK, OPENCODE = (
     _DECLARED[name].limits_source for name in ("claude", "cursor-agent", "opencode")
 )
 AGY_DEFAULT = _DECLARED["agy"].remote_control_default
-SWITCHES = {ProfileId(n): _DECLARED[n].remote_control for n in ("codex", "agy")}
-CODEX, AGY = SWITCHES.values()
-
-
-class _NoSessions(SessionUseCaseDouble):
-    async def refresh_readiness(self) -> tuple:
-        return ()
-
-    async def list_sessions(self) -> tuple:
-        return ()
-
-
-class _Stored:
-    def __init__(self, value: object) -> None:
-        self.value = value
-
-    async def read(self) -> object:
-        return self.value
-
-    async def write(self, value: object) -> None:
-        self.value = value
-
-
-class _Switch:
-    """A switch of this computer with the words its vertical declares."""
-
-    def __init__(self, spec, connection: HostConnection) -> None:  # noqa: ANN001
-        self.spec = spec
-        self.reading = HostRemoteControlStatus.observed(
-            connection, server_name="workbench" if connection is HostConnection.CONNECTED else None
-        )
-
-    async def status(self) -> HostRemoteControlStatus:
-        return self.reading
+CODEX, AGY = (_DECLARED[name].remote_control for name in ("codex", "agy"))
 
 
 def _app(
-    tmp_path: Path,
-    *,
-    hosts: Mapping[str, HostConnection] | None = None,
-    **fields: object,
+    tmp_path: Path, *, hosts: Mapping[str, HostConnection] | None = None, **fields: object
 ) -> RemoteAgentsTui:
-    connections = {
-        "codex": HostConnection.DISABLED,
-        "agy": HostConnection.DISABLED,
-        **(hosts or {}),
-    }
-    presets = AsyncMock()
-    presets.read.return_value = PermissionPreset.ASK
-    backend = backend_for(
-        sessions=_NoSessions(),
-        projects=object(),
-        catalogue=(),
-        refresh_catalogue=lambda: (),
-        host_pairing=FakeHostPairingService(),
-        host_remote_controls={
-            agent: _Switch(spec, connections[str(agent)]) for agent, spec in SWITCHES.items()
-        },
-        remote_control_defaults=declared_remote_defaults(claude=_Stored(ON), agy=_Stored(OFF)),
-    )
-    backend = with_declared_limits(
-        backend,
-        claude=_Stored("status-line"),
-        cursor_agent=_Stored("off"),
-        opencode=_Stored("off"),
-    )
-    backend = replace(
-        backend,
-        **{
-            "early_reset_notice": _Stored("1h"),
-            "resume_after_limit": _Stored(True),
-            "resume_interrupted": _Stored(True),
-            "auto_rollover": _Stored(False),
-            "permission_presets": PermissionSettings(
-                presets,
-                profiles={ProfileId("codex"): tuple(PermissionPreset)},
-                names={ProfileId("codex"): "Codex", ProfileId("pi"): "Pi"},
-            ),
-            **fields,
-        },
-    )
     return RemoteAgentsTui(
         TuiContext(
-            backend=backend,
+            backend=whole_backend(hosts=hosts, **fields),
             profiles=(),
             attach_argv=lambda _: (),
             preferences_path=tmp_path / "preferences.json",

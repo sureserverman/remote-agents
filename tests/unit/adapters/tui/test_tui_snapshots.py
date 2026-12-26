@@ -990,6 +990,7 @@ class _State:
     position: str
     context: Callable[[], TuiContext]
     drive: Callable[[RemoteAgentsTui, object], Awaitable[None]]
+    size: tuple[int, int] = _SIZE
 
 
 async def _to_expanded_feed(app: RemoteAgentsTui, pilot) -> None:
@@ -1203,7 +1204,13 @@ def _cursor_off_reader():
     )
 
 
+async def _to_settings(app: RemoteAgentsTui, _pilot) -> None:
+    await app.show_settings()
+
+
 _STATES = (
+    # The smallest terminal: the list scrolls, and the strip under it still says what Enter does.
+    _State("SETTINGS_80x24", "SETTINGS", _settings_context, _to_settings, (80, 24)),
     _State(
         "LIMITS_PANE_CURSOR_POOLS",
         "LIMITS_PANE",
@@ -1429,7 +1436,7 @@ def test_every_position_has_a_baseline() -> None:
 async def test_every_named_state_matches_its_baseline(case: _State) -> None:
     """Each error, empty and alternate-state render matches its committed baseline."""
     app = RemoteAgentsTui(case.context())
-    async with app.run_test(size=_SIZE) as pilot:
+    async with app.run_test(size=case.size) as pilot:
         app.theme = _THEME
         await pilot.pause()
         await case.drive(app, pilot)
