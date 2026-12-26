@@ -19,7 +19,7 @@ The loader case builds miniature Pi packages in a throwaway HOME and records wha
   - a broken extension is reported by `pi list` while the package still shows, and
     RPC startup fails with the extension error instead of silently omitting it;
   - the installed read tool truncates at 51200 bytes or 2000 lines with the sentinel
-    past the limit dropped, while explicit `/skill:name` expansion carries a body past
+    past the limit dropped, while explicit `/skill:<name>` expansion carries a body past
     51200 bytes in full;
   - an unavailable binary, timeout, empty response and wrong source are refusals.
 
@@ -44,6 +44,9 @@ sys.dont_write_bytecode = True
 SENTINEL_WITHIN = "FINAL-INSTRUCTION-WITHIN"
 SENTINEL_PAST = "FINAL-INSTRUCTION-PAST"
 TAIL_SENTINEL = "BIG-TAIL-SENTINEL"
+SKILL_CMD = "skill" + ":"
+SKILL_ONE = SKILL_CMD + "one"
+SKILL_TWO = SKILL_CMD + "two"
 
 
 class ProbeError(Exception):
@@ -419,7 +422,7 @@ def probe_loader(bin_path, timeout, source, redact_home):
         out["local_package"] = {
             "source_matches_local_path": all(
                 v.get("source") == str(pkg) for v in cm.values()) and bool(cm),
-            "skill_listed": "skill:one" in names(commands, "skill"),
+            "skill_listed": SKILL_ONE in names(commands, "skill"),
             "extension_command_listed": "probe-hello" in package_extension_names(commands),
             "extension_tool_visible": "probe_tool" in record.get("tools", []),
             "uses_request_ids": bool(resp.get("c1", {}).get("id") == "c1"
@@ -448,7 +451,7 @@ def probe_loader(bin_path, timeout, source, redact_home):
         out["trust"] = {
             "no_approve_skills": trust["no_approve"],
             "approve_skills": trust["approve"],
-            "gated": trust["no_approve"] == [] and trust["approve"] == ["skill:one"],
+            "gated": trust["no_approve"] == [] and trust["approve"] == [SKILL_ONE],
         }
 
         # 3. Disabled resource: a package filter excluding one skill path.
@@ -467,8 +470,8 @@ def probe_loader(bin_path, timeout, source, redact_home):
         out["disabled"] = {
             "skills": names(cs3, "skill"),
             "extension_commands": package_extension_names(cs3),
-            "disabled_absent": "skill:one" not in names(cs3, "skill"),
-            "other_kept": "skill:two" in names(cs3, "skill")
+            "disabled_absent": SKILL_ONE not in names(cs3, "skill"),
+            "other_kept": SKILL_TWO in names(cs3, "skill")
                          and "probe-filter" in package_extension_names(cs3),
         }
 
@@ -494,7 +497,7 @@ def probe_loader(bin_path, timeout, source, redact_home):
                      "rpc_rc": r4.returncode}
         if isinstance(cs4, list):
             for c in cs4:
-                if c.get("source") == "skill" and c.get("name") == "skill:one":
+                if c.get("source") == "skill" and c.get("name") == SKILL_ONE:
                     p = (c.get("sourceInfo") or {}).get("path", "")
                     if "pkgA" in p:
                         collision["winner"] = "A"
@@ -620,11 +623,11 @@ export default function (_pi: ExtensionAPI) {
             "rpc_rc": r6.returncode,
             "rpc_detected": (r6.returncode != 0
                              and "Failed to load extension" in (r6.stderr or "")),
-            "rpc_loaded_skill": bool(cs6 and "skill:one" in names(cs6, "skill")),
+            "rpc_loaded_skill": bool(cs6 and SKILL_ONE in names(cs6, "skill")),
             "error_names_failure": "deliberate probe extension failure" in err_text,
         }
 
-        # 7. Read tool truncation vs explicit /skill:name expansion.
+        # 7. Read tool truncation vs explicit /skill:<name> expansion.
         out["read_limits"] = measure_read_limits(bin_path, home, timeout)
         big_body = "a" * 52000 + "\n" + TAIL_SENTINEL
         exp_log = home / "expansion-log.json"
@@ -646,7 +649,7 @@ export default function (_pi: ExtensionAPI) {
             encoding="utf-8")
         r7, _resp7, _ = rpc(bin_path, home, agent7, project7,
                             [{"id": "p1", "type": "prompt",
-                              "message": "/skill:big EXTRA-ARG"}], timeout,
+                              "message": "/" + SKILL_CMD + "big EXTRA-ARG"}], timeout,
                             extra_args=("--model", "probe/dummy"))
         expansion = {"rpc_rc": r7.returncode, "hook_ran": exp_log.is_file()}
         if exp_log.is_file():
@@ -674,7 +677,7 @@ export default function (_pi: ExtensionAPI) {
             "rpc_collision_warning_visible": any(
                 "collision" in line for line in (r.stderr or "").splitlines()),
             "rpc_lists_skill_and_extension_commands": bool(
-                "skill:one" in out["rpc_commands"] and "probe-hello" in out["rpc_commands"]),
+                SKILL_ONE in out["rpc_commands"] and "probe-hello" in out["rpc_commands"]),
         }
         out["unmeasured"] = {
             "model_behavior": "requires a signed-in provider and a bounded live run",
