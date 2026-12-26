@@ -166,24 +166,34 @@ def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
         assert next_choice(cycle, here) == there
 
 
-def test_ollama_clouds_words_are_its_accounts_and_say_what_on_reads_and_calls() -> None:
-    """OpenCode's third value until 0.98.0 (DEC-170), an account's switch since (DEC-200)."""
+#: Each provider account's name and what "on" says. Ollama Cloud was OpenCode's third value until
+#: 0.98.0 (DEC-170), an account's switch since (DEC-200).
+_ACCOUNTS = {
+    "ollama-cloud": ("Ollama Cloud", "on (reads your stored Ollama Cloud key, calls ollama.com)"),
+    "openrouter": ("OpenRouter", "on (reads your stored OpenRouter key, calls openrouter.ai)"),
+}
+
+
+def _account_switches() -> dict[str, object]:
     from remote_agents.adapters.accounts.registry import account_descriptors
 
-    (account,) = [a for a in account_descriptors() if str(a.id) == "ollama-cloud"]
-    spec = account.switch
+    return {str(account.id): account for account in account_descriptors()}
 
-    assert (account.name, spec.title, spec.row) == (
-        "Ollama Cloud",
-        "Ollama Cloud limits",
-        "Ollama Cloud",
-    )
-    assert dict(spec.labels) == {
-        "off": "off",
-        "on": "on (reads your stored Ollama Cloud key, calls ollama.com)",
-    }
+
+def test_the_words_of_every_provider_account_are_pinned() -> None:
+    assert list(_account_switches()) == list(_ACCOUNTS)
+
+
+@pytest.mark.parametrize("account", list(_ACCOUNTS))
+def test_a_provider_accounts_words_say_what_on_reads_and_calls(account: str) -> None:
+    declared, (name, on) = _account_switches()[account], _ACCOUNTS[account]
+    spec = declared.switch
+
+    assert (declared.name, spec.title, spec.row) == (name, f"{name} limits", name)
+    assert dict(spec.labels) == {"off": "off", "on": on}
+    assert "reads" in on and "calls" in on
     assert dict(spec.short) == {"off": "off", "on": "on"}
-    assert (spec.cycle, spec.config_key, spec.default) == (("off", "on"), "ollama-cloud", "off")
+    assert (spec.cycle, spec.config_key, spec.default) == (("off", "on"), account, "off")
 
 
 @pytest.mark.parametrize("profile", list(_V0842))

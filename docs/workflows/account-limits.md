@@ -23,6 +23,8 @@ whichever agent spends it. Human review is still required before these become ca
   | | | `"usage-command"` | on (reads `agy usage`, which calls Google with your login) |
   | Ollama Cloud | `ollama-cloud` in `[limit_accounts]` | `"off"` | off |
   | | | `"on"` | on (reads your stored Ollama Cloud key, calls ollama.com) |
+  | OpenRouter | `openrouter` in `[limit_accounts]` | `"off"` | off |
+  | | | `"on"` | on (reads your stored OpenRouter key, calls openrouter.ai) |
 
 - **Steps:**
   1. The row shows the value held. The words of the value a press sets are shown before the press.
@@ -30,6 +32,8 @@ whichever agent spends it. Human review is still required before these become ca
   2. One press writes the next value and asks nothing. The rules of a press are WF-SET-001's.
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
+- **OpenRouter is asked two things**, `/api/v1/key` and `/api/v1/credits`. Neither sends a prompt. Where the
+  second refuses the key, the row says what was spent and not what is left.
 - **An account's key** is looked for in OpenCode's login store, then in Pi's, then among the keys the owner
   entered (`account-keys.json`), and the first one found is used. It is read at each request and never copied,
   and it is sent to the account's own host only, at most once a minute from each process that shows limits.
@@ -65,14 +69,16 @@ whichever agent spends it. Human review is still required before these become ca
 - **Preconditions:** none.
 - **Steps:**
   1. Every account that is on, or that has no switch, has one row. First come the accounts with `5h` and `week`
-     windows, then those with windows of other names (Grok's `Cursor pool` and `other pool`). Inside each group
+     windows, then those with cells of other names (Grok's `Cursor pool` and `other pool`, OpenRouter's
+     `free today` and `credit`). Inside each group
      the agents come first and the provider accounts after them, always in the same order.
   2. On a wide pane one header, `5h`, `week`, stands over the first group. Each account of the second has a
      header of its own. `↻` is in the headers and marks the time left to a reset.
   3. After the bars is one slot. It says the first of these that holds: `as of 3h` for an old reading,
      `■ at limit` when a window drawn is full, a window that has no column and is nearer its limit than those
      drawn (`month 71%`), the pace of the week.
-  4. Enter opens a row: every window with its reset, how old the reading is and where it came from, and the
+  4. Enter opens a row: every window with its reset, a count in full (`312 of 1,000 free requests used today ·
+     688 left`), the dollars, how old the reading is, where it came from and whose key was read, and the
      banked resets. For a withheld reading it lists what else the switch can be. Enter again closes it.
      A row that has none of these, such as `no key found, set one in Settings`, has nothing to open: the cursor
      steps over it.
@@ -83,7 +89,7 @@ whichever agent spends it. Human review is still required before these become ca
 - **An account with no figures** keeps its place and says why in words: `no reading yet`, `unreadable`,
   `sign in to …`, `… limits: withheld, see Settings`, or what is wrong with its key (WF-LIM-001).
 - **Postconditions:** none.
-- **Side effects:** A reload asks each account that is on. Ollama Cloud, Grok's and Antigravity's are asked at
+- **Side effects:** A reload asks each account that is on. Ollama Cloud, OpenRouter, Grok's and Antigravity's are asked at
   most once a minute.
 - **Invariants:**
   - The order never follows what was read.
@@ -97,8 +103,8 @@ whichever agent spends it. Human review is still required before these become ca
 
 ## WF-LIM-003 — Give an account a key of your own
 
-- **Entry:** Console: Settings → Usage limits → the row of an account that takes a key (Ollama Cloud). Only the
-  console takes a key. The bot's Usage limits page says so and offers on and off alone.
+- **Entry:** Console: Settings → Usage limits → the row of an account that takes a key (Ollama Cloud,
+  OpenRouter). Only the console takes a key. The bot's Usage limits page says so and offers on and off alone.
 - **Preconditions:** none. A key can be entered while the account is off.
 - **Steps:**
   1. The row says `off`, or `on` and whose key is read: `on · OpenCode's key`, `on · Pi's key`, `on · own key`,
