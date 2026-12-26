@@ -167,8 +167,8 @@ features:
     status: equivalent
     note: 'probe: test-dispatch.py — bounded WorkerPool overlaps two children, reports ids and cancels process groups on cancel or handoff; overlapping parallel scopes refused (provisional: live child overlap not exercised)'
   - id: stop-continue
-    status: absent
-    note: 'lost until the Stage 2 agent_before_settle adapter is built; no continuation hook ships in the Task 1.2 build'
+    status: equivalent
+    note: 'probe: test-continue.py — opt-in agent_before_settle adapter uses core classifier --inputs, positive session-to-run binding, durable per-run/key 0600 counter, sanitized custom_message and fails open on abort/stale/pending/malformed/timeout/counter-write failure; repairing and owed master close-out continue (provisional: live provider continuation not exercised)'
   - id: handoff-envelope
     status: native
     note: 'probe: scripts/tests/test-host-handoff-copies.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD (provisional: live behavior unverified)'

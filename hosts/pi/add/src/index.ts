@@ -27,6 +27,13 @@ import {
   observeCompaction,
   switchSession,
 } from "./telemetry.ts";
+import {
+  continuationSupport,
+  detectPiVersion,
+  evaluateBeforeSettle,
+  lastAssistantText,
+  mergeBoundaryResult,
+} from "./continue.ts";
 
 const REQUIRED_API = ["on", "registerCommand", "registerTool", "getAllTools"] as const;
 
@@ -226,6 +233,56 @@ export default function (pi: ExtensionAPI): void {
     }
   });
 
+  const continuation = continuationSupport(detectPiVersion());
+  if (!continuation.enabled) {
+    pi.on("session_start", async (_event: any, ctx: any) => {
+      try {
+        const message = continuation.diagnostic || "plan-continue disabled: incompatible Pi version";
+        if (ctx?.hasUI && ctx?.ui && typeof ctx.ui.notify === "function") {
+          ctx.ui.notify(message, "warning");
+        } else {
+          process.stderr.write(`${message}\n`);
+        }
+      } catch {
+        /* diagnostic must never break the host */
+      }
+    });
+  } else {
+    pi.on("agent_before_settle", async (event: any, ctx: any) => {
+      try {
+        const sid = sessionIdOf(ctx);
+        const cwd = ctx?.cwd;
+        if (!sid || typeof cwd !== "string" || !cwd) return;
+        let pendingMessages = 0;
+        try {
+          const pending = event?.context?.pendingMessages;
+          if (Array.isArray(pending)) pendingMessages = pending.length;
+        } catch {
+          pendingMessages = 0;
+        }
+        const pendingQuestion = existsSync(join(cwd, ".claude", "pending-question.json"));
+        const decision = evaluateBeforeSettle({
+          packageRoot: root,
+          cwd,
+          sessionId: sid,
+          lastText: lastAssistantText(ctx, event),
+          outcome: event?.outcome,
+          aborted: Boolean(ctx?.signal?.aborted),
+          pendingMessages,
+          hasPendingMessages: typeof ctx?.hasPendingMessages === "function"
+            ? ctx.hasPendingMessages() : false,
+          pendingQuestion,
+          entries: Array.isArray(event?.entries) ? event.entries : [],
+          version: continuation.version,
+          env: process.env,
+        });
+        return mergeBoundaryResult(event, decision);
+      } catch {
+        return;
+      }
+    });
+  }
+
   pi.registerTool({
     name: "ask_owner",
     label: "Ask owner",
@@ -329,6 +386,7 @@ export default function (pi: ExtensionAPI): void {
         "agents",
         "src/dispatch.ts",
         "src/telemetry.ts",
+        "src/continue.ts",
         "hooks/plan_continue_classify.py",
         "references/handoff-protocol.md",
         "skills/executing-plans/scripts/plan-state.py",
@@ -340,6 +398,7 @@ export default function (pi: ExtensionAPI): void {
         `version: ${version}`,
         `api: ${REQUIRED_API.join(",")}`,
         `tools: ${tools.join(",")}`,
+        `continuation: ${continuation.enabled ? "enabled" : continuation.diagnostic}`,
         missing.length > 0 ? `missing: ${missing.join(", ")}` : "helpers: reachable",
       ];
       const text = lines.join("\n");

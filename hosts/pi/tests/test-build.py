@@ -47,6 +47,7 @@ SKILLS = ("applying-design-handoff", "architecting-projects", "backlog", "brains
 REQUIRED_HELPERS = [
     "src/dispatch.ts",
     "src/telemetry.ts",
+    "src/continue.ts",
     "lib/records_home.py", "lib/plan_parser.py", "lib/staleness.py",
     "hooks/plan_continue_classify.py",
     "skills/executing-plans/scripts/plan-state.py",

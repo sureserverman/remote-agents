@@ -56,6 +56,19 @@ recorded a successful `plan-state.py transition`; stale, foreign, disabled, null
 wrong-model samples return `unknown`. `/planning-diagnose` reports the loaded telemetry
 helper.
 
+## Continuation
+
+The optional `agent_before_settle` adapter is opt-in with `PI_PLAN_CONTINUE=1`
+(`PI_PLAN_CONTINUE_MAX` default 3). It asks the core
+`hooks/plan_continue_classify.py` classifier through its `--inputs` contract, requires a
+positive session-to-run binding from an observed successful `plan-state.py transition`,
+and keeps a durable private per-run/per-position counter. Aborted, stale, pending,
+blocked, held, finished, malformed or timed-out boundaries and counter-write failures
+allow the stop; an eligible working/repairing run or owed master close-out gets one
+sanitized extension-authored `custom_message` continuation below the cap. An
+incompatible Pi version disables the adapter with an explicit diagnostic. Injected text
+is sanitized and bounded.
+
 ## Diagnostic command
 
 The package's extension entry exposes `/planning-diagnose`, which reports the package

@@ -260,6 +260,24 @@ export function writeBindings(root: string, doc: any): boolean {
   return safeWriteJson(root, BINDINGS, doc, MAX_BINDING_BYTES);
 }
 
+/** Hardened bounded private reader/writer for sibling adapters in this package. */
+export function readClaudeJson(root: string, name: string, limit = MAX_STORE_BYTES): any {
+  return safeReadJson(root, name, limit);
+}
+
+export function writeClaudeJson(root: string, name: string, data: unknown, limit = MAX_STORE_BYTES): boolean {
+  return safeWriteJson(root, name, data, limit);
+}
+
+export function pathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function gitInfo(cwd: string): { root: string; branch: string; head: string } | null {
   const run = (args: string[]) => spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
