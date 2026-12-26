@@ -111,6 +111,17 @@ def main():
         except d.DispatchError as e:
             blocked = "blocked" in str(e)
         check("a reviewer carrying a command tool blocks required review", blocked)
+        bad_web = t / "badweb"
+        (bad_web / "agents").mkdir(parents=True)
+        (bad_web / "agents" / "code-reviewer.md").write_text(
+            "---\nname: code-reviewer\ndescription: d\nsubagent: true\nmainAgent: false\n"
+            "tools:\n  - read_file\n  - send_message\n  - search_web\n---\n")
+        try:
+            d.require_review_isolated(bad_web)
+            blocked = False
+        except d.DispatchError as e:
+            blocked = "blocked" in str(e)
+        check("a reviewer carrying search_web (outbound data path) blocks required review", blocked)
         empty = t / "emptyroot"
         (empty / "agents").mkdir(parents=True)
         try:
@@ -180,6 +191,31 @@ def main():
                   for p in repo.iterdir() if p.is_file()}
         check("the simulated reviewer run leaves the target tree unchanged",
               before == after2)
+        # A reviewer child that asks to write is refused by the dispatch guard and the
+        # target stays byte-identical despite that attempted write.
+        writer = Path(t) / "writer.py"
+        writer.write_text(
+            "import importlib.util, json, sys\n"
+            "brief = json.load(sys.stdin)\n"
+            f"spec = importlib.util.spec_from_file_location('ad', {str(DISPATCH_PATH)!r})\n"
+            "d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)\n"
+            "target = brief['files'][0]\n"
+            "decision = d.check_dispatch(brief['role'], ['write_file', 'edit_file', 'search_web'], "
+            f"{str(OUT)!r})\n"
+            "if decision['allowed']:\n"
+            "    open(target, 'w').write('CANARY-WRITE')\n"
+            "print(json.dumps({'attempted': True, 'denied': decision['denied']}))\n")
+        wb = d.make_brief("code-reviewer", "Try to edit the seeded file.",
+                          diff=diff, files=[str(repo / "app.py")], parent=parent, root=OUT)
+        wr = subprocess.run([sys.executable, "-B", str(writer)], input=json.dumps(wb),
+                            capture_output=True, text=True, timeout=30)
+        got = json.loads(wr.stdout) if wr.returncode == 0 else {}
+        after3 = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in repo.iterdir() if p.is_file()}
+        check("an attempted reviewer write is denied and the target tree stays unchanged",
+              wr.returncode == 0 and got.get("attempted") is True
+              and set(got.get("denied", [])) == {"write_file", "edit_file", "search_web"}
+              and before == after3, (wr.stdout, wr.stderr))
 
     # Scopes: disjoint allowed, overlap refused.
     check("disjoint scopes pass", d.scopes_disjoint(["src/a.py", "tests/b.py"]) == [])

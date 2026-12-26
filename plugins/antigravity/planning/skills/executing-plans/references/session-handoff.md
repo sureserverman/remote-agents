@@ -11,7 +11,7 @@ taken on purpose. Every executing-plans file that mentions a fresh session cites
 
 `../scripts/context-usage.py` reads this session's recorded usage and reports the exact
 context in use — input, cache-read and cache-write tokens from the last main-thread turn,
-not a guess — against the limit below, the point where this host compacts, plus the
+not a guess — against the limit described under The limit, the point where this host compacts, plus the
 context each `Stage N green` commit in this session cost:
 
 ```
@@ -19,34 +19,32 @@ python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
   --plan <plan path> --next-stage <N+1> [--sub-plan-boundary]
 ```
 
-**The window.** `--window N` wins. Next comes the live window: when host status-line
-telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
-pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
-the window only when its `session_id` matches this session, its `window` is a positive
-integer, and its `updated` is under 15 minutes old. Links and non-regular files are
-refused. Gitignore it with the state file.
-The script uses it only when its `session_id` equals `CLAUDE_CODE_SESSION_ID`, its `window`
-is a positive integer, and its `updated` is under 15 minutes old. Below the state root the
-read refuses links and non-regular files. The `reason:` then says `window from live session`. Otherwise the model
-table decides, and an unlisted model is `unknown` unless `--limit` is given or a compaction was seen. The sidecar supplies only the
-window: the tokens still come from the transcript, and rules 1–4 of § The five stop rules are the
-script's alone (rule 5, the dated wait, is the executor's): the band and hooks display, the script decides. The band's `context NN%` on the pinned row is a display of the
-same engine figure, never a verdict.
+**The window.** `--window N` wins. Otherwise the exact `window` from the run-bound
+Antigravity status-line sample in `.claude/plan-context.json` supplies it; its top-level
+`conversationId` must be positively bound by a successful state transition observed in
+that session (`.claude/plan-session-bindings.json`), match the run id, worktree, branch
+and revision, and be fresh (the sample is under 2 minutes old for context use, the
+binding under 12 hours). The file is opened as a regular owner file with no links
+followed. Tokens come from that sample's exact integer `tokens` (never from a rounded
+`used_percentage`); the script decides the five stop rules, and the status line and
+plan view show the same engine figure, never a verdict.
 
-**The limit.** Every percentage below is of `limit`: the tokens at which this host compacts this session, far under a 1M window. The verdict line prints both, and `limit_source` says
-where the limit came from; the first of these that answers wins:
+**The limit.** Every percentage below is of `limit`: the tokens at which this host compacts
+this session. The verdict line prints both, and `limit_source` says where the limit came
+from; the first of these that answers wins:
 
 | `limit_source` | The limit |
 |---|---|
 | `flag` | `--limit N` |
-| `window` | the window itself: automatic compaction is off, or the window is under 100,000 |
-| `observed` | where this session's latest automatic compaction on this model ran; one that followed an idle gap does not count |
-| `env`, `env-minimum` | the window in `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, less 33,000; `env-minimum` is a value below 100,000, which counts as 100,000 |
-| `settings` | the window `/autocompact` or `autoCompactWindow` saved, less 33,000 |
-| `auto-compact-default` | nothing set: 367,000 on a 1M model, 167,000 on a 200K one or with `CLAUDE_CODE_DISABLE_1M_CONTEXT` on |
+| `sample` | the exact measured compaction limit carried by the status-line sample (when positive and no larger than the window) |
+| `window` | the verified window from the status-line sample, or `--window N` |
 
-`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` can lower the limit; the script's docstring has that rule and
-what it cannot see (the `--autocompact` flag, managed settings).
+An unverified, stale, foreign, disabled, wrong-model, rounded-percentage-only or malformed
+sample yields `unknown`; it is never guessed from a window table or environment default.
+Antigravity's `context_window_size` is the model's raw capacity while it auto-compacts at
+a lower active ceiling; when that measured ceiling is known, pass it as `--limit` (or an
+exact `compaction_limit` sample field) so every threshold is measured against the point
+where this host actually compacts.
 
 **When.** Once per stage gate and once per sub-plan gate, **after** the
 gate commit, **in a separate run_command call**. The turn that is running is not in the transcript
@@ -54,9 +52,11 @@ until its tool returns, so a `context-usage.py` chained onto the `Stage N green`
 not see that commit and reports the previous stage's cost. At a master plan's sub-plan
 close-out, add `--sub-plan-boundary`.
 
-**What it reads for per-stage cost.** A stage boundary is the turn whose run_command call runs a
-real `git commit` whose *subject* is `Stage N green`. A compaction (`isCompactSummary` row)
-resets the baseline, so no cost spans one. `last_stage_cost` is the most recent stage's cost.
+**What it reads for per-stage cost.** A stage boundary is the run's `Stage N green`
+commit; the status-line sample records the exact tokens at each boundary and the cost is
+the difference from the baseline. A later reading lower than the previous resets the
+baseline for a compaction, so no cost spans one. `last_stage_cost` is the most recent
+stage's cost.
 
 ## The five stop rules
 
@@ -107,8 +107,7 @@ Stated with the rules, not after them: every dispatch rule states its bound in t
 breath, because a rule without one gets over-corrected into its inverse. A stop
 rule has the same failure shape, so the same discipline applies here.
 
-- **`unknown` never stops.** A missing transcript, an unlisted model with no `--limit` and no compaction seen, a stage without
-  `Scope:` — the script says `unknown`, the gate report says so, and execution continues.
+- **`unknown` never stops.** A missing, stale, foreign, disabled, wrong-model or unbound status-line sample, a stage without `Scope:` — the script says `unknown`, the gate report says so, and execution continues.
   The one exception is the owner's request (rule 1): a missing measurement does not cancel it.
 - **No rule applies before a gate.** A handoff happens at a stage or sub-plan gate, after its
   commit — never mid-stage and never mid-task.
@@ -155,10 +154,11 @@ the owner's request. A supervisor must resolve its project directory to the same
    (`../scripts/handoff-envelope.py`; it prints `h-` and 20 hex characters.)
 1. First, stop every background shell, monitor and agent this run started,
    whether or not its result was used, by the id each launch result and completion
-   notification carried (`TaskStop`). The notes' `running:` line then reads
-   `running: none`. Work that still has to finish is a reason not to hand off yet, never a
-   reason to leave it running: a leftover holds the session open at its `/exit`, and the
-   supervisor's stop of the predecessor never answers that question.
+   notification carried — stop native subagents with `manage_subagents` using their ids,
+   and local pool children with `scripts/dispatch.py`'s WorkerPool cancel. The notes'
+   `running:` line then reads `running: none`. Work that still has to finish is a reason
+   not to hand off yet, never a reason to leave it running: a leftover keeps running after
+   the handoff with no successor session able to stop it.
 
    Then run `checkpoint`, which writes the `RESUME HERE` block; never write it by hand:
 

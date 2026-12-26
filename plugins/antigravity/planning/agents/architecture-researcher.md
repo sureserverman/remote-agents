@@ -84,10 +84,7 @@ you have, and mark every finding that depends on that assumption.
 
 ## Rules
 
-- Read-only toward the project: you never write or edit files, and you have no command tool. Use `read_file` for inspection and the parent supplies any git history or command output you need. (run_command could
-  technically write; the caller accepts prompt-level enforcement here so you can run
-  `git log` and dependency listings — honor it strictly.)
-- Cite in a consistent format: a URL for web evidence, `<path>:<line>` for in-repo
+- Read-only toward the project: you never write or edit files, and you have no command tool. Use `read_file` for inspection and the parent supplies any git history or command output you need.
   evidence, `lib@version → <doc URL>` for library claims — the caller merges several
   researcher returns and must not normalize citation styles by hand.
 - No candidate switching: if research convinces you the candidate is weak, say so in

@@ -12,7 +12,7 @@ AGY_PLAN_CONTINUE=1) and optional ANTIGRAVITY_PLAN_CONTINUE_MAX.
 Installed Stop payload spellings this adapter keys on:
   - `terminationReason`: only `NO_TOOL_CALL` is a normal turn end; every cancellation,
     host limit, error and terminal/custom reason stands.
-  - `continuationActive`: true when the loop was already continued on this turn.
+  - `continuationActive`: recorded in the replay signature; the durable counter, not this flag, bounds the loop.
   - `error` non-empty refuses.
   - `conversationId` / optional `rootConversationId`: must match a top-level bound
     session; a subagent or foreign conversation is refused.
@@ -34,6 +34,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import session_binding as sb  # noqa: E402
 CLASSIFIER = PLUGIN_ROOT / "hooks" / "plan_continue_classify.py"
 CONTEXT_USAGE = PLUGIN_ROOT / "skills" / "executing-plans" / "scripts" / "context-usage.py"
 COUNTER = ".claude/plan-continue-count.json"
@@ -168,70 +170,12 @@ def read_last_text(payload):
     return texts[-1] if texts else ""
 
 
-def binding_ok(root, state, payload):
-    """Positive top-level session-to-run binding from the run-bound status-line sample."""
-    conv = payload.get("conversationId") or payload.get("conversation_id")
-    if not isinstance(conv, str) or not conv:
-        return False
-    root_conv = payload.get("rootConversationId") or payload.get("root_conversation_id")
-    if root_conv is not None and root_conv != conv:
-        return False
-    raw = safe_read(root, ".claude/plan-context.json")
-    if raw is None:
-        return False
-    try:
-        store = json.loads(raw)
-    except ValueError:
-        return False
-    if not isinstance(store, dict) or store.get("schema") != "antigravity-plan-context.v1":
-        return False
-    if store.get("disabled") is True:
-        return False
-    try:
-        if os.path.realpath(store.get("project_root") or "") != os.path.realpath(root):
-            return False
-    except OSError:
-        return False
-    e = (store.get("sessions") or {}).get(conv)
-    if not isinstance(e, dict) or e.get("enabled") is False:
-        return False
-    if e.get("conversation_id") != conv or e.get("root_conversation_id") != conv:
-        return False
-    if e.get("run_id") != state.get("run_id"):
-        return False
-    owner = state.get("owner") if isinstance(state.get("owner"), dict) else {}
-    if e.get("branch") != owner.get("branch"):
-        return False
-    try:
-        if os.path.realpath(owner.get("root") or "") != os.path.realpath(root):
-            return False
-        if os.path.realpath(e.get("project_root") or "") != os.path.realpath(root):
-            return False
-    except OSError:
-        return False
-    rev, erev = state.get("revision"), e.get("revision")
-    if type(rev) is not int or type(erev) is not int or erev < 0 or erev > rev:
-        return False
-    if not isinstance(e.get("model"), str) or not e["model"].strip():
-        return False
-    try:
-        import datetime
-        ts = datetime.datetime.fromisoformat(str(e.get("updated", "")).replace("Z", "+00:00"))
-        if ts.tzinfo is None:
-            return False
-        age = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds()
-    except Exception:
-        return False
-    if age < -BINDING_FUTURE_S or age > BINDING_MAX_AGE_S:
-        return False
-    return True
-
-
 def sanitize_reason(text, limit=2048):
     if not isinstance(text, str) or not text.strip():
         return "Continue the authorized plan work in this run."
     text = "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf", "Cs")
                    or c in "\n\t ")
+    text = re.sub(r"\bBash\b", "run_command", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     data = text.encode("utf-8", "replace")
@@ -302,9 +246,9 @@ def main():
         return allow()
     if disposition in ("awaiting_owner_decision", "handoff", "waiting_external"):
         return allow()
-    if type(max_c) is not int or max_c <= 0:
+    if type(max_c) is not int:
         max_c = 3
-    if not binding_ok(root, state, payload):
+    if sb.bound_entry(root, state, payload) is None:
         return allow()
     last_text = read_last_text(payload)
     if "ACTION NEEDED" in last_text:

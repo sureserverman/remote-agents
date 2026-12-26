@@ -11,9 +11,10 @@ plan-state files created by the shipped plan-state.py:
   - replaying the exact event does not double the count; the no-progress cap stops a
     loop after the configured max and never recurses past it;
   - every legitimate stop allows: opt-out/missing opt-in, cancellation, host limits,
-    errors, terminal reasons, pending approvals, subagent/foreign/stale/missing binding,
-    ACTION NEEDED text, malformed payload/state/counter, timeout and counter-write
-    failure;
+    errors, terminal reasons, pending approvals, blocked/held/handoff/finished states,
+    subagent/foreign/stale/missing binding, ACTION NEEDED text, malformed
+    payload/state/counter, timeout and counter-write failure;
+  - a repairing disposition and an owed master close-out continue;
   - hook process cwd differs from payload cwd and only the payload cwd locates the run.
 """
 import datetime
@@ -35,6 +36,7 @@ HOOKS = OUT / "hooks.json"
 HOOK = OUT / "scripts" / "plan-continue.py"
 CAPTURE = OUT / "scripts" / "usage-capture.py"
 PLAN_STATE = OUT / "skills" / "executing-plans" / "scripts" / "plan-state.py"
+BIND = OUT / "scripts" / "session-bind.py"
 FAILS = []
 
 
@@ -74,7 +76,20 @@ def make_repo(root):
                {"plan": "plan.md", "source": "test", "scope": "plan"})
     plan_state(root, "transition", 1, "tr-1",
                {"phase": "task", "stage": 1, "task": "1.1", "task_desc": "First"})
+    bind_session(root)
     return json.loads((root / ".claude" / "plan-progress.json").read_text())
+
+
+def bind_session(repo, conversation="conv-1"):
+    payload = {
+        "conversationId": conversation, "rootConversationId": conversation,
+        "cwd": str(repo), "hookEventName": "PostToolUse",
+        "toolCall": {"id": "t1", "name": "run_command",
+                     "args": {"CommandLine": "python3 plan-state.py transition --phase task"}},
+    }
+    subprocess.run([sys.executable, "-B", str(BIND)], input=json.dumps(payload),
+                   capture_output=True, text=True, timeout=30,
+                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def capture(repo, conversation="conv-1", tokens=100, window=1000):
@@ -214,6 +229,13 @@ def main():
         rc, out, _ = run_hook(hook_payload(r, text_path=tp), hookdir,
                               {"AGY_PLAN_CONTINUE": "1"})
         check("AGY_PLAN_CONTINUE=1 alias opts in", out.get("decision") == "continue", out)
+        r0, tp0 = fresh("max-zero")
+        rc, out, _ = run_hook(hook_payload(r0, text_path=tp0), hookdir,
+                              {"ANTIGRAVITY_PLAN_CONTINUE": "1",
+                               "ANTIGRAVITY_PLAN_CONTINUE_MAX": "0"})
+        check("MAX=0 means no continuation, not a default of three",
+              out.get("decision") == "allow"
+              and not (r0 / ".claude" / "plan-continue-count.json").exists(), out)
 
         for label, extra in [
             ("cancellation", {"terminationReason": "USER_CANCELED"}),
@@ -240,6 +262,83 @@ def main():
         rc, out, _ = run_hook(hook_payload(r, text_path=transcript(r, "ACTION NEEDED: decide")),
                               hookdir, env_on)
         check("ACTION NEEDED text allows the stop", out.get("decision") == "allow", out)
+
+        # Held / blocked / handoff outcomes are deliberate stops even with a trailing
+        # promise-like message.
+        for label, blocker in [
+            ("blocked awaiting owner", {
+                "disposition": "awaiting_owner_decision", "prevented_operation": "next task",
+                "evidence": "owner must decide", "dependency": "owner answer",
+                "remaining_work": ["Task 1.2"]}),
+            ("held waiting external", {
+                "disposition": "waiting_external", "prevented_operation": "dependency review",
+                "evidence": "external service", "dependency": "service",
+                "remaining_work": ["Task 1.2"]}),
+            ("measured handoff", {
+                "disposition": "handoff", "prevented_operation": "next task",
+                "evidence": "measured context line", "dependency": "fresh session",
+                "remaining_work": ["Task 1.2"], "reason": "rule context: token limit"}),
+        ]:
+            r, tp = fresh("state-" + re.sub(r"\W+", "-", label))
+            plan_state(r, "set-blocker", 2, "bl-1", blocker)
+            rc, out, _ = run_hook(hook_payload(r, text_path=transcript(r, "Next is Task 1.2")),
+                                  hookdir, env_on)
+            check(f"legitimate stop allows: {label}", out.get("decision") == "allow", out)
+
+        # A finished run with no master owes nothing and allows the stop.
+        r = t / "finished"
+        r.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "run", str(r)], check=True)
+        git(r, "commit", "-q", "--allow-empty", "-m", "base")
+        (r / "plan.md").write_text(
+            "# Project Plan: Finished test\nDate: 2026-12-26\n\n## Stage 1: Work\n"
+            "### Task 1.1: First\n- **Status:** [x]\n\n### Stage 1 Gate\n- [x] `true`\n\n"
+            "**Completed:** 2026-12-26 — test\n")
+        plan_state(r, "init", 0, "init-1", {"plan": "plan.md", "source": "test", "scope": "plan"})
+        plan_state(r, "transition", 1, "tr-1",
+                   {"phase": "task", "stage": 1, "task": "1.1", "task_desc": "First"})
+        bind_session(r)
+        capture(r)
+        plan_state(r, "finish", 2, "fin-1", {"evidence": "closed out"})
+        rc, out, _ = run_hook(hook_payload(r, text_path=transcript(r, "Next is Task 1.2")),
+                              hookdir, env_on)
+        check("legitimate stop allows: finished run", out.get("decision") == "allow", out)
+
+        # A repairing run in an open fix round continues.
+        r, tp = fresh("repairing")
+        plan_state(r, "transition", 2, "gate-1", {
+            "phase": "gate", "stage": 1,
+            "gate": {"id": "stage-1", "repair_revision": "abc1234", "checks": ["check one"]}})
+        plan_state(r, "begin-round", 3, "round-1", {"gate_id": "stage-1"})
+        rc, out, _ = run_hook(hook_payload(r, text_path=tp), hookdir, env_on)
+        check("a repairing disposition continues the open fix round",
+              out.get("decision") == "continue", out)
+
+        # A finished sub-plan whose open master still lacks its closing line continues to
+        # the master close-out.
+        r = t / "owed-master"
+        r.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "run", str(r)], check=True)
+        git(r, "commit", "-q", "--allow-empty", "-m", "base")
+        (r / "x-plan.md").write_text(
+            "# Project Plan: Sub\nMaster: ./m-master-plan.md\nDate: 2026-12-26\n\n"
+            "## Stage 1: Work\n### Task 1.1: First\n- **Status:** [x]\n\n"
+            "### Stage 1 Gate\n- [x] `true`\n\n**Completed:** 2026-12-26 — test\n")
+        (r / "m-master-plan.md").write_text(
+            "# Master Plan: m\n\n## Sub-plans\n\n### Sub-plan 1: x\n"
+            "- **Status:** [ ]\n- **Plan:** ./x-plan.md\n- **Depends on:** none\n"
+            "**Gate:**\n- [x] `true`\n")
+        plan_state(r, "init", 0, "init-1", {"plan": "x-plan.md", "source": "test", "scope": "plan"})
+        plan_state(r, "transition", 1, "tr-1",
+                   {"phase": "task", "stage": 1, "task": "1.1", "task_desc": "First"})
+        bind_session(r)
+        capture(r)
+        plan_state(r, "finish", 2, "fin-1", {"evidence": "closed out"})
+        rc, out, _ = run_hook(hook_payload(r, text_path=transcript(r, "All done.")),
+                              hookdir, env_on)
+        check("a finished sub-plan with an owed master close-out continues",
+              out.get("decision") == "continue"
+              and "master close-out owed" in out.get("reason", ""), out)
 
         for label, mutate in [
             ("missing binding", lambda r, s: (r / ".claude" / "plan-context.json").unlink()),

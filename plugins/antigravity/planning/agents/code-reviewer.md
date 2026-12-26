@@ -28,9 +28,8 @@ Your output's value is the structured triage, not a patch.
 plugin folder or a dev checkout found from the working directory, and say which one
 you used:
 
-1. the **installed plugin** — `find ~/.gemini/config/plugins -path '*planning*/<the
-   reference path after <planning-plugin>/>'`
-2. a **dev checkout** — `find <working directory> -path '*planning/<the same path>'`
+1. the **installed plugin** — ask the parent for the path after `<planning-plugin>/` if you cannot read it directly from the default installed folder
+2. a **dev checkout** — ask the parent for the installed plugin path
 
 Keep that suffix exactly as the reference is written in this file rather than
 guessing a shape; this plugin keeps references at more than one depth.

@@ -14,13 +14,22 @@ every other case returns `{"decision": "allow"}`. It always exits 0 and fails op
 - **Normal termination only:** `terminationReason` must be `NO_TOOL_CALL`. Cancellations
   (`USER_CANCELED`), host limits (`MAX_INVOCATIONS`, `MAX_FORCED_INVOCATIONS`,
   `MAX_TOKEN_BUDGET_EXCEEDED`), errors (`ERROR`) and terminal/custom hook reasons stand.
-  A non-empty `error` also refuses.
+  A non-empty `error` also refuses. The installed `agy 1.6.4` hook contract documents
+  these exact camelCase spellings (`continuationActive` is true after a Stop hook forced
+  another turn; `executionNum`, `fullyIdle` and `terminationReason` are in the Stop
+  payload; `PreInvocation` sends `invocationNum` and `initialNumSteps`; `PostToolUse`
+  sends `toolCall.args.CommandLine` and `error`; commands run with the plugin folder as
+  cwd and timeout in seconds). These field names were confirmed from the installed
+  binary's hook documentation; a live signed-in run remains the Stage 3 reconciliation.
 - **Top-level session bound to the exact run:** `conversationId` (and
-  `rootConversationId` when present) must match a top-level session in
-  `.claude/plan-context.json` written by the status-line adapter, whose `run_id`,
-  worktree project root, branch, model and revision match the current run state and
-  whose sample is fresh (under 12 hours old). The hook process cwd is the plugin folder;
-  only the payload's `cwd` and the gathered run root identify the project.
+  `rootConversationId` when present) must be positively bound to the exact run/worktree/
+  branch by `.claude/plan-session-bindings.json`, written only when the `PostToolUse`
+  `session-bind` hook observes this conversation's own successful `plan-state.py`
+  transition (never by cwd proximity), and it must have a fresh top-level sample in
+  `.claude/plan-context.json` (written by `scripts/usage-capture.py --write` from the
+  opt-in statusLine command; under 12 hours). Two conversations bound to one run are
+  ambiguous and refused. The hook process cwd is the plugin folder; only the payload's
+  `cwd` and the gathered run root identify the project.
 - **Decision logic:** the adapter calls `hooks/plan_continue_classify.py` through its
   `--inputs` contract and classifier CLI, so owner decisions, ACTION NEEDED, blocked,
   held, handoff, finished runs, stale state (> 12 h), malformed state/payload and the

@@ -33,8 +33,8 @@ Match by what the task touches. Pick the most specific row that fits; fall throu
 `general-worker` when nothing does.
 
 Agent names are the bare names Antigravity dispatches with `invoke_subagent`: this
-plugin's agents (`code-reviewer`, `architecture-researcher`, `design-handoff-reproducer`)
-and any installed agent are bare. The table names no other plugin's agent or skill.
+plugin's agents (`code-reviewer`, `architecture-researcher`, `design-handoff-reproducer`,
+`goal-evaluator`, `general-worker`) and any installed agent are bare. The table names no other plugin's agent or skill.
 Stack work goes to whatever is **installed**: read the agents and skills the session
 lists, and pick the one whose description matches the task's stack. When none matches,
 dispatch `general-worker` working from the task brief alone, and say so in the brief.

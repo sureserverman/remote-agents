@@ -61,11 +61,11 @@ Include any the task Honors or Supersedes. Omit the heading when none does.>
 - Dispatch no agents of your own
 - Wait on a background job you start by its own completion — its notification, `wait <pid>`, or a
   file it writes last
-- Commit with message: "Stage <N> Task <N.M>: <description>"
+- On Antigravity, leave changes uncommitted in the shared worktree and report the files you changed; the parent alone integrates, ticks, commits and hands off
 
 ## Return
 - STATUS: GREEN | ESCALATE
-- If GREEN: commit SHA, how the test failed first, test output summary, bugs seen elsewhere
+- If GREEN: changed files, how the test failed first, test output summary, bugs seen elsewhere
 - If ESCALATE: last error, diagnosis, what was tried, what you need
 - Return only after your own background work has finished or been stopped, and say which
 ```
@@ -107,7 +107,12 @@ gate runs the stage-scope command once. Then back to `stage-execution.md` § Ste
   no prior review history, including after a failed gate or a fix round.
 - **Parallel writes only for disjoint scopes.** Check with
   `python3 <planning-plugin>/scripts/dispatch.py scopes <scope>...`; on overlap run the
-  task with more `Blocks` first. The parent alone integrates, ticks, commits and hands off.
+  task with more `Blocks` first. The parent alone integrates, ticks, commits and hands off;
+  workers leave their slice's edits uncommitted and report the changed files and test result.
+- **Brief fields.** `dispatch.py brief` accepts `--role`, `--task`, `--diff`,
+  `--scopes` and `--parent-json`; for `stage_goal`, `decisions`, `files` and
+  `stack_skill`, import `make_brief` in a short parent command (or pass the JSON fields
+  through a small script) so the frozen plan context reaches the worker.
 - **Cancellation and cleanup.** Stop live children with `manage_subagents` using their
   captured ids (or `scripts/dispatch.py`'s `WorkerPool` for local bounded runs); stop every
   child started before a handoff or close-out and report what exited.

@@ -54,17 +54,22 @@ def timeout_arg():
 
 
 def find_boundary(payload):
-    """A stable fingerprint of the newest explicit compaction/summary boundary, or None."""
+    """A stable fingerprint of the newest explicit compaction/summary boundary, or None.
+
+    A boolean flag with no locator cannot tell a later request from a new boundary; a
+    transcript line or a non-boolean locator is required. Unsupported boolean flags fail
+    open to the documented manual run-card fallback instead of injecting on every call.
+    """
     for key in ("summaryBoundary", "summary_boundary", "compactionBoundary",
                 "compaction_boundary"):
         val = payload.get(key)
+        if isinstance(val, bool):
+            continue
         if isinstance(val, (str, int)) and str(val).strip():
             return hashlib.sha256(f"payload:{key}:{val}".encode()).hexdigest()
-    if payload.get("contextCompacted") is True or payload.get("compacted") is True:
-        # only with an explicit id/step locator; a bare boolean is not reliable enough
-        loc = payload.get("compactionId") or payload.get("summaryId")
-        if isinstance(loc, (str, int)) and str(loc).strip():
-            return hashlib.sha256(f"payload:{loc}".encode()).hexdigest()
+    loc = payload.get("compactionId") or payload.get("summaryId")
+    if isinstance(loc, (str, int)) and not isinstance(loc, bool) and str(loc).strip():
+        return hashlib.sha256(f"payload:{loc}".encode()).hexdigest()
     tp = payload.get("transcriptPath") or payload.get("transcript_path")
     if not isinstance(tp, str) or not tp:
         return None
@@ -72,36 +77,36 @@ def find_boundary(payload):
         fd = os.open(tp, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         st = os.fstat(fd)
         if (not os.path.isfile(tp) or st.st_uid != os.getuid()
-                or not (st.st_mode & 0o170000) == 0o100000
+                or (st.st_mode & 0o170000) != 0o100000
                 or st.st_size > MAX_TRANSCRIPT_BYTES):
             os.close(fd)
             return None
         with os.fdopen(fd, "rb") as fh:
             size = fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, size - END_TAIL_BYTES))
+            base_off = max(0, size - END_TAIL_BYTES)
+            fh.seek(base_off)
             raw = fh.read(END_TAIL_BYTES).decode("utf-8", "replace")
     except Exception:
         return None
     last = None
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        kind = obj.get("type") or obj.get("event") or obj.get("kind")
-        compact = obj.get("compaction")
-        summary_boundary = obj.get("summaryBoundary") is True or obj.get("boundary") == "compaction"
-        if (isinstance(kind, str) and kind.lower() in COMPACTION_TYPES) \
-                or (isinstance(compact, dict) and bool(compact)) or summary_boundary:
-            fp = hashlib.sha256(line.encode("utf-8")).hexdigest()
-            last = fp
+    pos = 0
+    for line in raw.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped:
+            try:
+                obj = json.loads(stripped)
+            except ValueError:
+                obj = None
+            if isinstance(obj, dict):
+                kind = obj.get("type") or obj.get("event") or obj.get("kind")
+                compact = obj.get("compaction")
+                summary_boundary = obj.get("summaryBoundary") is True or obj.get("boundary") == "compaction"
+                if (isinstance(kind, str) and kind.lower() in COMPACTION_TYPES) \
+                        or (isinstance(compact, dict) and bool(compact)) or summary_boundary:
+                    last = hashlib.sha256(
+                        f"{base_off + pos}:{stripped}".encode("utf-8")).hexdigest()
+        pos += len(line.encode("utf-8", "replace"))
     return last
-
 
 def gather(cwd, timeout):
     try:
@@ -139,7 +144,7 @@ def card_for(root, state, timeout):
     root_real = os.path.realpath(root)
     first_run = next((ln for ln in card.splitlines() if ln.startswith("Run: ")), "")
     # The card must name this bound run or, for a finished run's master card, its root.
-    if run_id and run_id[:8] not in first_run and root_real not in card:
+    if run_id and run_id[:8] not in first_run:
         return ""
     if root_real not in card:
         return ""

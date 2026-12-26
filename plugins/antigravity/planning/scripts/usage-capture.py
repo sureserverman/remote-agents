@@ -11,10 +11,13 @@ sample to <project>/.claude/plan-context.json only when every fact is trustworth
 - `cwd` and `workspace` resolve to the current checkout, and the run state at that
   checkout's `.claude/plan-progress.json` is owned by this worktree and this branch
   and has a successful transition receipt for its run id;
-- exact integer tokens and window come from `current_usage` / `context_window` (a
-  rounded `used_percentage` alone is never converted into tokens);
+- exact integer tokens come from `current_usage` (input plus cache-read and
+  cache-creation tokens, as core's transcript reader counts them) and the window from
+  `context_window`; a rounded `used_percentage` alone is never converted into tokens;
 - model is present and not disabled (`disabled: true` / `enabled: false` is refused).
-- optional exact `compaction_limit`/`limit` is recorded as the measured limit.
+- optional exact `compaction_limit`/`limit` is recorded as the measured limit. The
+  host's `context_window_size` is raw capacity; pass the measured compaction ceiling as
+  `limit` (or `--limit` to context-usage) when it is known to be lower.
 
 It prints `{"written": true|false, "reason": ...}` on stdout and always exits 0, so a
 status-line command never disturbs the session. Writes use O_EXCL 0600 temp + rename,
@@ -198,8 +201,31 @@ def add_greens(greens, found, tokens, base, compacted):
     return out, bool(new)
 
 
+def _displayed_root(cwd):
+    """The worktree of the run plan-progress.py marks current from cwd, else None."""
+    try:
+        prog = Path(__file__).resolve().parents[1] / "skills" / "executing-plans" / "scripts" / "plan-progress.py"
+        import importlib.util
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("antigravity_plan_progress", prog)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sf = mod.current_run(cwd)["state_file"]
+        return str(Path(sf).parent.parent) if sf is not None else None
+    except Exception:
+        return None
+
+
 def _state_at(cwd):
-    """(root, state) from the nearest .claude/plan-progress.json at or above cwd."""
+    """(root, state) from the displayed run's worktree, else nearest ancestor state."""
+    pinned = _displayed_root(cwd)
+    if pinned is not None:
+        try:
+            state = json.loads((Path(pinned) / ".claude" / "plan-progress.json").read_text(encoding="utf-8"))
+            if isinstance(state, dict):
+                return pinned, state
+        except (OSError, ValueError):
+            pass
     try:
         p = Path(cwd).resolve()
     except (OSError, ValueError):
@@ -274,6 +300,24 @@ def _exact_int(*vals):
     return None
 
 
+def _exact_usage_tokens(usage):
+    """input + cache_creation + cache_read tokens from one usage object, or None.
+
+    All present fields must be non-negative exact ints; output tokens and cumulative
+    totals are not part of the context reading. `input_tokens` must be present.
+    """
+    if not isinstance(usage, dict) or type(usage.get("input_tokens")) is not int:
+        return None
+    total = 0
+    for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+        val = usage.get(key)
+        if key in usage and val is not None:
+            if type(val) is not int or val < 0:
+                return None
+            total += val
+    return total
+
+
 def extract_payload(payload, cwd_default):
     """Return (facts, reason). facts is None on any refusal."""
     if not isinstance(payload, dict):
@@ -299,8 +343,8 @@ def extract_payload(payload, cwd_default):
     if not cwd or not os.path.isdir(cwd):
         return None, "cwd is not an existing directory"
     workspace_root = _first_str(ws.get("repo_root"), ws.get("root"), ws.get("workspace_root"),
-                                ws.get("current_dir"), payload.get("workspaceRoot"),
-                                payload.get("workspace_root"))
+                                ws.get("project_dir"), ws.get("current_dir"),
+                                payload.get("workspaceRoot"), payload.get("workspace_root"))
     if workspace_root is None and isinstance(payload.get("workspace"), str):
         workspace_root = payload.get("workspace")
     model = payload.get("model")
@@ -310,11 +354,16 @@ def extract_payload(payload, cwd_default):
     if not model:
         return None, "no model"
     cw = payload.get("context_window") if isinstance(payload.get("context_window"), dict) else {}
-    cu = payload.get("current_usage") if isinstance(payload.get("current_usage"), dict) else {}
-    tokens = _exact_int(cu.get("context_tokens"), cu.get("total_tokens"), cu.get("tokens"),
-                        cu.get("used_tokens"), cu.get("input_tokens"),
-                        cw.get("context_tokens"), cw.get("tokens_used"),
-                        payload.get("context_tokens"), payload.get("tokens_used"))
+    cu = payload.get("current_usage") if isinstance(payload.get("current_usage"), dict) else None
+    if cu is None and isinstance(cw.get("current_usage"), dict):
+        cu = cw["current_usage"]
+    tokens = _exact_usage_tokens(cu) if isinstance(cu, dict) else None
+    if tokens is None:
+        cu = cu if isinstance(cu, dict) else {}
+        tokens = _exact_int(cu.get("context_tokens"), cu.get("total_tokens"),
+                            cu.get("used_tokens"), cw.get("context_tokens"),
+                            cw.get("tokens_used"), payload.get("context_tokens"),
+                            payload.get("tokens_used"))
     if tokens is None and type(payload.get("current_usage")) is int:
         tokens = payload["current_usage"]
     if tokens is None or tokens < 0:
@@ -325,7 +374,8 @@ def extract_payload(payload, cwd_default):
     if window is None or window <= 0:
         return None, "no positive context window"
     limit = _exact_int(payload.get("compaction_limit"), payload.get("limit"),
-                       cw.get("compaction_limit"), cw.get("limit"))
+                       cw.get("compaction_limit"), cw.get("limit"),
+                       cu.get("compaction_limit"), cu.get("limit"))
     if limit is not None and (limit <= 0 or limit > window):
         limit = None
     return {"conversation_id": conv, "root_conversation_id": conv, "cwd": cwd,

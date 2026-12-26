@@ -36,6 +36,7 @@ CAPTURE = OUT / "scripts" / "usage-capture.py"
 PLAN_STATE = OUT / "skills" / "executing-plans" / "scripts" / "plan-state.py"
 RUN_CARD = OUT / "skills" / "executing-plans" / "scripts" / "run-card.py"
 ENVELOPE = OUT / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
+BIND = OUT / "scripts" / "session-bind.py"
 FAILS = []
 
 
@@ -78,7 +79,20 @@ def make_repo(root):
     assert plan_state(root, "transition", 1, "tr-1",
                       {"phase": "task", "stage": 1, "task": "1.2",
                        "task_desc": "Second"}).returncode == 0
+    bind_session(root)
     return json.loads((root / ".claude" / "plan-progress.json").read_text())
+
+
+def bind_session(repo, conversation="conv-1"):
+    payload = {
+        "conversationId": conversation, "rootConversationId": conversation,
+        "cwd": str(repo), "hookEventName": "PostToolUse",
+        "toolCall": {"id": "t1", "name": "run_command",
+                     "args": {"CommandLine": "python3 plan-state.py transition --phase task"}},
+    }
+    subprocess.run([sys.executable, "-B", str(BIND)], input=json.dumps(payload),
+                   capture_output=True, text=True, timeout=30,
+                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def bind(repo, conversation="conv-1"):
@@ -181,6 +195,49 @@ def main():
               card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
         rc, out, _ = run_hook(pre_payload(repo, comp2, invocation=3), OUT / "scripts")
         check("the new boundary also injects only once", out == {}, out)
+
+        # A boole-only boundary flag has no locator and does not pretend to prove a new
+        # boundary; the manual fallback covers that host shape.
+        plain = transcript(repo, [{"type": "user", "text": "go"}])
+        p_bool = pre_payload(repo, plain, invocation=4)
+        p_bool["summaryBoundary"] = True
+        rc, out, _ = run_hook(p_bool, OUT / "scripts")
+        check("a bare boolean boundary flag without a locator injects nothing", out == {}, out)
+
+        # A non-boolean locator is a reliable boundary; each locator injects once.
+        loc_repo = t / "locator"
+        make_repo(loc_repo)
+        bind(loc_repo)
+        plain_loc = transcript(loc_repo, [{"type": "user", "text": "go"}])
+        p_loc = pre_payload(loc_repo, plain_loc, invocation=5)
+        p_loc["summaryBoundary"] = "summary-42"
+        rc, out, _ = run_hook(p_loc, OUT / "scripts")
+        check("a non-boolean boundary locator injects the card once",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
+        rc, out, _ = run_hook(p_loc, OUT / "scripts")
+        check("the same locator on a later request does not inject again", out == {}, out)
+        p_loc2 = pre_payload(loc_repo, plain_loc, invocation=6)
+        p_loc2["summaryBoundary"] = "summary-43"
+        rc, out, _ = run_hook(p_loc2, OUT / "scripts")
+        check("a new locator injects once more",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
+
+        # Identical transcript boundary lines at different offsets are distinct boundaries.
+        same_repo = t / "same-line"
+        make_repo(same_repo)
+        bind(same_repo)
+        boundary = {"type": "compaction", "summary": "same text"}
+        same = transcript(same_repo, [boundary])
+        p_same = pre_payload(same_repo, same, invocation=7)
+        rc, out, _ = run_hook(p_same, OUT / "scripts")
+        check("identical-line boundary fixture injects once",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
+        with same.open("a") as fh:
+            fh.write(json.dumps(boundary) + "\n")
+        p_same2 = pre_payload(same_repo, same, invocation=8)
+        rc, out, _ = run_hook(p_same2, OUT / "scripts")
+        check("an identical boundary line appended later counts as a new boundary",
+              card_in(out).startswith("PLAN RUN IN FLIGHT"), out)
 
         # Manual fallback works with no supervisor and prints the correct card.
         e = {k: v for k, v in os.environ.items() if k != "PLANNING_SUPERVISOR_ID_CMD"}

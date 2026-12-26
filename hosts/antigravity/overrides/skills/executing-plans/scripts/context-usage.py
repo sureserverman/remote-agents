@@ -44,6 +44,7 @@ MAX_SCAN = 200
 # Core's gate-commit subject (`Stage N green`): a master's sub-plans may
 # prefix it `Sub-plan K`.
 GREEN_SUBJECT = re.compile(r"^(?:Sub-plan\s+(\d+)\s+)?Stage\s+(\d+)\s+green\b", re.I)
+_PROGRESS = pathlib.Path(__file__).resolve().with_name("plan-progress.py")
 
 # The two numbers of the context rule, each a percent of `limit`: hand off when the context
 # alone is above HANDOFF_PCT, or when it plus the last stage's cost is above FIT_PCT.
@@ -78,7 +79,7 @@ def _open_dir_chain(root):
 
 
 def read_store(root):
-    """The parsed <root>/.claude/plan-context-grok.json, or None for any failure: a
+    """The parsed <root>/.claude/plan-context.json, or None for any failure: a
     regular file owned by this user, at most 64 KiB, reached with no link followed."""
     fds = []
     try:
@@ -279,6 +280,26 @@ def record(payload, cwd=None, now=None):
         return False
 
 
+def _session_binding():
+    path = pathlib.Path(__file__).resolve().parents[3] / "scripts" / "session_binding.py"
+    try:
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("antigravity_session_binding", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def _bound(root, state, sid):
+    mod = _session_binding()
+    try:
+        return bool(mod and mod.binding_ok(root, state, sid))
+    except Exception:
+        return False
+
+
 def pick(store, root, env, model_arg=None, now=None):
     """(session_id, entry, None) for the top-level session bound to the exact run and
     worktree, else (None, None, why)."""
@@ -311,6 +332,9 @@ def pick(store, root, env, model_arg=None, now=None):
             continue
         if e.get("conversation_id") != sid or e.get("root_conversation_id") != sid:
             reasons.append(("foreign", f"session {sid}: not a top-level conversation"))
+            continue
+        if not _bound(root, state, sid):
+            reasons.append(("foreign", f"session {sid}: no successful state transition observed in this conversation (unbound or ambiguous)"))
             continue
         if env_conv and sid != env_conv:
             reasons.append(("foreign", f"session {sid}: different conversation is driving this run"))

@@ -32,18 +32,25 @@ Each skill is invoked by its bare slash name or discovered from its description:
 
 ## Agents
 
-`code-reviewer`, `architecture-researcher` and `design-handoff-reproducer` ship as
-Antigravity agents with explicit tool arrays and no model pin, so each runs on the
-session's model. `excludeDefaultComponents: true` keeps their context to their role.
+`code-reviewer`, `architecture-researcher`, `design-handoff-reproducer`, `goal-evaluator`
+and `general-worker` ship as Antigravity agents with explicit tool arrays and no model pin,
+so each runs on the session's model. `excludeDefaultComponents: true` keeps their context
+to their role; `code-reviewer` declares only `read_file` and `send_message`.
 
 ## Continuation (opt-in)
 
-The plugin wires one native Stop hook in its root `hooks.json`. Set
-`ANTIGRAVITY_PLAN_CONTINUE=1` to let an owned run continue an early normal stop once per
-bounded phase/stage/task window (`ANTIGRAVITY_PLAN_CONTINUE_MAX`, default 3);
-cancellations, errors, blocked/held runs, pending approvals and completed work always
-stop. The status-line sample binds the driving conversation to the exact run and
-worktree.
+The plugin wires a native Stop hook, a PreInvocation recovery hook and a PostToolUse
+session-bind hook in its root `hooks.json`. Set `ANTIGRAVITY_PLAN_CONTINUE=1` to let an
+owned run continue an early normal stop once per bounded phase/stage/task window
+(`ANTIGRAVITY_PLAN_CONTINUE_MAX`, default 3); cancellations, errors, blocked/held runs,
+pending approvals and completed work always stop. The `session-bind` hook binds a
+conversation only when it observes that session's own successful `plan-state.py`
+transition; the opt-in statusLine command must run
+`python3 <planning-plugin>/scripts/usage-capture.py --write` so the bound sample carries
+fresh `current_usage`/`context_window` numbers (a rounded `used_percentage` is never
+used). Until those two pieces are wired, the continuation and recovery hooks fail open
+(allow / no card), while manual `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
+and `context-usage.py --limit` remain explicit fallbacks.
 
 ## Recovery
 

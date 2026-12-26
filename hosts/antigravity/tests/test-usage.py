@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve()
 REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 OUT = REPO / "plugins" / "antigravity" / "planning"
 CAPTURE = OUT / "scripts" / "usage-capture.py"
+BIND = OUT / "scripts" / "session-bind.py"
 CU = OUT / "skills" / "executing-plans" / "scripts" / "context-usage.py"
 CORE_CU = REPO / "core" / "skills" / "executing-plans" / "scripts" / "context-usage.py"
 FAILS = []
@@ -58,7 +59,21 @@ def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=env)
 
 
-def make_repo(root, run_id="run-1", revision=3, branch="run"):
+def bind_session(repo, conversation="conv-1", command="python3 plan-state.py transition --phase task",
+                 root_conv=None):
+    payload = {
+        "conversationId": conversation, "rootConversationId": root_conv or conversation,
+        "cwd": str(repo), "hookEventName": "PostToolUse",
+        "toolCall": {"id": "t1", "name": "run_command",
+                     "args": {"CommandLine": command}},
+    }
+    r = subprocess.run([sys.executable, "-B", str(BIND)], input=json.dumps(payload),
+                       capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    return r.returncode == 0
+
+
+def make_repo(root, run_id="run-1", revision=3, branch="run", bind=True):
     root.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", "--template=", "-b", branch, str(root)], check=True)
     git(root, "commit", "-q", "--allow-empty", "-m", "base")
@@ -79,6 +94,8 @@ def make_repo(root, run_id="run-1", revision=3, branch="run"):
     }
     (root / ".claude").mkdir()
     (root / ".claude" / "plan-progress.json").write_text(json.dumps(state))
+    if bind:
+        bind_session(root)
     return state
 
 
@@ -196,6 +213,21 @@ def main():
               and Path(e["project_root"]).resolve() == repo.resolve()
               and e["branch"] == "run" and e["model"] == "gemini-test"
               and e["tokens"] == 500 and e["window"] == 1000, e)
+        # The real statusLine shape: current_usage carries input plus cache tokens,
+        # context_window.context_window_size is raw capacity, and the rounded
+        # used_percentage is never converted to tokens.
+        real = payload(repo, tokens=500, window=1000)
+        real["current_usage"] = {"input_tokens": 100, "cache_read_input_tokens": 250,
+                                 "cache_creation_input_tokens": 150,
+                                 "used_percentage": 50}
+        real["context_window"] = {"context_window_size": 1000,
+                                  "total_input_tokens": 99999,
+                                  "used_percentage": 50}
+        rc, out, _ = capture(repo, real)
+        e_real = read_store(repo)["sessions"]["conv-1"]
+        check("real input+cache token fields are summed exactly and cumulative totals ignored",
+              out.get("written") is True and e_real["tokens"] == 500
+              and e_real["window"] == 1000, (out, e_real))
         mode = stat.S_IMODE((repo / ".claude" / "plan-context.json").stat().st_mode)
         check("sidecar is private (0600)", mode == 0o600, oct(mode))
         rc, doc, err = cu(repo)
@@ -357,6 +389,40 @@ def main():
         check("capture refuses a symlinked .claude directory", out.get("written") is not True, out)
         rc, doc, _ = cu(repo2)
         check("reader refuses a symlinked .claude directory", doc.get("verdict") == "unknown", doc)
+
+    # 6. Session-to-run binding: capture alone is not enough; unbound or ambiguous
+    # conversations never give a measurement.
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        r = t / "unbound"
+        make_repo(r, bind=False)
+        rc, out, _ = capture(r, payload(r, tokens=500, window=1000))
+        check("capture stores a sample even before a transition was observed",
+              out.get("written") is True, out)
+        rc, doc, _ = cu(r)
+        check("a sample from a conversation with no observed state transition is unknown",
+              doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        check("a subagent stop or non-transition command never binds",
+              bind_session(r, root_conv="parent-9") and bind_session(r, command="python3 plan-state.py show"))
+        rc, doc, _ = cu(r)
+        check("after non-transition commands the sample is still unknown",
+              doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        check("session bindings need the state-bound transition hook", bind_session(r))
+        rc, doc, _ = cu(r)
+        check("after the hook observes a successful transition, the same sample is read",
+              doc.get("verdict") != "unknown" and doc.get("now") == 500, doc)
+        # A second top-level conversation bound to the same run makes it ambiguous.
+        check("a second conversation can be bound for ambiguity test", bind_session(r, "conv-2"))
+        rc, doc, _ = cu(r)
+        check("two conversations bound to one run are ambiguous and return unknown",
+              doc.get("verdict") == "unknown" and doc.get("now") is None, doc)
+        # Unbound foreign conversation with its own captured sample.
+        r2 = t / "foreign-conv"
+        make_repo(r2, bind=False)
+        capture(r2, payload(r2, conversation="conv-other", tokens=500, window=1000))
+        rc, doc, _ = cu(r2)
+        check("a foreign conversation's sample without its own transition is unknown",
+              doc.get("verdict") == "unknown", doc)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0

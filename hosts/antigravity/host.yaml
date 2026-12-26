@@ -16,34 +16,6 @@ rewrites:
 - glob: references/handoff-protocol.md
   pattern: \(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)
   replace: (on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)
-- glob: skills/executing-plans/references/session-handoff.md
-  pattern: '`\.\./scripts/context-usage\.py` reads this session''s transcript\s+\(`~/\.claude/projects/<cwd-slug>/<session>\.jsonl`\) and reports the exact context in use — the\s+last main-thread turn''s `input \+ cache_read \+ cache_creation` tokens, not a guess — against\s+the limit below, the point where Claude Code compacts, plus the context each `Stage N green`\s+commit in this session cost:'
-  replace: '`../scripts/context-usage.py` reads this session''s recorded usage and reports the exact
-
-    context in use — input, cache-read and cache-write tokens from the last main-thread turn,
-
-    not a guess — against the limit below, the point where this host compacts, plus the
-
-    context each `Stage N green` commit in this session cost:'
-- glob: skills/executing-plans/references/session-handoff.md
-  pattern: '\*\*The window\.\*\* `--window N` wins\. Next comes the live window: on Claude Code 2\.1\.288\+ the\s+planning mod has `\.claude/plan-context\.json`[\s\S]*?Gitignore it with the state file\.'
-  replace: '**The window.** `--window N` wins. Next comes the live window: when host status-line
-
-    telemetry or a planner writes `.claude/plan-context.json` beside the state file while the
-
-    pinned plan is in `preflight`, `task` or `gate` and not stale, that regular file supplies
-
-    the window only when its `session_id` matches this session, its `window` is a positive
-
-    integer, and its `updated` is under 15 minutes old. Links and non-regular files are
-
-    refused. Gitignore it with the state file.'
-- glob: skills/executing-plans/references/session-handoff.md
-  pattern: the tokens at which Claude Code compacts\s+this session
-  replace: the tokens at which this host compacts this session
-- glob: skills/executing-plans/references/session-handoff.md
-  pattern: '- \*\*Claude Code:\*\* the card arrives by itself\.[\s\S]*?`run-card\.py --root <repo root>`\.'
-  replace: '- **Antigravity:** `hooks.json` registers a `PreInvocation` adapter (`./scripts/run-card-hook.py`) that injects this card once on the first request after a reliable compaction/summary boundary in the bound top-level session, then records the boundary in `.claude/plan-recovery.json`; a foreign, held or ambiguous session gets none. Without a boundary signal or a supervisor, print it with `run-card.py --root <repo root>`; the card and resume work without any supervisor.'
 - glob: skills/*/SKILL.md
   pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
   replace: '\1
@@ -89,7 +61,7 @@ features:
   note: planned concurrent invoke_subagent calls and process-group cancellation; not yet exercised (provisional)
 - id: stop-continue
   status: equivalent
-  note: root hooks.json registers the native Stop adapter ./scripts/plan-continue.py; opt-in ANTIGRAVITY_PLAN_CONTINUE=1 maps core's classifier block to decision continue only for NO_TOOL_CALL early stops of a top-level session bound to the exact run/worktree; cancellations, limits, errors, pending approvals, blocked/held/finished runs, stale/malformed input and the phase/stage/task cap allow; durable 0600 counter with event replay dedup
+  note: root hooks.json registers the native Stop adapter ./scripts/plan-continue.py; opt-in ANTIGRAVITY_PLAN_CONTINUE=1 maps core's classifier block to decision continue only for NO_TOOL_CALL early stops of a top-level session bound to the exact run/worktree; cancellations, limits, errors, pending approvals, blocked/held/finished runs, stale/malformed input and the phase/stage/task cap allow; durable 0600 counter with event replay dedup (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
 - id: handoff-envelope
   status: native
   note: core handoff scripts ship unchanged in the plugin and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, as on every host
@@ -107,10 +79,10 @@ features:
   note: a local handoff pack only; connector discovery is probed in Stage 3 and a connected design tool is not claimed
 - id: context-usage
   status: equivalent
-  note: scripts/usage-capture.py records a bounded atomic private statusLine sample (conversationId==rootConversationId, project/worktree, branch, run_id, revision bound to a successful transition receipt, exact integer tokens/window, model, freshness); context-usage.py returns unknown for null, stale, foreign, disabled or wrong-model inputs and keeps core's 80/90 thresholds, limit_source, stage projection, close-out priority and owner rollover
+  note: scripts/usage-capture.py records a bounded atomic private statusLine sample (conversationId==rootConversationId, project/worktree, branch, run_id, revision bound to a successful transition receipt, exact integer tokens/window, model, freshness); context-usage.py returns unknown for null, stale, foreign, disabled or wrong-model inputs and keeps core's 80/90 thresholds, limit_source, stage projection, close-out priority and owner rollover (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
 - id: run-card
   status: equivalent
-  note: root hooks.json registers a PreInvocation adapter ./scripts/run-card-hook.py; it injects core run-card.py once on the first request after a reliable compaction/summary boundary in a top-level session bound to the exact run/worktree, records the boundary in .claude/plan-recovery.json (0600), suppresses foreign/held/ambiguous/stale sessions, ignores startup/token dips and fails open; manual run-card.py fallback needs no supervisor
+  note: root hooks.json registers a PreInvocation adapter ./scripts/run-card-hook.py; it injects core run-card.py once on the first request after a reliable compaction/summary boundary in a top-level session bound to the exact run/worktree, records the boundary in .claude/plan-recovery.json (0600), suppresses foreign/held/ambiguous/stale sessions, ignores startup/token dips and fails open; manual run-card.py fallback needs no supervisor (provisional — synthetic fixtures; live Antigravity payload/behavior must be reconciled at Stage 3)
 - id: commands
   status: equivalent
   note: skills are invoked by their bare slash names and utility routes use the bundled skills; the statusline setup route ships as a script (provisional)

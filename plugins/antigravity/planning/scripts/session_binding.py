@@ -14,6 +14,8 @@ import stat
 SCHEMA = "antigravity-plan-context.v1"
 MAX_STORE_BYTES = 64 * 1024
 MAX_BINDING_AGE_S = 12 * 3600
+BINDINGS = ".claude/plan-session-bindings.json"
+BINDING_SCHEMA = "antigravity-session-bindings.v1"
 FUTURE_S = 60
 STORE = "plan-context.json"
 
@@ -92,13 +94,67 @@ def write_json(root, rel, data, limit=MAX_STORE_BYTES):
     return _safe_write(root, rel, data, limit)
 
 
+
+def bindings_root(root, state):
+    """{conversation_id: entry} when the bindings file is valid, else None."""
+    doc = read_json(root, BINDINGS)
+    if not isinstance(doc, dict) or doc.get("schema") != BINDING_SCHEMA \
+            or not isinstance(doc.get("bindings"), dict):
+        return None
+    return doc["bindings"]
+
+
+def binding_ok(root, state, conversation):
+    """Positive session-to-run binding from a transition observed in that session.
+
+    There must be exactly one conversation bound to this run/project/branch, and that
+    conversation must be `conversation`. Two bound conversations are ambiguous -> False.
+    """
+    bindings = bindings_root(root, state)
+    if bindings is None:
+        return False
+    owner = state.get("owner") if isinstance(state.get("owner"), dict) else {}
+    state_branch = owner.get("branch") or state.get("branch")
+    state_root = owner.get("root") or state.get("root") or root
+    try:
+        root_real = os.path.realpath(root)
+        owner_root = os.path.realpath(state_root)
+    except OSError:
+        return False
+    valid = []
+    for cid, e in bindings.items():
+        if not isinstance(e, dict) or e.get("conversation_id") != cid \
+                or e.get("root_conversation_id") != cid:
+            continue
+        if e.get("run_id") != state.get("run_id") or e.get("branch") != state_branch:
+            continue
+        try:
+            if os.path.realpath(e.get("project_root") or "") != root_real or root_real != owner_root:
+                continue
+        except OSError:
+            continue
+        try:
+            ts = datetime.datetime.fromisoformat(str(e.get("updated", "")).replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                continue
+            age = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds()
+        except Exception:
+            continue
+        if age < -FUTURE_S or age > MAX_BINDING_AGE_S:
+            continue
+        valid.append(cid)
+    return valid == [conversation]
+
 def bound_entry(root, state, payload):
     """The top-level session entry bound to this exact run/worktree, or None."""
     conv = payload.get("conversationId") or payload.get("conversation_id")
     if not isinstance(conv, str) or not conv:
         return None
-    root_conv = payload.get("rootConversationId") or payload.get("root_conversation_id")
+    root_conv = (payload.get("rootConversationId") or payload.get("root_conversation_id")
+                 or payload.get("rootConversationID"))
     if root_conv is not None and root_conv != conv:
+        return None
+    if not binding_ok(root, state, conv):
         return None
     store = read_json(root, f".claude/{STORE}")
     if not isinstance(store, dict) or store.get("schema") != SCHEMA:
@@ -111,17 +167,19 @@ def bound_entry(root, state, payload):
     except OSError:
         return None
     e = (store.get("sessions") or {}).get(conv)
-    if not isinstance(e, dict) or e.get("enabled") is False:
+    if not isinstance(e, dict) or e.get("enabled") is False or e.get("disabled") is True:
         return None
     if e.get("conversation_id") != conv or e.get("root_conversation_id") != conv:
         return None
     if e.get("run_id") != state.get("run_id"):
         return None
     owner = state.get("owner") if isinstance(state.get("owner"), dict) else {}
-    if e.get("branch") != owner.get("branch"):
+    b_branch = owner.get("branch") or state.get("branch")
+    b_root = owner.get("root") or state.get("root") or root
+    if e.get("branch") != b_branch:
         return None
     try:
-        if os.path.realpath(owner.get("root") or "") != os.path.realpath(root):
+        if os.path.realpath(b_root) != os.path.realpath(root):
             return None
         if os.path.realpath(e.get("project_root") or "") != os.path.realpath(root):
             return None

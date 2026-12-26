@@ -31,7 +31,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 BRIEF_KEYS = ("role", "tools", "task", "diff", "scopes", "files", "stage_goal",
               "decisions", "stack_skill")
-READ_TOOLS = {"read_file", "search_web", "send_message"}
+READ_TOOLS = {"read_file", "send_message"}
 WRITE_TOOLS = {"write_file", "edit_file", "run_command"}
 MAX_BRIEF = 60000
 
