@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
 from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
 from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
@@ -175,9 +176,10 @@ def descriptor(
         hooks="opencode",
         runtime=_runtime(),
         activity=HOOK_LICENCE,
+        limits_source=LIMITS_SOURCE,
+        key_store=OpenCodeKeyStore(home if home is not None else Path.home()),
         # tmux's spelling, not Textual's: this set is handed to `tmux bind-key`/`send-keys`,
         # which knows `F2` and not `f2`.
-        limits_source=LIMITS_SOURCE,
         reserved_keys=frozenset({"F2"}),
         # Measured on 1.18.30 and 1.18.32 (`docs/acceptance-2026-09-22-composer-states.md`,
         # captures in `tests/fixtures/panes/opencode/`). The composer is the `┃` box closed by

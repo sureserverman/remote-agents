@@ -115,6 +115,10 @@ import typing
 #: It moved 29 -> 30 on 2026-12-23 by the plan `2026-12-23-pi-and-antigravity-sub-01-pi-plan.md`
 #: (Stage 3 gate), which grew the flags: `marks_unreported` says whether a row tells the owner that
 #: none of our hooks are in the agent's settings. Pi's does, and no other agent's yet.
+#: It moved 31 -> 32 on 2026-12-26 by the plan
+#: `2026-12-26-settings-and-limits-redesign-sub-02-limit-accounts-plan.md` (Task 3.2), which grew
+#: the capability half: `key_store` reads one provider's key from the agent's own login store, for
+#: the accounts the composition hands it to. A real `None`: an agent whose store holds no such key.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -139,6 +143,7 @@ _CAPABILITY_FIELDS = (
     "confirm_resume",
     "runtime",
     "limits_source",
+    "key_store",
     "remote_control_default",
     "program",
 )

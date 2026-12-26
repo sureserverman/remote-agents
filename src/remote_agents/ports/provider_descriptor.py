@@ -47,7 +47,7 @@ from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
-from remote_agents.ports.limit_account import RowLayout
+from remote_agents.ports.limit_account import KeySource, RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
@@ -1011,6 +1011,10 @@ class ProviderDescriptor:
     """The switch that decides whether, or from where, this provider's account limits are
     read, or None for a provider that has none (Codex's are always read, from its app server or
     its rollouts)."""
+
+    key_store: KeySource | None = None
+    """This agent's own login store, where it keeps a provider account's key, or None for an agent
+    whose store holds no such key. The composition hands it to the accounts it lists (DEC-200)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
     """The stored Remote Control default of this provider's next sessions, in its own settings file
