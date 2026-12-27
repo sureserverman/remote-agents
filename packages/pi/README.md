@@ -40,8 +40,8 @@ To upgrade, update the clone and reinstall or repoint the package; `/planning-di
 reports the version actually loaded. Pin the tested host CLI version, Pi 1.11.0, when
 reproducing a result; later releases are unverified. Disabling continuation is the
 default (opt in with `$PI_PLAN_CONTINUE=1`); removing a project package leaves global
-settings and unrelated project settings untouched. Live provider, TUI visual and
-connector behavior remain provisional until a signed-in run observes them.
+settings and unrelated project settings untouched. [Limits](#limits) says what a
+signed-in run has shown and what is still provisional.
 
 ## Skills
 
@@ -62,8 +62,8 @@ task, and the tool spawns a fresh installed Pi child with an isolated argv
 --no-mcp --no-approve` and a positive `--tools` allowlist) in a bounded pool (default
 two), parses JSON events, accounts usage, enforces disjoint write scopes, times out hung
 children and cancels whole process groups. Workers never commit; the parent alone
-integrates, ticks, commits and hands off. Live model dispatch is not exercised until the
-later qualification stage.
+integrates, ticks, commits and hands off. Signed-in runs have used `general-worker` and
+`code-reviewer`; the other three roles have not been exercised with a model.
 
 ## Context usage telemetry
 
@@ -198,5 +198,10 @@ instead of loading a partial toolset.
 ## Limits
 
 The repository's `docs/host-matrix.md` records every feature's status on each host.
-Live provider behavior, automatic compaction thresholds, TUI visuals and design
-connector behavior remain provisional until exercised in an authorized scratch run.
+One signed-in run on Pi 1.11.0, resumed once, took a small two-stage plan to its finish.
+It showed parallel workers, review and repair, one continuation, automatic compaction
+with the recovery card, the progress widget in tmux and a handoff to a new session.
+
+Still provisional: compaction at the default threshold (the run used a reduced one), a
+real supervisor starting the next session (a stand-in was used), other models and
+terminals, and any design connector. Local design packs import without a connector.
