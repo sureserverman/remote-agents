@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -19,7 +18,6 @@ from remote_agents.adapters.agents.codex.sessions import (
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
-from remote_agents.adapters.agents.thread_binding import thread_of
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.provider_descriptor import (
@@ -73,14 +71,13 @@ def descriptor() -> ProviderDescriptor:
         thread_permissions=daemon,
         # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less
         # than a preset is given.
-        turn_interrupt=lambda activity, resumed_from: CodexTurnInterrupt(
-            CodexThreadPermissions(timeout=3.0), partial(thread_of, activity), resumed_from
+        turn_interrupt=lambda activity, present_conversation: CodexTurnInterrupt(
+            CodexThreadPermissions(timeout=3.0), present_conversation
         ),
         # Read while an ask is shown, and once more for its answer, which is then waited for.
         ask_answers=lambda context: CodexAskAnswers(
             CodexThreadPermissions(timeout=5.0),
-            partial(thread_of, context.activity_directory),
-            context.resumed_from,
+            context.present_conversation,
         ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).

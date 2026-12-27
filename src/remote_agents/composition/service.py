@@ -136,6 +136,7 @@ from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
+    build_conversation_resolution,
     compose_backend,
     generation_binder,
     worktree_parts,
@@ -170,6 +171,7 @@ from remote_agents.ports.agent_activity import (
 )
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
+from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -243,6 +245,9 @@ _CLASSIFY_TIMEOUT_SECONDS = 12.0
 #: just-finished session has a message waiting; its only reads are the marker listing and, for
 #: each such session, one lookup of its waiting message.
 _FAST_CHECK_SECONDS = 2.5
+#: How often a helper's waiting question is acknowledged, on its own clock so the 3 s ack window
+#: never depends on a slow relay retry or the 30 s activity pass.
+_HELPER_ACK_POLL_SECONDS = 1.0
 #: How long after a "finished" activity a waiting message whose retry still queued it (busy, or
 #: a dialog) is re-checked. Claude draws "(running Stop hooks...)" until every Stop hook has run,
 #: and ours is one of them, so a retry on its record can land while that is still on screen:
@@ -339,6 +344,10 @@ class ServiceComposition:
     """Spool file names whose wake was already set, so one unread file wakes the pass once
     rather than on every fast tick (BL-185). Mutable on a frozen composition, like
     `relay_rechecks`."""
+
+    helper_ask_wakes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    """A helper ask file's name -> the ask token whose wake was already set. A helper asking
+    again under the same asker name has a new token, so the pass wakes for the new question."""
 
     limit_screen_watcher: LimitScreenWatcher | None = None
     """The pass that reads a limit stop off the pane of an agent that reports none, or None.
@@ -674,6 +683,14 @@ async def _serve_with_reconciliation(
         # the whole pass on the watcher would have delivered none of it.
         periodic.append(
             asyncio.create_task(_watch_activity_periodically(composition, activity_interval))
+        )
+    if composition.activity_directory is not None:
+        # A helper hook waits only 3 s for the service's acknowledgement; on its own 1 s clock
+        # it never waits on the relay's retry work or the fast-check tick.
+        periodic.append(
+            asyncio.create_task(
+                _acknowledge_helper_asks_periodically(composition, _HELPER_ACK_POLL_SECONDS)
+            )
         )
     if composition.prompt_relay is not None:
         # Its own clock, a fast one, for what a 30 s pass cannot see soon enough: a turn the
@@ -1250,6 +1267,7 @@ def build_permission_apply_pass(
     connection,
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1278,6 +1296,18 @@ def build_permission_apply_pass(
     def gave_up(session_id: str) -> bool:
         return bindings.state(session_id) in (PendingBinding.GAVE_UP, PendingBinding.UNTRUSTED)
 
+    resolve_conversation = None
+    if folder_for is not None:
+
+        async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
+            if record is None:
+                return None
+            return await asyncio.to_thread(bound_thread, str(session_id), str(record.profile_id))
+
+        resolve_conversation = build_conversation_resolution(
+            store, folder_for, activity_directory, binding=bound
+        )
+
     return PermissionApplyPass(
         SQLitePermissionBindings(connection),
         sessions=sessions_seen,
@@ -1294,6 +1324,7 @@ def build_permission_apply_pass(
         told_elsewhere=reported_by_its_rollover(SQLiteRolloverStore(connection)),
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
+        resolve_conversation=resolve_conversation,
     )
 
 
@@ -1796,11 +1827,15 @@ async def _check_waiting_turns_once(
     screen catches up with its Stop. A result that is still QUEUED is said to nobody: the owner
     was told it was queued, and a tick that changes nothing must not message them again.
 
+    A helper's waiting question is acknowledged here first and its activity pass woken once, so
+    it reaches the notice without waiting for the long activity interval (BL-181).
+
     An unmarked session with a message waiting and a spool file of its own wakes the activity
     pass instead of retrying here (BL-185): its "finished" event has arrived and is waiting to
     be drained, and that pass is the one place it may be acted on. Its file name is remembered
     so a record that stays unread wakes the pass once, not on every tick.
     """
+    await _acknowledge_helper_asks_once(composition)
     relay = composition.prompt_relay
     if relay is None:
         return
@@ -1830,6 +1865,54 @@ async def _check_waiting_turns_once(
         rechecks.pop(session_id, None)
         await _announce_relayed(composition, session_id, result)
     await _wake_activity_for_waiting_sessions(composition, relay, set(marked))
+
+
+async def _acknowledge_helper_asks_periodically(
+    composition: ServiceComposition, interval: float
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await _acknowledge_helper_asks_once(composition)
+        except Exception:
+            _LOG.exception("acknowledging helper asks failed")
+
+
+async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
+    """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
+
+    A wake is remembered by the ask file's name and the ask's own token: a helper asking again
+    under the same asker name writes the same file name with a new token, and that new question
+    wakes the pass again.
+    """
+    spool = getattr(composition, "activity_directory", None)
+    if spool is None:
+        return
+    try:
+        asks = acknowledge_helper_asks(spool)
+    except Exception:
+        _LOG.exception("acknowledging helper asks failed")
+        return
+    wake = getattr(composition, "activity_wake", None)
+    woken = getattr(composition, "helper_ask_wakes", None)
+    if wake is None or woken is None:
+        return
+    live: dict[str, str] = {}
+    for path in asks:
+        asked = waiting_ask(path)
+        if asked is None:
+            continue
+        try:
+            live[str(path.relative_to(spool))] = asked[0]
+        except ValueError:
+            continue
+    for name in [name for name in woken if name not in live]:
+        del woken[name]
+    for name, token in live.items():
+        if woken.get(name) == token:
+            continue
+        woken[name] = token
+        wake.set()
 
 
 async def _wake_activity_for_waiting_sessions(
@@ -2172,6 +2255,7 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
+        folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the

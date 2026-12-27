@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.100.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.101.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.100.0 bash
+  | REMOTE_AGENTS_VERSION=v0.101.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -837,7 +837,12 @@ section is the operator summary.
   withheld whole before any delete/enqueue with the owner's text kept, and a `steer` item is
   never replaced. **Interrupt** appears before the stops only for a verified running turn bound
   to its marker start time; it issues one provider interrupt and reports only the provider's own
-  confirmation, keeping the session open. OpenCode 2.5.1's command route was measured and is not
+  confirmation, keeping the session open and leaving its queue waiting. **Interrupt all** is a
+  second action beside it, offered only when the agent's control declares `interrupts_subagents`
+  and the session or a subagent is at work, including when its own turn has ended; its label
+  says it drops queued messages. One press ends the session's turn and every running descendant
+  (never a same-folder sibling), reports how many ended or that nothing was running, and puts
+  the cost on the label first (DEC-203). OpenCode 2.5.1's command route was measured and is not
   routed (name-only dispatch can be shadowed by a project template and has no immutable
   identifier); a `/` line is refused on the provider replacement route, and no surface offers
   a command row or text-to-command path.
@@ -1091,7 +1096,15 @@ only messages to it are refused, as they would be anyway.
 **Interrupt** ends the turn that is running and leaves the session open. Both surfaces offer it
 above the stops, only while a turn is known to be running. The button is bound to the turn it was
 drawn for; if that turn has ended and another has started, the press is refused and you refresh.
-One key or one request is sent, never two.
+One key or one request is sent, never two. **Interrupt all** is a second action beside it for a
+control that declares `interrupts_subagents` while its session or a subagent is at work
+(`at_work`, including when the session's own turn has ended): one press ends the session's turn
+and every running descendant by `parentID` — never a same-folder sibling — and answers with the
+count, or that nothing was running; the press is bound to the family its row showed and refuses
+another. Its label says it drops queued messages (DEC-203). Plain
+Interrupt keeps OpenCode's queue; measured on 2.6.7, a steering message or a message that starts
+a turn is lost with Interrupt all, while a `queue` item waiting behind a running parent turn
+stays in the inbox and runs on a later turn.
 
 | Agent | How the turn is ended | What to know |
 |---|---|---|
@@ -1099,8 +1112,8 @@ One key or one request is sent, never two.
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
 | Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
-| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
-| OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt follows the conversation the pane runs now: a trusted hook mark (the folder's one live Codex session and its latest mark), else the conversation it resumed, else its bound thread. After `/new` or `/resume` in the pane, Interrupt follows the new conversation; with another live Codex session in the same folder, or a mark it cannot trust, Interrupt is not offered and you act in the pane (DEC-202). |
+| OpenCode | its server | A subagent it started may work on: look at the session, or press **Interrupt all** to end the turn together with its subagents. The label warns that queued messages are dropped; plain Interrupt keeps the queue. See the OpenCode section on its queue and interrupt. |
 
 Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
 --provider claude`, `--provider grok`, `--provider opencode`, `--provider pi`, `--provider agy`): the hook is what says a turn started. Without it
@@ -1123,9 +1136,16 @@ this one time; only the session's page has **Always allow**, and only for OpenCo
 OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). What it needs:
 
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
-  shows the same question; whichever comes first wins. It waits for a day at most, and only for the
-  newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
-- **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
+  shows the same question; whichever comes first wins. It waits for a day at most. A helper agent's
+  question has its own asker's file and a 30-second wait: the notice says a helper agent asks and
+  that it waits 30 seconds, and its **Allow** and **Deny** buttons are there for that wait. When the
+  wait ends unanswered the buttons go and the notice says the question is in the pane. With the
+  service stopped, or its hook not acknowledged within 3 seconds, the hook leaves at once and only
+  the pane asks.
+- **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
+  ask is read and answered in the conversation the pane runs now (a trusted hook mark within its
+  two bounds, else the resumed conversation, else its bound thread); a mark it cannot trust has no
+  buttons (DEC-202).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long
@@ -1157,6 +1177,8 @@ and takes its place:
 - "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
   moment, look there: the pane's answer may have been first.
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
+- "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
+  unanswered; answer it in its pane.
 - "Nothing was sent: that request is no longer waiting."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
   Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
@@ -1170,7 +1192,10 @@ and takes its place:
 
 A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
 any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
-agent that Claude or Antigravity started have no buttons either, and the notice does not say why. For a file edit
+agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
+helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
+a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
+(DEC-192). For a file edit
 in OpenCode the notice names the file and not the change, because that is all the request says:
 open the session if you want to see it first. A button on an older notice answers nothing once
 another request has taken its place. Grok does not name its requests, so there is one exception: if

@@ -14,6 +14,8 @@ from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CANCEL_ROLLOVER,
     GRACEFUL_TIMEOUT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     NOTE_ROLLOVER,
     OWNERSHIP_LOST,
     OWNERSHIP_LOST_TURN_MAY_CONTINUE,
@@ -24,6 +26,8 @@ from remote_agents.application.session_actions import (
     available_actions,
     decline_trust_available,
     force_stop_failure,
+    interrupt_all_offered,
+    interrupt_all_sentence,
     notifiable,
     rollover_actions,
     rollover_outcome,
@@ -718,3 +722,38 @@ def test_a_single_program_profile_is_offered_by_its_id_whatever_the_program_fiel
         switch_on=True,
         open_state=None,
     ) == (ROLLOVER,)
+
+
+# Interrupt all: a second action beside Interrupt, offered while the family works -------------
+
+
+def test_interrupt_all_has_its_own_label_and_names_the_dropped_queue() -> None:
+    assert INTERRUPT_ALL == "interrupt-all"
+    assert INTERRUPT_ALL != "interrupt"
+    assert "Interrupt all" in INTERRUPT_ALL_LABEL
+    assert "queued" in INTERRUPT_ALL_LABEL
+    assert "drop" in INTERRUPT_ALL_LABEL.casefold()
+
+
+@pytest.mark.parametrize(
+    ("state", "family", "expected"),
+    [
+        (SessionState.RUNNING, True, True),
+        (SessionState.RUNNING, False, False),
+        (SessionState.RUNNING, None, False),
+        (SessionState.PRESERVED, True, False),
+        (SessionState.STOP_REQUESTED, True, False),
+        (SessionState.ENDED, True, False),
+    ],
+)
+def test_interrupt_all_is_offered_only_while_the_family_is_at_work(state, family, expected) -> None:
+    assert interrupt_all_offered(state, family) is expected
+
+
+def test_the_interrupt_all_sentences_give_the_count_and_the_nothing_running_answer() -> None:
+    assert "Nothing was running" in interrupt_all_sentence(0)
+    assert "3" in interrupt_all_sentence(3)
+    assert interrupt_all_sentence(3) != interrupt_all_sentence(0)
+    refused = interrupt_all_sentence(None)
+    assert "confirm" in refused
+    assert "Nothing was running" not in refused

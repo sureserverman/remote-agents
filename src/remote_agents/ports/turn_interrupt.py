@@ -3,7 +3,7 @@
 One question and one act for an agent reached without an `AgentControl`: over its own server by
 the turn's id (Codex), or with the one key its screen was measured to take (`InterruptKey`, sent
 by the terminal under its key lock). A turn is named by when it started, as `AgentControl` names
-it: what was offered for one turn must not end the next (DEC-155).
+it: what was offered for one turn must not end the next (DEC-191).
 """
 
 from __future__ import annotations
@@ -16,8 +16,26 @@ from typing import Protocol
 
 from remote_agents.domain.models import SessionId
 
-#: The conversation a session was started to resume, or None for one started fresh.
-ResumedFrom = Callable[[SessionId], Awaitable[str | None]]
+
+#: What the pane's mark or fallback names, and why a mark that exists cannot be addressed.
+#: A refusal never falls back to the resumed conversation or the binding.
+@dataclass(frozen=True, slots=True)
+class ConversationResolution:
+    thread: str | None = None
+    refusal: str | None = None
+    from_mark: bool = False
+    marked_at: datetime | None = None
+    """When the trusted mark was written, for the permission pass's restart check."""
+
+
+#: Every refusal reason starts with this, so a transient refusal can be retried once it clears.
+UNTRUSTED_CONVERSATION_PREFIX = "its conversation mark cannot be trusted"
+
+
+#: The conversation the session's pane runs now, or None when no control may address one.
+#: A trusted hook mark wins; with no mark, the resumed conversation and then the thread the
+#: session's binding names are used as before; a mark that cannot be trusted answers None.
+type PresentConversation = Callable[[SessionId], Awaitable[str | None]]
 
 
 class InterruptOutcome(StrEnum):

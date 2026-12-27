@@ -123,6 +123,16 @@ vocabulary the owner learns once and meets on every surface.
 
 INTERRUPT_LABEL = "Interrupt"
 
+INTERRUPT_ALL = "interrupt-all"
+"""Ending the running turn together with every subagent of the session.
+
+A second action beside Interrupt, for an agent whose control declares `interrupts_subagents`:
+it ends the family in one press and says how many conversations ended. Its label names the
+cost — a message waiting in OpenCode's queue can be dropped with the family.
+"""
+
+INTERRUPT_ALL_LABEL = "Interrupt all - drops queued messages"
+
 RECONNECT = "reconnect"
 """Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
 
@@ -172,7 +182,7 @@ def interrupt_offered(state: SessionState, turn_running: bool, started_at: objec
 
     **The turn's identity is required too**, and it is why this takes a start time rather than
     a bare flag. A control drawn for turn A must not stop turn B that began after A finished;
-    with no identity to bind, the surface offers nothing (DEC-155).
+    with no identity to bind, the surface offers nothing (DEC-191).
     """
     return state is SessionState.RUNNING and turn_running and started_at is not None
 
@@ -185,6 +195,31 @@ def interrupt_sentence(outcome: InterruptOutcome) -> str:
     could not trust.
     """
     return _INTERRUPT_SENTENCES[outcome]
+
+
+def interrupt_all_offered(
+    state: SessionState, family_running: bool | tuple[str, ...] | None
+) -> bool:
+    """Whether a surface may offer Interrupt all right now.
+
+    Both facts are required: the session is RUNNING and its agent's control answered with the
+    working family (or True for a simple double). The own turn may already have ended while a
+    subagent still works, which is exactly the case this second action exists for.
+    """
+    return state is SessionState.RUNNING and bool(family_running)
+
+
+def interrupt_all_sentence(count: int | None) -> str:
+    """The shared result sentence for Interrupt all: the count, or the refusal."""
+    if count is None:
+        return (
+            "Interrupt all was not sent: the family changed, no work was running, or the agent "
+            "did not confirm. Look at the session before you try again."
+        )
+    if count == 0:
+        return "Nothing was running, so nothing was interrupted."
+    noun = "conversation" if count == 1 else "conversations"
+    return f"Interrupted {count} running {noun}. The session is still open."
 
 
 _FORCEABLE = frozenset(

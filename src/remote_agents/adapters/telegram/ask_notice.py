@@ -22,6 +22,8 @@ from remote_agents.application.ask_answers import (
     shown_whole,
 )
 from remote_agents.application.ask_text import (
+    HELPER_ASK_NOTE,
+    HELPER_IN_THE_PANE,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
     whole_request,
@@ -79,6 +81,8 @@ def request_markup(ask: PendingPermission) -> str | None:
     if shown is None or action is None or "\n" in action:
         return None
     markup = f"<b>{REQUEST_TITLE}: {escape(action)}</b>\n<pre>{escape(shown)}</pre>"
+    if ask.asker is not None:
+        markup += f"\n<i>{escape(HELPER_ASK_NOTE)}</i>"
     return markup if _utf16_units(markup) <= _REQUEST_UNITS else None
 
 
@@ -222,7 +226,8 @@ class AskBook:
             return
         if reading.pending is None:
             if ask.waiting:
-                self._settle(ask, IN_THE_PANE)
+                helper = ask.pending is not None and ask.pending.asker is not None
+                self._settle(ask, HELPER_IN_THE_PANE if helper else IN_THE_PANE)
             ask.over = True
         elif reading.pending == ask.pending:
             if ask.said in (IN_THE_PANE, NO_LONGER_WAITING):  # it was only out of sight

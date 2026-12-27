@@ -679,11 +679,17 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
     # 30 -> 39 the same day: `project_sessions.py`'s five and `session_form.py`'s four. The
     # architecture page listed both modules as covered here while the tuple above did not.
-    assert len(names) == 38, (
-        f"the shared use-case modules now define {len(names)} public names, not 38. Adding one "
+    # 39 -> 40 on 2026-12-27: `session_actions.interrupt_all_offered` and
+    # `interrupt_all_sentence`, the Interrupt all row's availability and its count words
+    # (DEC-203); both surfaces ask the same question and say the same thing.
+    # (The count was 38 here while that comment already said 39; 40 is the measured count
+    # after the two Interrupt all names landed.)
+    assert len(names) == 40, (
+        f"the shared use-case modules now define {len(names)} public names, not 40. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )
+    assert {"interrupt_all_offered", "interrupt_all_sentence"} <= names
     assert {"resolve_stop", "dispatch_stop", "execute_stop"} <= names
     # The 19th, noticed here as intended: declining the folder-trust question is lifecycle
     # policy both surfaces ask rather than either one deciding (DEC-029), so it belongs to

@@ -12,10 +12,19 @@ import re
 from unicodedata import bidirectional
 
 from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.ask_spool import HELPER_WAIT_SECONDS
 from remote_agents.ports.terminal_text import encodable_text
 
 #: What one approval view may carry. Beyond it a surface cannot show the request faithfully.
 ASK_TEXT_LIMIT = 1500
+
+#: A helper's question on both surfaces: who asks and how long the notice can be answered.
+HELPER_ASK_NOTE = (
+    f"A helper agent asks. It waits {HELPER_WAIT_SECONDS} seconds for an answer; "
+    "after that, the question is in the pane."
+)
+#: When a helper's wait ends unanswered: the question is then the pane's to show.
+HELPER_IN_THE_PANE = "The wait is over. The question is in the pane."
 
 #: Each answer's name, on its button or row and in the sentence that reports it, on both surfaces.
 PERMISSION_LABELS = {

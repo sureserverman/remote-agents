@@ -110,6 +110,8 @@ class PendingPermission:
     generation: str = field(default="", repr=False)
     payload_digest: str = field(default="", repr=False)
     """The patterns an "always allow" would grant. Part of what the owner is agreeing to."""
+    asker: str | None = None
+    """For a helper agent's question, its asker's name: a digest, never the agent id."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +202,13 @@ class QueuedItem:
 class AgentControl(Protocol):
     """One provider's asks, answerable without a pane."""
 
+    interrupts_subagents: bool
+    """Whether this control declares `interrupt_all` (DEC-122).
+
+    A control without the declaration is never asked for its family; absence is declared, never
+    guessed from the presence of a method.
+    """
+
     async def working(self, session_id: SessionId) -> bool | None:
         """Whether this session has work running: True, False, or None when unknown.
 
@@ -215,6 +224,15 @@ class AgentControl(Protocol):
 
         `working` is about the session's own turn, which can be over while a subagent works on.
         This one is for a caller about to take the session's server away.
+        """
+        ...
+
+    async def family_at_work(self, session_id: SessionId) -> tuple[str, ...] | None:
+        """The same family as `at_work`, naming the conversations working now, or None.
+
+        An empty tuple is known idle; None is unknown. A surface binds an Interrupt all press
+        to the family it drew, so it passes this back as `expected` and a different family is
+        refused rather than interrupted.
         """
         ...
 
@@ -250,7 +268,7 @@ class AgentControl(Protocol):
 
         The provider has no turn identifier on its API, so the turn's own marker is what an
         interrupt can be bound to: a control drawn for turn A must not stop turn B that began
-        after A finished (DEC-155). None means the provider keeps no such record, and a
+        after A finished (DEC-191). None means the provider keeps no such record, and a
         surface then offers no interrupt rather than one it cannot aim.
         """
         ...
@@ -264,6 +282,14 @@ class AgentControl(Protocol):
 
         This is not a stop. Nothing about the session record changes, the pane stays
         attachable and an unsent draft stays where the owner left it.
+        """
+        ...
+
+    async def interrupt_all(self, session_id: SessionId) -> int | None:
+        """End this session's turn and every subagent of it, and return how many it ended.
+
+        Only called on a control that declares `interrupts_subagents`. None when the family
+        could not be read or its end was not confirmed; 0 when nothing was running.
         """
         ...
 

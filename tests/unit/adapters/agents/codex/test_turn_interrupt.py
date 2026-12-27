@@ -40,27 +40,24 @@ def _daemon(turns, *, interrupt=None, status="active") -> FakeDaemon:
     return FakeDaemon(answer)
 
 
-def _resumed(source: str | None = None):
-    async def resumed_from(_session) -> str | None:
+def _present(source: str | None = None):
+    asked: list[str] = []
+
+    async def present_conversation(session) -> str | None:
+        asked.append(str(session))
         return source
 
-    return resumed_from
+    return present_conversation, asked
 
 
 def _interrupt(
     daemon: FakeDaemon,
-    thread: str | None = THREAD,
+    present: str | None = THREAD,
     timeout: float = 5.0,
-    resumed: str | None = None,
 ):
     client, _ = _client(daemon.path, timeout=timeout)
-    asked: list[str] = []
-
-    def thread_of(session: str) -> str | None:
-        asked.append(session)
-        return thread
-
-    return CodexTurnInterrupt(client, thread_of, _resumed(resumed)), asked
+    present_conversation, asked = _present(present)
+    return CodexTurnInterrupt(client, present_conversation), asked
 
 
 def _sent(daemon: FakeDaemon, method: str) -> list[dict]:
@@ -79,12 +76,21 @@ async def test_the_running_turn_is_ended_by_its_thread_and_its_id() -> None:
 
 
 async def test_a_resumed_session_s_turn_is_the_one_in_the_thread_it_resumed() -> None:
-    """No binding is asked for one, so it had no Interrupt, as every session a restart resumes."""
+    """With no mark, the present conversation is the thread it resumed."""
     async with _daemon([RUNNING]) as daemon:
-        codex, _ = _interrupt(daemon, thread=None, resumed=THREAD)
+        codex, _ = _interrupt(daemon, present=THREAD)
         assert await codex.running_turn(SESSION) == STARTED
         assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.INTERRUPTED
         assert _sent(daemon, "turn/interrupt") == [{"threadId": THREAD, "turnId": TURN}]
+
+
+async def test_a_trusted_mark_addresses_the_marked_thread_not_the_resumed_id() -> None:
+    marked = "01a2a19e-0000-7000-8000-000000000001"
+    async with _daemon([RUNNING]) as daemon:
+        codex, _ = _interrupt(daemon, present=marked)
+        assert await codex.running_turn(SESSION) == STARTED
+        assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.INTERRUPTED
+        assert _sent(daemon, "turn/interrupt") == [{"threadId": marked, "turnId": TURN}]
 
 
 @pytest.mark.parametrize(
@@ -111,7 +117,7 @@ async def test_with_no_running_turn_nothing_is_offered_or_sent(status, turns) ->
 
 async def test_a_session_bound_to_no_thread_asks_the_daemon_nothing() -> None:
     async with _daemon([RUNNING]) as daemon:
-        codex, _ = _interrupt(daemon, thread=None)
+        codex, _ = _interrupt(daemon, present=None)
         assert await codex.running_turn(SESSION) is None
         assert await codex.interrupt_turn(SESSION, STARTED) is InterruptOutcome.ALREADY_DONE
         assert daemon.connections == 0
@@ -170,5 +176,5 @@ async def test_a_daemon_that_never_answers_is_given_up_on(tmp_path: Path) -> Non
         daemon.path.unlink(missing_ok=True)
         hung = await asyncio.start_unix_server(silent, path=str(daemon.path))
         with pytest.raises(ThreadPermissionsError, match="timed out"):
-            await CodexTurnInterrupt(client, lambda _s: THREAD, _resumed()).running_turn(SESSION)
+            await CodexTurnInterrupt(client, _present(THREAD)[0]).running_turn(SESSION)
         hung.close()

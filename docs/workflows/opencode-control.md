@@ -188,14 +188,16 @@ failure alert remains unclaimed.
 ## WF-OC-003 — Relay, provider queue, interrupt and command refusal
 
 - **Entry:** Session detail's **Send message** relay, provider queue block with cancel and
-  replacement, **Interrupt** row and stop actions on both surfaces; `application/prompt_relay.py`,
-  `application/session_queue.py`, `application/services.py` (`queued`, `cancel_queued`,
-  `replace_queued`, `interrupt`), `ports/prompt_rules.py` and
-  `adapters/agents/opencode/{control,api}.py`.
+  replacement, **Interrupt** and **Interrupt all** rows and stop actions on both surfaces;
+  `application/prompt_relay.py`, `application/session_queue.py`, `application/services.py`
+  (`queued`, `cancel_queued`, `replace_queued`, `interrupt`, `at_work`, `interrupt_all`),
+  `ports/prompt_rules.py` and `adapters/agents/opencode/{control,api}.py`.
 - **Preconditions:** A running managed OpenCode 2 session with a verified conversation root and
   a reachable server for provider routes; the relay additionally needs a readable composer
   and an empty idle composer to type; interrupt needs a verified running turn marker and busy
-  screen; stop uses the existing lifecycle. OpenCode 1 keeps the relay's existing screen rules
+  screen; interrupt all needs a control that declares `interrupts_subagents` and a family at
+  work (`at_work`, including when the session's own turn has ended); stop uses the existing
+  lifecycle. OpenCode 1 keeps the relay's existing screen rules
   and has no provider queue/interrupt routes.
 - **Steps:**
   1. **Relay.** An idle session pastes the bounded text into a freshly captured empty composer
@@ -225,8 +227,21 @@ failure alert remains unclaimed.
      the session lock; a changed or absent turn is refused as stale and interrupts nothing. One
      provider `POST /interrupt` is issued, and only the provider's own
      `{"interrupted": true}` is reported as Interrupted. The session stays running, the pane
-     is untouched, and an unconfirmed reply is not dressed up as success.
-  5. **Commands never executed.** OpenCode 2.5.1's command route was measured and is not
+     is untouched, and an unconfirmed reply is not dressed up as success. It ends the turn of
+     the session's own conversation and keeps its queue: a subagent it started may work on.
+  5. **Interrupt all.** A second action beside Interrupt, offered only when the control
+     declares `interrupts_subagents` and `at_work` is True for the session or a subagent of it
+     — including when the session's own turn has ended. One press calls `interrupt_all`, which
+     uses `OpenCodeApi.interrupt_family`: it polls the active family, interrupts the session
+     and every running descendant by `parentID` at most once a second, never a same-folder
+     sibling, and stops after two quiet readings inside the 5 s deadline. The press is bound to
+     the family its row showed; another family is refused. It returns how many conversations
+     ended, or says nothing was running; the label is the shared
+     `Interrupt all - drops queued messages`. Measured on 2.6.7 for the shared and the private
+     server: calls are under 30 ms, the loop takes 1.6–2.1 s, a steering message or a message
+     that starts a turn is lost, and a `queue` item behind a running parent turn stays in the
+     inbox for a later turn (DEC-203).
+  6. **Commands never executed.** OpenCode 2.5.1's command route was measured and is not
      routed: discovery names carry no immutable provider identifier, a project template can
      shadow a built-in name, a 204 does not prove completion or a clear composer, and invalid
      names/payloads answer 404/400. No surface offers a command row, picker, callback or
@@ -236,16 +251,20 @@ failure alert remains unclaimed.
      provider command route, and nothing retries an uncertain mutation blindly.
 - **Postconditions:** A message reaches the agent once through the intended path; provider and
   local queues remain separate and correctly owned; cancellation/replacement never claims a
-  confirmation OpenCode cannot give; a stale interrupt affects no newer turn; no command is
-  run from a message.
+  confirmation OpenCode cannot give; a stale interrupt affects no newer turn; `Interrupt all`
+  ends the session and every descendant and answers with the count or that nothing ran; no
+  command is run from a message.
 - **Side effects:** Existing guarded paste/Enter, local deferred row, one provider inbox delete
   and/or enqueue where the provider allows it, one interrupt call, or one refusal with text
-  retained. No slash-command route or shell.
+  retained. `Interrupt all` issues one or more interrupt calls until the family is quiet; it
+  leaves a same-folder sibling alone and its label warns that queued messages are dropped. No
+  slash-command route or shell.
 - **Failure states and unavailable paths:** No server (including old standalone
   sessions) or unreadable inbox leaves provider queue/cancel/replace unavailable; a `steer`
   item is not replaceable; changed/delivered item is `changed`/`gone`; OpenCode cancel and
   replacement are `uncertain`; refusal text keeps the draft; interrupt is stale, not running,
-  already done, unknown or unavailable with a distinct sentence; unsupported command is
+  already done, unknown or unavailable with a distinct sentence; interrupt all is not offered
+  without a declaring control and family work, and an unconfirmed family end says so; unsupported command is
   refused, not guessed. Negative command coverage is pinned in
   `docs/acceptance-2026-12-16-opencode-commands-not-routed.md`; the positive command case is
   **NOT COVERED** and recorded as the plan's original refusal exception.
@@ -257,16 +276,22 @@ failure alert remains unclaimed.
   licensed by WF-OC-001/002.
 - **Confirmation and invariants:** Send is one confirmed relay action; Cancel/replacement are
   explicit actions whose outcome sentences distinguish confirmed, uncertain and partial; an
-  interrupt is one deliberate press and never a stop. No message is silently duplicated,
+  interrupt and interrupt all are one deliberate press each and never a stop (DEC-169; only a
+  force stop asks). `Interrupt all` is a second action beside `Interrupt`, never a widening of
+  it, and is offered only for a declaring control with family work; plain `Interrupt` keeps
+  its queue (DEC-203). No message is silently duplicated,
   retried, reinterpreted or converted into a command; no provider item is acted on after it
   changed.
 - **State ownership:** The provider owns its inbox items and running turn. This service owns
   the local deferred message, session lock, turn marker and idempotency claim; surfaces own
-  only the bound row/handle and the typed replacement text.
+  only the bound row/handle and the typed replacement text. The family loop runs over the
+  provider's active map and parent links through `OpenCodeApi.interrupt_family`.
 - **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; queue and
   interrupt decision tables, both-surface contract suites and the live queue-race replay
   (`tests/live/test_opencode_queue_race.py`) pass. Positive command execution remains not
-  covered by design.
+  covered by design. Updated 2026-12-27 for `Interrupt all` (backlog-sweep Sub-plan 3,
+  Task 2.4): `docs/acceptance-opencode-interrupt-all.md`, both engines measured on 2.6.7, and
+  the control, service and both-surface tests.
 
 ## WF-OC-004 — OpenCode host pairing
 

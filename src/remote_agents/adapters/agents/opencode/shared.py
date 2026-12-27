@@ -316,21 +316,14 @@ class SharedOpenCodeServers:
         if self._owners.owner(conversation) not in (None, str(session_id)):
             return False
         api = OpenCodeApi(address)
-        asked: dict[str, float] = {}
-        quiet = False
-        deadline = time.monotonic() + _END_TURN_SECONDS
-        while True:
-            found = await api.at_work(conversation)
-            if found == () and quiet:
-                return True
-            quiet = found == ()
-            for each in found or ():
-                if time.monotonic() - asked.get(each, float("-inf")) >= _INTERRUPT_AGAIN_SECONDS:
-                    await api.interrupt(each)
-                    asked[each] = time.monotonic()
-            if time.monotonic() >= deadline:
-                return False
-            await asyncio.sleep(_QUIET_SECONDS if quiet else 0.05)
+        ended = await api.interrupt_family(
+            conversation,
+            deadline_seconds=_END_TURN_SECONDS,
+            quiet_seconds=_QUIET_SECONDS,
+            interrupt_again_seconds=_INTERRUPT_AGAIN_SECONDS,
+            require_confirmed_interrupts=False,
+        )
+        return ended is not None
 
     async def stop(self, session_id: SessionId, *, failed_launch: bool = False) -> None:
         """Remove this session's binding, unless its turn is known to be running still.

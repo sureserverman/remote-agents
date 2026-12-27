@@ -84,7 +84,7 @@ def codex_answers(
 ) -> CodexAskAnswers:
     client, _ = _client(daemon.path, timeout=2.0)
 
-    async def resumed_from(_session) -> str | None:
-        return resumed
+    async def present_conversation(_session) -> str | None:
+        return resumed if resumed is not None else thread
 
-    return CodexAskAnswers(client, lambda _session: thread, resumed_from)
+    return CodexAskAnswers(client, present_conversation)

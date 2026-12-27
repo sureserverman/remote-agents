@@ -16,6 +16,7 @@ import base64
 import contextlib
 import http.client
 import json
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
@@ -31,6 +32,16 @@ Call = Callable[[str, str, Mapping[str, object] | None], Awaitable[tuple[int, ob
 
 #: A wedged server must cost a bounded call, not a hung surface.
 REQUEST_TIMEOUT_SECONDS = 5.0
+
+#: How long ending a conversation and its family may take before it is unconfirmed.
+END_TURN_SECONDS = 5.0
+
+#: How long nothing may run before a turn counts as ended.
+QUIET_SECONDS = 0.3
+
+#: When to interrupt again what still runs: a subagent's end wakes its parent, which may start
+#: a turn of its own.
+INTERRUPT_AGAIN_SECONDS = 1.0
 
 
 @dataclass
@@ -205,6 +216,52 @@ class OpenCodeApi:
         return (
             status == 200 and isinstance(document, Mapping) and document.get("interrupted") is True
         )
+
+    async def interrupt_family(
+        self,
+        conversation: str,
+        *,
+        deadline_seconds: float | None = None,
+        quiet_seconds: float | None = None,
+        interrupt_again_seconds: float | None = None,
+        require_confirmed_interrupts: bool = True,
+    ) -> int | None:
+        """Interrupt this conversation and every running descendant until nothing runs.
+
+        Returns how many conversations were ended, or None when that could not be confirmed
+        (the active map could not be read, or something was still running at the deadline).
+        A descendant's interruption wakes its parent, which may start another turn; the loop
+        interrupts whatever still runs until two quiet readings in a row.
+        """
+        deadline = time.monotonic() + (
+            END_TURN_SECONDS if deadline_seconds is None else deadline_seconds
+        )
+        quiet_after = QUIET_SECONDS if quiet_seconds is None else quiet_seconds
+        again_after = (
+            INTERRUPT_AGAIN_SECONDS if interrupt_again_seconds is None else interrupt_again_seconds
+        )
+        asked: dict[str, float] = {}
+        confirmed: set[str] = set()
+        unconfirmed: set[str] = set()
+        quiet = False
+        while True:
+            found = await self.at_work(conversation)
+            if found == () and quiet:
+                if require_confirmed_interrupts and unconfirmed:
+                    return None
+                return len(confirmed)
+            quiet = found == ()
+            for each in found or ():
+                if time.monotonic() - asked.get(each, float("-inf")) >= again_after:
+                    if await self.interrupt(each):
+                        confirmed.add(each)
+                        unconfirmed.discard(each)
+                    else:
+                        unconfirmed.add(each)
+                    asked[each] = time.monotonic()
+            if time.monotonic() >= deadline:
+                return None
+            await asyncio.sleep(quiet_after if quiet else 0.05)
 
     async def enqueue(self, conversation: str, text: str, *, token: str, delivery: str) -> bool:
         """Hold a message in this session's inbox (measured: 200 with the created item).

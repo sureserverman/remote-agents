@@ -44,6 +44,7 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
+    HELPER_ASK_NOTE,
     PERMISSION_CHANGED,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
@@ -66,6 +67,8 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL,
     INTERRUPT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
     RECONNECT,
     RECONNECT_LABEL,
@@ -76,6 +79,8 @@ from remote_agents.application.session_actions import (
     RemoteControlDirection,
     available_actions,
     explain_state,
+    interrupt_all_offered,
+    interrupt_all_sentence,
     interrupt_offered,
     interrupt_sentence,
     remote_control_available,
@@ -1969,6 +1974,7 @@ class SessionDetailScreen(ChoiceScreen):
         #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
         #: that has since been replaced. None when no row was drawn.
         self._interrupt_started: object | None = None
+        self._interrupt_all_expected: tuple[str, ...] | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2107,6 +2113,7 @@ class SessionDetailScreen(ChoiceScreen):
         self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
+        family_running = await self._family_at_work(record)
         stuck = (
             form is None
             and permission is None
@@ -2164,6 +2171,7 @@ class SessionDetailScreen(ChoiceScreen):
             stuck,
             permission,
             screen_reading,
+            family_running=family_running,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2255,6 +2263,7 @@ class SessionDetailScreen(ChoiceScreen):
         stuck: bool = False,
         permission: PendingPermission | None = None,
         screen_reading: str | None = None,
+        family_running: tuple[str, ...] | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2295,6 +2304,8 @@ class SessionDetailScreen(ChoiceScreen):
                     entries.append(
                         (PERMISSION_GRANT_ENTRY, Content(f"Always allow would permit: {grants}"))
                     )
+            if permission.asker is not None:
+                entries.append((PERMISSION_HELPER_ENTRY, Content(HELPER_ASK_NOTE)))
         # A question that only a pane can answer is a fact too, in the bot's words: the form is
         # pending but this project has no measured way to fill it (several values, or nothing
         # to fill), so the row says so rather than offering a press that would refuse itself.
@@ -2382,6 +2393,11 @@ class SessionDetailScreen(ChoiceScreen):
         self._interrupt_started = turn_started
         if interrupt_offered(record.state, turn_running, turn_started):
             entries.append((INTERRUPT, INTERRUPT_LABEL))
+        self._interrupt_all_expected = (
+            family_running if interrupt_all_offered(record.state, family_running) else None
+        )
+        if self._interrupt_all_expected is not None:
+            entries.append((INTERRUPT_ALL, INTERRUPT_ALL_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
             for action in available_actions(record.state, record.orphan_provenance)
@@ -2398,6 +2414,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.answer_permission(PERMISSION_KEYS[key])
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key == INTERRUPT_ALL:
+            await self.show_interrupt_all()
         elif key == RECONNECT:
             await self.confirm_reconnect()
         elif key in self._queued_rows:
@@ -2705,10 +2723,46 @@ class SessionDetailScreen(ChoiceScreen):
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
         return running or started is not None, started
 
+    async def _family_at_work(self, record: SessionRecord) -> tuple[str, ...] | None:
+        """The working conversations of the session's family, for Interrupt all."""
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await self.services.backend.sessions.family_at_work(record.session_id)
+        except Exception:
+            _LOG.debug("whether the session's family works could not be read", exc_info=True)
+            return None
+
+    async def show_interrupt_all(self) -> None:
+        """End the session's turn together with its subagents, in one press (DEC-169)."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                count = await self.services.backend.sessions.interrupt_all(
+                    record.session_id, expected=self._interrupt_all_expected
+                )
+            except Exception:
+                _LOG.exception("interrupting the family of %s failed", record.session_id)
+                count = None
+        if not self.showing:
+            return
+        self.announce(
+            interrupt_all_sentence(count),
+            severity="information" if count is not None else "warning",
+        )
+        await self.render_detail(resting=False)
+
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.
 
-        The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
+        The turn is re-checked inside the use case at press time (DEC-191), and the outcome is
         the provider's own acknowledgement rather than an inference. Nothing here stops the
         session, or knows which agents take a key for it.
         """
@@ -3353,6 +3407,9 @@ PERMISSION_ENTRY = "\x00permission"
 PERMISSION_GRANT_ENTRY = "\x00permission-grant"
 """What "Always allow" would permit, shown whole: a fact row."""
 
+PERMISSION_HELPER_ENTRY = "\x00permission-helper"
+"""A helper agent's question: who asks and the stated wait, in the shared words."""
+
 PERMISSION_KEYS = {
     "ask.once": PermissionAnswer.ONCE,
     "ask.always": PermissionAnswer.ALWAYS,
@@ -3371,6 +3428,7 @@ FACT_ENTRIES = frozenset(
         SERVER_ENTRY,
         PERMISSION_ENTRY,
         PERMISSION_GRANT_ENTRY,
+        PERMISSION_HELPER_ENTRY,
     }
 )
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""

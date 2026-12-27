@@ -178,7 +178,7 @@ from remote_agents.ports.provider_descriptor import (
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
-from remote_agents.ports.turn_interrupt import InterruptKey, ResumedFrom, TurnInterrupt
+from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 ProjectPaths = Mapping[ProjectId, Path]
 
@@ -660,7 +660,7 @@ def connected_resumes(
 def turn_interrupts(
     keyed: TurnInterrupt,
     activity_directory: Path,
-    resumed_from: ResumedFrom,
+    present_conversation: PresentConversation,
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[ProfileId, TurnInterrupt]:
     """How each declaring profile's running turn is ended. `keyed` is the terminal, which sends an
@@ -669,7 +669,7 @@ def turn_interrupts(
     return {
         descriptor.profile_id: keyed
         if isinstance(descriptor.turn_interrupt, InterruptKey)
-        else descriptor.turn_interrupt(activity_directory, resumed_from)
+        else descriptor.turn_interrupt(activity_directory, present_conversation)
         for descriptor in built
         if descriptor.turn_interrupt is not None
     }

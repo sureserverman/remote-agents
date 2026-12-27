@@ -98,7 +98,7 @@ async def test_a_thread_nobody_can_name_is_unreadable_and_gets_no_reply() -> Non
         async def broken(_session):
             raise RuntimeError("the store is closed")
 
-        codex = CodexAskAnswers(_client(daemon.path)[0], lambda _session: THREAD, broken)
+        codex = CodexAskAnswers(_client(daemon.path)[0], broken)
         with pytest.raises(AskUnreadable):
             await codex.pending_permission(SESSION)
         with pytest.raises(AskUnreadable):
@@ -239,3 +239,48 @@ async def test_a_reply_nobody_confirmed_is_not_called_taken(ends) -> None:
         )
         assert said is AskDelivery.UNCONFIRMED
         assert json.loads(ask.request_id) == 3 and len(daemon.replies) == 1
+
+
+async def test_a_trusted_mark_addresses_the_marked_thread_not_the_resumed_one() -> None:
+    marked = "01a2a19e-0000-7000-8000-000000000001"
+    from codex_daemon import FakeDaemon, _cooperative
+
+    def answer(message):
+        if message.get("method") == "thread/read":
+            return (
+                {
+                    "id": message["id"],
+                    "error": {
+                        "code": -32600,
+                        "message": f"thread not loaded: {message['params']['threadId']}",
+                    },
+                },
+            )
+        return _cooperative(message)
+
+    async with FakeDaemon(answer) as daemon:
+        client, _ = _client(daemon.path, timeout=2.0)
+
+        async def present(_session) -> str:
+            return marked
+
+        codex = CodexAskAnswers(client, present)
+        assert await codex.pending_permission(SESSION) is None
+        assert [m["params"] for m in daemon.received if m.get("method") == "thread/read"] == [
+            {"threadId": marked, "includeTurns": False}
+        ]
+        assert not [
+            m for m in daemon.received if str(m.get("params", {}).get("threadId")) == THREAD
+        ]
+
+
+async def test_a_mark_that_cannot_be_trusted_offers_nothing() -> None:
+    async with AskingDaemon(ASK) as daemon:
+        client, _ = _client(daemon.path, timeout=2.0)
+
+        async def present(_session) -> None:
+            return None
+
+        codex = CodexAskAnswers(client, present)
+        assert await codex.pending_permission(SESSION) is None
+        assert daemon.connections == 0

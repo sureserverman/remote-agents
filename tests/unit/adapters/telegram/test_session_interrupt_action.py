@@ -175,3 +175,94 @@ async def test_a_second_press_cannot_interrupt_again_after_the_turn_ends() -> No
 
     assert "Interrupt" not in _labels(chat.messages[anchor])
     assert len(sessions.interrupts) == 1
+
+
+# --- Interrupt all ---------------------------------------------------------------------------
+
+
+def _family_sessions(
+    *,
+    working: bool | None = True,
+    family: bool | None = True,
+    count: int | None = 3,
+    record: SessionRecord | None = None,
+) -> _Sessions:
+    sessions = _Sessions(record=record, working=working)
+    sessions.family_work = family
+    sessions.family_count = count
+    sessions.family_calls = []
+    sessions.family_expected = []
+    return sessions
+
+
+async def _with_family(sessions):
+    async def at_work(_session_id):
+        if sessions.family_work is True:
+            return True
+        return sessions.family_work
+
+    async def family_at_work(_session_id):
+        if sessions.family_work is True:
+            return ("ses_family",)
+        return () if sessions.family_work is False else None
+
+    async def interrupt_all(session_id, *, expected=None):
+        sessions.family_calls.append(session_id)
+        sessions.family_expected.append(expected)
+        return sessions.family_count
+
+    sessions.at_work = at_work  # type: ignore[method-assign]
+    sessions.family_at_work = family_at_work  # type: ignore[method-assign]
+    sessions.interrupt_all = interrupt_all  # type: ignore[method-assign]
+    return sessions
+
+
+async def test_interrupt_all_is_offered_when_the_family_works_even_if_the_turn_ended() -> None:
+    from remote_agents.application.session_actions import (
+        INTERRUPT_ALL_LABEL,
+        interrupt_all_sentence,
+    )
+
+    sessions = await _with_family(_family_sessions(working=False, family=True))
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    labels = _labels(chat.messages[anchor])
+    assert INTERRUPT_ALL_LABEL in labels
+    assert "Interrupt" not in labels, "the own turn ended, but Interrupt all is still offered"
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], INTERRUPT_ALL_LABEL)), None)
+    assert sessions.family_calls == [sessions.record.session_id]
+    assert sessions.family_expected == [("ses_family",)]
+    said = unescape(chat.messages[anchor].text)
+    assert interrupt_all_sentence(3) in said
+    assert "3" in said
+
+
+async def test_interrupt_all_is_not_offered_without_family_work_or_a_running_record() -> None:
+    from remote_agents.application.session_actions import INTERRUPT_ALL_LABEL
+
+    for sessions in (
+        await _with_family(_family_sessions(family=False)),
+        await _with_family(_family_sessions(family=None)),
+        await _with_family(_family_sessions(family=True, record=_record(SessionState.PRESERVED))),
+    ):
+        chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+        anchor = await _detail(chat, _boundary(sessions))
+        assert INTERRUPT_ALL_LABEL not in _labels(chat.messages[anchor])
+        assert sessions.family_calls == []
+
+
+async def test_interrupt_all_when_nothing_is_running_says_so() -> None:
+    from remote_agents.application.session_actions import INTERRUPT_ALL_LABEL
+
+    sessions = await _with_family(_family_sessions(family=True, count=0))
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+
+    await boundary.callback(chat.press(_token(chat.messages[anchor], INTERRUPT_ALL_LABEL)), None)
+    said = unescape(chat.messages[anchor].text)
+    assert "Nothing was running" in said
+    assert sessions.record.state is SessionState.RUNNING
