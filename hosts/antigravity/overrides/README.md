@@ -42,8 +42,8 @@ To upgrade, update the clone and repeat step 1; `agy plugin list --json` reports
 version actually loaded. Pin the tested host CLI version, agy 1.6.4, when reproducing a
 result. `agy plugin disable planning` removes the plugin's active behavior without
 deleting project records, and `agy plugin uninstall planning` removes the installed
-package while preserving unrelated settings. Live provider, statusLine and connector
-behavior remain provisional until a signed-in run observes them.
+package while preserving unrelated settings. [Limits](#limits) says what model runs have
+shown and what is still provisional.
 
 ## Skills
 
@@ -88,6 +88,18 @@ resume and handoff envelopes work without a supervisor.
 A skill body is loaded up to 24000 bytes on agy 1.6.4; the two long skills are split at
 natural boundaries into references the skill reads before use. The repository's
 `docs/host-matrix.md` records every feature's status on each host.
+
+Two runs on agy 1.6.4 cover the main steps between them. A signed-in run with a Gemini
+model showed planning, parallel workers, one continuation, and automatic compaction with
+the recovery card, one request late. A run with a non-Google model through an API key
+started from a finished plan. It showed parallel workers, one continuation, review and
+repair, a handoff to a new session and, once resumed, the finish. The status line updated
+in tmux in both.
+
+Still provisional: one run that does all of this, the repair, handoff and finish with a
+Google model, compaction at the default threshold, a real supervisor starting the next
+session (a stand-in was used), cancelling a running worker, the standalone IDE window and
+any design connector. Local design packs import without a connector.
 
 ## Progress display and plan view
 
@@ -164,9 +176,8 @@ as pending review/trust by Antigravity; approve it only for the package you inst
 - **IDE distinction:** the same package targets the CLI and the standalone IDE, but the
   isolated install exercises the CLI loader; opening it in an IDE window and approving
   its native prompts is a separate compatibility observation.
-- **Roadmap/live status and 5.x compatibility:** offline tests cover the adapters; live
-  signed-in provider, statusLine/UI and connector behavior remain provisional/blocked
-  until exercised in an authorized scratch profile. The core skill, record, progress and
+- **Roadmap/live status and 5.x compatibility:** offline tests cover the adapters;
+  [Limits](#limits) lists what is still provisional. The core skill, record, progress and
   handoff formats stay compatible with 5.x hosts; plans from earlier formats are
   inspected and migrated with the `migrating-plans` skill, with a snapshot kept before
   any write.
