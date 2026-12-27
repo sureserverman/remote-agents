@@ -518,3 +518,12 @@ async def test_interrupt_all_refuses_a_family_that_changed_since_the_row_was_dra
     control.family_value = ("ses_child", "ses_parent")
     assert await service.interrupt_all(record.session_id, expected=("ses_parent", "ses_child")) == 3
     assert control.family_calls == 1
+
+
+async def test_interrupt_all_when_the_drawn_family_has_ended_says_nothing_was_running() -> None:
+    record, control = _record(), _FamilyControl(True)
+    service = _service(record, control)
+
+    control.family_value = ()
+    assert await service.interrupt_all(record.session_id, expected=("ses_parent", "ses_child")) == 0
+    assert control.family_calls == 0, "nothing was running, so nothing was interrupted"

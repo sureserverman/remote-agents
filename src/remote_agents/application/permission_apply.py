@@ -123,6 +123,8 @@ def permission_state_line(
         return "launched with flags (v0.69.0); relaunch for Remote Control"
     if state.failure is not None:
         outcome = f"not applied: {state.failure}"
+        if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
+            outcome += "; act in the pane"
     elif state.requested is PermissionPreset.PROVIDER_DEFAULT:
         # Nothing is sent for it, so nothing was confirmed: "applied" read as a check that
         # never ran (close-out demo, 2026-11-14).
@@ -434,7 +436,24 @@ class PermissionApplyPass:
         key = str(record.session_id)
         async with self._locks.setdefault(key, asyncio.Lock()):
             state = await self._bindings.state(record.session_id)
-            if state is None or state.requested is PermissionPreset.PROVIDER_DEFAULT:
+            if state is None:
+                return ApplyStep.APPLIED
+            if state.requested is PermissionPreset.PROVIDER_DEFAULT:
+                # Nothing is sent for this preset, but a conversation mark that cannot be
+                # trusted still leaves the session's controls unoffered; the page must say so.
+                resolution = await self._resolution(record)
+                if resolution.refusal is not None:
+                    if state.failure != resolution.refusal:
+                        if not await self._bindings.mark_failed(
+                            record.session_id,
+                            resolution.refusal,
+                            requested=state.requested,
+                            daemon=None,
+                        ):
+                            return ApplyStep.WAITING
+                    return ApplyStep.OVER
+                if state.failure is not None:
+                    await self._bindings.mark_applied(record.session_id, state.requested, "")
                 return ApplyStep.APPLIED
             identity = await self._identity(applier)
             roots = await self._roots(record)

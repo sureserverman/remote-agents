@@ -3218,3 +3218,31 @@ async def test_fast_check_wakes_again_when_the_same_helper_asks_a_new_question(t
         assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "second-token"}
     finally:
         os.close(holding)
+
+
+async def test_helper_acknowledgement_runs_without_a_prompt_relay(tmp_path) -> None:
+    from remote_agents.composition.service import _acknowledge_helper_asks_periodically
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session, token="relay-free-token")
+    composition = ServiceComposition(
+        recording_channels(),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+    )
+    task = asyncio.create_task(_acknowledge_helper_asks_periodically(composition, 0.02))
+    try:
+        for _ in range(200):
+            if path.with_suffix(".ack").exists():
+                break
+            await asyncio.sleep(0.01)
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "relay-free-token"}
+        assert composition.activity_wake.is_set()
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        os.close(holding)

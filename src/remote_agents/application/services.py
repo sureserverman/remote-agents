@@ -1840,7 +1840,11 @@ class SessionService:
             try:
                 if expected is not None:
                     current = await control.family_at_work(session_id)
-                    if current is None or set(current) != set(expected):
+                    if current is None:
+                        return None
+                    if set(current) != set(expected):
+                        if current == () and expected:
+                            return 0  # drawn family ended before the press; nothing was running
                         return None
                 return await control.interrupt_all(session_id)
             except Exception:

@@ -245,6 +245,9 @@ _CLASSIFY_TIMEOUT_SECONDS = 12.0
 #: just-finished session has a message waiting; its only reads are the marker listing and, for
 #: each such session, one lookup of its waiting message.
 _FAST_CHECK_SECONDS = 2.5
+#: How often a helper's waiting question is acknowledged, on its own clock so the 3 s ack window
+#: never depends on a slow relay retry or the 30 s activity pass.
+_HELPER_ACK_POLL_SECONDS = 1.0
 #: How long after a "finished" activity a waiting message whose retry still queued it (busy, or
 #: a dialog) is re-checked. Claude draws "(running Stop hooks...)" until every Stop hook has run,
 #: and ours is one of them, so a retry on its record can land while that is still on screen:
@@ -680,6 +683,14 @@ async def _serve_with_reconciliation(
         # the whole pass on the watcher would have delivered none of it.
         periodic.append(
             asyncio.create_task(_watch_activity_periodically(composition, activity_interval))
+        )
+    if composition.activity_directory is not None:
+        # A helper hook waits only 3 s for the service's acknowledgement; on its own 1 s clock
+        # it never waits on the relay's retry work or the fast-check tick.
+        periodic.append(
+            asyncio.create_task(
+                _acknowledge_helper_asks_periodically(composition, _HELPER_ACK_POLL_SECONDS)
+            )
         )
     if composition.prompt_relay is not None:
         # Its own clock, a fast one, for what a 30 s pass cannot see soon enough: a turn the
@@ -1854,6 +1865,17 @@ async def _check_waiting_turns_once(
         rechecks.pop(session_id, None)
         await _announce_relayed(composition, session_id, result)
     await _wake_activity_for_waiting_sessions(composition, relay, set(marked))
+
+
+async def _acknowledge_helper_asks_periodically(
+    composition: ServiceComposition, interval: float
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await _acknowledge_helper_asks_once(composition)
+        except Exception:
+            _LOG.exception("acknowledging helper asks failed")
 
 
 async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:

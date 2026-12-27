@@ -141,6 +141,9 @@ def acknowledge_helper_asks(activity_directory: Path) -> tuple[Path, ...]:
 
 def _acknowledge(place: Path, token: str) -> bool:
     """Write the service's acknowledgement for one ask, whole and owner-only."""
+    said = private_document(place)
+    if isinstance(said, dict) and said == {"ask": token}:
+        return True
     directory = open_private_directory(place.parent)
     if directory is None:
         return False

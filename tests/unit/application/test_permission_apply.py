@@ -1547,3 +1547,27 @@ async def test_two_live_codex_sessions_in_one_folder_set_nothing_and_say_so(tmp_
     assert "2 sessions" in state.failure
     assert [session_id for session_id, _ in told] == [first.session_id]
     connection.close()
+
+
+async def test_a_default_preset_with_an_untrusted_mark_says_on_the_page_to_act_in_the_pane() -> (
+    None
+):
+    """The controls are not offered; the session's page says why and where to act."""
+    rig = Rig(_record(resumed_from=THREAD))
+    rig.bindings.pending(SESSION, PermissionPreset.PROVIDER_DEFAULT)
+    reason = f"{UNTRUSTED_CONVERSATION_PREFIX}: 2 sessions of this agent share its folder"
+    rig.resolution = ConversationResolution(refusal=reason)
+
+    await rig.tick()
+
+    state = rig.bindings.states[SESSION]
+    assert state.failure == reason
+    line = permission_state_line(PermissionPreset.PROVIDER_DEFAULT, state)
+    assert line is not None and "act in the pane" in line
+    assert "its conversation mark cannot be trusted" in line
+
+    rig.resolution = ConversationResolution(thread=THREAD)
+    await rig.tick()
+    state = rig.bindings.states[SESSION]
+    assert state.failure is None
+    assert permission_state_line(PermissionPreset.PROVIDER_DEFAULT, state) == "nothing to apply"
