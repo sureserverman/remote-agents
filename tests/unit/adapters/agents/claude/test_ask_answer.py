@@ -618,3 +618,11 @@ def test_the_service_acknowledges_each_live_helper_ask_under_its_own_name(
         assert json.loads(ack.read_text()) == {"ask": json.loads(ask.read_text())["ask"]}
     time.sleep(0.3)
     assert first.poll() is None and second.poll() is None
+
+
+def test_a_helpers_wait_is_not_ended_by_the_main_turn_marker(activity, helper_hook) -> None:
+    process = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    FileTurnMarkers(activity).end(str(SESSION))
+    time.sleep(0.3)
+    assert process.poll() is None

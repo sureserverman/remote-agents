@@ -1136,8 +1136,12 @@ this one time; only the session's page has **Always allow**, and only for OpenCo
 OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). What it needs:
 
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
-  shows the same question; whichever comes first wins. It waits for a day at most, and only for the
-  newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
+  shows the same question; whichever comes first wins. It waits for a day at most. A helper agent's
+  question has its own asker's file and a 30-second wait: the notice says a helper agent asks and
+  that it waits 30 seconds, and its **Allow** and **Deny** buttons are there for that wait. When the
+  wait ends unanswered the buttons go and the notice says the question is in the pane. With the
+  service stopped, or its hook not acknowledged within 3 seconds, the hook leaves at once and only
+  the pane asks.
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
   ask is read and answered in the conversation the pane runs now (a trusted hook mark within its
   two bounds, else the resumed conversation, else its bound thread); a mark it cannot trust has no
@@ -1173,6 +1177,8 @@ and takes its place:
 - "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
   moment, look there: the pane's answer may have been first.
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
+- "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
+  unanswered; answer it in its pane.
 - "Nothing was sent: that request is no longer waiting."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
   Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
@@ -1186,7 +1192,9 @@ and takes its place:
 
 A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
 any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
-agent that Claude or Antigravity started have no buttons either, and the notice does not say why. For a file edit
+agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
+helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
+a second helper's question does not replace it. For a file edit
 in OpenCode the notice names the file and not the change, because that is all the request says:
 open the session if you want to see it first. A button on an older notice answers nothing once
 another request has taken its place. Grok does not name its requests, so there is one exception: if

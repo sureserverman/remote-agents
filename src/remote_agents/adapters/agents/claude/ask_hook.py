@@ -199,7 +199,18 @@ class WaitingHook:
 
     def _still_asked(self) -> bool:
         """False once the ask is over or nobody is left to read an answer: a newer ask took its
-        place, the turn ended or another began, or Claude itself has gone."""
+        place, the turn ended or another began, or Claude itself has gone.
+
+        A helper agent runs beside the turn and can outlive its marker: Claude's `Stop` ends the
+        session's turn while the helper still waits. Its wait is bounded by `HELPER_WAIT_SECONDS`
+        and its own ask files instead."""
+        if self._asker is not None:
+            return (
+                not self._ended
+                and self._is_ours()
+                and os.getppid() == self._parent
+                and not _reader_gone()
+            )
         return (
             not self._ended
             and self._is_ours()

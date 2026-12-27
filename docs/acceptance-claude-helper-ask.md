@@ -105,3 +105,19 @@ then draws the question.
 Not measured: more than two helpers at once; helper types other than `general-purpose`; ask
 tools other than `Bash`; a hook timeout above 8 s (the service installs 86,400 s); stopping a
 helper from the agents view; any Claude version other than 2.1.358.
+
+## End to end on the real hook and answer file (Task 3.4)
+
+Installed Claude Code 2.1.358 in a throwaway `HOME`, the service's generated hooks
+(`install_agent_hooks`) and a stand-in model on 127.0.0.1; no account or login was used and no
+quota was spent. One main turn launched two background helpers, asking for `Bash` copies in
+two files (`cp /etc/hostname made.txt` and `cp /etc/hostname made-1.txt`). The service's
+`acknowledge_helper_asks` acknowledged both ask files. One ask was read and answered through
+`ClaudeAskAnswers.answer_permission`, which wrote the answer under that asker's own name; the
+hook took it and its command ran (its file appeared in the working folder). The other ask was
+acknowledged and left unanswered: the pane drew no question at 5 s, then drew
+`Bash command · from the general-purpose agent` after the 30-second wait, and its command did
+not run.
+
+The live test is `tests/live/test_claude_helper_ask.py`: `1 passed in 35.39 s`; afterwards
+`python3 scripts/dev/reap_drill_leftovers.py --check` reported nothing.
