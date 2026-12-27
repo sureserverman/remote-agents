@@ -15,7 +15,11 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from remote_agents.adapters.agents.claude.ask_hook import ASKS_DIRECTORY, document_in
+from remote_agents.adapters.agents.claude.ask_hook import (
+    ASKS_DIRECTORY,
+    document_in,
+    is_asker_name,
+)
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import (
@@ -57,17 +61,21 @@ class ClaudeAskAnswers:
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         self.clear_abandoned()
-        waiting = self._waiting(session_id)
-        if waiting is None:
+        found = self._waiting_any(session_id)
+        if found is None:
             return None
-        # A Yes in the pane does not end the hook, so the ask is over once its question is gone.
-        shown = await self.pane.shows_dialog(session_id)
-        if shown is None:
-            raise AskUnreadable("the pane could not be read")
+        waiting, asker = found
         token, tool, text = waiting
-        if not shown:
-            self._end_if_over(session_id, token)
-            return None
+        if asker is None:
+            # A Yes in the pane does not end the hook, so the ask is over once its question is
+            # gone. A helper's question is not drawn until its hook has left, so its ask file
+            # staying locked is what says the helper still waits.
+            shown = await self.pane.shows_dialog(session_id)
+            if shown is None:
+                raise AskUnreadable("the pane could not be read")
+            if not shown:
+                self._end_if_over(session_id, token)
+                return None
         return PendingPermission(
             request_id=token,
             action=tool,
@@ -87,8 +95,12 @@ class ClaudeAskAnswers:
         decision = _DECISIONS.get(answer)
         if decision is None or request_id != expected.request_id:
             return AskDelivery.NOT_SENT
+        found = self._find_ask(session_id, request_id)
+        if found is None:
+            return AskDelivery.NOT_SENT
+        _, asker = found
         try:
-            left = self._leave(session_id, request_id, decision)
+            left = self._leave(session_id, request_id, decision, asker)
         except OSError:
             left = None
         if left is None:
@@ -103,6 +115,12 @@ class ClaudeAskAnswers:
                 return AskDelivery.NOT_SENT  # taken back: no hook read it
             except FileNotFoundError:
                 pass  # read at the last moment
+        if asker is not None:
+            for _ in range(round(self.closed_within / 0.2)):
+                if self._find_ask(session_id, request_id) is None:
+                    return AskDelivery.TAKEN
+                await self.sleep(0.2)
+            return AskDelivery.UNCONFIRMED
         for _ in range(round(self.closed_within / 0.2)):
             if await self.pane.shows_dialog(session_id) is False:
                 return AskDelivery.TAKEN
@@ -143,13 +161,16 @@ class ClaudeAskAnswers:
         except OSError:
             pass
 
-    def _leave(self, session_id: SessionId, token: str, decision: str) -> Path | None:
+    def _leave(
+        self, session_id: SessionId, token: str, decision: str, asker: str | None = None
+    ) -> Path | None:
         """Put the owner's decision where that ask's hook looks, whole and owner-only."""
         directory = open_private_directory(self.activity_directory / ASKS_DIRECTORY)
         if directory is None:
             return None
         pending = directory / f".pending-{os.urandom(16).hex()}"
-        place = directory / f"{session_id}.answer"
+        stem = f"{session_id}" if asker is None else f"{session_id}.{asker}"
+        place = directory / f"{stem}.answer"
         descriptor = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         try:
             os.write(descriptor, json.dumps({"ask": token, "decision": decision}).encode())
@@ -161,34 +182,138 @@ class ClaudeAskAnswers:
     def _waiting(self, session_id: SessionId) -> tuple[str, str, tuple[str, ...]] | None:
         return self._asked(self.activity_directory / ASKS_DIRECTORY / f"{session_id}.ask")
 
-    def _asked(self, path: Path) -> tuple[str, str, tuple[str, ...]] | None:
-        """The ask a live hook is waiting on. One whose hook has died is emptied: what it held is
-        no longer needed, and through its own descriptor a newer ask is never touched."""
+    def _helper_asks(self, session_id: SessionId) -> list[tuple[str, Path]]:
+        """Every helper ask file named for this session, by its asker's digest."""
+        directory = self.activity_directory / ASKS_DIRECTORY
         try:
-            descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            names = [entry.name for entry in os.scandir(directory)]
         except OSError:
-            return None
-        try:
+            return []
+        prefix = f"{session_id}."
+        found = []
+        for name in names:
+            if not name.startswith(prefix) or not name.endswith(".ask"):
+                continue
+            asker = name[len(prefix) : -len(".ask")]
+            if is_asker_name(asker):
+                found.append((asker, directory / name))
+        return found
+
+    def _waiting_any(
+        self, session_id: SessionId
+    ) -> tuple[tuple[str, str, tuple[str, ...]], str | None] | None:
+        main = self._waiting(session_id)
+        if main is not None:
+            return main, None
+        candidates = []
+        for asker, path in self._helper_asks(session_id):
+            asked = self._asked(path)
+            if asked is None:
+                continue
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                pass
-            else:
-                os.ftruncate(descriptor, 0)
-                return None
-            asked = document_in(descriptor)
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            candidates.append((mtime, asker, asked))
+        if not candidates:
+            return None
+        _, asker, asked = max(candidates, key=lambda item: item[0])
+        return asked, asker
+
+    def _find_ask(
+        self, session_id: SessionId, token: str
+    ) -> tuple[tuple[str, str, tuple[str, ...]], str | None] | None:
+        main = self._waiting(session_id)
+        if main is not None and main[0] == token:
+            return main, None
+        for asker, path in self._helper_asks(session_id):
+            asked = self._asked(path)
+            if asked is not None and asked[0] == token:
+                return asked, asker
+        return None
+
+    def _asked(self, path: Path) -> tuple[str, str, tuple[str, ...]] | None:
+        return _waiting_ask(path)
+
+
+def _waiting_ask(path: Path) -> tuple[str, str, tuple[str, ...]] | None:
+    """The ask a live hook is waiting on. One whose hook has died is emptied: what it held is
+    no longer needed, and through its own descriptor a newer ask is never touched."""
+    try:
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            os.ftruncate(descriptor, 0)
+            return None
+        asked = document_in(descriptor)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if not isinstance(asked, dict) or set(asked) != {"ask", "tool", "text"}:
+        return None
+    token, tool, text = asked["ask"], asked["tool"], asked["text"]
+    if (
+        safe_session_id(token) is None
+        or not isinstance(tool, str)
+        or not isinstance(text, list)
+        or not all(isinstance(line, str) for line in text)
+    ):
+        return None
+    return token, tool, tuple(text)
+
+
+def acknowledge_helper_asks(activity_directory: Path) -> tuple[Path, ...]:
+    """Acknowledge every live helper ask under its own name, and return those ask files.
+
+    A helper's hook waits for its `<session>.<asker>.ack` before it waits for an answer. One
+    whose hook has died is emptied by `_waiting_ask` and acknowledges nothing."""
+    directory = activity_directory / ASKS_DIRECTORY
+    try:
+        names = sorted(entry.name for entry in os.scandir(directory))
+    except OSError:
+        return ()
+    acknowledged: list[Path] = []
+    for name in names:
+        if not name.endswith(".ask"):
+            continue
+        session, sep, asker = name[: -len(".ask")].partition(".")
+        if not sep or safe_session_id(session) is None or not is_asker_name(asker):
+            continue
+        path = directory / name
+        asked = _waiting_ask(path)
+        if asked is None:
+            continue
+        token, _tool, _text = asked
+        if not _acknowledge(path.with_suffix(".ack"), token):
+            continue
+        acknowledged.append(path)
+    return tuple(acknowledged)
+
+
+def _acknowledge(place: Path, token: str) -> bool:
+    """Write the service's acknowledgement for one ask, whole and owner-only."""
+    directory = open_private_directory(place.parent)
+    if directory is None:
+        return False
+    pending = directory / f".pending-{os.urandom(16).hex()}"
+    descriptor = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(descriptor, json.dumps({"ask": token}).encode())
+    finally:
+        os.close(descriptor)
+    try:
+        os.replace(pending, place)
+    except OSError:
+        try:
+            os.unlink(pending)
         except OSError:
-            return None
-        finally:
-            os.close(descriptor)
-        if not isinstance(asked, dict) or set(asked) != {"ask", "tool", "text"}:
-            return None
-        token, tool, text = asked["ask"], asked["tool"], asked["text"]
-        if (
-            safe_session_id(token) is None
-            or not isinstance(tool, str)
-            or not isinstance(text, list)
-            or not all(isinstance(line, str) for line in text)
-        ):
-            return None
-        return token, tool, tuple(text)
+            pass
+        return False
+    return True

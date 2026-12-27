@@ -15,8 +15,18 @@ import pytest
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 
 from remote_agents.adapters.agents.claude import ask_hook
-from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers, ask_answers
-from remote_agents.adapters.agents.claude.ask_hook import WaitingHook, asked_for
+from remote_agents.adapters.agents.claude.ask_answer import (
+    ClaudeAskAnswers,
+    acknowledge_helper_asks,
+    ask_answers,
+)
+from remote_agents.adapters.agents.claude.ask_hook import (
+    HELPER_ACK_SECONDS,
+    HELPER_WAIT_SECONDS,
+    WaitingHook,
+    asked_for,
+    asker_name,
+)
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
@@ -244,10 +254,8 @@ def test_a_hang_up_is_asked_for_because_macos_tells_of_nothing_else(monkeypatch)
     (
         {"tool_name": "AskUserQuestion"},
         {"tool_name": "ExitPlanMode"},
-        # Claude draws a helper agent's question only when its hook has left (measured, 2.1.357).
-        {"agent_id": "helper-1", "agent_type": "general-purpose"},
     ),
-    ids=("choices", "plan", "helper"),
+    ids=("choices", "plan"),
 )
 async def test_a_question_is_reported_and_not_waited_on(activity, hook, asked) -> None:
     earlier = hook()
@@ -434,3 +442,179 @@ def test_the_whole_of_what_is_asked_is_shown() -> None:
     for nothing in (None, "ls", [], {}):
         assert asked_for("Bash", nothing) is None
     assert asked_for(None, {"command": "ls"}) is None
+
+
+# --- a helper agent's question: its own asker's name, and a wait only the service can open -----
+
+HELPER = {**BASH, "agent_id": "helper-1"}
+
+
+def _helper_ask(activity: Path, agent_id: str) -> Path:
+    return activity / "asks" / f"{SESSION}.{asker_name(agent_id)}.ask"
+
+
+def _ack(activity: Path, agent_id: str) -> str:
+    path = _helper_ask(activity, agent_id)
+    token = json.loads(path.read_text())["ask"]
+    ack = path.with_suffix(".ack")
+    ack.write_text(json.dumps({"ask": token}))
+    ack.chmod(0o600)
+    return token
+
+
+@pytest.fixture
+def helper_hook(activity: Path):
+    started = []
+
+    def start(agent_id: str = "helper-1"):
+        path = _helper_ask(activity, agent_id)
+        before = path.stat().st_ino if path.exists() else None
+        started.append(run_hook(activity, SESSION, {**BASH, "agent_id": agent_id}))
+        until(lambda: path.exists() and path.stat().st_ino != before)
+        return started[-1]
+
+    yield start
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+
+
+def test_a_helper_writes_its_question_under_its_own_name(activity, helper_hook) -> None:
+    process = helper_hook("helper-1")
+    path = _helper_ask(activity, "helper-1")
+    assert path.exists()
+    assert asker_name("helper-1") in path.name
+    assert "helper-1" not in path.name
+    assert "helper-1" not in path.read_text()
+    _ack(activity, "helper-1")
+    time.sleep(0.3)
+    assert process.poll() is None, "with the service's acknowledgement it goes on waiting"
+
+
+def test_two_helpers_ask_under_two_names_and_neither_replaces_the_other(
+    activity, helper_hook
+) -> None:
+    first = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    second = helper_hook("helper-2")
+    _ack(activity, "helper-2")
+    asks = sorted(path.name for path in (activity / "asks").glob("*.ask"))
+    assert asks == sorted(
+        (
+            f"{SESSION}.{asker_name('helper-1')}.ask",
+            f"{SESSION}.{asker_name('helper-2')}.ask",
+        )
+    )
+    time.sleep(0.3)
+    assert first.poll() is None and second.poll() is None
+
+
+def test_a_helper_leaves_silently_without_the_services_acknowledgement(
+    activity, monkeypatch
+) -> None:
+    assert HELPER_WAIT_SECONDS == 30
+    assert HELPER_ACK_SECONDS == 3.0
+    monkeypatch.setattr(ask_hook, "_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(ask_hook, "HELPER_ACK_SECONDS", 0.2)
+    waiting = WaitingHook.open(activity, str(SESSION), HELPER)
+    assert waiting is not None
+    begin = time.monotonic()
+    assert waiting.wait(5.0) is None
+    elapsed = time.monotonic() - begin
+    assert 0.15 <= elapsed < 1.0, f"it waited {elapsed:.2f} s for no acknowledgement"
+    assert _files(activity) == []
+
+
+def test_a_helper_reads_only_an_answer_under_its_own_name(activity, helper_hook) -> None:
+    process = helper_hook("helper-1")
+    token = _ack(activity, "helper-1")
+    foreign = (
+        activity / "asks" / f"{SESSION}.answer",
+        _helper_ask(activity, "helper-2").with_suffix(".answer"),
+    )
+    for answer in foreign:
+        answer.write_text(json.dumps({"ask": token, "decision": "allow"}))
+        answer.chmod(0o600)
+    time.sleep(0.5)
+    assert process.poll() is None, "an answer written for another asker is never read"
+    own = _helper_ask(activity, "helper-1").with_suffix(".answer")
+    own.write_text(json.dumps({"ask": token, "decision": "deny"}))
+    own.chmod(0o600)
+    printed = json.loads(ended(process))["hookSpecificOutput"]["decision"]
+    assert printed["behavior"] == "deny"
+
+
+def test_a_helper_removes_its_files_when_the_wait_ends(activity, monkeypatch) -> None:
+    monkeypatch.setattr(ask_hook, "_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(ask_hook, "HELPER_WAIT_SECONDS", 0.2)
+    waiting = WaitingHook.open(activity, str(SESSION), HELPER)
+    assert waiting is not None
+    path = _helper_ask(activity, "helper-1")
+    token = json.loads(path.read_text())["ask"]
+    ack = path.with_suffix(".ack")
+    ack.write_text(json.dumps({"ask": token}))
+    ack.chmod(0o600)
+    begin = time.monotonic()
+    assert waiting.wait() is None
+    assert time.monotonic() - begin < 1.0
+    assert _files(activity) == []
+
+
+async def test_the_services_answer_to_a_helper_is_written_under_the_askers_own_name(
+    activity, helper_hook
+) -> None:
+    process = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    seen: list[str] = []
+
+    class Looking(ClaudeAskAnswers):
+        def _leave(self, *args):
+            left = super()._leave(*args)
+            seen.append(left.name)
+            return left
+
+    service = Looking(activity, ClaudePane(), closed_within=1.0)
+    ask = await service.pending_permission(SESSION)
+    assert ask is not None and ask.resources == ("cp a b",)
+    said = await service.answer_permission(
+        SESSION, ask.request_id, PermissionAnswer.ONCE, expected=ask
+    )
+    assert said is AskDelivery.TAKEN
+    assert seen == [f"{SESSION}.{asker_name('helper-1')}.answer"]
+    printed = json.loads(ended(process))["hookSpecificOutput"]["decision"]
+    assert printed["behavior"] == "allow"
+    assert _files(activity) == []
+
+
+async def test_a_helpers_ask_is_read_while_the_pane_draws_no_question(
+    activity, helper_hook
+) -> None:
+    process = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    pane = ClaudePane()
+    pane.asks = False
+    ask = await _service(activity, pane).pending_permission(SESSION)
+    assert ask is not None and ask.resources == ("cp a b",)
+    assert process.poll() is None
+
+
+def test_the_service_acknowledges_each_live_helper_ask_under_its_own_name(
+    activity, helper_hook
+) -> None:
+    first = helper_hook("helper-1")
+    second = helper_hook("helper-2")
+    paths = acknowledge_helper_asks(activity)
+    assert sorted(path.name for path in paths) == sorted(
+        (
+            _helper_ask(activity, "helper-1").name,
+            _helper_ask(activity, "helper-2").name,
+        )
+    )
+    for agent_id in ("helper-1", "helper-2"):
+        ask = _helper_ask(activity, agent_id)
+        ack = ask.with_suffix(".ack")
+        assert stat.S_IMODE(ack.stat().st_mode) == 0o600
+        assert json.loads(ack.read_text()) == {"ask": json.loads(ask.read_text())["ask"]}
+    time.sleep(0.3)
+    assert first.poll() is None and second.poll() is None
