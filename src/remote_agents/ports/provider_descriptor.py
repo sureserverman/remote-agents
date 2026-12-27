@@ -1069,9 +1069,10 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. All declare `True` but Pi: a
-    provider whose agent was never measured carrying on from a note declares `False`, and neither
-    surface offers the action on its sessions.
+    admits no `None`, as `reserved_keys` admits none. All declare `True` but Antigravity: a
+    provider whose agent was never measured carrying on from a note declares `False` (Pi has
+    been measured since 0.100.0; Antigravity has not), and neither surface offers the action
+    on its sessions.
     """
 
     marks_unreported: bool = False

@@ -338,7 +338,7 @@ qualification remains an independent final gate.
   claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex, Grok, OpenCode), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok, OpenCode, Pi), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -388,7 +388,13 @@ qualification remains an independent final gate.
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
   its own exact finished turn (BL-169).
-- **Last verified:** 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 2.3):
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):
+  Pi's note rollover — its record `docs/acceptance-pi-note-rollover.md` says
+  `Verdict: note is followed`, a real Pi 1.11.0 successor on a stand-in model read the note
+  from its folder and its finished turn adopted the rollover
+  (`tests/live/test_note_rollover_live.py::test_rollover_with_a_note_on_a_real_pi`), and a fake
+  Pi runs the flow on real tmux (`tests/e2e/test_terminal_rollover.py`). Antigravity is not
+  declared this sweep (owner, 2026-12-27: "Skip Antigravity this sweep"; BL-186). Was: 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 2.3):
   one live real Codex note rollover with the thread binder wired
   (`docs/acceptance-codex-note-rollover-thread.md`): the predecessor stayed running while the
   successor's first turn ran and was stopped after its own exact turn; unit and integration

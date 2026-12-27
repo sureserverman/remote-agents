@@ -1347,8 +1347,8 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0) or OpenCode
-(since 0.92.0), not of Pi (BL-183) or Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
+detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0), OpenCode
+(since 0.92.0) or Pi (since 0.100.0), not of Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
 consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
