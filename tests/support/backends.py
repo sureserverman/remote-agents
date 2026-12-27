@@ -295,6 +295,11 @@ class SessionUseCaseDouble:
         del session_id
         return None
 
+    async def at_work(self, session_id: object) -> bool | None:
+        """No family-capable control here, so nothing is offered."""
+        del session_id
+        return None
+
     async def waiting_ask(self, session_id: object) -> AskReading:
         """What `pending_permission` says, so a double models an ask in one place."""
         return AskReading(await self.pending_permission(session_id))

@@ -1695,6 +1695,24 @@ class SessionService:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
 
+    async def at_work(self, session_id: SessionId) -> bool | None:
+        """Whether this session or a subagent of it is running, when its control declares it.
+
+        None for a session whose agent does not declare `interrupts_subagents`, or whose state
+        is not RUNNING, and for a failed read: a surface offers Interrupt all only on True.
+        """
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None or not getattr(control, "interrupts_subagents", False):
+            return None
+        try:
+            return await control.at_work(session_id)
+        except Exception:
+            _LOG.exception("reading whether %s has family work running failed", session_id)
+            return None
+
     async def _pane_state_for_interrupt(self, session_id: SessionId) -> str | None:
         """The pane state an interrupt must see: `busy`, and never a dialog (BL-180)."""
         try:
@@ -1782,6 +1800,25 @@ class SessionService:
                 _LOG.exception("interrupting the turn on %s failed", session_id)
                 return InterruptOutcome.UNKNOWN
             return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
+
+    async def interrupt_all(self, session_id: SessionId) -> int | None:
+        """End this session's turn and every running subagent, returning how many were ended.
+
+        None when the session is not RUNNING, its agent does not declare `interrupts_subagents`,
+        or the end was not confirmed; 0 when nothing was running.
+        """
+        async with self._locks.for_session(session_id):
+            record = await self._store.get(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return None
+            control = self._control.get(record.profile_id)
+            if control is None or not getattr(control, "interrupts_subagents", False):
+                return None
+            try:
+                return await control.interrupt_all(session_id)
+            except Exception:
+                _LOG.exception("interrupting the family of %s failed", session_id)
+                return None
 
     async def _interrupt_without_control(
         self, record: SessionRecord, expected: datetime | None

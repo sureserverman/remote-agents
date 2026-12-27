@@ -402,3 +402,98 @@ async def test_an_interrupt_is_held_by_the_pane_as_the_keyed_paths_are(pane, out
     said = await service.interrupt(record.session_id, expected_started_at=TURN_STARTED)
     assert said is outcome
     assert interrupts.asked == ([TURN_STARTED] if outcome is InterruptOutcome.INTERRUPTED else [])
+
+
+class _FamilyControl(_Control):
+    """A control that declares it can end a session with its subagents."""
+
+    interrupts_subagents = True
+
+    def __init__(self, working: bool | None, *, confirmed: bool = True) -> None:
+        super().__init__(working, confirmed=confirmed)
+        self.family_calls = 0
+        self.at_work_calls = 0
+        self.family_count = 3
+        self.at_work_value: bool | None = True
+        self.interrupt_all_raises: Exception | None = None
+        self.at_work_raises: Exception | None = None
+
+    async def interrupt_all(self, _session_id) -> int | None:
+        self.family_calls += 1
+        if self.interrupt_all_raises is not None:
+            raise self.interrupt_all_raises
+        return self.family_count
+
+    async def at_work(self, _session_id) -> bool | None:
+        self.at_work_calls += 1
+        if self.at_work_raises is not None:
+            raise self.at_work_raises
+        return self.at_work_value
+
+
+class _UndeclaredFamilyControl:
+    """Has the method but declares no `interrupts_subagents`; nothing may call it."""
+
+    def __init__(self) -> None:
+        self.family_calls = 0
+        self.at_work_calls = 0
+
+    async def interrupt_all(self, _session_id) -> int | None:
+        self.family_calls += 1
+        return 3
+
+    async def at_work(self, _session_id) -> bool | None:
+        self.at_work_calls += 1
+        return True
+
+
+async def test_interrupt_all_returns_the_count_when_the_agent_declares_it() -> None:
+    record, control = _record(), _FamilyControl(True)
+    service = _service(record, control)
+
+    assert await service.interrupt_all(record.session_id) == 3
+    assert control.family_calls == 1
+    assert record.state is SessionState.RUNNING
+
+
+async def test_interrupt_all_refuses_without_the_declaration_and_calls_nothing() -> None:
+    record, control = _record(), _UndeclaredFamilyControl()
+    service = SessionService(_Store(record), FakeTerminal(), control={PROFILE: control})  # type: ignore[arg-type]
+
+    assert await service.interrupt_all(record.session_id) is None
+    assert control.family_calls == 0
+    assert await service.at_work(record.session_id) is None
+    assert control.at_work_calls == 0
+
+
+async def test_family_at_work_reads_the_control_only_when_declared() -> None:
+    record, control = _record(), _FamilyControl(True)
+    service = _service(record, control)
+
+    control.at_work_value = True
+    assert await service.at_work(record.session_id) is True
+    control.at_work_value = False
+    assert await service.at_work(record.session_id) is False
+    control.at_work_value = None
+    assert await service.at_work(record.session_id) is None
+    assert control.at_work_calls == 3
+    control.at_work_raises = RuntimeError("server gone")
+    assert await service.at_work(record.session_id) is None
+
+
+async def test_interrupt_all_failure_or_absence_or_a_stopped_session_is_refused() -> None:
+    record = _record()
+    control = _FamilyControl(True)
+    control.interrupt_all_raises = RuntimeError("server gone")
+    assert await _service(record, control).interrupt_all(record.session_id) is None
+    assert control.family_calls == 1
+
+    bare = SessionService(_Store(record), FakeTerminal())
+    assert await bare.interrupt_all(record.session_id) is None
+    assert await bare.at_work(record.session_id) is None
+
+    stopped, quiet = _record(SessionState.STOP_REQUESTED), _FamilyControl(True)
+    assert await _service(stopped, quiet).interrupt_all(stopped.session_id) is None
+    assert await _service(stopped, quiet).at_work(stopped.session_id) is None
+    assert quiet.family_calls == 0
+    assert quiet.at_work_calls == 0

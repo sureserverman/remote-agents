@@ -200,6 +200,13 @@ class QueuedItem:
 class AgentControl(Protocol):
     """One provider's asks, answerable without a pane."""
 
+    interrupts_subagents: bool
+    """Whether this control declares `interrupt_all` (DEC-122).
+
+    A control without the declaration is never asked for its family; absence is declared, never
+    guessed from the presence of a method.
+    """
+
     async def working(self, session_id: SessionId) -> bool | None:
         """Whether this session has work running: True, False, or None when unknown.
 
@@ -264,6 +271,14 @@ class AgentControl(Protocol):
 
         This is not a stop. Nothing about the session record changes, the pane stays
         attachable and an unsent draft stays where the owner left it.
+        """
+        ...
+
+    async def interrupt_all(self, session_id: SessionId) -> int | None:
+        """End this session's turn and every subagent of it, and return how many it ended.
+
+        Only called on a control that declares `interrupts_subagents`. None when the family
+        could not be read or its end was not confirmed; 0 when nothing was running.
         """
         ...
 

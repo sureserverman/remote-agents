@@ -813,3 +813,111 @@ async def test_a_session_is_at_work_while_only_its_subagent_runs(
     control = _asking(tmp_path, active=active, waiting={}, owners={}, parents=parents)
 
     assert await control.at_work(SessionId.new()) is expected
+
+
+def _family_call(active, parents, wake=None):
+    """A fake OpenCode transport: active map, parent links, and interrupt replies."""
+    active_map = {conversation: None for conversation in active}
+    calls: list[tuple[str, str, object]] = []
+
+    async def call(method: str, path: str, body: Mapping[str, object] | None):
+        calls.append((method, path, body))
+        if method == "GET" and path == "/api/session/active":
+            return 200, {"data": {one: {"type": "running"} for one in active_map}}
+        if method == "GET" and path.startswith("/api/session/") and path.count("/") == 3:
+            conversation = path.rsplit("/", 1)[1]
+            answer = parents.get(conversation, "missing")
+            if answer == 404:
+                return 404, {"_tag": "NotFound"}
+            return 200, {"data": {"id": conversation, "parentID": answer}}
+        if method == "POST" and path.endswith("/interrupt"):
+            conversation = path.split("/")[3]
+            confirmed = conversation in active_map
+            active_map.pop(conversation, None)
+            for woken in (wake or {}).get(conversation, ()):
+                active_map.setdefault(woken, None)
+            return 200, {"interrupted": confirmed}
+        return 204, None
+
+    return call, calls
+
+
+def _family_control(address: AgentServerAddress, call) -> OpenCodeControl:
+    return OpenCodeControl(
+        servers=FakeServers(address),
+        api_factory=lambda value: OpenCodeApi(value, call=call),
+    )
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=("private", "shared"))
+def test_interrupt_all_ends_the_session_and_every_descendant_once(shared, monkeypatch) -> None:
+    """A family is the conversation and its parentID descendants, never a folder sibling."""
+    from remote_agents.adapters.agents.opencode import api as api_module
+    from remote_agents.domain.profiles import opencode_session_id
+
+    monkeypatch.setattr(api_module, "QUIET_SECONDS", 0.01)
+    session = SessionId.new()
+    parent = opencode_session_id(str(session))
+    child, grandchild, sibling = "ses_child", "ses_grandchild", "ses_sibling"
+    active = [parent, child, grandchild, sibling]
+    parents = {
+        parent: None,
+        child: parent,
+        grandchild: child,
+        sibling: None,
+    }
+    call, calls = _family_call(active, parents)
+    address = AgentServerAddress("http://127.0.0.1:9", "pw", shared=shared)
+    control = _family_control(address, call)
+
+    assert control.interrupts_subagents is True
+    assert asyncio.run(control.interrupt_all(session)) == 3
+
+    interrupts = sorted(path for method, path, _body in calls if method == "POST")
+    assert interrupts == sorted(
+        [
+            f"/api/session/{parent}/interrupt",
+            f"/api/session/{child}/interrupt",
+            f"/api/session/{grandchild}/interrupt",
+        ]
+    )
+    assert f"/api/session/{sibling}/interrupt" not in interrupts
+
+
+def test_interrupt_all_counts_a_woken_parent_once(monkeypatch) -> None:
+    """Ending a child wakes its idle parent; the parent is ended too and counted once."""
+    from remote_agents.adapters.agents.opencode import api as api_module
+    from remote_agents.domain.profiles import opencode_session_id
+
+    monkeypatch.setattr(api_module, "QUIET_SECONDS", 0.01)
+    monkeypatch.setattr(api_module, "INTERRUPT_AGAIN_SECONDS", 0.01)
+    session = SessionId.new()
+    parent = opencode_session_id(str(session))
+    child = "ses_child"
+    call, calls = _family_call([child], {parent: None, child: parent}, wake={child: [parent]})
+    address = AgentServerAddress("http://127.0.0.1:9", "pw")
+    control = _family_control(address, call)
+
+    assert asyncio.run(control.interrupt_all(session)) == 2
+    interrupts = [path for method, path, _body in calls if method == "POST"]
+    assert interrupts == [
+        f"/api/session/{child}/interrupt",
+        f"/api/session/{parent}/interrupt",
+    ]
+
+
+def test_interrupt_all_is_not_confirmed_when_the_family_cannot_be_read(monkeypatch) -> None:
+    from remote_agents.adapters.agents.opencode import api as api_module
+
+    monkeypatch.setattr(api_module, "END_TURN_SECONDS", 0.02)
+    monkeypatch.setattr(api_module, "QUIET_SECONDS", 0.01)
+
+    async def call(method: str, path: str, body: Mapping[str, object] | None):
+        if method == "GET" and path == "/api/session/active":
+            return 500, None
+        return 204, None
+
+    address = AgentServerAddress("http://127.0.0.1:9", "pw")
+    control = _family_control(address, call)
+    assert asyncio.run(control.interrupt_all(SessionId.new())) is None
+    assert asyncio.run(_control(address=None).interrupt_all(SessionId.new())) is None
