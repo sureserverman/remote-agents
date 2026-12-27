@@ -3193,3 +3193,28 @@ async def test_a_helpers_question_reaches_the_notice_in_one_fast_check_and_one_p
 
     assert HELPER_ASK_NOTE in phone.text
     assert {"Allow", "Deny"} <= set(phone.buttons)
+
+
+async def test_fast_check_wakes_again_when_the_same_helper_asks_a_new_question(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session, token="first-token")
+    try:
+        composition = _fast_composition(
+            _WaitingRelay({}), _MarkedSessions(), activity_directory=spool
+        )
+        await _check_waiting_turns_once(composition)
+        assert composition.activity_wake.is_set()
+        composition.activity_wake.clear()
+        await _check_waiting_turns_once(composition)
+        assert not composition.activity_wake.is_set()
+
+        path.write_text(json.dumps({"ask": "second-token", "tool": "Bash", "text": ["cp a b"]}))
+        path.chmod(0o600)
+        await _check_waiting_turns_once(composition)
+
+        assert composition.activity_wake.is_set(), "the new question under the same asker name"
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "second-token"}
+    finally:
+        os.close(holding)

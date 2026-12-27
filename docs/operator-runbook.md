@@ -1194,7 +1194,8 @@ A file edit in Codex, Grok or Antigravity, a Codex request for network access or
 any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
 agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
 helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
-a second helper's question does not replace it. For a file edit
+a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
+(DEC-192). For a file edit
 in OpenCode the notice names the file and not the change, because that is all the request says:
 open the session if you want to see it first. A button on an older notice answers nothing once
 another request has taken its place. Grok does not name its requests, so there is one exception: if

@@ -171,7 +171,7 @@ from remote_agents.ports.agent_activity import (
 )
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
-from remote_agents.ports.ask_spool import acknowledge_helper_asks
+from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -341,6 +341,10 @@ class ServiceComposition:
     """Spool file names whose wake was already set, so one unread file wakes the pass once
     rather than on every fast tick (BL-185). Mutable on a frozen composition, like
     `relay_rechecks`."""
+
+    helper_ask_wakes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    """A helper ask file's name -> the ask token whose wake was already set. A helper asking
+    again under the same asker name has a new token, so the pass wakes for the new question."""
 
     limit_screen_watcher: LimitScreenWatcher | None = None
     """The pass that reads a limit stop off the pane of an agent that reports none, or None.
@@ -1855,9 +1859,9 @@ async def _check_waiting_turns_once(
 async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
     """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
 
-    The ask file names live in `activity_wakes` beside the spool record names the waiting
-    message path uses; `_wake_activity_for_waiting_sessions` prunes a name once its file is
-    gone, so the next ask with that name wakes the pass again.
+    A wake is remembered by the ask file's name and the ask's own token: a helper asking again
+    under the same asker name writes the same file name with a new token, and that new question
+    wakes the pass again.
     """
     spool = getattr(composition, "activity_directory", None)
     if spool is None:
@@ -1868,17 +1872,24 @@ async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None
         _LOG.exception("acknowledging helper asks failed")
         return
     wake = getattr(composition, "activity_wake", None)
-    woken = getattr(composition, "activity_wakes", None)
+    woken = getattr(composition, "helper_ask_wakes", None)
     if wake is None or woken is None:
         return
+    live: dict[str, str] = {}
     for path in asks:
+        asked = waiting_ask(path)
+        if asked is None:
+            continue
         try:
-            name = str(path.relative_to(spool))
+            live[str(path.relative_to(spool))] = asked[0]
         except ValueError:
             continue
-        if name in woken:
+    for name in [name for name in woken if name not in live]:
+        del woken[name]
+    for name, token in live.items():
+        if woken.get(name) == token:
             continue
-        woken.add(name)
+        woken[name] = token
         wake.set()
 
 

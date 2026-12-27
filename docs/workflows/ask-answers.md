@@ -46,8 +46,8 @@ required before these become canonical.
     space between a backslash and the end of a line: it is not seen, and it makes the next line a
     command of its own.
   - One press answers one ask, once, on whichever surface came first. Nothing is sent a second time.
-  - A Claude helper agent's question waits under its own asker name and never replaces the session's
-    own question or another helper's.
+  - A Claude helper agent's question waits in its own asker's file and never replaces the session's
+    own question or another helper's ask file.
   - No text is typed and `Enter` is not pressed. Only Grok and Antigravity get a key, and only onto
     that very card.
   - Antigravity's card wraps a command without a mark. The request shown is the command its hook
