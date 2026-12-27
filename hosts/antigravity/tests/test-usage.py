@@ -473,6 +473,42 @@ def main():
         bind_session(h, command=hcmd)
         check("a real transition with a stdin heredoc binds",
               (h / ".claude" / "plan-session-bindings.json").is_file())
+        # Commands as models write them, counted in real session histories on 2026-12-26.
+        tr = "python3 /x/skills/executing-plans/scripts/plan-state.py transition"
+        real = [
+            ("quoted $PWD", '--repo "$PWD" --expected-revision 2 --operation-id op1', True),
+            ("$(pwd)", "--repo $(pwd) --expected-revision 2 --operation-id op1", True),
+            ("output to /dev/null",
+             "--repo . --expected-revision 2 --operation-id op1 >/dev/null && echo ok", True),
+            ("stderr joined and piped",
+             "--repo . --expected-revision 2 --operation-id op1 2>&1 | tail -1", True),
+            ("a revision right before a redirect",
+             "--repo . --operation-id op1 --expected-revision 2 > /dev/null", True),
+            ("a here-string", """--repo . --expected-revision 2 --operation-id op1 <<< '{}'""",
+             True),
+            ("a time-stamped id",
+             '--repo "$PWD" --expected-revision 2 --operation-id op$(date +%s) 2>&1', True),
+            ("a quoted time-stamped id",
+             '--repo . --expected-revision 2 --operation-id "op$(date +%s)"', True),
+            ("a revision held in a variable",
+             '--repo . --expected-revision "$rev" --operation-id op1', True),
+            ("python -m after it",
+             "--repo . --expected-revision 2 --operation-id op1 && python3 -m unittest -v", True),
+            ("an id whose fixed part differs",
+             "--repo . --expected-revision 2 --operation-id gate$(date +%s)", False),
+            ("an id with no fixed part",
+             '--repo . --expected-revision 2 --operation-id "$ID"', False),
+            ("a stale revision beside a variable id",
+             "--repo . --expected-revision 1 --operation-id op$(date +%s)", False),
+            ("a literal repo that is not there",
+             "--repo /no/such/dir --expected-revision 2 --operation-id op1", False),
+        ]
+        for i, (label, tail, want) in enumerate(real):
+            rr = t / f"real-{i}"
+            make_repo(rr, bind=False)
+            bind_session(rr, command=f"echo '{{}}' | {tr} {tail}")
+            got = (rr / ".claude" / "plan-session-bindings.json").exists()
+            check(f"real shape: {label} {'binds' if want else 'never binds'}", got is want, got)
         check("session bindings need the state-bound transition hook", bind_session(r))
         check("the observed transition writes the binding file", bind_file.is_file())
         rc, doc, _ = cu(r)

@@ -332,6 +332,7 @@ export default function (pi: ExtensionAPI): void {
         sessionId: sid,
         toolName: event.toolName,
         input: event.input,
+        content: event.content,
         isError: event.isError,
         parentToolCallId: event.parentToolCallId,
       });

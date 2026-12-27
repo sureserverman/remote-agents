@@ -35,6 +35,21 @@ BINDING_LIMIT = 64 * 1024
 SEPARATORS = {"|", "||", "&&", ";", "&", "(", ")", "{", "}", "\n"}
 
 
+SHELL_VALUE = re.compile(r"\$\([^()]*\)|`[^`]*`|\$\{[^}]*\}|\$\w+")
+FD_NUMBER = re.compile(r"(?<=\s)\d(?=[<>])")
+
+
+def _op_id_matches(flag, actual):
+    """The receipt id a flag names. The shell fills `$...` parts in before plan-state.py
+    sees them, so only the fixed parts are compared; an id with no fixed part names nothing."""
+    if flag == actual:
+        return True
+    fixed = SHELL_VALUE.split(flag)
+    if len(fixed) < 2 or not any(re.search(r"\w", part) for part in fixed):
+        return False
+    return re.fullmatch(".+".join(re.escape(part) for part in fixed), actual) is not None
+
+
 def _is_python(token):
     name = os.path.basename(token)
     return name in ("python", "python3") or name.startswith("python3.")
@@ -72,6 +87,9 @@ def _parse_flags(args):
         return None
     if out["expected"] is None:
         return None
+    if SHELL_VALUE.search(out["expected"]):
+        out["expected"] = None  # unknown here; the receipt still has to match
+        return out
     try:
         out["expected"] = int(out["expected"])
     except (TypeError, ValueError):
@@ -153,6 +171,10 @@ def parse_transition(cmd):
     if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 64 * 1024:
         return None
     text = re.sub(r"\\\r?\n", "", _strip_heredocs(cmd)).replace("\n", " ; ")
+    # shlex splits an unquoted $(...) at its brackets and reads the 2 of 2>&1 as an argument.
+    text = SHELL_VALUE.sub(
+        lambda m: m.group() if "plan-state.py" in m.group() else "${_}", text)
+    text = FD_NUMBER.sub("", text)
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -162,7 +184,14 @@ def parse_transition(cmd):
     if len(tokens) > 2000:
         return None
     segments, current = [], []
+    redirect = False
     for token in tokens:
+        if redirect:  # the file or descriptor a redirect names
+            redirect = False
+            continue
+        if token and set(token) <= set("<>&|") and set(token) & set("<>"):
+            redirect = True
+            continue
         if token in SEPARATORS or (token and set(token) <= set("|&;(){}") and token):
             if current:
                 segments.append(current)
@@ -203,7 +232,9 @@ def gather(cwd, repo_arg):
         base = Path(cwd).resolve()
     except (OSError, ValueError):
         return None
-    if repo_arg is not None:
+    # A path the shell fills in ("$PWD") is unknown here: use the nearest run state, which
+    # still has to hold the matching receipt.
+    if repo_arg is not None and not SHELL_VALUE.search(repo_arg):
         target = Path(repo_arg)
         if not target.is_absolute():
             target = base / target
@@ -230,15 +261,17 @@ def _latest_transition_ok(state, run_id, revision, op_id):
     receipts = state.get("receipts")
     if not isinstance(receipts, dict):
         return False
-    entry = receipts.get(op_id)
-    if not isinstance(entry, dict) or not isinstance(entry.get("receipt"), dict):
-        return False
-    receipt = entry["receipt"]
-    return (receipt.get("operation") == "transition"
-            and receipt.get("status") == "ok"
-            and receipt.get("operation_id") == op_id
-            and receipt.get("run_id") == run_id
-            and receipt.get("revision") == revision)
+    for entry in receipts.values():
+        receipt = entry.get("receipt") if isinstance(entry, dict) else None
+        if (isinstance(receipt, dict)
+                and receipt.get("operation") == "transition"
+                and receipt.get("status") == "ok"
+                and isinstance(receipt.get("operation_id"), str)
+                and _op_id_matches(op_id, receipt["operation_id"])
+                and receipt.get("run_id") == run_id
+                and receipt.get("revision") == revision):
+            return True
+    return False
 
 
 def main():
@@ -296,7 +329,7 @@ def main():
     except OSError:
         return 0
     expected = parsed["expected"]
-    if expected + 1 != revision:
+    if expected is not None and expected + 1 != revision:
         return 0
     if not _latest_transition_ok(state, run_id, revision, parsed["op_id"]):
         return 0

@@ -535,6 +535,52 @@ async function main() {
     }
     record("bindFromToolResult binds $PWD, redirects, here-string and option order", allBound,
            JSON.stringify(shapes));
+
+    // Commands as models write them: the first two are from the 2026-12-26 live run (paths
+    // replaced), the rest are the shapes counted in real session histories.
+    const T = "python3 /x/skills/executing-plans/scripts/plan-state.py transition";
+    const real = [
+      `cd ${repo7} && python3 - <<'PY'\nprint(1)\nPY\necho '--- start ---'\necho '{"phase":"task"}' | ${T} --repo "$PWD" --expected-revision 2 --operation-id op7`,
+      `cd ${repo7} && echo '{"phase":"task"}' | ${T} --repo "$PWD" --expected-revision 2 --operation-id op7 && python3 -m unittest tests.test_clamp -v`,
+      `rev=$(python3 -c "print(2)"); echo '{}' | ${T} --repo . --expected-revision $rev --operation-id op7 >/dev/null`,
+      `echo '{}' | ${T} --repo "$PWD" --expected-revision 2 --operation-id op$(date +%s) 2>&1 | tail -1`,
+      `echo '{}' | ${T} --repo . --expected-revision "$R" --operation-id "op$N"`,
+    ];
+    real.forEach((command, i) => {
+      const r = mod.bindFromToolResult({ cwd: repo7, sessionId: `real-${i}`, toolName: "bash",
+        input: { command }, isError: false });
+      record(`a real command shape binds (${i + 1})`, r.bound === true, JSON.stringify(r));
+    });
+    // The receipt plan-state.py prints is the proof when no transition is visible in the
+    // command: the second live run drove plan-state.py from a Python script.
+    const line = (over = {}) => JSON.stringify({ operation: "transition", operation_id: "op7",
+      revision: st.revision, run_id: "run-1", status: "ok", ...over });
+    const script = `python3 - <<'PY'\nimport subprocess\nsubprocess.run(['python3',script,'transition','--repo',cwd])\nPY`;
+    const text = (t) => [{ type: "text", text: t }];
+    for (const [label, want, over] of [
+      ["a receipt printed by a script", true, { content: text(`legacy ok\n${line()}\n\n`) }],
+      ["a printed receipt followed by a failing test", true, { content: text(`${line()}\nFAILED (errors=1)`), isError: true }],
+      ["a script that prints no receipt", false, { content: text("done") }],
+      ["a receipt of another run", false, { content: text(line({ run_id: "run-9" })) }],
+      ["a receipt of an older revision", false, { content: text(line({ revision: 1 })) }],
+      ["a receipt with an unknown id", false, { content: text(line({ operation_id: "zz" })) }],
+      ["a refused transition", false, { content: text(line({ status: "state_error" })) }],
+      ["a receipt inside a printed state file", false, { content: text(`{"state": {"receipts": {"op7": {"receipt": ${line()}}}}}`) }],
+      ["a receipt printed through a nested call", false, { content: text(line()), parentToolCallId: "p1" }],
+    ]) {
+      const r = mod.bindFromToolResult({ cwd: repo7, sessionId: `out-${label}`, toolName: "bash",
+        input: { command: script }, isError: false, ...over });
+      record(`${label} ${want ? "binds" : "never binds"}`, r.bound === want, JSON.stringify(r));
+    }
+    for (const [label, tail] of [
+      ["an id whose fixed part differs", `--expected-revision 2 --operation-id gate$(date +%s)`],
+      ["an id with no fixed part", `--expected-revision 2 --operation-id "$ID"`],
+      ["a stale revision beside a variable id", `--expected-revision 1 --operation-id op$(date +%s)`],
+    ]) {
+      const r = mod.bindFromToolResult({ cwd: repo7, sessionId: `real-bad-${label}`, toolName: "bash",
+        input: { command: `${T} --repo "$PWD" ${tail}` }, isError: false });
+      record(`${label} never binds`, r.bound === false, JSON.stringify(r));
+    }
   }
 
   // 7. Unsafe store paths and writer hardening.

@@ -88,6 +88,7 @@ export type BindInput = {
   sessionId: string;
   toolName: string;
   input: any;
+  content?: unknown;
   isError?: boolean;
   parentToolCallId?: string;
   now?: Date;
@@ -1030,9 +1031,21 @@ function consumePlanStateOption(
   return 0;
 }
 
+const SHELL_VALUE = /\$\([^()]*\)|`[^`]*`|\$\{[^}]*\}|\$\w+/;
+
+/** The receipt id a flag names. The shell fills `$...` parts in before plan-state.py sees
+ *  them, so only the fixed parts are compared; an id with no fixed part names nothing. */
+function opIdMatches(flag: string, actual: string): boolean {
+  if (flag === actual) return true;
+  const fixed = flag.split(SHELL_VALUE);
+  if (fixed.length < 2 || !fixed.some((part) => /\w/.test(part))) return false;
+  const pattern = fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+");
+  return new RegExp(`^${pattern}$`).test(actual);
+}
+
 function parseTransitionFlags(
   rest: string[],
-): { repo: string | null; expected: number; op_id: string } | "skip" | null {
+): { repo: string | null; expected: number | null; op_id: string } | "skip" | null {
   const out: { repo: string | null; expected: string | null; op_id: string | null } = {
     repo: null,
     expected: null,
@@ -1062,13 +1075,16 @@ function parseTransitionFlags(
   }
   if (!opSeen) return "skip";
   if (!out.op_id || out.op_id.includes("\0")) return null;
-  if (out.expected === null || !/^\d+$/.test(out.expected)) return null;
+  if (out.expected === null) return null;
+  // A revision held in a shell value is unknown here; the receipt still has to match.
+  if (SHELL_VALUE.test(out.expected)) return { repo: out.repo, expected: null, op_id: out.op_id };
+  if (!/^\d+$/.test(out.expected)) return null;
   const expected = Number(out.expected);
   if (!Number.isSafeInteger(expected) || expected < 0) return null;
   return { repo: out.repo, expected, op_id: out.op_id };
 }
 
-export function parseTransitionCommand(command: string): { repo: string | null; expected: number; op_id: string } | null {
+export function parseTransitionCommand(command: string): { repo: string | null; expected: number | null; op_id: string } | null {
   if (typeof command !== "string" || !command.trim() || command.length > 64 * 1024) return null;
   const cleaned = stripHeredocs(command).replace(/\\\r?\n/g, "");
   const tokens = shellTokens(cleaned);
@@ -1085,7 +1101,7 @@ export function parseTransitionCommand(command: string): { repo: string | null; 
     }
   }
   if (current.length) segments.push(current);
-  let found: { repo: string | null; expected: number; op_id: string } | null = null;
+  let found: { repo: string | null; expected: number | null; op_id: string } | null = null;
   for (const segment of segments) {
     let i = 0;
     while (i < segment.length) {
@@ -1133,7 +1149,7 @@ export function parseTransitionCommand(command: string): { repo: string | null; 
       invalid = true;
       break;
     }
-    if (invalid) return null;
+    if (invalid) continue; // another Python command, such as python3 -m unittest
     if (j >= segment.length || basename(segment[j]) !== "plan-state.py") continue;
     const parsed = parseTransitionFlags(segment.slice(j + 1));
     if (parsed === null) return null;
@@ -1154,17 +1170,40 @@ function nearestState(cwd: string): { root: string; statePath: string } | null {
   }
 }
 
+/** The receipts plan-state.py printed in this result: whole lines only, so a receipt quoted
+ *  inside a printed state file does not count. */
+function printedReceipts(content: unknown): any[] {
+  if (!Array.isArray(content)) return [];
+  const found: any[] = [];
+  for (const part of content) {
+    if (part?.type !== "text" || typeof part.text !== "string") continue;
+    for (const line of part.text.split("\n")) {
+      if (!line.startsWith("{") || line.length > 4096 || !line.includes('"transition"')) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row?.operation === "transition" && row.status === "ok"
+            && typeof row.operation_id === "string") found.push(row);
+      } catch {
+        /* not a receipt */
+      }
+    }
+  }
+  return found;
+}
+
 export function bindFromToolResult(input: BindInput): { bound: boolean; reason?: string; root?: string; run_id?: string; revision?: number; branch?: string } {
   if (input.toolName !== "bash") return { bound: false, reason: "not a bash call" };
-  if (input.isError) return { bound: false, reason: "tool call failed" };
+  // A printed receipt proves the transition even when a later command in the call failed.
+  const printed = printedReceipts(input.content);
+  if (input.isError && !printed.length) return { bound: false, reason: "tool call failed" };
   if (input.parentToolCallId) return { bound: false, reason: "nested tool call" };
   const command = input.input && typeof input.input === "object" ? input.input.command : null;
   const parsed = parseTransitionCommand(typeof command === "string" ? command : "");
-  if (!parsed) return { bound: false, reason: "not a plan-state.py transition command" };
+  if (!parsed && !printed.length) return { bound: false, reason: "not a plan-state.py transition command" };
   const cwd = realpathOrNull(String(input.cwd || ""));
   if (!cwd || !statSync(cwd).isDirectory()) return { bound: false, reason: "cwd is not a directory" };
   let root: string | null = null;
-  if (parsed.repo !== null) {
+  if (parsed && parsed.repo !== null) {
     const target = isAbsolute(parsed.repo) ? parsed.repo : resolve(cwd, parsed.repo);
     const real = realpathOrNull(target);
     if (real) {
@@ -1193,13 +1232,21 @@ export function bindFromToolResult(input: BindInput): { bound: boolean; reason?:
   }
   const ownerReal = realpathOrNull(ownerRoot);
   if (!ownerReal || ownerReal !== root) return { bound: false, reason: "state owner root differs" };
-  if (parsed.expected + 1 !== revision) return { bound: false, reason: "expected revision does not advance to state revision" };
+  const shown = printed.filter((row) => row.run_id === runId && row.revision === revision);
+  if (input.isError && !shown.length) return { bound: false, reason: "tool call failed" };
+  if (!shown.length && (!parsed || (parsed.expected !== null && parsed.expected + 1 !== revision))) {
+    return { bound: false, reason: "expected revision does not advance to state revision" };
+  }
   const receipts = stateDoc.receipts;
   const entry = receipts && typeof receipts === "object" && !Array.isArray(receipts)
-    ? receipts[parsed.op_id] : null;
+    ? Object.values(receipts).find((row: any) => row?.receipt?.revision === revision
+      && typeof row.receipt.operation_id === "string"
+      && (shown.length
+        ? shown.some((seen) => seen.operation_id === row.receipt.operation_id)
+        : opIdMatches(parsed!.op_id, row.receipt.operation_id))) as any : null;
   const receipt = entry && typeof entry === "object" ? entry.receipt : null;
   if (!receipt || typeof receipt !== "object" || receipt.operation !== "transition"
-      || receipt.status !== "ok" || receipt.operation_id !== parsed.op_id
+      || receipt.status !== "ok"
       || receipt.run_id !== runId || receipt.revision !== revision) {
     return { bound: false, reason: "no matching successful transition receipt" };
   }
