@@ -226,13 +226,22 @@ def main():
                   r.returncode != 0 and not denied_dest.exists()
                   and "access denied" in r.stdout, r.stdout)
 
-        r = run([INTAKE, "--probe-connector", "--json"])
-        conn = json.loads(r.stdout) if r.stdout.strip() else {}
-        check("connector probe scans the CLI surface and does not claim Claude Design",
-              r.returncode == 0 and conn.get("connector") is None
-              and conn.get("claimed") is False
-              and "CLI surface scan" in conn.get("method", "")
-              and "Claude Design is not claimed" in conn.get("reason", ""), conn)
+        # a stand-in agy, then none: the result must not depend on what this machine has installed
+        for name, body, phrase in (("installed", "#!/bin/sh\necho 'Usage: agy [options]'\n",
+                                    "Claude Design is not claimed"),
+                                   ("missing", None, "could not be scanned")):
+            path = t / f"bin-{name}"
+            path.mkdir()
+            if body:
+                (path / "agy").write_text(body, encoding="utf-8")
+                (path / "agy").chmod(0o755)
+            r = run([INTAKE, "--probe-connector", "--json"], env={**os.environ, "PATH": str(path)})
+            conn = json.loads(r.stdout) if r.stdout.strip() else {}
+            check(f"connector probe with agy {name} scans the CLI surface and claims no connector",
+                  r.returncode == 0 and conn.get("connector") is None
+                  and conn.get("claimed") is False
+                  and "CLI surface scan" in conn.get("method", "")
+                  and phrase in conn.get("reason", ""), conn)
 
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0
