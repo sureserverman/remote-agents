@@ -56,7 +56,11 @@ rollover is `adopting`, then the file was run again and passed.
   replayed against the real store in
   `tests/integration/test_rollover_incidents.py::test_R13_a_codex_successor_adopts_only_its_own_thread_turn`
   (the fallback-filed turn is `exact = 0` and does not adopt; the bound thread's turn does), and
-  `tests/unit/application/test_note_rollover.py::test_a_codex_successor_that_never_binds_times_out_with_its_predecessor_running`.
-- A Codex successor that never binds, on a real Codex: covered by the same integration/timeout
-  test with the real store (`adoption-timeout`, predecessor kept running).
+  with a bound successor whose only finished turn is not exact
+  `tests/unit/application/test_note_rollover.py::test_a_codex_successor_whose_only_finished_turn_is_not_exact_times_out`
+  (`adoption-timeout`, predecessor kept running).
+- A Codex successor that never binds, on a real Codex: covered by
+  `tests/unit/application/test_note_rollover.py::test_a_codex_successor_whose_thread_never_binds_fails_binding_failed`
+  (production's readiness gate refuses it as `binding-failed` in about 80 s, the predecessor
+  kept running and never typed the note).
 - Any Codex version other than 0.180.0.

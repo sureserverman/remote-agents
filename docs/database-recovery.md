@@ -119,7 +119,8 @@ so a later upgrade to 0.100.0 re-runs migration 30 cleanly instead of failing on
 column.
 
 Stop the service, keep a copy of the store, then run both statements in one transaction
-through Python's own SQLite (needs SQLite 3.35 or newer for `DROP COLUMN`; check with
+through Python's own SQLite (`autocommit=False` opens it before the `ALTER` as well as the
+`UPDATE`; needs Python 3.12 or newer, and SQLite 3.35 or newer for `DROP COLUMN`; check with
 `python3 -c 'import sqlite3; print(sqlite3.sqlite_version)'`):
 
 ```bash
@@ -129,7 +130,9 @@ import sqlite3
 from pathlib import Path
 
 path = Path.home() / ".local/state/remote-agents/sessions.sqlite3"
-connection = sqlite3.connect(path)
+if not path.is_file():
+    raise SystemExit(f"no store at {path}")
+connection = sqlite3.connect(path, autocommit=False)
 try:
     with connection:
         connection.execute("ALTER TABLE agent_activity DROP COLUMN exact")
