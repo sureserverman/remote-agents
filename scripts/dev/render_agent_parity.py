@@ -56,6 +56,12 @@ def _interrupt(agent: ProviderDescriptor) -> str | None:
     return "yes, through its server" if agent.interrupts else None
 
 
+def _interrupt_family(agent: ProviderDescriptor) -> str | None:
+    if agent.runtime is None or agent.runtime.control is None:
+        return None
+    return "yes, with Interrupt all (drops queued messages)"
+
+
 def _commands(agent: ProviderDescriptor) -> str | None:
     return "yes" if agent.composer is not None and takes_commands(agent.composer) else None
 
@@ -142,6 +148,11 @@ ROWS = (
     Row("Send it a `/` command", ("composer",), _commands),
     Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
     Row(
+        "Interrupt a running turn together with its subagents",
+        ("runtime",),
+        _interrupt_family,
+    ),
+    Row(
         "Told when it finishes or asks",
         ("hooks", "activity", "action_required_title"),
         _notices,
@@ -197,6 +208,14 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ('An "edits without asking" choice', _MODES): (
         "DEC-201",
         "The owner does not want it. It would be a fifth choice beside four.",
+    ),
+    (
+        "Interrupt a running turn together with its subagents",
+        ("claude", "codex", "cursor-agent", "pi", "agy"),
+    ): (
+        "DEC-203",
+        "Only OpenCode declares a control that can end a session with its subagents; the others "
+        "have no family to interrupt.",
     ),
     ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent", "agy")): (
         "BL-174",

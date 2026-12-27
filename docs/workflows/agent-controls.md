@@ -49,14 +49,16 @@ still required before these become canonical.
 
 ## WF-CTRL-002 — Interrupt a running turn
 
-- **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt`, above the
-  stops.
+- **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt` and, for a
+  control that declares `interrupts_subagents`, `Interrupt all` beside it, above the stops.
 - **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
   known. Otherwise the button is not drawn. For Codex both come from its daemon and the pane must
   read busy, not a dialog: the turn is looked up in the conversation the pane runs now (DEC-202), a
   trusted hook mark within its two bounds, else the conversation it resumed, else its bound thread.
   For the others the start comes from the agent's hook (OpenCode's plugin), so without their hooks
-  installed there is no button.
+  installed there is no button. `Interrupt all` is drawn only for a RUNNING session whose agent's
+  control declares `interrupts_subagents` and whose family is at work (`at_work`: the session or a
+  subagent of it), even when the session's own turn has ended.
 - **Steps:**
   1. The button is bound to the turn it was drawn for.
   2. A press reads the turn again. Another turn, or none, is refused.
@@ -64,11 +66,19 @@ still required before these become canonical.
   4. Claude, Grok, Pi and Antigravity are watched until the screen or the hook shows that the turn
      ended. Antigravity's hook says nothing of a cancelled turn, so its screen alone shows it. Codex's daemon
      and OpenCode's server answer for themselves. The answer says what happened.
+  5. `Interrupt all` is a second action beside `Interrupt` for such a control (DEC-203). One press
+     ends the session's turn and every running descendant by `parentID` — never a same-folder
+     sibling — and reports how many conversations ended, or that nothing was running. Its shared
+     label names the cost: it drops queued messages.
 - **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
-  sent, or that it was sent and not confirmed.
+  sent, or that it was sent and not confirmed. After `Interrupt all`, the session and every subagent
+  have ended and the answer gives the count or says nothing was running.
 - **Side effects:** Claude starts a message queued in it at once. Claude interrupted before its first
-  output puts your message back in its input. OpenCode ends the turn of the session's own conversation:
-  a subagent it started may work on (BL-179). A permission question that Codex or OpenCode was waiting
+  output puts your message back in its input. OpenCode's `Interrupt` ends the turn of the session's own
+  conversation and leaves its queue waiting; a subagent it started may work on. `Interrupt all` ends
+  that turn and every subagent of it too and reports the count; its label warns that queued messages
+  are dropped: a steering message or a message that starts a turn is lost, while a `queue` item behind
+  a running parent turn stays in the inbox (DEC-203). A permission question that Codex or OpenCode was waiting
   on ends with the turn. Messages waiting in Pi or Antigravity go back into the box, unsent. A command
   that Antigravity runs in the background goes on. A press while Pi waits
   to try the model again, or shortens the conversation by itself, ends that wait; a message
@@ -85,9 +95,18 @@ still required before these become canonical.
     that ended a wait of Pi's own is answered "not confirmed".
   - For Codex the turn is addressed in the conversation the pane runs now; a mark that cannot be
     trusted offers no Interrupt, and the owner acts in the pane.
-- **See also:** DEC-177, DEC-191, DEC-202; the runbook's "Interrupting a turn".
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
-  Codex conversation the pane runs now and its two mark bounds, by
+  - `Interrupt all` is offered only for a declaring control with family work, leaves a same-folder
+    sibling alone, and is a separate action: plain `Interrupt` keeps its one-conversation behaviour
+    and queue (DEC-203).
+- **See also:** DEC-177, DEC-191, DEC-202, DEC-203; the runbook's "Interrupting a turn".
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 2.4):
+  `Interrupt all` and its label, count and queue cost, by
+  `tests/unit/adapters/agents/opencode/test_control.py`,
+  `tests/unit/application/test_session_interrupt.py`,
+  `tests/frontend_contract/test_interrupt_surfaces.py`,
+  `tests/frontend_contract/test_one_press_acts.py`, both surfaces' interrupt unit tests and
+  `docs/acceptance-opencode-interrupt-all.md`. Before that: 2026-12-27 on branch `backlog-sweep`
+  (Task 1.4): the Codex conversation the pane runs now and its two mark bounds, by
   `tests/unit/adapters/agents/codex/test_turn_interrupt.py`,
   `tests/unit/application/test_session_interrupt.py`, `tests/live/test_codex_present_conversation.py`
   and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch

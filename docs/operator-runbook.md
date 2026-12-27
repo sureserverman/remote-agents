@@ -837,7 +837,12 @@ section is the operator summary.
   withheld whole before any delete/enqueue with the owner's text kept, and a `steer` item is
   never replaced. **Interrupt** appears before the stops only for a verified running turn bound
   to its marker start time; it issues one provider interrupt and reports only the provider's own
-  confirmation, keeping the session open. OpenCode 2.5.1's command route was measured and is not
+  confirmation, keeping the session open and leaving its queue waiting. **Interrupt all** is a
+  second action beside it, offered only when the agent's control declares `interrupts_subagents`
+  and the session or a subagent is at work, including when its own turn has ended; its label
+  says it drops queued messages. One press ends the session's turn and every running descendant
+  (never a same-folder sibling), reports how many ended or that nothing was running, and puts
+  the cost on the label first (DEC-203). OpenCode 2.5.1's command route was measured and is not
   routed (name-only dispatch can be shadowed by a project template and has no immutable
   identifier); a `/` line is refused on the provider replacement route, and no surface offers
   a command row or text-to-command path.
@@ -1091,7 +1096,14 @@ only messages to it are refused, as they would be anyway.
 **Interrupt** ends the turn that is running and leaves the session open. Both surfaces offer it
 above the stops, only while a turn is known to be running. The button is bound to the turn it was
 drawn for; if that turn has ended and another has started, the press is refused and you refresh.
-One key or one request is sent, never two.
+One key or one request is sent, never two. **Interrupt all** is a second action beside it for a
+control that declares `interrupts_subagents` while its session or a subagent is at work
+(`at_work`, including when the session's own turn has ended): one press ends the session's turn
+and every running descendant by `parentID` — never a same-folder sibling — and answers with the
+count, or that nothing was running. Its label says it drops queued messages (DEC-203). Plain
+Interrupt keeps OpenCode's queue; measured on 2.6.7, a steering message or a message that starts
+a turn is lost with Interrupt all, while a `queue` item waiting behind a running parent turn
+stays in the inbox and runs on a later turn.
 
 | Agent | How the turn is ended | What to know |
 |---|---|---|
@@ -1100,7 +1112,7 @@ One key or one request is sent, never two.
 | Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
 | Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt follows the conversation the pane runs now: a trusted hook mark (the folder's one live Codex session and its latest mark), else the conversation it resumed, else its bound thread. After `/new` or `/resume` in the pane, Interrupt follows the new conversation; with another live Codex session in the same folder, or a mark it cannot trust, Interrupt is not offered and you act in the pane (DEC-202). |
-| OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
+| OpenCode | its server | A subagent it started may work on: look at the session, or press **Interrupt all** to end the turn together with its subagents. The label warns that queued messages are dropped; plain Interrupt keeps the queue. See the OpenCode section on its queue and interrupt. |
 
 Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
 --provider claude`, `--provider grok`, `--provider opencode`, `--provider pi`, `--provider agy`): the hook is what says a turn started. Without it
