@@ -1669,13 +1669,12 @@ PI = ProfileId("pi")
 #: for the session. Asked for a handoff note it writes one, and told to read one it reports a
 #: finished turn as the activity drain records it.
 _PI_AGENT = """
-import json, os, re, sqlite3, sys, time, tty
+import os, re, sqlite3, sys, tty
 from datetime import datetime, timezone
 from pathlib import Path
 
-HANDOFF, MODE, FAIL_CODE, EXITS = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+EXITS = Path(sys.argv[1])
 me = os.environ["REMOTE_AGENTS_SESSION_ID"]
-handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
 READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
@@ -1688,21 +1687,6 @@ def finished_turn():
             " VALUES (?, 'completed', NULL, 'reported', ?)",
             (me, datetime.now(timezone.utc).isoformat()),
         )
-
-
-def envelope(event, suffix, **extra):
-    handoffs.mkdir(parents=True, exist_ok=True)
-    body = {
-        "protocol": "planning-handoff",
-        "version": 1,
-        "event": event,
-        "handoff_id": HANDOFF,
-        "managed_session_id": me,
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "plan": "/work/plan.md",
-        **extra,
-    }
-    (handoffs / f"{HANDOFF}.{suffix}.json").write_text(json.dumps(body))
 
 
 def draw(draft):
@@ -1729,9 +1713,7 @@ while True:
         elif key in "\\r\\n":
             line, draft = draft, ""
             log.append("GOT: " + line)
-            if line == "handoff":
-                envelope("HANDOFF_READY", "ready")
-            elif ASK.search(line):
+            if ASK.search(line):
                 Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
             elif READ.search(line):
                 note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
@@ -1745,16 +1727,14 @@ while True:
 """
 
 
-async def _pi_rig(tmp_path: Path, mode: str):
+async def _pi_rig(tmp_path: Path):
     """A Pi predecessor over the production pass, terminal and Pi composer."""
     from remote_agents.adapters.agents.pi import descriptor as pi_descriptor
 
     project = tmp_path / "opaque-editor"
     _git_fixture(project)
-    agent, mode_file = tmp_path / "fake_pi.py", tmp_path / "mode"
-    exits = tmp_path / "exits"
+    agent, exits = tmp_path / "fake_pi.py", tmp_path / "exits"
     agent.write_text(_PI_AGENT, encoding="utf-8")
-    mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (pi_profile,) = (p for p in closed_profiles() if p.profile_id == PI)
     socket = owned_socket()
@@ -1767,7 +1747,7 @@ async def _pi_rig(tmp_path: Path, mode: str):
         profile_factories={
             PI: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
-                (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
+                (sys.executable, str(agent), str(exits)),
                 {
                     "PATH": os.environ["PATH"],
                     SESSION_ID_VARIABLE: str(session_id),
@@ -1813,7 +1793,7 @@ async def test_a_note_rolls_a_pi_session_over_to_a_pi_successor(tmp_path: Path) 
         terminal,
         sessions,
         rollover_pass,
-    ) = await _pi_rig(tmp_path, "note")
+    ) = await _pi_rig(tmp_path)
     rollovers = SQLiteRolloverStore(connection)
     try:
         predecessor = (await sessions.launch(LaunchCommand(PROJECT, PI, "pred"))).record

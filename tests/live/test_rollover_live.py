@@ -120,6 +120,7 @@ import os
 import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1221,7 +1222,9 @@ def _owner_fingerprint() -> dict[str, tuple[int, int]]:
     and the vault's Portfolio roll-ups), and of every root report a drill could write under the
     owner's `HOME`: one naming a folder in a temporary tree, where every drill's repository is
     made. A root report naming one of the owner's own projects is a live session's, not this
-    drill's. A file absent on this host is simply not listed.
+    drill's. Recorded paths and temporary trees are compared resolved, so `/var/folders` and
+    `/private/var/folders` (or a `TMPDIR` set beside `/tmp`) still match. Only a regular file of
+    at most 4096 bytes is read. A file absent on this host is simply not listed.
 
     Was: every root report in the owner's activity directory. Another live session on this host
     records its project's root there while a drill runs, and failed a drill that wrote nothing
@@ -1232,11 +1235,17 @@ def _owner_fingerprint() -> dict[str, tuple[int, int]]:
         watched.extend(sorted(portfolio.glob("*.md")))
     with contextlib.suppress(Exception):
         roots = ProductionPaths.for_home(Path.home()).activity_directory / "roots"
+        temporary = (Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve())
         for path in sorted(roots.iterdir()):
-            with contextlib.suppress(OSError):
-                recorded = Path(path.read_text(encoding="utf-8").strip())
-                if recorded.is_relative_to(tempfile.gettempdir()):
-                    watched.append(path)
+            try:
+                details = path.lstat()
+                if not stat.S_ISREG(details.st_mode) or details.st_size > 4096:
+                    continue
+                recorded = Path(os.fsdecode(path.read_bytes()).strip()).resolve()
+            except (OSError, ValueError):
+                continue
+            if any(recorded.is_relative_to(root) for root in temporary):
+                watched.append(path)
     return {
         str(path): (path.stat().st_size, path.stat().st_mtime_ns)
         for path in watched
