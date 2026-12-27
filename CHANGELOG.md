@@ -26,11 +26,17 @@
   IDE/headless differences. `docs/configuration.md` covers host trust, coexistence and 5.x
   compatibility; `docs/workflows/` captures nine pending-observation workflow drafts and a
   shared synthetic local design fixture.
-- **Known limits.** Live signed-in provider runs, the standalone Antigravity IDE window
-  and a real connected design connector were not exercised and remain unverified; the
-  model-free and offline evidence is recorded separately. Antigravity's interactive
-  band/pane parity is lost on 1.6.4, and duplicate skill names are only surfaced by plugin
-  listings there. A Pi same-named skill collision is won by the first listed package.
+- **Known limits.** On Pi 1.11.0, one signed-in run took a two-stage plan to its finish:
+  parallel workers, review and repair, continuation, automatic compaction with the recovery
+  card, and a handoff to a new session. It needed a resumed session to finish, and a
+  stand-in took the supervisor's place. On Antigravity 1.6.4 the signed-in run ended early:
+  planning, parallel workers, continuation, the recovery card and a review finding were
+  seen; a completed repair, a handoff and a finish were not. Later fixes there, to session
+  linking and the reviewer's checklist path, were tested offline only. The standalone
+  Antigravity IDE window and a real connected design connector remain unverified; local
+  design-pack import works without one. Antigravity's interactive band/pane parity is lost
+  on 1.6.4, and duplicate skill names are only surfaced by plugin listings there. A Pi
+  same-named skill collision is won by the first listed package.
 
 ## 5.7.0 — 2026-12-25
 
