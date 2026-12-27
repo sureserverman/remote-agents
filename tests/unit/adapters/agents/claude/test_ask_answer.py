@@ -453,12 +453,18 @@ def _helper_ask(activity: Path, agent_id: str) -> Path:
     return activity / "asks" / f"{SESSION}.{asker_name(agent_id)}.ask"
 
 
+def _write_private(path: Path, document: object) -> None:
+    """Write as the service does: whole, owner-only, atomic (no 0644 window for the hook)."""
+    pending = path.with_name(f".pending-test-{os.getpid()}-{path.name}")
+    pending.write_text(json.dumps(document))
+    pending.chmod(0o600)
+    pending.replace(path)
+
+
 def _ack(activity: Path, agent_id: str) -> str:
     path = _helper_ask(activity, agent_id)
     token = json.loads(path.read_text())["ask"]
-    ack = path.with_suffix(".ack")
-    ack.write_text(json.dumps({"ask": token}))
-    ack.chmod(0o600)
+    _write_private(path.with_suffix(".ack"), {"ask": token})
     return token
 
 
@@ -534,13 +540,11 @@ def test_a_helper_reads_only_an_answer_under_its_own_name(activity, helper_hook)
         _helper_ask(activity, "helper-2").with_suffix(".answer"),
     )
     for answer in foreign:
-        answer.write_text(json.dumps({"ask": token, "decision": "allow"}))
-        answer.chmod(0o600)
+        _write_private(answer, {"ask": token, "decision": "allow"})
     time.sleep(0.5)
     assert process.poll() is None, "an answer written for another asker is never read"
     own = _helper_ask(activity, "helper-1").with_suffix(".answer")
-    own.write_text(json.dumps({"ask": token, "decision": "deny"}))
-    own.chmod(0o600)
+    _write_private(own, {"ask": token, "decision": "deny"})
     printed = json.loads(ended(process))["hookSpecificOutput"]["decision"]
     assert printed["behavior"] == "deny"
 
