@@ -628,6 +628,18 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         BEGIN SELECT RAISE(ABORT, 'a session cli generation is immutable'); END;
         """,
     ),
+    (
+        30,
+        # Whether a thread-filed hook record's thread was the session's own (BL-169): 1 exact,
+        # 0 filed by the folder-and-time fallback, NULL for an agent not filed by thread and for
+        # every row written before 0.100.0 (no claim; counts as before). Nullable on purpose: an
+        # older build inserts without naming the column and still works. Rolling back below
+        # 0.100.0 drops the column and sets the version back (docs/database-recovery.md).
+        """
+        ALTER TABLE agent_activity ADD COLUMN exact INTEGER
+            CHECK (exact IS NULL OR exact IN (0, 1));
+        """,
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

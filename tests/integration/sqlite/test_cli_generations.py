@@ -63,7 +63,7 @@ def test_migration_29_adds_the_generation_table(tmp_path) -> None:
     assert current_version(before) == 28
     before.close()
 
-    connection = open_database(path)
+    connection = open_database(path, migrations=MIGRATIONS[:29])
 
     assert current_version(connection) == 29
     assert connection.execute(
@@ -159,7 +159,7 @@ async def test_a_row_written_before_the_migration_reads_as_unverified(tmp_path) 
 
 
 async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> None:
-    """Rollback: the build before this one knows 28 migrations and never names the table."""
+    """Rollback: the build before this one knows 29 migrations and never names `exact`."""
     path = tmp_path / "sessions.sqlite3"
     connection = open_database(path)
     session_id = SessionId.new()
@@ -168,14 +168,24 @@ async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> No
     connection.close()
 
     rolled_back = sqlite3.connect(path)
-    apply_migrations(rolled_back, MIGRATIONS[:28])
+    apply_migrations(rolled_back, MIGRATIONS[:29])
     row = rolled_back.execute(
         "SELECT session_id, profile_id, state FROM sessions WHERE session_id = ?",
         (str(session_id),),
     ).fetchone()
 
     assert row == (str(session_id), "cursor-agent", SessionState.RUNNING.value)
-    assert current_version(rolled_back) == 29, "the older build leaves the newer schema alone"
+    assert current_version(rolled_back) == 30, "the older build leaves the newer schema alone"
+    # Its own insert names no `exact` column and still lands, reading back as no claim.
+    rolled_back.execute(
+        "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+        " VALUES (?, 'completed', NULL, 'reported', '2026-12-26T09:00:00+00:00')",
+        (str(session_id),),
+    )
+    rolled_back.commit()
+    assert rolled_back.execute(
+        "SELECT exact FROM agent_activity WHERE session_id = ?", (str(session_id),)
+    ).fetchall() == [(None,)]
 
 
 async def test_a_value_this_build_does_not_know_reads_as_unverified(tmp_path) -> None:

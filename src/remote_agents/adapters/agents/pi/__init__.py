@@ -57,6 +57,7 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         turn_interrupt=PI_INTERRUPT,
         hooks="pi",
         activity=HOOK_LICENCE,
+        note_rollover=True,
         composer=PI_COMPOSER,
         trust_dialog=PI_TRUST_DIALOG,
         marks_unreported=True,

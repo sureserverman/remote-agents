@@ -227,6 +227,7 @@ def test_every_rendered_field_of_an_observation_round_trips(tmp_path) -> None:
         ActivityConfidence.INFERRED,
         "bash",
         LimitHit("5h", _OBSERVED),
+        exact=True,
     )
     # The fixture has to exercise every field, or the equality below proves less than it looks:
     # a value left at its default is indistinguishable from one the encoder never wrote.

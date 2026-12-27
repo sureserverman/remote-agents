@@ -759,7 +759,7 @@ handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 WIDTH = 56
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 
 def finished_turn():
@@ -1311,7 +1311,7 @@ log = ["READY"]
 menu = False
 quitting = False
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 
 def finished_turn():
@@ -1647,6 +1647,183 @@ async def test_a_note_rolls_an_opencode_session_over_to_an_opencode_successor(
         assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
         assert records[predecessor.session_id].state is SessionState.ENDED
         assert (exits / str(predecessor.session_id)).exists(), "stopped by its Ctrl+C"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+# -- Pi rolls over beside the others (backlog-sweep Sub-plan 2 Task 3.2) ----------------------
+
+PI = ProfileId("pi")
+
+#: A fake Pi: it draws Pi 0.85.1's prompt box as `tests/fixtures/panes/pi/idle_quiet.txt` shows
+#: it -- a full-width rule, an empty row, a rule, the folder row and the context figure row -- and
+#: redraws the whole screen on every key, so the production Pi `ComposerScreen` reads it. Raw
+#: mode, so `Enter` arrives as `\r`. Its graceful stop is Pi's curated `C-c` then `C-d`: `C-c`
+#: empties the box, and `C-d` ends Pi from an empty box, leaving a mark in the exits folder named
+#: for the session. Asked for a handoff note it writes one, and told to read one it reports a
+#: finished turn as the activity drain records it.
+_PI_AGENT = """
+import os, re, sqlite3, sys, tty
+from datetime import datetime, timezone
+from pathlib import Path
+
+EXITS = Path(sys.argv[1])
+me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+log = ["READY"]
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def draw(draft):
+    rule = "─" * 80
+    rows = log[-10:] + ["", rule]
+    rows.append(draft if draft else "")
+    rows += [rule, "~/project", "0.0%/128k (auto)  fake-model"]
+    os.write(1, ("\\033[2J\\033[H" + "\\r\\n".join(rows)).encode())
+
+
+tty.setraw(0)
+draft = ""
+draw(draft)
+while True:
+    data = os.read(0, 1024).decode(errors="replace")
+    if not data:
+        break
+    for key in data:
+        if key == "\\x03":
+            draft = ""
+        elif key == "\\x04":
+            (EXITS / me).write_text("quit")
+            sys.exit(0)
+        elif key in "\\r\\n":
+            line, draft = draft, ""
+            log.append("GOT: " + line)
+            if ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
+        elif key == "\\x7f":
+            draft = draft[:-1]
+        elif key.isprintable():
+            draft += key
+    draw(draft)
+"""
+
+
+async def _pi_rig(tmp_path: Path):
+    """A Pi predecessor over the production pass, terminal and Pi composer."""
+    from remote_agents.adapters.agents.pi import descriptor as pi_descriptor
+
+    project = tmp_path / "opaque-editor"
+    _git_fixture(project)
+    agent, exits = tmp_path / "fake_pi.py", tmp_path / "exits"
+    agent.write_text(_PI_AGENT, encoding="utf-8")
+    exits.mkdir()
+    (pi_profile,) = (p for p in closed_profiles() if p.profile_id == PI)
+    socket = owned_socket()
+    gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
+    terminal = TmuxTerminal(
+        gateway,
+        {PROJECT: project},
+        {},
+        startup_timeout=10.0,
+        profile_factories={
+            PI: lambda session_id, _remote_control, _server: LaunchProfile(
+                sys.executable,
+                (sys.executable, str(agent), str(exits)),
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
+                "%/",
+                pi_profile.graceful_keys,
+            )
+        },
+        # Pi's own composer rules, so the guarded send and the idle stop are judged as they
+        # are on a real Pi pane.
+        composers={"pi": ProviderDescriptor(PI, "P", "Pi", composer=pi_descriptor().composer)},
+        trust_dialogs=profile_trust_dialogs(),
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    sessions = SessionService(SQLiteSessionStore(connection), terminal)
+
+    async def on() -> bool:
+        return True
+
+    rollover_pass = build_rollover_pass(
+        connection=connection,
+        sessions=sessions,
+        terminal=terminal,
+        enabled=on,
+        project_paths={PROJECT: project},
+        adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
+    )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+async def test_a_note_rolls_a_pi_session_over_to_a_pi_successor(tmp_path: Path) -> None:
+    """BL-183's note half: asked once, the fake Pi writes its note; the successor is typed the
+    note's path through Pi's production composer rules; its finished turn ends the predecessor by
+    Pi's curated `C-c` then `C-d`. On the declared profiles, so Pi's own flag lets it start."""
+    (
+        project,
+        exits,
+        socket,
+        _gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _pi_rig(tmp_path)
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, PI, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=PI,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].profile_id == PI
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by Pi's Ctrl+D"
         assert not (exits / str(successor)).exists()
         assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
     finally:

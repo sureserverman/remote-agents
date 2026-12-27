@@ -611,6 +611,7 @@ def _pass(
     reported=None,
     limit=None,
     templates=None,
+    root: Path = ROOT,
     **extra,
 ) -> RolloverPass:
     async def sleep(seconds: float) -> None:
@@ -642,7 +643,7 @@ def _pass(
         envelopes,
         adopt_templates={CLAUDE: adopt_templates()[CLAUDE]} if templates is None else templates,
         sessions=service.list_sessions,
-        handoff_root=lambda project: ROOT if project == PROJECT else None,
+        handoff_root=lambda project: root if project == PROJECT else None,
         enabled=enabled,
         idle=terminal.pane_idle,
         look=terminal.pane_look,
@@ -2419,3 +2420,126 @@ async def test_R11_rollover_now_never_takes_a_stale_ready_written_before_it_aske
     assert [(r.state, r.handoff_id) for r in rollovers._select("1 = 1", ())] == [
         (RolloverState.REQUESTED, None)
     ]
+
+
+async def test_R13_a_codex_successor_adopts_only_its_own_thread_turn(tmp_path: Path) -> None:
+    """BL-169: a predecessor's late turn filed under the successor by the folder fallback
+    must not adopt the note rollover; the successor's own bound thread does."""
+    import io
+    import json
+
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+    from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+    from remote_agents.adapters.agents.thread_binding import consume_nonce, mint_nonce
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
+    from remote_agents.application.activity import drain_activity
+    from remote_agents.domain.models import SessionState
+    from remote_agents.domain.rollover import RolloverKind
+    from remote_agents.ports.agent_activity import ActivityKind
+
+    codex = ProfileId("codex")
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        recorded = SQLiteActivityStore(connection)
+        terminal = IdleTerminal()
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, codex, "source"))).record
+        root = tmp_path / "checkout"
+        root.mkdir()
+        clock = [NOW]
+        activity = tmp_path / "activity"
+        activity.mkdir(mode=0o700)
+        notes = FileHandoffNotes()
+
+        async def finished_turn(session_id: SessionId, since: datetime) -> bool:
+            return await recorded.finished_turn_since(str(session_id), since)
+
+        rollover_pass = _pass(
+            rollovers,
+            Envelopes(),
+            service,
+            terminal,
+            clock,
+            templates={codex: adopt_templates()[codex]},
+            root=root,
+            note_rollable=frozenset({codex}),
+            notes=notes,
+            finished_turn=finished_turn,
+        )
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=codex,
+            at=clock[0],
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        await rollover_pass.run_once()
+        note = notes.note_path(root, asked.id)
+        assert note is not None
+        note.write_bytes(b"# Handoff\nNext: finish it.\n")
+        await rollover_pass.run_once()
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, row
+        successor = row.successor_session_id
+        assert successor is not None
+
+        workspace = tmp_path / "works"
+        workspace.mkdir()
+        write_roster(
+            roster_path(activity, "codex"),
+            (RosterEntry(str(successor), str(workspace.resolve()), clock[0]),),
+        )
+
+        def codex_stop(thread: str, at: datetime) -> None:
+            payload = {
+                "hook_event_name": "Stop",
+                "session_id": thread,
+                "cwd": str(workspace),
+                "last_assistant_message": "finished",
+            }
+            assert (
+                spool_agent_event(
+                    io.BytesIO(json.dumps(payload).encode("utf-8")),
+                    activity_directory=activity,
+                    environment={},
+                    licence=lambda: hook_licence("codex"),
+                    hook_name="codex",
+                    now=lambda: at,
+                )
+                == 0
+            )
+
+        clock[0] += timedelta(seconds=5)
+        codex_stop("01a1360a-d366-7913-abdc-27aa12faf338", clock[0])
+        (late,) = drain_activity(activity)
+        assert late.kind is ActivityKind.COMPLETED and late.exact is False
+        await recorded.append(late)
+        clock[0] += timedelta(seconds=5)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.ADOPTING, "red if the fallback-filed turn adopts"
+        kept = {record.session_id: record for record in await store.list()}
+        assert kept[predecessor.session_id].state is SessionState.RUNNING
+
+        own = "01a1360a-d366-7913-abdc-27aa12faf339"
+        assert (
+            consume_nonce(activity, str(successor), mint_nonce(activity, str(successor)), own)
+            is None
+        )
+        clock[0] += timedelta(seconds=5)
+        codex_stop(own, clock[0])
+        (bound,) = drain_activity(activity)
+        assert bound.exact is True
+        await recorded.append(bound)
+        await rollover_pass.run_once()
+        (row,) = rollovers._select("1 = 1", ())
+        assert row.state is RolloverState.COMPLETED, row
+        assert (await store.get(predecessor.session_id)).state is SessionState.ENDED
+    finally:
+        connection.close()

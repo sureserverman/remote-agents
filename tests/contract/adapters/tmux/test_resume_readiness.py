@@ -305,19 +305,18 @@ _CODEX_DIALOG_ON_BACK = _CODEX_DIALOG.replace(
 
 #: Claude's dialog, abbreviated — but no longer abbreviated past its own identifier.
 #:
-#: This dropped `Quick safety check`, the sentence the real dialog opens with, because until
-#: 2026-09-09 nothing read it: claude identified its dialog by its affirmative. That made the
-#: classifier's "three markers" two, so a screen carrying the question and the answer — a file
-#: of this project's own fixtures, displayed in a pane — satisfied all three checks at once.
-#: The identifier is now a marker of its own, and a fixture trimmed past it is no longer the
-#: screen the parser sees. Kept as an abbreviation rather than a full capture because what this
-#: file drives is the *route*; the verbatim 2.1.263 layout lives in
+#: This carries the identifier (the sentence the real 2.1.358 dialog prints above its options)
+#: and the question, options and cursor, so the classifier sees all three markers. Kept as an
+#: abbreviation rather than a full capture because what this file drives is the *route*; the
+#: verbatim 2.1.358 capture lives in `tests/fixtures/panes/claude/dialog_trust.txt` and
 #: `tests/unit/adapters/tmux/test_trust.py`.
 _DIALOG = (
-    "Quick safety check: Is this a project you created or one you trust?\n"
+    " Files here can run code without asking.\n"
     "\n"
-    "❯ No, exit\n"
-    "  Yes, I trust this folder\n"
+    " Trust this folder?\n"
+    "\n"
+    " ❯ No, exit\n"
+    "   Yes, I trust this folder\n"
 )
 
 

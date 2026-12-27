@@ -89,9 +89,9 @@ def CODEX_READY(text: str, title: str = "") -> bool:  # noqa: N802 -- read besid
 
 
 CLAUDE_OPENING = (
-    # Raised only for a folder claude has not been told about. The option words are the
-    # 2.1.280 bundle's own ("Yes, I trust this folder" / "No, exit").
-    Interstitial("Is this a project you created", "Yes, I trust this folder"),
+    # Raised only for a folder claude has not been told about. Wording as Claude Code 2.1.358
+    # draws it ("Trust this folder?" / "Yes, I trust this folder" / "No, exit").
+    Interstitial("Trust this folder?", "Yes, I trust this folder"),
 )
 # Either permission mode's status line: `auto mode` alone also appears inside Claude's approval
 # dialog ("auto mode handles these prompts for you"), and a host defaulting to manual mode is ready

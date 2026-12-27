@@ -138,6 +138,29 @@ def test_migration_eight_does_not_lose_the_resume_index_when_it_fails_partway(
     assert current_version(sqlite3.connect(path)) == len(MIGRATIONS)
 
 
+def test_migration_thirty_adds_one_nullable_column_to_agent_activity(tmp_path: Path) -> None:
+    """Older builds keep inserting without naming it, so it must be nullable."""
+    path = tmp_path / "sessions.sqlite3"
+    old = open_database(path, migrations=tuple(m for m in MIGRATIONS if m[0] < 30))
+    old.execute(
+        "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+        " VALUES ('s1', 'completed', NULL, 'reported', '2026-12-26T09:00:00+00:00')"
+    )
+    old.commit()
+    assert current_version(old) == 29
+    old.close()
+
+    connection = open_database(path, migrations=MIGRATIONS)
+    try:
+        assert current_version(connection) == 30
+        columns = {row[1]: row for row in connection.execute("PRAGMA table_info(agent_activity)")}
+        assert set(columns) >= {"exact"}
+        assert columns["exact"][3] == 0, "exact is nullable so an older build still inserts"
+        assert connection.execute("SELECT exact FROM agent_activity").fetchall() == [(None,)]
+    finally:
+        connection.close()
+
+
 def test_migration_five_adds_callback_state_tables_scoped_to_messages_not_clocks(
     tmp_path: Path,
 ) -> None:

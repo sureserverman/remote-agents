@@ -132,13 +132,20 @@ def codex_command(
     home = operator_home or root / "native-home"
     home.mkdir(mode=0o700, exist_ok=True)
     source = owner_codex_login()
-    return confined_command(
+    command = confined_command(
         executable,
         home=home,
         writable=(root, *writable),
         credentials=((source, codex_home / "auth.json"),),
         codex_home=codex_home,
     )
+    # Codex 0.180.0's Linux sandbox builds synthetic mount targets under the hard-coded
+    # /tmp/codex-bwrap-synthetic-mount-targets-<uid> and also creates its hidden mount-point
+    # directories under /tmp; the outer bwrap left /tmp read-only, so the sandbox failed with
+    # `error building bubblewrap command: Read-only file system`. A private, writable tmpfs
+    # at /tmp gives it those paths without exposing the host's /tmp; the fixture binds below
+    # are mounted after it, so they land inside the tmpfs.
+    return (*command[:5], "--tmpfs", "/tmp", *command[5:])
 
 
 def owner_opencode_login() -> Path:

@@ -321,7 +321,16 @@ def _activity(record: dict) -> AgentActivity | _NoMeaning | None:
         # Only a finished turn can have paused, and only `True` itself counts: the far end
         # bounds what it finds, and a record from an older build carries no such key.
         paused=kind is ActivityKind.COMPLETED and record.get("paused") is True,
+        # A thread-filed record's yes-or-no about its thread (BL-169); absent or any non-boolean
+        # is no claim, and reads as not exact.
+        exact=_exact_mark(record.get("exact")),
     )
+
+
+def _exact_mark(value: object) -> bool | None:
+    """Accept only the boolean a thread-filed hook wrote; anything else is no claim (not exact,
+    and a finished turn that counts as before)."""
+    return value if isinstance(value, bool) else None
 
 
 def _ask_token(value: object) -> str | None:

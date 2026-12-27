@@ -104,3 +104,44 @@ snapshot first, `sessions.sqlite3.pre-split-<stamp>.bak`.
 
 Such a snapshot may still be on a host that upgraded through 0.42.0. `restore-database` refuses it,
 like any backup two or more schemas behind. Keep or delete it as you wish: nothing reads it.
+
+## Migration 30 adds the exact flag, and rolling back below 0.100.0
+
+Migration 30 (0.100.0) adds one nullable column to `agent_activity`: `exact`, `1` when a
+thread-filed hook record's thread was bound to the session or was its resume source, `0`
+when the folder-and-time fallback filed it there, and NULL for an agent not filed by thread
+and for every row written earlier. An older build still opens and serves the store with the
+column present (its own SQL names its own columns), but `doctor` reports the store not ready
+because its recorded schema version (30) is newer than an older build knows, and
+`restore-database` refuses to move a newer-schema database back. Rolling back below 0.100.0
+therefore sets the recorded version back to 29, and drops the column in the same transaction
+so a later upgrade to 0.100.0 re-runs migration 30 cleanly instead of failing on a duplicate
+column.
+
+Stop the service, keep a copy of the store, then run both statements in one transaction
+through Python's own SQLite (`autocommit=False` opens it before the `ALTER` as well as the
+`UPDATE`; needs Python 3.12 or newer, and SQLite 3.35 or newer for `DROP COLUMN`; check with
+`python3 -c 'import sqlite3; print(sqlite3.sqlite_version)'`):
+
+```bash
+cp "$HOME/.local/state/remote-agents/sessions.sqlite3" "$HOME/sessions.sqlite3.before-0.100.0"
+python3 - <<'PY'
+import sqlite3
+from pathlib import Path
+
+path = Path.home() / ".local/state/remote-agents/sessions.sqlite3"
+if not path.is_file():
+    raise SystemExit(f"no store at {path}")
+connection = sqlite3.connect(path, autocommit=False)
+try:
+    with connection:
+        connection.execute("ALTER TABLE agent_activity DROP COLUMN exact")
+        connection.execute("UPDATE schema_version SET version = 29")
+finally:
+    connection.close()
+PY
+```
+
+If either statement fails, the transaction rolls back and neither lands. Every row written
+before a later upgrade reads as not exact. Install the older release and start the service;
+the copy taken first is the way back if anything else is wrong.

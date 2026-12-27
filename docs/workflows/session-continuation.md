@@ -338,7 +338,7 @@ qualification remains an independent final gate.
   claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex, Grok, OpenCode), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok, OpenCode, Pi), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -354,11 +354,17 @@ qualification remains an independent final gate.
   3. When `note.md` in that folder is a regular file of this user's, reached without a link, of
      1 byte to 32 KiB, and the pane is IDLE again, the row moves to HANDOFF_READY.
   4. A successor starts where the session works (same project, profile and folder), through the
-     trust hold, the thread binding and the permission wait. It is typed
-     `NOTE_FIRST_MESSAGE` holding the note's path, once; `first message typed` is recorded
-     before the keys.
+     trust hold, the thread binding and the permission wait. It is typed `NOTE_FIRST_MESSAGE`:
+     *Read `<path>` and continue the work it describes. Work in `<folder>`.* — holding the
+     note's path and then the folder the note was written for (the recorded note folder, never
+     the successor's own launch folder), once; `first message typed` is recorded before the
+     keys.
   5. A finished turn the successor reports at or after that record is its adoption:
-     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session.
+     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session. For an agent
+     whose hooks are filed by payload thread (Codex), only a turn of the successor's own
+     thread counts — one whose thread is bound to the session or is its resume source; a turn
+     the folder-and-time fallback filed under it is not its own and does not adopt (DEC-147
+     as amended 2026-12-26, BL-169). Every other agent counts any reported finished turn.
 - **Postconditions:** COMPLETED; the rows show the lineage (`continued as #N`); the note's
   folder is gone. Short of it: `predecessor-not-idle` (not idle within 10 minutes of the press, or a note
   written by a session that never went idle again), `request-stale` (a press, or a written note,
@@ -372,14 +378,31 @@ qualification remains an independent final gate.
   terminal state and again on each later pass while the session runs (only its own names: a
   folder the agent left more in keeps the rest and its `.gitignore`); one successor session on
   success. Never `request.json`, and nothing under `.claude/`.
-- **Invariants:** The service types only its two fixed sentences, whose one field is the note's
-  path (the session's root, held printable, one line, without a backtick and at most 512
-  characters, and the rollover's id) — the note's words, or anything else an agent wrote, are
-  never typed. Nothing is typed into a
+- **Invariants:** The service types only its two fixed sentences: `NOTE_REQUEST` holds the
+  note's path, and `NOTE_FIRST_MESSAGE` holds the note's path and then the folder the note was
+  written for (the recorded note folder, never the successor's own launch folder), each made
+  of the folder and the rollover's id, held printable, one line, without a backtick and at
+  most 512 characters — the note's words, or anything else an agent wrote, are never typed.
+  Nothing is typed into a
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
-  stopped before its successor's finished turn.
-- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Task 3.3): one
+  stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
+  its own exact finished turn (BL-169).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):
+  Pi's note rollover — its record `docs/acceptance-pi-note-rollover.md` says
+  `Verdict: note is followed`, a real Pi 1.11.0 successor on a stand-in model read the note
+  from its folder and its finished turn adopted the rollover
+  (`tests/live/test_note_rollover_live.py::test_rollover_with_a_note_on_a_real_pi`), and a fake
+  Pi runs the flow on real tmux (`tests/e2e/test_terminal_rollover.py`). Antigravity is not
+  declared this sweep (owner, 2026-12-27: "Skip Antigravity this sweep"; BL-186). Was: 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 2.3):
+  one live real Codex note rollover with the thread binder wired
+  (`docs/acceptance-codex-note-rollover-thread.md`): the predecessor stayed running while the
+  successor's first turn ran and was stopped after its own exact turn; unit and integration
+  tests cover the late fallback-filed turn and the unbound timeout. Was: 2026-12-26 on branch
+  `backlog-sweep` (backlog-sweep Sub-plan 2, Task 1.2):
+  unit tests of the two-field first message and the note folder below the repository's top, and
+  `tests/e2e/test_note_rollover.py` and `tests/e2e/test_terminal_rollover.py` on real tmux with
+  fake agents. Was: 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Task 3.3): one
   live rollover on OpenCode 2.6.4 with a stand-in model, one real turn following a note
   (`docs/acceptance-2026-12-21-opencode-note-rollover.md`), and the same flow with a fake OpenCode on
   real tmux. Was: 2026-12-22 on branch `grok-parity` (project-first Sub-plan 5, Task 3.3): one

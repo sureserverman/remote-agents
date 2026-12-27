@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.99.3"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.100.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.99.3 bash
+  | REMOTE_AGENTS_VERSION=v0.100.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -1347,8 +1347,8 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0) or OpenCode
-(since 0.92.0), not of Pi (BL-183) or Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
+detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0), OpenCode
+(since 0.92.0) or Pi (since 0.100.0), not of Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
 consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
@@ -1359,7 +1359,9 @@ consent for this one rollover.
    *… waiting for the session's note*.
 2. Once the note is there and the session is idle again, a fresh session of the same agent
    starts in the same folder (through the usual trust and permission steps) and is typed one
-   fixed message: *Read `<path>` and continue the work it describes.*
+   fixed message: *Read `<path>` and continue the work it describes. Work in `<folder>`.*
+   `<folder>` is the folder the note was written for (the session's folder, recorded when the
+   note's folder is made), so a note that says "this folder" means that one.
 3. When that fresh session finishes its first turn, the old one is stopped gracefully, only onto
    an idle composer. The row reads *continued as #N*; the note's folder is removed, as it is
    when the rollover fails or is cancelled. A note the session writes after a failure or a
