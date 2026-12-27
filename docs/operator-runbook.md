@@ -1100,7 +1100,8 @@ One key or one request is sent, never two. **Interrupt all** is a second action 
 control that declares `interrupts_subagents` while its session or a subagent is at work
 (`at_work`, including when the session's own turn has ended): one press ends the session's turn
 and every running descendant by `parentID` — never a same-folder sibling — and answers with the
-count, or that nothing was running. Its label says it drops queued messages (DEC-203). Plain
+count, or that nothing was running; the press is bound to the family its row showed and refuses
+another. Its label says it drops queued messages (DEC-203). Plain
 Interrupt keeps OpenCode's queue; measured on 2.6.7, a steering message or a message that starts
 a turn is lost with Interrupt all, while a `queue` item waiting behind a running parent turn
 stays in the inbox and runs on a later turn.

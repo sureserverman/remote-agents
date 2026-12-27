@@ -810,6 +810,11 @@ class _WorkingLauncher(SessionUseCaseDouble):
     async def at_work(self, _session_id):
         return self.family_value
 
+    async def family_at_work(self, _session_id):
+        if self.family_value is True:
+            return ("ses_family",)
+        return () if self.family_value is False else None
+
 
 async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
     boundary = build_private_bot(

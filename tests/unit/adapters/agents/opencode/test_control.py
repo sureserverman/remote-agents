@@ -921,3 +921,30 @@ def test_interrupt_all_is_not_confirmed_when_the_family_cannot_be_read(monkeypat
     control = _family_control(address, call)
     assert asyncio.run(control.interrupt_all(SessionId.new())) is None
     assert asyncio.run(_control(address=None).interrupt_all(SessionId.new())) is None
+
+
+def test_interrupt_all_is_not_confirmed_when_seen_work_did_not_answer(monkeypatch) -> None:
+    """Work was seen, its interrupt was refused, then the map read empty: not "nothing ran"."""
+    from remote_agents.adapters.agents.opencode import api as api_module
+    from remote_agents.domain.profiles import opencode_session_id
+
+    monkeypatch.setattr(api_module, "QUIET_SECONDS", 0.01)
+    monkeypatch.setattr(api_module, "INTERRUPT_AGAIN_SECONDS", 0.01)
+    session = SessionId.new()
+    parent = opencode_session_id(str(session))
+    child = "ses_child"
+    active = {child: {"type": "running"}}
+
+    async def call(method: str, path: str, body: Mapping[str, object] | None):
+        if method == "GET" and path == "/api/session/active":
+            return 200, {"data": active}
+        if method == "GET" and path == f"/api/session/{child}":
+            return 200, {"data": {"id": child, "parentID": parent}}
+        if method == "POST" and path.endswith("/interrupt"):
+            active.clear()  # the work ended between the active-map read and the POST
+            return 200, {"interrupted": False}
+        return 204, None
+
+    address = AgentServerAddress("http://127.0.0.1:9", "pw")
+    control = _family_control(address, call)
+    assert asyncio.run(control.interrupt_all(session)) is None

@@ -58,15 +58,24 @@ class _Sessions(SessionUseCaseDouble):
     interrupts: list[SessionId] = field(default_factory=list)
     bound_to: list[object | None] = field(default_factory=list)
     attached: int = 0
-    family_at_work: bool | None = None
+    family_work: bool | None = None
     family_count: int | None = 3
     family_interrupts: list[SessionId] = field(default_factory=list)
+    family_expected: list[object | None] = field(default_factory=list)
 
     async def at_work(self, _session_id):
-        return self.family_at_work
+        if self.family_work is True:
+            return True
+        return self.family_work
 
-    async def interrupt_all(self, session_id):
+    async def family_at_work(self, _session_id):
+        if self.family_work is True:
+            return ("ses_family",)
+        return () if self.family_work is False else None
+
+    async def interrupt_all(self, session_id, *, expected=None):
         self.family_interrupts.append(session_id)
+        self.family_expected.append(expected)
         return self.family_count
 
     async def refresh_readiness(self):
@@ -241,7 +250,7 @@ def _family_sessions(
     return _Sessions(
         record=record or _record(),
         working_value=working,
-        family_at_work=family,
+        family_work=family,
         family_count=count,
     )
 
@@ -267,6 +276,7 @@ async def test_interrupt_all_is_listed_while_the_family_works_even_if_the_turn_e
         state = sessions.record.state
 
     assert sessions.family_interrupts == [sessions.record.session_id]
+    assert sessions.family_expected == [("ses_family",)]
     assert interrupt_all_sentence(3) in said
     assert "3" in " ".join(said)
     assert step == "SESSION_DETAIL"

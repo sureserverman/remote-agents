@@ -68,8 +68,9 @@ still required before these become canonical.
      and OpenCode's server answer for themselves. The answer says what happened.
   5. `Interrupt all` is a second action beside `Interrupt` for such a control (DEC-203). One press
      ends the session's turn and every running descendant by `parentID` — never a same-folder
-     sibling — and reports how many conversations ended, or that nothing was running. Its shared
-     label names the cost: it drops queued messages.
+     sibling — and reports how many conversations ended, or that nothing was running. The press
+     is bound to the family its row showed; if another family is at work it is refused. Its
+     shared label names the cost: it drops queued messages.
 - **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
   sent, or that it was sent and not confirmed. After `Interrupt all`, the session and every subagent
   have ended and the answer gives the count or says nothing was running.
@@ -95,9 +96,9 @@ still required before these become canonical.
     that ended a wait of Pi's own is answered "not confirmed".
   - For Codex the turn is addressed in the conversation the pane runs now; a mark that cannot be
     trusted offers no Interrupt, and the owner acts in the pane.
-  - `Interrupt all` is offered only for a declaring control with family work, leaves a same-folder
-    sibling alone, and is a separate action: plain `Interrupt` keeps its one-conversation behaviour
-    and queue (DEC-203).
+  - `Interrupt all` is offered only for a declaring control with family work, is bound to the
+    family it drew and refuses another, leaves a same-folder sibling alone, and is a separate
+    action: plain `Interrupt` keeps its one-conversation behaviour and queue (DEC-203).
 - **See also:** DEC-177, DEC-191, DEC-202, DEC-203; the runbook's "Interrupting a turn".
 - **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 2.4):
   `Interrupt all` and its label, count and queue cost, by

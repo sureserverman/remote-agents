@@ -992,7 +992,7 @@ class SessionScreens(ScreenActions):
                 session_value=session_value,
                 kind="interrupt_all",
                 request_id="interrupt_all",
-                exact=("interrupt_all",),
+                exact=(family_running,),
             )
             stops.append(
                 Button(
@@ -2003,12 +2003,12 @@ class SessionScreens(ScreenActions):
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
         return running or started is not None, started
 
-    async def _family_at_work(self, record: SessionRecord) -> bool | None:
-        """Whether the session or a subagent works, for Interrupt all (None when unknown)."""
+    async def _family_at_work(self, record: SessionRecord) -> tuple[str, ...] | None:
+        """The working conversations of the session's family, for Interrupt all."""
         if record.state is not SessionState.RUNNING:
             return None
         try:
-            return await self.backend.sessions.at_work(record.session_id)
+            return await self.backend.sessions.family_at_work(record.session_id)
         except Exception:
             _LOG.debug("whether the session's family works could not be read", exc_info=True)
             return None
@@ -2061,7 +2061,8 @@ class SessionScreens(ScreenActions):
                 "That action is no longer available.", back=back, back_label="Back"
             )
         try:
-            count = await self.backend.sessions.interrupt_all(session_id)
+            expected = binding.exact[0] if binding.exact else None
+            count = await self.backend.sessions.interrupt_all(session_id, expected=expected)
         except Exception:
             _LOG.exception("interrupting the family of %s failed", session_id)
             count = None

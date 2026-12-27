@@ -321,6 +321,7 @@ class SharedOpenCodeServers:
             deadline_seconds=_END_TURN_SECONDS,
             quiet_seconds=_QUIET_SECONDS,
             interrupt_again_seconds=_INTERRUPT_AGAIN_SECONDS,
+            require_confirmed_interrupts=False,
         )
         return ended is not None
 

@@ -224,6 +224,7 @@ class OpenCodeApi:
         deadline_seconds: float | None = None,
         quiet_seconds: float | None = None,
         interrupt_again_seconds: float | None = None,
+        require_confirmed_interrupts: bool = True,
     ) -> int | None:
         """Interrupt this conversation and every running descendant until nothing runs.
 
@@ -241,16 +242,22 @@ class OpenCodeApi:
         )
         asked: dict[str, float] = {}
         confirmed: set[str] = set()
+        unconfirmed: set[str] = set()
         quiet = False
         while True:
             found = await self.at_work(conversation)
             if found == () and quiet:
+                if require_confirmed_interrupts and unconfirmed:
+                    return None
                 return len(confirmed)
             quiet = found == ()
             for each in found or ():
                 if time.monotonic() - asked.get(each, float("-inf")) >= again_after:
                     if await self.interrupt(each):
                         confirmed.add(each)
+                        unconfirmed.discard(each)
+                    else:
+                        unconfirmed.add(each)
                     asked[each] = time.monotonic()
             if time.monotonic() >= deadline:
                 return None

@@ -97,6 +97,11 @@ class _Agent:
         self.family_asked += 1
         return self.family_count
 
+    async def family_at_work(self, _session_id) -> tuple[str, ...] | None:
+        if self.family is True:
+            return ("ses_family",)
+        return () if self.family is False else None
+
     async def running_turn(self, _session_id) -> datetime | None:
         self.looks += 1
         return STARTED if self.running else None
@@ -154,6 +159,7 @@ class _Sessions(SessionUseCaseDouble):
         self.running_turn = service.running_turn
         self.interrupt = service.interrupt
         self.at_work = service.at_work
+        self.family_at_work = service.family_at_work
         self.interrupt_all = service.interrupt_all
 
     async def working(self, _session_id) -> bool | None:

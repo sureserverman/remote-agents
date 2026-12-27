@@ -414,6 +414,7 @@ class _FamilyControl(_Control):
         self.family_calls = 0
         self.at_work_calls = 0
         self.family_count = 3
+        self.family_value: tuple[str, ...] | None = ("ses_parent", "ses_child")
         self.at_work_value: bool | None = True
         self.interrupt_all_raises: Exception | None = None
         self.at_work_raises: Exception | None = None
@@ -429,6 +430,11 @@ class _FamilyControl(_Control):
         if self.at_work_raises is not None:
             raise self.at_work_raises
         return self.at_work_value
+
+    async def family_at_work(self, _session_id) -> tuple[str, ...] | None:
+        if self.at_work_raises is not None:
+            raise self.at_work_raises
+        return self.family_value
 
 
 class _UndeclaredFamilyControl:
@@ -497,3 +503,18 @@ async def test_interrupt_all_failure_or_absence_or_a_stopped_session_is_refused(
     assert await _service(stopped, quiet).at_work(stopped.session_id) is None
     assert quiet.family_calls == 0
     assert quiet.at_work_calls == 0
+
+
+async def test_interrupt_all_refuses_a_family_that_changed_since_the_row_was_drawn() -> None:
+    record, control = _record(), _FamilyControl(True)
+    service = _service(record, control)
+
+    control.family_value = ("ses_other", "ses_child")
+    assert (
+        await service.interrupt_all(record.session_id, expected=("ses_parent", "ses_child")) is None
+    )
+    assert control.family_calls == 0
+
+    control.family_value = ("ses_child", "ses_parent")
+    assert await service.interrupt_all(record.session_id, expected=("ses_parent", "ses_child")) == 3
+    assert control.family_calls == 1

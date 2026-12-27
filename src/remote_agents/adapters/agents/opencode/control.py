@@ -125,13 +125,20 @@ class OpenCodeControl:
             return None
         return kind == "running"
 
-    async def at_work(self, session_id: SessionId) -> bool | None:
-        """Whether this session's conversation or a subagent of it has work running."""
+    async def family_at_work(self, session_id: SessionId) -> tuple[str, ...] | None:
+        """The conversation ids currently working in this session's family, or None."""
         target = await self._target(session_id)
         if target is None:
             return None
         api, conversation = target
         found = await api.at_work(conversation)
+        if found is None:
+            return None
+        return tuple(sorted(found))
+
+    async def at_work(self, session_id: SessionId) -> bool | None:
+        """Whether this session's conversation or a subagent of it has work running."""
+        found = await self.family_at_work(session_id)
         return None if found is None else bool(found)
 
     async def asking(self, session_id: SessionId) -> bool | None:

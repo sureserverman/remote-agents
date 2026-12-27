@@ -234,8 +234,9 @@ failure alert remains unclaimed.
      — including when the session's own turn has ended. One press calls `interrupt_all`, which
      uses `OpenCodeApi.interrupt_family`: it polls the active family, interrupts the session
      and every running descendant by `parentID` at most once a second, never a same-folder
-     sibling, and stops after two quiet readings inside the 5 s deadline. It returns how many
-     conversations ended, or says nothing was running; the label is the shared
+     sibling, and stops after two quiet readings inside the 5 s deadline. The press is bound to
+     the family its row showed; another family is refused. It returns how many conversations
+     ended, or says nothing was running; the label is the shared
      `Interrupt all - drops queued messages`. Measured on 2.6.7 for the shared and the private
      server: calls are under 30 ms, the loop takes 1.6–2.1 s, a steering message or a message
      that starts a turn is lost, and a `queue` item behind a running parent turn stays in the

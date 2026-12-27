@@ -1973,6 +1973,7 @@ class SessionDetailScreen(ChoiceScreen):
         #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
         #: that has since been replaced. None when no row was drawn.
         self._interrupt_started: object | None = None
+        self._interrupt_all_expected: tuple[str, ...] | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2261,7 +2262,7 @@ class SessionDetailScreen(ChoiceScreen):
         stuck: bool = False,
         permission: PendingPermission | None = None,
         screen_reading: str | None = None,
-        family_running: bool | None = None,
+        family_running: tuple[str, ...] | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2389,7 +2390,10 @@ class SessionDetailScreen(ChoiceScreen):
         self._interrupt_started = turn_started
         if interrupt_offered(record.state, turn_running, turn_started):
             entries.append((INTERRUPT, INTERRUPT_LABEL))
-        if interrupt_all_offered(record.state, family_running):
+        self._interrupt_all_expected = (
+            family_running if interrupt_all_offered(record.state, family_running) else None
+        )
+        if self._interrupt_all_expected is not None:
             entries.append((INTERRUPT_ALL, INTERRUPT_ALL_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
@@ -2716,12 +2720,12 @@ class SessionDetailScreen(ChoiceScreen):
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
         return running or started is not None, started
 
-    async def _family_at_work(self, record: SessionRecord) -> bool | None:
-        """Whether the session or one of its subagents works, for Interrupt all."""
+    async def _family_at_work(self, record: SessionRecord) -> tuple[str, ...] | None:
+        """The working conversations of the session's family, for Interrupt all."""
         if record.state is not SessionState.RUNNING:
             return None
         try:
-            return await self.services.backend.sessions.at_work(record.session_id)
+            return await self.services.backend.sessions.family_at_work(record.session_id)
         except Exception:
             _LOG.debug("whether the session's family works could not be read", exc_info=True)
             return None
@@ -2738,7 +2742,9 @@ class SessionDetailScreen(ChoiceScreen):
                 await self.refuse()
                 return
             try:
-                count = await self.services.backend.sessions.interrupt_all(record.session_id)
+                count = await self.services.backend.sessions.interrupt_all(
+                    record.session_id, expected=self._interrupt_all_expected
+                )
             except Exception:
                 _LOG.exception("interrupting the family of %s failed", record.session_id)
                 count = None

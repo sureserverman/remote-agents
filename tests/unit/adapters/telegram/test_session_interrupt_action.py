@@ -188,21 +188,31 @@ def _family_sessions(
     record: SessionRecord | None = None,
 ) -> _Sessions:
     sessions = _Sessions(record=record, working=working)
-    sessions.family_at_work = family
+    sessions.family_work = family
     sessions.family_count = count
     sessions.family_calls = []
+    sessions.family_expected = []
     return sessions
 
 
 async def _with_family(sessions):
     async def at_work(_session_id):
-        return sessions.family_at_work
+        if sessions.family_work is True:
+            return True
+        return sessions.family_work
 
-    async def interrupt_all(session_id):
+    async def family_at_work(_session_id):
+        if sessions.family_work is True:
+            return ("ses_family",)
+        return () if sessions.family_work is False else None
+
+    async def interrupt_all(session_id, *, expected=None):
         sessions.family_calls.append(session_id)
+        sessions.family_expected.append(expected)
         return sessions.family_count
 
     sessions.at_work = at_work  # type: ignore[method-assign]
+    sessions.family_at_work = family_at_work  # type: ignore[method-assign]
     sessions.interrupt_all = interrupt_all  # type: ignore[method-assign]
     return sessions
 
@@ -224,6 +234,7 @@ async def test_interrupt_all_is_offered_when_the_family_works_even_if_the_turn_e
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], INTERRUPT_ALL_LABEL)), None)
     assert sessions.family_calls == [sessions.record.session_id]
+    assert sessions.family_expected == [("ses_family",)]
     said = unescape(chat.messages[anchor].text)
     assert interrupt_all_sentence(3) in said
     assert "3" in said

@@ -197,22 +197,24 @@ def interrupt_sentence(outcome: InterruptOutcome) -> str:
     return _INTERRUPT_SENTENCES[outcome]
 
 
-def interrupt_all_offered(state: SessionState, family_running: bool | None) -> bool:
+def interrupt_all_offered(
+    state: SessionState, family_running: bool | tuple[str, ...] | None
+) -> bool:
     """Whether a surface may offer Interrupt all right now.
 
-    Both facts are required: the session is RUNNING and its agent's control answered that the
-    session or a subagent of it is at work. The own turn may already have ended while a
+    Both facts are required: the session is RUNNING and its agent's control answered with the
+    working family (or True for a simple double). The own turn may already have ended while a
     subagent still works, which is exactly the case this second action exists for.
     """
-    return state is SessionState.RUNNING and family_running is True
+    return state is SessionState.RUNNING and bool(family_running)
 
 
 def interrupt_all_sentence(count: int | None) -> str:
     """The shared result sentence for Interrupt all: the count, or the refusal."""
     if count is None:
         return (
-            "The agent did not confirm ending its subagents. Look at the session before you try "
-            "again."
+            "Interrupt all was not sent: the family changed, no work was running, or the agent "
+            "did not confirm. Look at the session before you try again."
         )
     if count == 0:
         return "Nothing was running, so nothing was interrupted."

@@ -349,7 +349,10 @@ class _Sessions(SessionUseCaseDouble):
     async def at_work(self, _session_id):
         return True
 
-    async def interrupt_all(self, _session_id):
+    async def family_at_work(self, _session_id):
+        return ("ses_family",)
+
+    async def interrupt_all(self, _session_id, *, expected=None):
         self.acts.append("family")
         return 3
 

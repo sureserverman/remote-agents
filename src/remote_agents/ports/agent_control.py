@@ -225,6 +225,15 @@ class AgentControl(Protocol):
         """
         ...
 
+    async def family_at_work(self, session_id: SessionId) -> tuple[str, ...] | None:
+        """The same family as `at_work`, naming the conversations working now, or None.
+
+        An empty tuple is known idle; None is unknown. A surface binds an Interrupt all press
+        to the family it drew, so it passes this back as `expected` and a different family is
+        refused rather than interrupted.
+        """
+        ...
+
     async def asking(self, session_id: SessionId) -> bool | None:
         """Whether a request waits that this session's pane may be showing. None when unknown.
 
