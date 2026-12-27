@@ -20,7 +20,7 @@ from typing import Protocol
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.turn_interrupt import ResumedFrom
+from remote_agents.ports.turn_interrupt import PresentConversation
 
 type NewestReport = Callable[[str], Awaitable[tuple[ActivityKind, int] | None]]
 """What a session last reported (DEC-162), and that report's own number: a later one's is higher."""
@@ -94,6 +94,6 @@ class AskAnswerContext:
     """What the composition root hands each vertical to build its `AskAnswers`."""
 
     activity_directory: Path
-    resumed_from: ResumedFrom
+    present_conversation: PresentConversation
     pane: AskPane
     newest: NewestReport

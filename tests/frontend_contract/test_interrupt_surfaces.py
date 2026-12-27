@@ -35,6 +35,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.terminal import PaneLook
 from remote_agents.ports.turn_interrupt import InterruptOutcome
 
 OWNER, CHAT = 7, 11
@@ -109,9 +110,14 @@ class _Sessions(SessionUseCaseDouble):
             datetime.now(UTC),
         )
         wired = {self.record.profile_id: turn}
+
+        class _Busy:
+            async def pane_look(self, _session_id):
+                return PaneLook("busy", "")
+
         service = SessionService(
             _Store(self.record),  # type: ignore[arg-type]
-            object(),  # type: ignore[arg-type]
+            _Busy(),  # type: ignore[arg-type]
             control=wired if how == "control" else {},  # type: ignore[arg-type]
             interrupts=wired if how == "its own" else {},
         )

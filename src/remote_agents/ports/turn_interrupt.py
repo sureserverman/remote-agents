@@ -16,8 +16,10 @@ from typing import Protocol
 
 from remote_agents.domain.models import SessionId
 
-#: The conversation a session was started to resume, or None for one started fresh.
-ResumedFrom = Callable[[SessionId], Awaitable[str | None]]
+#: The conversation the session's pane runs now, or None when no control may address one.
+#: A trusted hook mark wins; with no mark, the resumed conversation and then the thread the
+#: session's binding names are used as before; a mark that cannot be trusted answers None.
+type PresentConversation = Callable[[SessionId], Awaitable[str | None]]
 
 
 class InterruptOutcome(StrEnum):

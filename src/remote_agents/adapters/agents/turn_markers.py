@@ -382,6 +382,14 @@ class FileConversationMarks:
         a directory, another owner or mode, other bytes -- raises `UntrustedMark`, as does a
         conversations directory that is not a real one. The hook path keeps `latest`.
         """
+        entry = self.latest_strict_entry(session_id)
+        return None if entry is None else entry[0]
+
+    def latest_strict_entry(self, session_id: str) -> tuple[str, datetime] | None:
+        """`latest_strict` with the time the mark was written, for the trust bounds.
+
+        The time is the private file's own modification time: a mark has no clock inside it.
+        """
         name = safe_session_id(session_id)
         if name is None:
             return None
@@ -404,13 +412,14 @@ class FileConversationMarks:
             if status.st_uid != os.geteuid() or stat.S_IMODE(status.st_mode) != 0o600:
                 raise UntrustedMark("mark is not this user's private file")
             owner = _owner_of(descriptor)
+            written_at = datetime.fromtimestamp(status.st_mtime, UTC)
         except OSError as error:
             raise UntrustedMark(str(error)) from error
         finally:
             os.close(descriptor)
         if owner is None:
             raise UntrustedMark("mark holds no id")
-        return owner
+        return owner, written_at
 
     def adopt(self, source: str, target: str, *, forget_source: bool = True) -> bool:
         """Give the successor the conversation mark, keeping the source until verified."""

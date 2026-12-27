@@ -1695,11 +1695,21 @@ class SessionService:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
 
+    async def _pane_state_for_interrupt(self, session_id: SessionId) -> str | None:
+        """The pane state an interrupt must see: `busy`, and never a dialog (BL-180)."""
+        try:
+            look = await self._terminal.pane_look(session_id)
+        except Exception:
+            _LOG.exception("looking at %s for an interrupt failed", session_id)
+            return None
+        return None if look is None else look.state
+
     async def running_turn(self, session_id: SessionId) -> datetime | None:
         """When the turn an interrupt would end started, or None when there is nothing to end.
 
         None too for an agent that declares no interrupt, and when the read failed: a surface
-        offers no interrupt it cannot aim (DEC-155).
+        offers no interrupt it cannot aim (DEC-155). An agent told over its own server is held
+        to the screen too: the pane must read busy and not show a dialog.
         """
         record = await self._store.get(session_id)
         if record is None or record.state is not SessionState.RUNNING:
@@ -1711,7 +1721,11 @@ class SessionService:
                 if await control.working(session_id) is not True:
                     return None
                 return await control.turn_started_at(session_id)
-            return None if interrupts is None else await interrupts.running_turn(session_id)
+            if interrupts is None:
+                return None
+            if await self._pane_state_for_interrupt(session_id) != "busy":
+                return None
+            return await interrupts.running_turn(session_id)
         except ThreadPermissionsError as error:
             # Asked on every draw of the session, and a server that is not running is ordinary.
             _LOG.warning("the running turn of %s could not be read: %s", session_id, error)
@@ -1770,12 +1784,20 @@ class SessionService:
         self, record: SessionRecord, expected: datetime | None
     ) -> InterruptOutcome:
         """The same press for an agent of `_interrupts`, which re-checks the turn itself: with a
-        key, the look and the key have to share one hold of the pane's lock."""
+        key, the look and the key have to share one hold of the pane's lock. A pane busy with a
+        dialog, or not busy, holds the interrupt as the keyed paths do."""
         interrupts = self._interrupts.get(record.profile_id)
         if interrupts is None:
             return InterruptOutcome.UNAVAILABLE
         if expected is None:
             return InterruptOutcome.STALE
+        state = await self._pane_state_for_interrupt(record.session_id)
+        if state == "dialog":
+            return InterruptOutcome.ASKING
+        if state is None or state == "unknown":
+            return InterruptOutcome.UNKNOWN
+        if state != "busy":
+            return InterruptOutcome.ALREADY_DONE
         try:
             return await interrupts.interrupt_turn(record.session_id, expected)
         except Exception:

@@ -45,7 +45,7 @@ from remote_agents.adapters.agents.thread_binding import (
     UntrustedBinding,
     thread_of,
 )
-from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -708,9 +708,72 @@ def compose_backend(
         except (OSError, UntrustedBinding):
             return None
 
-    async def resumed_from(session_id: SessionId) -> str | None:
+    async def _folder_of(record: SessionRecord) -> Path | None:
+        try:
+            folder = await folders.folder_for(record.session_id, record.project_id)
+        except (KeyError, OSError, ValueError):
+            return None
+        return None if folder is None else Path(folder).resolve()
+
+    async def _mark_trusted(record: SessionRecord, written_at: datetime) -> bool:
+        # A mark may address a control only within DEC-134/138's bounds (amended): the session
+        # is its folder's one live session of this payload-named agent, and its mark is the
+        # folder's latest write. Two sessions in one folder share hook attribution by folder
+        # and time, and an ended session's lingering mark can be newer than a stale one.
+        folder = await _folder_of(record)
+        if folder is None:
+            return False
+        try:
+            records = await backend_store.list()
+        except Exception:
+            return False
+        same_folder = []
+        for other in records:
+            if other.profile_id != record.profile_id:
+                continue
+            other_folder = (
+                folder if other.session_id == record.session_id else await _folder_of(other)
+            )
+            if other_folder == folder:
+                same_folder.append(other)
+        live = [other for other in same_folder if other.state in LIVE_STATES]
+        if len(live) != 1 or live[0].session_id != record.session_id:
+            return False
+        for other in same_folder:
+            if other.session_id == record.session_id:
+                continue
+            try:
+                marked = await asyncio.to_thread(marks.latest_strict_entry, str(other.session_id))
+            except UntrustedMark:
+                continue
+            if marked is not None and marked[1] >= written_at:
+                return False
+        return True
+
+    async def present_conversation(session_id: SessionId) -> str | None:
+        """The conversation the pane runs now, or None when no control may address it.
+
+        With no mark, the resumed conversation and then the session's binding are read, as
+        before. A mark that exists is used only when it is the folder's latest and the session
+        is the folder's one live session of its agent; one that cannot be trusted addresses
+        nothing, and never falls back to the resumed id or binding.
+        """
         record = await backend_store.get(session_id)
-        return None if record is None else record.resume_source_id
+        try:
+            marked = await asyncio.to_thread(marks.latest_strict_entry, str(session_id))
+        except UntrustedMark:
+            return None
+        if marked is not None:
+            conversation, written_at = marked
+            if record is None or not await _mark_trusted(record, written_at):
+                return None
+            return conversation
+        if record is not None and record.resume_source_id is not None:
+            return record.resume_source_id
+        try:
+            return await asyncio.to_thread(thread_of, paths.activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
@@ -782,12 +845,12 @@ def compose_backend(
             # and a second owner never trusts a second record.
             control=controls,
             interrupts=turn_interrupts(
-                runtime.terminal, paths.activity_directory, resumed_from, descriptors
+                runtime.terminal, paths.activity_directory, present_conversation, descriptors
             ),
             asks=ask_answers(
                 AskAnswerContext(
                     paths.activity_directory,
-                    resumed_from,
+                    present_conversation,
                     runtime.terminal,
                     SQLiteActivityStore(connection).newest,
                 ),

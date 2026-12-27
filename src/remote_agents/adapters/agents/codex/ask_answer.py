@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from hashlib import sha256
 
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, DaemonLine
@@ -22,7 +22,7 @@ from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
-from remote_agents.ports.turn_interrupt import ResumedFrom
+from remote_agents.ports.turn_interrupt import PresentConversation
 
 _COMMAND = "item/commandExecution/requestApproval"
 #: Every request that puts a question on this thread's pane. The first one sent is the one shown.
@@ -54,18 +54,17 @@ _READ = frozenset({"availableDecisions", "command", "cwd", "environmentId", "kin
 
 
 class CodexAskAnswers:
-    """`AskAnswers` for Codex. `thread_of` is the service's own binding, which a resumed session
-    is never asked for: its thread is the one it resumed (as `CodexTurnInterrupt`)."""
+    """`AskAnswers` for Codex. The thread comes from `present_conversation`: the session's
+    trusted hook mark, else the conversation it resumed, else its binding (as
+    `CodexTurnInterrupt`)."""
 
     def __init__(
         self,
         daemon: CodexThreadPermissions,
-        thread_of: Callable[[str], str | None],
-        resumed_from: ResumedFrom,
+        present_conversation: PresentConversation,
     ) -> None:
         self._daemon = daemon
-        self._thread_of = thread_of
-        self._resumed_from = resumed_from
+        self._present_conversation = present_conversation
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         thread = await self._thread(session_id)
@@ -118,7 +117,7 @@ class CodexAskAnswers:
 
     async def _thread(self, session_id: SessionId) -> str | None:
         try:
-            return await self._resumed_from(session_id) or self._thread_of(str(session_id))
+            return await self._present_conversation(session_id)
         except Exception:
             raise AskUnreadable("the session's thread could not be read") from None
 

@@ -32,7 +32,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.state_machine import transition
 from remote_agents.ports.agent_control import PermissionAnswer
-from remote_agents.ports.terminal import TURN_MAY_CONTINUE, TerminalObservation
+from remote_agents.ports.terminal import TURN_MAY_CONTINUE, PaneLook, TerminalObservation
 
 PROFILE = ProfileId("opencode")
 
@@ -317,9 +317,22 @@ class _Interrupts:
         return InterruptOutcome.INTERRUPTED
 
 
-def _without_control(interrupts: _Interrupts | None, record: SessionRecord) -> SessionService:
+class _PaneTerminal(FakeTerminal):
+    def __init__(self, state: str | None = "busy") -> None:
+        self.state = state
+
+    async def pane_look(self, _session_id):
+        return None if self.state is None else PaneLook(self.state, "")
+
+
+def _without_control(
+    interrupts: _Interrupts | None,
+    record: SessionRecord,
+    *,
+    pane: str | None = "busy",
+) -> SessionService:
     declared = {} if interrupts is None else {PROFILE: interrupts}
-    return SessionService(_Store(record), FakeTerminal(), interrupts=declared)  # type: ignore[arg-type]
+    return SessionService(_Store(record), _PaneTerminal(pane), interrupts=declared)  # type: ignore[arg-type]
 
 
 async def test_an_agent_without_a_control_is_interrupted_by_what_it_declares() -> None:
@@ -361,3 +374,31 @@ async def test_nothing_is_offered_without_a_declaration_or_a_running_session() -
     said = await service.interrupt(stopped.session_id, expected_started_at=TURN_STARTED)
     assert said is InterruptOutcome.NOT_RUNNING
     assert interrupts.asked == []
+
+
+@pytest.mark.parametrize(
+    "pane", ["idle", "composing", "dialog", "unknown", None], ids=lambda s: str(s)
+)
+async def test_an_interrupt_is_only_offered_while_the_pane_reads_busy(pane) -> None:
+    record, interrupts = _record(), _Interrupts()
+    service = _without_control(interrupts, record, pane=pane)
+    assert await service.running_turn(record.session_id) is None
+
+
+@pytest.mark.parametrize(
+    ("pane", "outcome"),
+    [
+        ("busy", InterruptOutcome.INTERRUPTED),
+        ("dialog", InterruptOutcome.ASKING),
+        ("idle", InterruptOutcome.ALREADY_DONE),
+        ("composing", InterruptOutcome.ALREADY_DONE),
+        ("unknown", InterruptOutcome.UNKNOWN),
+        (None, InterruptOutcome.UNKNOWN),
+    ],
+)
+async def test_an_interrupt_is_held_by_the_pane_as_the_keyed_paths_are(pane, outcome) -> None:
+    record, interrupts = _record(), _Interrupts()
+    service = _without_control(interrupts, record, pane=pane)
+    said = await service.interrupt(record.session_id, expected_started_at=TURN_STARTED)
+    assert said is outcome
+    assert interrupts.asked == ([TURN_STARTED] if outcome is InterruptOutcome.INTERRUPTED else [])

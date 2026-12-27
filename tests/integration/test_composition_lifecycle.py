@@ -2457,3 +2457,103 @@ async def test_the_composed_terminal_resumes_antigravity_connected(
     )
     assert runtime.terminal._connected_resumes == connected_resumes(descriptors) != {}
     assert runtime.terminal._launch_permissions == launch_permissions(descriptors) != {}
+
+
+async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its_one_live_session(
+    composed_home, tmp_path
+) -> None:
+    """BL-180: a mark addresses a Codex control only within its two bounds."""
+    import os
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.thread_binding import (
+        consume_nonce,
+        mint_nonce,
+        request_binding,
+    )
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = compose_backend(config, connection, paths)
+        project = ProjectId(
+            next(item.opaque_id for item in backend.catalogue if item.name == "existing")
+        )
+        store = SQLiteSessionStore(connection)
+        paths.activity_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marks = FileConversationMarks(paths.activity_directory)
+        present = backend.sessions._interrupts[ProfileId("codex")]._present_conversation
+
+        def record(resume: str | None = None, state=SessionState.RUNNING) -> SessionRecord:
+            return SessionRecord(
+                SessionId.new(),
+                project,
+                ProfileId("codex"),
+                SessionDisplayIdentity("existing", "codex", "regular", 1),
+                state,
+                datetime.now(UTC),
+                resume_profile_id=ProfileId("codex") if resume else None,
+                resume_source_id=resume,
+            )
+
+        # No mark: the resumed conversation, then the binding, as before.
+        resumed = record(resume="01a2b7a4-0000-7000-8000-000000000001", state=SessionState.ENDED)
+        await store.save(resumed)
+        assert await present(resumed.session_id) == resumed.resume_source_id
+        fresh = record(state=SessionState.ENDED)
+        await store.save(fresh)
+        assert await present(fresh.session_id) is None
+        request_binding(paths.activity_directory, str(fresh.session_id))
+        nonce = mint_nonce(paths.activity_directory, str(fresh.session_id))
+        assert (
+            consume_nonce(paths.activity_directory, str(fresh.session_id), nonce, "bound") is None
+        )
+        assert await present(fresh.session_id) == "bound"
+
+        # One live session, whose mark is the folder's latest: trusted, ahead of its resume id.
+        live = record(resume="01a2b7a4-0000-7000-8000-000000000002")
+        await store.save(live)
+        marks.record(str(live.session_id), "marked-now")
+        assert await present(live.session_id) == "marked-now"
+
+        # A second live session of the same agent in that folder: the mark cannot be trusted.
+        second = record()
+        await store.save(second)
+        assert await present(live.session_id) is None
+        connection.execute(
+            "UPDATE sessions SET state = 'ended' WHERE session_id = ?",
+            (str(second.session_id),),
+        )
+        connection.commit()
+        assert await present(live.session_id) == "marked-now"
+
+        # Even with one live session, another session's newer mark in the folder wins the tie.
+        marks.record(str(second.session_id), "marked-later")
+        later = paths.activity_directory / "conversations" / str(second.session_id)
+        earlier = paths.activity_directory / "conversations" / str(live.session_id)
+        os.utime(earlier, (1_700_000_000, 1_700_000_000))
+        os.utime(later, (1_700_000_001, 1_700_000_001))
+        assert await present(live.session_id) is None
+        os.utime(earlier, (1_700_000_002, 1_700_000_002))
+        assert await present(live.session_id) == "marked-now"
+
+        # An unreadable or planted mark addresses nothing, never the resumed id.
+        os.chmod(earlier, 0o644)
+        assert await present(live.session_id) is None
+    finally:
+        connection.close()
