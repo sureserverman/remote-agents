@@ -136,6 +136,7 @@ from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
+    build_conversation_resolution,
     compose_backend,
     generation_binder,
     worktree_parts,
@@ -1250,6 +1251,7 @@ def build_permission_apply_pass(
     connection,
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1278,6 +1280,18 @@ def build_permission_apply_pass(
     def gave_up(session_id: str) -> bool:
         return bindings.state(session_id) in (PendingBinding.GAVE_UP, PendingBinding.UNTRUSTED)
 
+    resolve_conversation = None
+    if folder_for is not None:
+
+        async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
+            if record is None:
+                return None
+            return await asyncio.to_thread(bound_thread, str(session_id), str(record.profile_id))
+
+        resolve_conversation = build_conversation_resolution(
+            store, folder_for, activity_directory, binding=bound
+        )
+
     return PermissionApplyPass(
         SQLitePermissionBindings(connection),
         sessions=sessions_seen,
@@ -1294,6 +1308,7 @@ def build_permission_apply_pass(
         told_elsewhere=reported_by_its_rollover(SQLiteRolloverStore(connection)),
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
+        resolve_conversation=resolve_conversation,
     )
 
 
@@ -2172,6 +2187,7 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
+        folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the

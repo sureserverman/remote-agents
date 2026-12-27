@@ -16,6 +16,20 @@ from typing import Protocol
 
 from remote_agents.domain.models import SessionId
 
+
+#: What the pane's mark or fallback names, and why a mark that exists cannot be addressed.
+#: A refusal never falls back to the resumed conversation or the binding.
+@dataclass(frozen=True, slots=True)
+class ConversationResolution:
+    thread: str | None = None
+    refusal: str | None = None
+    from_mark: bool = False
+
+
+#: Every refusal reason starts with this, so a transient refusal can be retried once it clears.
+UNTRUSTED_CONVERSATION_PREFIX = "its conversation mark cannot be trusted"
+
+
 #: The conversation the session's pane runs now, or None when no control may address one.
 #: A trusted hook mark wins; with no mark, the resumed conversation and then the thread the
 #: session's binding names are used as before; a mark that cannot be trusted answers None.

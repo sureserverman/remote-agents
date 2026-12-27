@@ -113,7 +113,12 @@ from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
+from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import SessionFolderLookup
+from remote_agents.ports.turn_interrupt import (
+    UNTRUSTED_CONVERSATION_PREFIX,
+    ConversationResolution,
+)
 from remote_agents.ports.worktree_store import Worktree, WorktreeStore
 from remote_agents.production import ProductionPaths
 
@@ -525,6 +530,98 @@ def _limits_reader(
     return read
 
 
+def build_conversation_resolution(
+    store: SessionStore,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]],
+    activity_directory: Path,
+    *,
+    binding: Callable[[SessionId, SessionRecord | None], Awaitable[str | None]] | None = None,
+) -> Callable[[SessionId], Awaitable[ConversationResolution]]:
+    """Resolve the conversation a pane runs now, with the mark's two trust bounds.
+
+    A mark addresses a control only when it is valid and private, its session is the folder's
+    one live session of that agent, and its write is the folder's latest mark. A mark that
+    cannot be trusted refuses without falling back to the resumed id or the binding. With no
+    mark, the resumed conversation and then the binding answer, as before.
+    """
+    marks = FileConversationMarks(activity_directory)
+
+    async def folder_of(record: SessionRecord) -> Path | None:
+        try:
+            folder = await folder_for(record.session_id, record.project_id)
+        except (KeyError, OSError, ValueError):
+            return None
+        return None if folder is None else Path(folder).resolve()
+
+    async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
+        if binding is not None:
+            return await binding(session_id, record)
+        try:
+            return await asyncio.to_thread(thread_of, activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
+
+    async def refuse_reason(record: SessionRecord, written_at: datetime) -> str | None:
+        folder = await folder_of(record)
+        if folder is None:
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder could not be resolved"
+        try:
+            records = await store.list()
+        except Exception:
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder could not be read"
+        same_folder = []
+        for other in records:
+            if other.profile_id != record.profile_id:
+                continue
+            other_folder = (
+                folder if other.session_id == record.session_id else await folder_of(other)
+            )
+            if other_folder == folder:
+                same_folder.append(other)
+        live = [other for other in same_folder if other.state in LIVE_STATES]
+        if len(live) != 1 or live[0].session_id != record.session_id:
+            if len(live) > 1:
+                return (
+                    f"{UNTRUSTED_CONVERSATION_PREFIX}: {len(live)} sessions of this agent "
+                    "share its folder"
+                )
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: it is not its folder's one live session"
+        for other in same_folder:
+            if other.session_id == record.session_id:
+                continue
+            try:
+                marked = await asyncio.to_thread(marks.latest_strict_entry, str(other.session_id))
+            except UntrustedMark:
+                continue
+            if marked is not None and marked[1] >= written_at:
+                return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder has a later conversation mark"
+        return None
+
+    async def resolve(session_id: SessionId) -> ConversationResolution:
+        record = await store.get(session_id)
+        try:
+            marked = await asyncio.to_thread(marks.latest_strict_entry, str(session_id))
+        except UntrustedMark:
+            return ConversationResolution(
+                refusal=f"{UNTRUSTED_CONVERSATION_PREFIX}: the mark is not a private regular file"
+            )
+        if marked is not None:
+            conversation, written_at = marked
+            if record is None:
+                return ConversationResolution(
+                    refusal=f"{UNTRUSTED_CONVERSATION_PREFIX}: the session is not in the store"
+                )
+            refusal = await refuse_reason(record, written_at)
+            if refusal is not None:
+                return ConversationResolution(refusal=refusal)
+            return ConversationResolution(thread=conversation, from_mark=True)
+        if record is not None and record.resume_source_id is not None:
+            return ConversationResolution(thread=record.resume_source_id)
+        return ConversationResolution(thread=await bound(session_id, record))
+
+    return resolve
+
+
 def compose_backend(
     config,
     connection,
@@ -708,72 +805,13 @@ def compose_backend(
         except (OSError, UntrustedBinding):
             return None
 
-    async def _folder_of(record: SessionRecord) -> Path | None:
-        try:
-            folder = await folders.folder_for(record.session_id, record.project_id)
-        except (KeyError, OSError, ValueError):
-            return None
-        return None if folder is None else Path(folder).resolve()
-
-    async def _mark_trusted(record: SessionRecord, written_at: datetime) -> bool:
-        # A mark may address a control only within DEC-134/138's bounds (amended): the session
-        # is its folder's one live session of this payload-named agent, and its mark is the
-        # folder's latest write. Two sessions in one folder share hook attribution by folder
-        # and time, and an ended session's lingering mark can be newer than a stale one.
-        folder = await _folder_of(record)
-        if folder is None:
-            return False
-        try:
-            records = await backend_store.list()
-        except Exception:
-            return False
-        same_folder = []
-        for other in records:
-            if other.profile_id != record.profile_id:
-                continue
-            other_folder = (
-                folder if other.session_id == record.session_id else await _folder_of(other)
-            )
-            if other_folder == folder:
-                same_folder.append(other)
-        live = [other for other in same_folder if other.state in LIVE_STATES]
-        if len(live) != 1 or live[0].session_id != record.session_id:
-            return False
-        for other in same_folder:
-            if other.session_id == record.session_id:
-                continue
-            try:
-                marked = await asyncio.to_thread(marks.latest_strict_entry, str(other.session_id))
-            except UntrustedMark:
-                continue
-            if marked is not None and marked[1] >= written_at:
-                return False
-        return True
+    resolve_conversation = build_conversation_resolution(
+        backend_store, folders.folder_for, paths.activity_directory
+    )
 
     async def present_conversation(session_id: SessionId) -> str | None:
-        """The conversation the pane runs now, or None when no control may address it.
-
-        With no mark, the resumed conversation and then the session's binding are read, as
-        before. A mark that exists is used only when it is the folder's latest and the session
-        is the folder's one live session of its agent; one that cannot be trusted addresses
-        nothing, and never falls back to the resumed id or binding.
-        """
-        record = await backend_store.get(session_id)
-        try:
-            marked = await asyncio.to_thread(marks.latest_strict_entry, str(session_id))
-        except UntrustedMark:
-            return None
-        if marked is not None:
-            conversation, written_at = marked
-            if record is None or not await _mark_trusted(record, written_at):
-                return None
-            return conversation
-        if record is not None and record.resume_source_id is not None:
-            return record.resume_source_id
-        try:
-            return await asyncio.to_thread(thread_of, paths.activity_directory, str(session_id))
-        except (OSError, UntrustedBinding):
-            return None
+        resolved = await resolve_conversation(session_id)
+        return None if resolved.refusal is not None else resolved.thread
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))

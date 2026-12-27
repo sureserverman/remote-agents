@@ -49,6 +49,10 @@ from remote_agents.domain.rollover import RolloverKind
 from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.rollover_store import Rollover
 from remote_agents.ports.thread_permissions import ThreadPermissions, ThreadPermissionsError
+from remote_agents.ports.turn_interrupt import (
+    UNTRUSTED_CONVERSATION_PREFIX,
+    ConversationResolution,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -284,6 +288,9 @@ class PermissionApplyPass:
         writable_roots: Callable[[SessionRecord], Awaitable[tuple[Path, ...]]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        resolve_conversation: (
+            Callable[[SessionId], Awaitable[ConversationResolution]] | None
+        ) = None,
     ) -> None:
         """`appliers` maps each profile that takes a preset after launch to its port.
 
@@ -312,6 +319,12 @@ class PermissionApplyPass:
         #: The server a standing failure was recorded under, None when it could not be read.
         self._failed_under: dict[str, str | None] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        #: The thread each session was last successfully applied to in this process. A
+        #: trusted mark that names another thread is applied there even while the state row
+        #: still says the requested preset was applied.
+        self._applied_threads: dict[str, str] = {}
+        #: The present conversation resolver: trusted mark, then resumed id, then binding.
+        self._resolve_conversation = resolve_conversation
 
     @property
     def tracked(self) -> frozenset[str]:
@@ -321,6 +334,7 @@ class PermissionApplyPass:
             | frozenset(self._failed_under)
             | frozenset(self._locks)
             | frozenset(self._granted)
+            | frozenset(self._applied_threads)
         )
 
     async def run_once(self) -> None:
@@ -332,6 +346,7 @@ class PermissionApplyPass:
             self._failed_under.pop(key, None)
             self._locks.pop(key, None)
             self._granted.pop(key, None)
+            self._applied_threads.pop(key, None)
         for record in records:
             if record.state is not SessionState.RUNNING:
                 continue
@@ -419,15 +434,30 @@ class PermissionApplyPass:
                 return ApplyStep.APPLIED
             identity = await self._identity(applier)
             roots = await self._roots(record)
+            resolution = await self._resolution(record)
+            if resolution.refusal is not None:
+                return await self._fail(record.session_id, state, resolution.refusal, identity)
+            thread = resolution.thread
             if state.failure is None:
                 self._failed_under.pop(key, None)
+                remembered = self._applied_threads.get(key)
                 if (
                     state.applied is state.requested
                     and identity in (None, state.daemon)
                     and roots == self._granted.get(key, ())
+                    and (
+                        not resolution.from_mark
+                        or (remembered is not None and remembered == thread)
+                    )
                 ):
                     self._attempts.pop(key, None)
+                    if resolution.from_mark and thread is not None:
+                        self._applied_threads[key] = thread
                     return ApplyStep.APPLIED
+            elif state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
+                # A refusal is re-checked each pass: once its bounds hold again, apply afresh.
+                self._failed_under.pop(key, None)
+                self._applied_threads.pop(key, None)
             elif key not in self._failed_under:
                 # Recorded by an earlier run of the service, which told the owner then. It
                 # stands, unless it names the server it happened under and that server is gone:
@@ -440,9 +470,6 @@ class PermissionApplyPass:
                     return ApplyStep.OVER
             elif identity is None or identity == self._failed_under[key]:
                 return ApplyStep.OVER
-            thread = record.resume_source_id or await asyncio.to_thread(
-                self._thread_of, key, str(record.profile_id)
-            )
             if thread is None:
                 # Not bound yet, or never asked to be. A launch that writes a state row asks
                 # for a binding too, so a session that waits here for ever is one whose launch
@@ -489,12 +516,23 @@ class PermissionApplyPass:
                 ):
                     # Another preset was asked for during the apply: that one is owed now.
                     return ApplyStep.WAITING
+                self._applied_threads[key] = thread
                 return ApplyStep.APPLIED
             attempt.failures += 1
             attempt.failed_at = self._now()
             if attempt.failures < _TRIES:
                 return ApplyStep.WAITING
             return await self._fail(record.session_id, state, reason, identity)
+
+    async def _resolution(self, record: SessionRecord) -> ConversationResolution:
+        if self._resolve_conversation is not None:
+            return await self._resolve_conversation(record.session_id)
+        thread = record.resume_source_id
+        if thread is None:
+            thread = await asyncio.to_thread(
+                self._thread_of, str(record.session_id), str(record.profile_id)
+            )
+        return ConversationResolution(thread=thread)
 
     async def _roots(self, record: SessionRecord) -> tuple[Path, ...]:
         """The session's grant, or none. A read that fails grants nothing: the narrower policy,
