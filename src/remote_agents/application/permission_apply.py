@@ -5,9 +5,10 @@ live on a shared server takes it after launch, through `ports.thread_permissions
 records what it asked for (`PermissionBindings.state`), its pane comes up on the provider's own
 default, and this pass applies the preset once the session's thread is known.
 
-**Which thread.** Only the session's own: the id it was resumed from, or the thread its binding
-names (DEC-138). Never a thread picked by folder or by time (DEC-128, DEC-134); the pass cannot
-even ask the server what is loaded.
+**Which thread.** The conversation the pane runs now: the id it was resumed from, the thread its
+binding names (DEC-138), or, within DEC-202's two bounds, a trusted hook conversation mark. Never an
+unbounded folder-or-time guess (DEC-128, DEC-134); the pass cannot even ask the server what is
+loaded. A mark that cannot be trusted sets nothing and records why on the session's page.
 
 **Which sessions.** Running ones that have a state row. A session with no row was launched with
 flags by an older build and runs off the shared server, so nothing is applied to it. The
@@ -298,6 +299,9 @@ class PermissionApplyPass:
         and `unbound` says its binding gave up; both read files, so they run off the loop.
         `bound` is the binder's own wait. `notify` tells the owner about a failure that now
         stands, once, unless `told_elsewhere` says another report will name it (a rollover's).
+        `resolve_conversation` resolves the conversation the pane runs now (a trusted mark
+        within DEC-202's bounds, then the resumed id, then the binding); when it names a mark,
+        a restart recognises an already-applied mark by `PermissionBindings.applied_at`.
         """
         self._bindings = bindings
         self._sessions = sessions
@@ -441,6 +445,18 @@ class PermissionApplyPass:
             if state.failure is None:
                 self._failed_under.pop(key, None)
                 remembered = self._applied_threads.get(key)
+                if resolution.from_mark and remembered is None and thread is not None:
+                    # After a service restart the in-process memory is gone. A mark written
+                    # before the last confirmed apply is the thread it covered; a newer one is
+                    # a `/new` or `/resume` that needs the preset again.
+                    recorded_at = await self._applied_at(record.session_id)
+                    if (
+                        recorded_at is not None
+                        and resolution.marked_at is not None
+                        and resolution.marked_at < recorded_at
+                    ):
+                        remembered = thread
+                        self._applied_threads[key] = thread
                 if (
                     state.applied is state.requested
                     and identity in (None, state.daemon)
@@ -523,6 +539,16 @@ class PermissionApplyPass:
             if attempt.failures < _TRIES:
                 return ApplyStep.WAITING
             return await self._fail(record.session_id, state, reason, identity)
+
+    async def _applied_at(self, session_id: SessionId) -> datetime | None:
+        lookup = getattr(self._bindings, "applied_at", None)
+        if lookup is None:
+            return None
+        try:
+            return await lookup(session_id)
+        except Exception:
+            _LOG.exception("the last apply time of %s could not be read", session_id)
+            return None
 
     async def _resolution(self, record: SessionRecord) -> ConversationResolution:
         if self._resolve_conversation is not None:

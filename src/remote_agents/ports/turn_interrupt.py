@@ -24,6 +24,8 @@ class ConversationResolution:
     thread: str | None = None
     refusal: str | None = None
     from_mark: bool = False
+    marked_at: datetime | None = None
+    """When the trusted mark was written, for the permission pass's restart check."""
 
 
 #: Every refusal reason starts with this, so a transient refusal can be retried once it clears.

@@ -1723,7 +1723,10 @@ class SessionService:
                 return await control.turn_started_at(session_id)
             if interrupts is None:
                 return None
-            if await self._pane_state_for_interrupt(session_id) != "busy":
+            if (
+                interrupts is not self._terminal
+                and await self._pane_state_for_interrupt(session_id) != "busy"
+            ):
                 return None
             return await interrupts.running_turn(session_id)
         except ThreadPermissionsError as error:
@@ -1791,13 +1794,14 @@ class SessionService:
             return InterruptOutcome.UNAVAILABLE
         if expected is None:
             return InterruptOutcome.STALE
-        state = await self._pane_state_for_interrupt(record.session_id)
-        if state == "dialog":
-            return InterruptOutcome.ASKING
-        if state is None or state == "unknown":
-            return InterruptOutcome.UNKNOWN
-        if state != "busy":
-            return InterruptOutcome.ALREADY_DONE
+        if interrupts is not self._terminal:
+            state = await self._pane_state_for_interrupt(record.session_id)
+            if state == "dialog":
+                return InterruptOutcome.ASKING
+            if state is None or state == "unknown":
+                return InterruptOutcome.UNKNOWN
+            if state != "busy":
+                return InterruptOutcome.ALREADY_DONE
         try:
             return await interrupts.interrupt_turn(record.session_id, expected)
         except Exception:

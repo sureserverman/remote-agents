@@ -34,7 +34,7 @@ def test_codex_present_conversation_follows_a_mark_written_by_the_real_pane(
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
     for needed in ("codex", "tmux", "bwrap"):
         if shutil.which(needed) is None:
-            pytest.skip(f"BLOCKED: executable_missing: {needed}")
+            pytest.fail(f"BLOCKED: executable_missing: {needed}", pytrace=False)
     home = tmp_path / "home"
     home.mkdir()
     sockets = Path(tempfile.mkdtemp(prefix="ra-tmux-", dir="/tmp"))
@@ -333,6 +333,8 @@ def _select(text: str, choice: str, pane: str) -> bool:
 
 
 def _open_pane(workspace: Path, wrapper: Path) -> str:
+    from agent_panes import CODEX_READY
+
     target = "ra-codex-present"
     made = _tmux(
         "new-session",
@@ -350,6 +352,10 @@ def _open_pane(workspace: Path, wrapper: Path) -> str:
     assert made.returncode == 0, made.stderr
     pane = _tmux("list-panes", "-t", f"={target}:", "-F", "#{pane_id}").stdout.strip()
     assert pane, "no pane started"
+
+    def title() -> str:
+        return _tmux("display-message", "-p", "-t", pane, "#{pane_title}").stdout.rstrip("\n")
+
     deadline = time.monotonic() + 120.0
     while time.monotonic() < deadline:
         text = _capture(pane)
@@ -359,11 +365,7 @@ def _open_pane(workspace: Path, wrapper: Path) -> str:
         elif "Trust this folder?" in text:
             assert _select(text, "Trust and continue", pane), text
             time.sleep(1.5)
-        elif (
-            "Ask Codex to do anything" in text
-            and "stand-in-model" in text
-            and "STAND_IN_OK" not in text
-        ):
+        elif CODEX_READY(text, title()):
             return pane
         time.sleep(0.5)
     raise AssertionError(f"Codex never reached its composer:\n{_capture(pane)}")
@@ -371,8 +373,51 @@ def _open_pane(workspace: Path, wrapper: Path) -> str:
 
 def _prompt(pane: str, text: str) -> None:
     _tmux("send-keys", "-t", pane, "-l", text)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and text not in _capture(pane):
+        time.sleep(0.1)
+    assert text in _capture(pane), f"the prompt was not typed:\n{_capture(pane)}"
+    time.sleep(0.5)
+    _tmux("send-keys", "-t", pane, "Enter")
+
+
+def _new_conversation(pane: str) -> None:
+    from agent_panes import CODEX_READY
+
+    def title() -> str:
+        return _tmux("display-message", "-p", "-t", pane, "#{pane_title}").stdout.rstrip("\n")
+
+    _tmux("send-keys", "-t", pane, "-l", "/new")
     time.sleep(0.3)
     _tmux("send-keys", "-t", pane, "Enter")
+    pressed = False
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        text = _capture(pane)
+        if "Where should the new conversation run?" in text and not pressed:
+            _tmux("send-keys", "-t", pane, "Enter")
+            pressed = True
+            time.sleep(1.5)
+            continue
+        if (
+            not pressed
+            and "STAND_IN_OK" not in text
+            and "Ask Codex to do anything" in text
+            and CODEX_READY(text, title())
+        ):
+            # A host without the picker opens the new conversation at once.
+            return
+        if (
+            pressed
+            and "Where should the new conversation run?" not in text
+            and "STAND_IN_OK" not in text
+            and "Ask Codex to do anything" in text
+            and CODEX_READY(text, title())
+        ):
+            time.sleep(1.0)
+            return
+        time.sleep(0.3)
+    raise AssertionError(f"Codex did not open a new conversation:\n{_capture(pane)}")
 
 
 async def _drill_async() -> None:
@@ -513,6 +558,10 @@ hide_rate_limit_model_nudge = true
             time.sleep(0.5)
         assert first is not None, f"no mark written:\n{_capture(pane)}"
         assert await present(session_id) == first
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline and "STAND_IN_OK" not in _capture(pane):
+            time.sleep(0.4)
+        assert "STAND_IN_OK" in _capture(pane), f"first turn did not finish:\n{_capture(pane)}"
 
         # The session resumed its first thread: a /new thread must win over that resumed id.
         connection.execute(
@@ -522,13 +571,7 @@ hide_rate_limit_model_nudge = true
         connection.commit()
         assert await present(session_id) == first
 
-        _tmux("send-keys", "-t", pane, "-l", "/new")
-        time.sleep(0.2)
-        _tmux("send-keys", "-t", pane, "Enter")
-        time.sleep(1.5)
-        if "Where should the new conversation run?" in _capture(pane):
-            _tmux("send-keys", "-t", pane, "Enter")
-            time.sleep(1.5)
+        _new_conversation(pane)
         assert marks.latest(str(session_id)) == first, "mark changed before the new turn"
         _prompt(pane, "SLOW_TURN Reply eventually")
         second: str | None = None
@@ -551,14 +594,16 @@ hide_rate_limit_model_nudge = true
         assert started is not None, f"no turn found in the marked thread:\n{_capture(pane)}"
         said = await interrupt.interrupt_turn(session_id, started)
         assert said is InterruptOutcome.INTERRUPTED
-        _tmux("kill-session", "-t", "=ra-codex-present:")
     finally:
-        model.shutdown()
-        model.server_close()
-        thread.join(timeout=5)
-        connection.close()
         with contextlib.suppress(Exception):
-            retire_codex_home(codex_home)
+            _tmux("kill-session", "-t", "=ra-codex-present:")
+        with contextlib.suppress(Exception):
+            model.shutdown()
+            model.server_close()
+            thread.join(timeout=5)
+        with contextlib.suppress(Exception):
+            connection.close()
+        retire_codex_home(codex_home)
 
 
 def _drill() -> None:

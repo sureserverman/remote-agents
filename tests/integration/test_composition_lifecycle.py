@@ -2552,7 +2552,14 @@ async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its
         os.utime(earlier, (1_700_000_002, 1_700_000_002))
         assert await present(live.session_id) == "marked-now"
 
-        # An unreadable or planted mark addresses nothing, never the resumed id.
+        # A competing mark in the folder that cannot be read fails closed too.
+        os.chmod(later, 0o644)
+        os.utime(later, (1_700_000_003, 1_700_000_003))
+        assert await present(live.session_id) is None
+        assert await present(live.session_id) is None
+        os.chmod(later, 0o600)
+
+        # An unreadable or planted own mark addresses nothing, never the resumed id.
         os.chmod(earlier, 0o644)
         assert await present(live.session_id) is None
     finally:

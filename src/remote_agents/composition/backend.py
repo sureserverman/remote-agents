@@ -549,7 +549,7 @@ def build_conversation_resolution(
     async def folder_of(record: SessionRecord) -> Path | None:
         try:
             folder = await folder_for(record.session_id, record.project_id)
-        except (KeyError, OSError, ValueError):
+        except Exception:
             return None
         return None if folder is None else Path(folder).resolve()
 
@@ -592,7 +592,7 @@ def build_conversation_resolution(
             try:
                 marked = await asyncio.to_thread(marks.latest_strict_entry, str(other.session_id))
             except UntrustedMark:
-                continue
+                return f"{UNTRUSTED_CONVERSATION_PREFIX}: another mark in its folder cannot be read"
             if marked is not None and marked[1] >= written_at:
                 return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder has a later conversation mark"
         return None
@@ -614,7 +614,7 @@ def build_conversation_resolution(
             refusal = await refuse_reason(record, written_at)
             if refusal is not None:
                 return ConversationResolution(refusal=refusal)
-            return ConversationResolution(thread=conversation, from_mark=True)
+            return ConversationResolution(thread=conversation, from_mark=True, marked_at=written_at)
         if record is not None and record.resume_source_id is not None:
             return ConversationResolution(thread=record.resume_source_id)
         return ConversationResolution(thread=await bound(session_id, record))

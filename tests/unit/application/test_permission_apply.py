@@ -2,8 +2,9 @@
 
 A preset is no longer a launch flag, so a session's pane comes up with the provider's own default
 and the service owes it the preset it was launched with. These tests pin what the pass may act on
-(the session's own thread, from the binding or the resume id, and nothing else), when it gives up,
-and what a caller about to type automatic work is told.
+(the reserved id, the binding, or a trusted hook mark within DEC-202's two bounds, never an
+unbounded folder-or-time guess), when it gives up, and what a caller about to type automatic work
+is told.
 """
 
 from __future__ import annotations
@@ -111,6 +112,10 @@ class FakeBindings:
     def __init__(self) -> None:
         self.states: dict[SessionId, PermissionState] = {}
         self.writes: list[tuple[str, SessionId]] = []
+        self.applied_times: dict[SessionId, datetime] = {}
+
+    async def applied_at(self, session_id: SessionId) -> datetime | None:
+        return self.applied_times.get(session_id)
 
     def pending(self, session_id: SessionId, preset: PermissionPreset) -> None:
         self.states[session_id] = PermissionState(preset, None, None, None)
@@ -244,8 +249,9 @@ async def test_a_fresh_session_gets_no_call_until_its_thread_is_bound_then_exact
 
 async def test_no_folder_or_time_rule_picks_a_thread() -> None:
     """A SECOND thread sits loaded on the server in the session's own folder, opened at the same
-    moment. It is never applied to: only the binding or the resume id names a thread (DEC-128,
-    DEC-134), and the pass has no way to ask the server what is loaded."""
+    moment. It is never applied to: without a trusted mark only the binding or the resume id
+    names a thread (DEC-128, DEC-134, DEC-202), and the pass has no way to ask the server what is
+    loaded."""
     rig = Rig(_record())
     rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
     assert rig.server.loaded[DECOY] == rig.server.loaded[THREAD]
@@ -1453,13 +1459,45 @@ async def test_a_refused_mark_is_applied_once_its_bounds_hold_again() -> None:
     assert rig.bindings.states[SESSION].failure is None
 
 
-async def test_a_trusted_mark_naming_the_applied_thread_is_left_alone() -> None:
+async def test_a_trusted_mark_naming_the_applied_thread_is_applied_once() -> None:
     rig = Rig(_record(resumed_from=THREAD))
     rig.bindings.pending(SESSION, PermissionPreset.ASK)
     rig.resolution = ConversationResolution(thread=THREAD, from_mark=True)
     for _ in range(4):
         await rig.tick()
     assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+
+
+async def test_a_restarted_pass_leaves_a_mark_written_before_the_last_apply_alone() -> None:
+    """After a service restart the in-process memory is gone; the row's apply time says the
+    mark's thread was already given the preset."""
+    rig = Rig(_record(resumed_from=THREAD))
+    rig.bindings.states[SESSION] = PermissionState(
+        PermissionPreset.ASK, PermissionPreset.ASK, "daemon-A", None
+    )
+    rig.bindings.applied_times[SESSION] = START
+    rig.resolution = ConversationResolution(
+        thread=THREAD, from_mark=True, marked_at=START - timedelta(seconds=30)
+    )
+    await rig.tick()
+    await rig.tick()
+    assert rig.server.calls == []
+    assert rig.bindings.writes == []
+
+
+async def test_a_mark_written_after_the_last_apply_is_given_the_preset_after_a_restart() -> None:
+    rig = Rig(_record(resumed_from=THREAD))
+    rig.bindings.states[SESSION] = PermissionState(
+        PermissionPreset.ASK, PermissionPreset.ASK, "daemon-A", None
+    )
+    rig.bindings.applied_times[SESSION] = START
+    rig.resolution = ConversationResolution(
+        thread=DECOY, from_mark=True, marked_at=START + timedelta(seconds=30)
+    )
+    await rig.tick()
+    await rig.tick()
+    assert rig.server.calls == [(DECOY, PermissionPreset.ASK)]
+    assert rig.bindings.states[SESSION].applied is PermissionPreset.ASK
 
 
 async def test_two_live_codex_sessions_in_one_folder_set_nothing_and_say_so(tmp_path) -> None:

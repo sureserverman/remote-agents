@@ -412,7 +412,10 @@ class FileConversationMarks:
             if status.st_uid != os.geteuid() or stat.S_IMODE(status.st_mode) != 0o600:
                 raise UntrustedMark("mark is not this user's private file")
             owner = _owner_of(descriptor)
-            written_at = datetime.fromtimestamp(status.st_mtime, UTC)
+            try:
+                written_at = datetime.fromtimestamp(status.st_mtime, UTC)
+            except (OverflowError, OSError, ValueError) as error:
+                raise UntrustedMark(f"mark has an unreadable write time: {error}") from error
         except OSError as error:
             raise UntrustedMark(str(error)) from error
         finally:
