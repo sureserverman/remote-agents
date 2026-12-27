@@ -123,6 +123,16 @@ vocabulary the owner learns once and meets on every surface.
 
 INTERRUPT_LABEL = "Interrupt"
 
+INTERRUPT_ALL = "interrupt-all"
+"""Ending the running turn together with every subagent of the session.
+
+A second action beside Interrupt, for an agent whose control declares `interrupts_subagents`:
+it ends the family in one press and says how many conversations ended. Its label names the
+cost — a message waiting in OpenCode's queue can be dropped with the family.
+"""
+
+INTERRUPT_ALL_LABEL = "Interrupt all - drops queued messages"
+
 RECONNECT = "reconnect"
 """Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
 
@@ -185,6 +195,29 @@ def interrupt_sentence(outcome: InterruptOutcome) -> str:
     could not trust.
     """
     return _INTERRUPT_SENTENCES[outcome]
+
+
+def interrupt_all_offered(state: SessionState, family_running: bool | None) -> bool:
+    """Whether a surface may offer Interrupt all right now.
+
+    Both facts are required: the session is RUNNING and its agent's control answered that the
+    session or a subagent of it is at work. The own turn may already have ended while a
+    subagent still works, which is exactly the case this second action exists for.
+    """
+    return state is SessionState.RUNNING and family_running is True
+
+
+def interrupt_all_sentence(count: int | None) -> str:
+    """The shared result sentence for Interrupt all: the count, or the refusal."""
+    if count is None:
+        return (
+            "The agent did not confirm ending its subagents. Look at the session before you try "
+            "again."
+        )
+    if count == 0:
+        return "Nothing was running, so nothing was interrupted."
+    noun = "conversation" if count == 1 else "conversations"
+    return f"Interrupted {count} running {noun}. The session is still open."
 
 
 _FORCEABLE = frozenset(

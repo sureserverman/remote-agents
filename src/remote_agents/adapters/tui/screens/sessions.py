@@ -66,6 +66,8 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL,
     INTERRUPT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
     RECONNECT,
     RECONNECT_LABEL,
@@ -76,6 +78,8 @@ from remote_agents.application.session_actions import (
     RemoteControlDirection,
     available_actions,
     explain_state,
+    interrupt_all_offered,
+    interrupt_all_sentence,
     interrupt_offered,
     interrupt_sentence,
     remote_control_available,
@@ -2107,6 +2111,7 @@ class SessionDetailScreen(ChoiceScreen):
         self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
+        family_running = await self._family_at_work(record)
         stuck = (
             form is None
             and permission is None
@@ -2164,6 +2169,7 @@ class SessionDetailScreen(ChoiceScreen):
             stuck,
             permission,
             screen_reading,
+            family_running=family_running,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2255,6 +2261,7 @@ class SessionDetailScreen(ChoiceScreen):
         stuck: bool = False,
         permission: PendingPermission | None = None,
         screen_reading: str | None = None,
+        family_running: bool | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2382,6 +2389,8 @@ class SessionDetailScreen(ChoiceScreen):
         self._interrupt_started = turn_started
         if interrupt_offered(record.state, turn_running, turn_started):
             entries.append((INTERRUPT, INTERRUPT_LABEL))
+        if interrupt_all_offered(record.state, family_running):
+            entries.append((INTERRUPT_ALL, INTERRUPT_ALL_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
             for action in available_actions(record.state, record.orphan_provenance)
@@ -2398,6 +2407,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.answer_permission(PERMISSION_KEYS[key])
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key == INTERRUPT_ALL:
+            await self.show_interrupt_all()
         elif key == RECONNECT:
             await self.confirm_reconnect()
         elif key in self._queued_rows:
@@ -2704,6 +2715,40 @@ class SessionDetailScreen(ChoiceScreen):
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
         return running or started is not None, started
+
+    async def _family_at_work(self, record: SessionRecord) -> bool | None:
+        """Whether the session or one of its subagents works, for Interrupt all."""
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await self.services.backend.sessions.at_work(record.session_id)
+        except Exception:
+            _LOG.debug("whether the session's family works could not be read", exc_info=True)
+            return None
+
+    async def show_interrupt_all(self) -> None:
+        """End the session's turn together with its subagents, in one press (DEC-169)."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                count = await self.services.backend.sessions.interrupt_all(record.session_id)
+            except Exception:
+                _LOG.exception("interrupting the family of %s failed", record.session_id)
+                count = None
+        if not self.showing:
+            return
+        self.announce(
+            interrupt_all_sentence(count),
+            severity="information" if count is not None else "warning",
+        )
+        await self.render_detail(resting=False)
 
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.

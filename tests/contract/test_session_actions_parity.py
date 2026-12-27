@@ -775,7 +775,9 @@ async def test_rollover_with_a_note_writes_one_requested_note_row_and_stops_noth
 # an `ACTION_LABELS` entry, so these two renderers read it directly instead of decoding it.
 
 from remote_agents.application.session_actions import (  # noqa: E402
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
+    interrupt_all_offered,
     interrupt_offered,
 )
 
@@ -783,9 +785,12 @@ from remote_agents.application.session_actions import (  # noqa: E402
 class _WorkingLauncher(SessionUseCaseDouble):
     """The detail's reads, with a provider that answers the turn question."""
 
-    def __init__(self, record: SessionRecord, working: bool | None) -> None:
+    def __init__(
+        self, record: SessionRecord, working: bool | None, family: bool | None = None
+    ) -> None:
         self.record = record
         self.working_value = working
+        self.family_value = family
 
     async def list_sessions(self):
         return (self.record,)
@@ -801,6 +806,9 @@ class _WorkingLauncher(SessionUseCaseDouble):
 
     async def running_turn(self, _session_id):
         return datetime(2026, 12, 16, 12, 0, tzinfo=UTC) if self.working_value is True else None
+
+    async def at_work(self, _session_id):
+        return self.family_value
 
 
 async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
@@ -859,6 +867,76 @@ async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
         f"{surface_name} offered Interrupt={not expected} at {state.value} "
         f"with a provider answering {working!r}"
     )
+
+
+async def _telegram_offers_interrupt_all(
+    record: SessionRecord, working: bool | None, family: bool | None
+) -> tuple[bool, bool]:
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            sessions=_WorkingLauncher(record, working, family)  # type: ignore[arg-type]
+        ),
+    )
+    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    labels = [unmarked(button.text) for row in detail.keyboard for button in row]
+    return INTERRUPT_LABEL in labels, INTERRUPT_ALL_LABEL in labels
+
+
+async def _tui_offers_interrupt_all(
+    record: SessionRecord, working: bool | None, family: bool | None
+) -> tuple[bool, bool]:
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=_WorkingLauncher(record, working, family),  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability("claude", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+    return INTERRUPT_LABEL in rows, INTERRUPT_ALL_LABEL in rows
+
+
+INTERRUPT_ALL_SURFACES = surface_pairs(
+    telegram=_telegram_offers_interrupt_all, tui=_tui_offers_interrupt_all
+)
+
+
+@pytest.mark.parametrize("surface_name,offers", INTERRUPT_ALL_SURFACES)
+@pytest.mark.parametrize("working", [True, False, None])
+@pytest.mark.parametrize("family", [True, False, None])
+@pytest.mark.parametrize("state", [SessionState.RUNNING, SessionState.PRESERVED])
+async def test_both_surfaces_offer_interrupt_all_exactly_while_the_family_works(
+    surface_name: str, offers, state: SessionState, working: bool | None, family: bool | None
+) -> None:
+    record = _record(state)
+    expected = interrupt_all_offered(state, family)
+    plain, all_offered = await offers(record, working, family)
+    assert all_offered is expected, (
+        f"{surface_name} offered Interrupt all={not expected} at {state.value} "
+        f"with family={family!r}"
+    )
+    assert plain is interrupt_offered(
+        state,
+        working is True,
+        None if working is not True else datetime(2026, 12, 16, 12, 0, tzinfo=UTC),
+    )
+    if expected and not plain:
+        assert all_offered, "Interrupt all must not be offered only beside Interrupt"
 
 
 # --- R10: an owner's Stop on either surface cancels the open rollover first --------------

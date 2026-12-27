@@ -72,6 +72,8 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL,
     INTERRUPT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     RECONNECT,
     RECONNECT_LABEL,
     ROLLOVER_ACTION_LABELS,
@@ -133,6 +135,12 @@ ROWS = (
         "the pane Remote Control question",
         frozenset({"remote.confirm"}),
         "remote-control",
+    ),
+    Row(
+        "interrupt all",
+        "the Interrupt all question",
+        frozenset({"session.interrupt_all"}),
+        INTERRUPT_ALL,
     ),
     Row(
         "limits switch",
@@ -338,6 +346,13 @@ class _Sessions(SessionUseCaseDouble):
         self.fresh_calls.append((predecessor, folder, confirmed))
         raise RuntimeError("stopped here: the count is what this test reads")
 
+    async def at_work(self, _session_id):
+        return True
+
+    async def interrupt_all(self, _session_id):
+        self.acts.append("family")
+        return 3
+
     async def remote_control_state(self, _session_id):
         return RemoteControlState.INACTIVE
 
@@ -358,6 +373,7 @@ _SESSION_ACT = {
     "fresh session": ("fresh", "Fresh session"),
     "reconnect": ("reconnect", RECONNECT_LABEL),
     "pane remote control": ("remote", "Remote Control"),
+    "interrupt all": ("family", INTERRUPT_ALL_LABEL),
 }
 
 
@@ -407,9 +423,13 @@ async def _session_tui(row: Row) -> Pressed:
     act, _opener = _SESSION_ACT[row.name]
     replaced = AsyncMock()
     app.replace_with_fresh = replaced  # type: ignore[method-assign]
-    key = {"force": FORCE, "fresh": "fresh", "reconnect": RECONNECT, "remote": "remote-control"}[
-        act
-    ]
+    key = {
+        "force": FORCE,
+        "fresh": "fresh",
+        "reconnect": RECONNECT,
+        "remote": "remote-control",
+        "family": INTERRUPT_ALL,
+    }[act]
 
     def calls() -> int:
         if act == "fresh":
@@ -726,6 +746,7 @@ _DRIVERS: dict[str, dict[str, Callable[[Row], Awaitable[Pressed]]]] = {
     "fresh session": {"telegram": _session_bot, "tui": _session_tui},
     "reconnect": {"telegram": _session_bot, "tui": _session_tui},
     "pane remote control": {"telegram": _session_bot, "tui": _session_tui},
+    "interrupt all": {"telegram": _session_bot, "tui": _session_tui},
     "limits switch": {"telegram": _limits_bot, "tui": _limits_tui},
     "host remote control": {"telegram": _host_bot, "tui": _host_tui},
     "opencode pairing": {"telegram": _pairing_bot, "tui": _pairing_tui},
@@ -757,7 +778,14 @@ async def test_each_action_acts_on_one_press_or_is_still_asked(name, surface, dr
 
 
 def test_the_table_places_every_session_action() -> None:
-    compared = {*ACTION_LABELS, INTERRUPT, RECONNECT, *ROLLOVER_ACTION_LABELS, "fresh"}
+    compared = {
+        *ACTION_LABELS,
+        INTERRUPT,
+        INTERRUPT_ALL,
+        RECONNECT,
+        *ROLLOVER_ACTION_LABELS,
+        "fresh",
+    }
     compared.add("remote-control")
     placed = {row.session_action for row in ROWS if row.session_action}
     assert placed | _NEVER_ASKED == compared

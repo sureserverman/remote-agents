@@ -26,7 +26,12 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.services import SessionService
-from remote_agents.application.session_actions import INTERRUPT_LABEL, interrupt_sentence
+from remote_agents.application.session_actions import (
+    INTERRUPT_ALL_LABEL,
+    INTERRUPT_LABEL,
+    interrupt_all_sentence,
+    interrupt_sentence,
+)
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -59,11 +64,22 @@ INTERRUPTIBLE = sorted(agent for agent, how in DECLARED.items() if how != "nothi
 class _Agent:
     """One running turn, reached as an `AgentControl` or as a `TurnInterrupt`."""
 
-    def __init__(self, outcome: InterruptOutcome) -> None:
+    def __init__(
+        self,
+        outcome: InterruptOutcome,
+        *,
+        declares_family: bool = False,
+        family: bool | None = None,
+        family_count: int = 3,
+    ) -> None:
         self.outcome = outcome
         self.running = True
         self.asked = 0
         self.looks = 0
+        self.interrupts_subagents = declares_family
+        self.family = family
+        self.family_count = family_count
+        self.family_asked = 0
 
     async def working(self, _session_id) -> bool:
         return self.running
@@ -71,8 +87,15 @@ class _Agent:
     async def turn_started_at(self, _session_id) -> datetime | None:
         return STARTED if self.running else None
 
+    async def at_work(self, _session_id) -> bool | None:
+        return self.family
+
     async def interrupt(self, _session_id) -> bool:
         return await self._end() is InterruptOutcome.INTERRUPTED
+
+    async def interrupt_all(self, _session_id) -> int | None:
+        self.family_asked += 1
+        return self.family_count
 
     async def running_turn(self, _session_id) -> datetime | None:
         self.looks += 1
@@ -100,13 +123,20 @@ class _Store:
 class _Sessions(SessionUseCaseDouble):
     """The real use case for the interrupt, and a host with nothing else for the rest."""
 
-    def __init__(self, agent: str, how: str, turn: _Agent) -> None:
+    def __init__(
+        self,
+        agent: str,
+        how: str,
+        turn: _Agent,
+        *,
+        state: SessionState = SessionState.RUNNING,
+    ) -> None:
         self.record = SessionRecord(
             SessionId.new(),
             ProjectId("editor"),
             ProfileId(agent),
             SessionDisplayIdentity("Editor", agent, "regular", 1),
-            SessionState.RUNNING,
+            state,
             datetime.now(UTC),
         )
         wired = {self.record.profile_id: turn}
@@ -123,6 +153,8 @@ class _Sessions(SessionUseCaseDouble):
         )
         self.running_turn = service.running_turn
         self.interrupt = service.interrupt
+        self.at_work = service.at_work
+        self.interrupt_all = service.interrupt_all
 
     async def working(self, _session_id) -> bool | None:
         return None
@@ -137,7 +169,9 @@ class _Sessions(SessionUseCaseDouble):
         return None
 
 
-async def _telegram(sessions: _Sessions, *, press: bool) -> tuple[list[str], str]:
+async def _telegram(
+    sessions: _Sessions, *, press: bool, label: str = INTERRUPT_LABEL
+) -> tuple[list[str], str]:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = build_private_bot(
         OWNER, CHAT, backend=backend_for(sessions=sessions), profiles=(LAUNCHABLE,)
@@ -154,13 +188,15 @@ async def _telegram(sessions: _Sessions, *, press: bool) -> tuple[list[str], str
     labels = buttons()
     if not press:
         return list(labels), ""
-    token = labels[INTERRUPT_LABEL]
+    token = labels[label]
     await asyncio.gather(*(boundary.callback(chat.press(token), None) for _ in range(2)))
     said = html.unescape(re.sub(r"<[^>]+>", "", chat.messages[anchor].text))
     return list(labels), said
 
 
-async def _tui(sessions: _Sessions, *, press: bool) -> tuple[list[str], str]:
+async def _tui(
+    sessions: _Sessions, *, press: bool, label: str = INTERRUPT_LABEL
+) -> tuple[list[str], str]:
     app = RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
@@ -179,7 +215,7 @@ async def _tui(sessions: _Sessions, *, press: bool) -> tuple[list[str], str]:
         labels = [str(option.prompt) for option in choices.options]
         if not press:
             return labels, ""
-        choices.highlighted = labels.index(INTERRUPT_LABEL)
+        choices.highlighted = labels.index(label)
         choices.focus()
         await pilot.press("enter", "enter")
         for _ in range(40):
@@ -249,3 +285,47 @@ async def test_each_outcome_is_said_in_the_shared_words(surface, drive, outcome)
     turn = _Agent(outcome)
     _labels, said = await drive(_Sessions(STRANGER, "its own", turn), press=True)
     assert interrupt_sentence(outcome) in said, surface
+
+
+@pytest.mark.parametrize("surface,drive", SURFACES)
+async def test_interrupt_all_is_offered_for_a_declared_agent_whose_family_works(
+    surface, drive
+) -> None:
+    turn = _Agent(
+        InterruptOutcome.INTERRUPTED,
+        declares_family=True,
+        family=True,
+        family_count=3,
+    )
+    turn.running = False  # own turn ended; only the family is still at work
+    sessions = _Sessions("opencode", "control", turn)
+
+    labels, said = await drive(sessions, press=True, label=INTERRUPT_ALL_LABEL)
+
+    assert INTERRUPT_ALL_LABEL in labels, surface
+    assert "Interrupt" not in labels, "own turn ended, so plain Interrupt is not offered"
+    assert "queued" in INTERRUPT_ALL_LABEL and "drop" in INTERRUPT_ALL_LABEL.casefold()
+    assert turn.family_asked == 1, f"one press on {surface} reached the family once"
+    assert interrupt_all_sentence(3) in said
+
+
+@pytest.mark.parametrize("surface,drive", SURFACES)
+async def test_interrupt_all_is_not_offered_without_declaration_or_family_work(
+    surface, drive
+) -> None:
+    cases = (
+        (False, True, SessionState.RUNNING),
+        (True, False, SessionState.RUNNING),
+        (True, None, SessionState.RUNNING),
+        (True, True, SessionState.PRESERVED),
+    )
+    for declares, family, state in cases:
+        turn = _Agent(
+            InterruptOutcome.INTERRUPTED,
+            declares_family=declares,
+            family=family,
+        )
+        sessions = _Sessions("opencode", "control", turn, state=state)
+        labels, _said = await drive(sessions, press=False)
+        assert INTERRUPT_ALL_LABEL not in labels, (surface, declares, family, state)
+        assert turn.family_asked == 0

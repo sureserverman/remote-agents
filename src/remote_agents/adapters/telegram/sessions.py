@@ -75,6 +75,7 @@ from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CANCEL_ROLLOVER,
     FORCE,
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
     NOTE_ROLLOVER,
     RECONNECT_LABEL,
@@ -88,6 +89,8 @@ from remote_agents.application.session_actions import (
     available_actions,
     decline_trust_available,
     explain_state,
+    interrupt_all_offered,
+    interrupt_all_sentence,
     interrupt_offered,
     interrupt_sentence,
     message_available,
@@ -730,6 +733,7 @@ class SessionScreens(ScreenActions):
         # Read once for the whole page: a look may start a program and wait on a daemon, and the
         # bot answers nobody meanwhile. An interrupt re-checks the turn when it is pressed.
         turn_running, turn_started = await self._turn(record)
+        family_running = await self._family_at_work(record)
         idle = not turn_running
         queue_block = ""
         if queued:
@@ -980,6 +984,20 @@ class SessionScreens(ScreenActions):
                 Button(
                     INTERRUPT_LABEL,
                     self._callback("session.interrupt", self._bind(binding), mutation=True),
+                )
+            )
+        if interrupt_all_offered(record.state, family_running):
+            binding = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="interrupt_all",
+                request_id="interrupt_all",
+                exact=("interrupt_all",),
+            )
+            stops.append(
+                Button(
+                    INTERRUPT_ALL_LABEL,
+                    self._callback("session.interrupt_all", self._bind(binding), mutation=True),
                 )
             )
         for action in available_actions(record.state, record.orphan_provenance):
@@ -1985,6 +2003,16 @@ class SessionScreens(ScreenActions):
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
         return running or started is not None, started
 
+    async def _family_at_work(self, record: SessionRecord) -> bool | None:
+        """Whether the session or a subagent works, for Interrupt all (None when unknown)."""
+        if record.state is not SessionState.RUNNING:
+            return None
+        try:
+            return await self.backend.sessions.at_work(record.session_id)
+        except Exception:
+            _LOG.debug("whether the session's family works could not be read", exc_info=True)
+            return None
+
     async def _interrupt_reply(self, handle: str) -> RenderedMessage:
         """Interrupt the turn that is running now, and report the provider's own answer.
 
@@ -2015,6 +2043,30 @@ class SessionScreens(ScreenActions):
             outcome = InterruptOutcome.UNKNOWN
         return self._message(
             escape(interrupt_sentence(outcome)),
+            back=back,
+            back_label="Back to session",
+        )
+
+    async def _interrupt_all_reply(self, handle: str) -> RenderedMessage:
+        """End the session's turn and its subagents, and report the count the control gave."""
+        binding = self.ask_bindings.pop(handle, None)
+        if binding is None or binding.kind != "interrupt_all":
+            return self._message("That interrupt is no longer available.")
+        session_value = binding.session_value
+        back = self._callback("session.detail", session_value)
+        try:
+            session_id = SessionId.parse(session_value)
+        except ValueError:
+            return self._message(
+                "That action is no longer available.", back=back, back_label="Back"
+            )
+        try:
+            count = await self.backend.sessions.interrupt_all(session_id)
+        except Exception:
+            _LOG.exception("interrupting the family of %s failed", session_id)
+            count = None
+        return self._message(
+            escape(interrupt_all_sentence(count)),
             back=back,
             back_label="Back to session",
         )
@@ -2942,6 +2994,9 @@ class SessionScreens(ScreenActions):
 
         if action == "session.interrupt":
             return _reply_arguments(await self._interrupt_reply(entity_id))
+
+        if action == "session.interrupt_all":
+            return _reply_arguments(await self._interrupt_all_reply(entity_id))
 
         if action in {"session.reconnect", "session.reconnect.confirm"}:
             # "session.reconnect.confirm" is the button an older bot drew under its question.

@@ -58,6 +58,16 @@ class _Sessions(SessionUseCaseDouble):
     interrupts: list[SessionId] = field(default_factory=list)
     bound_to: list[object | None] = field(default_factory=list)
     attached: int = 0
+    family_at_work: bool | None = None
+    family_count: int | None = 3
+    family_interrupts: list[SessionId] = field(default_factory=list)
+
+    async def at_work(self, _session_id):
+        return self.family_at_work
+
+    async def interrupt_all(self, session_id):
+        self.family_interrupts.append(session_id)
+        return self.family_count
 
     async def refresh_readiness(self):
         return (self.record,)
@@ -216,3 +226,79 @@ def test_every_press_that_redraws_the_detail_leaves_the_cursor_on_no_row() -> No
         "on_reveal",
     }
     assert len(redraws) >= 7
+
+
+# --- Interrupt all -------------------------------------------------------------------------
+
+
+def _family_sessions(
+    *,
+    working: bool | None = True,
+    family: bool | None = True,
+    count: int | None = 3,
+    record: SessionRecord | None = None,
+) -> _Sessions:
+    return _Sessions(
+        record=record or _record(),
+        working_value=working,
+        family_at_work=family,
+        family_count=count,
+    )
+
+
+async def test_interrupt_all_is_listed_while_the_family_works_even_if_the_turn_ended() -> None:
+    from remote_agents.application.session_actions import (
+        INTERRUPT_ALL,
+        INTERRUPT_ALL_LABEL,
+        interrupt_all_sentence,
+    )
+
+    sessions = _family_sessions(working=False, family=True)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        rows = _rows(app)
+        assert INTERRUPT_ALL_LABEL in rows
+        assert "Interrupt" not in rows
+        await app.screen.choose(INTERRUPT_ALL)
+        await pilot.pause()
+        said = announcements(app)
+        step = position(app)
+        state = sessions.record.state
+
+    assert sessions.family_interrupts == [sessions.record.session_id]
+    assert interrupt_all_sentence(3) in said
+    assert "3" in " ".join(said)
+    assert step == "SESSION_DETAIL"
+    assert state is SessionState.RUNNING
+
+
+async def test_interrupt_all_is_not_listed_without_family_work_or_a_running_record() -> None:
+    from remote_agents.application.session_actions import INTERRUPT_ALL_LABEL
+
+    for sessions in (
+        _family_sessions(family=False),
+        _family_sessions(family=None),
+        _family_sessions(family=True, record=_record(SessionState.PRESERVED)),
+    ):
+        app = _app(sessions)
+        async with app.run_test() as pilot:
+            await _detail(app, pilot)
+            rows = _rows(app)
+        assert INTERRUPT_ALL_LABEL not in rows
+        assert sessions.family_interrupts == []
+
+
+async def test_interrupt_all_when_nothing_is_running_says_so() -> None:
+    from remote_agents.application.session_actions import INTERRUPT_ALL, INTERRUPT_ALL_LABEL
+
+    sessions = _family_sessions(family=True, count=0)
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _detail(app, pilot)
+        assert INTERRUPT_ALL_LABEL in _rows(app)
+        await app.screen.choose(INTERRUPT_ALL)
+        await pilot.pause()
+        said = " ".join(announcements(app))
+
+    assert "Nothing was running" in said
