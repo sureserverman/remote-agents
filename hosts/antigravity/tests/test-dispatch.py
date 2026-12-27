@@ -22,6 +22,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -96,6 +98,37 @@ def main():
     check("reviewer dispatch allows read_file",
           d.check_dispatch("code-reviewer", ["read_file"], OUT)["allowed"] is True)
     check("isolation check passes the shipped reviewer", bool(d.require_review_isolated(OUT)))
+
+    # The reviewer can only read files, so it must be told where the plugin is. In the
+    # 2026-12-26 live run the plugin sat in the project; the parent ran check-review from
+    # there, wrote the prompt by hand, and the reviewer looked only in the default folder.
+    agent = (OUT / "agents" / "code-reviewer.md").read_text()
+    contract = agent.split("<!-- reference-resolution-contract -->")[1].split("<!-- /ref")[0]
+    named = [m for m in re.findall(r"`([^`\s]+/plugins/planning)`", contract)]
+    with tempfile.TemporaryDirectory() as t:
+        home, project = Path(t).resolve() / "home", Path(t).resolve() / "project"
+        for label, plugin in (("project", project / ".agents" / "plugins" / "planning"),
+                              ("default", home / ".gemini" / "config" / "plugins" / "planning")):
+            shutil.copytree(OUT, plugin)
+            r = subprocess.run([sys.executable, "-B", str(plugin / "scripts" / "dispatch.py"),
+                                "check-review"], capture_output=True, text=True, cwd=t)
+            line = next((x for x in r.stdout.splitlines() if x.startswith("Plugin folder: ")), "")
+            check(f"check-review in the {label} install gives the prompt line with its own folder",
+                  r.returncode == 0 and line == f"Plugin folder: {plugin}"
+                  and (Path(line[15:]) / "references" / "review-catalogs.md").is_file(), r.stdout + r.stderr)
+            places = [Path(n.replace("~", str(home)).replace("<project>", str(project))) for n in named]
+            check(f"the reviewer's own list of places covers the {label} install",
+                  plugin in places, named)
+            catalogs = plugin / "references" / "review-catalogs.md"
+            catalogs.unlink()
+            r = subprocess.run([sys.executable, "-B", str(plugin / "scripts" / "dispatch.py"),
+                                "check-review"], capture_output=True, text=True, cwd=t)
+            check(f"check-review blocks when the {label} install has no checklist file",
+                  r.returncode == 2 and "review-catalogs.md" in r.stderr, r.stdout + r.stderr)
+    check("the prompt line comes before the reviewer's own places",
+          "Plugin folder:" in contract and contract.index("Plugin folder:") < contract.index(".agents/plugins"))
+    check("a brief carries the plugin folder",
+          d.make_brief("code-reviewer", "Review.", root=OUT).get("plugin_folder") == str(OUT))
 
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)

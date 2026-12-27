@@ -16,7 +16,8 @@ field (including a canary or transcript) is dropped. `diff` runs read-only git d
 the parent. A diff over the limit is refused (exit 2) by both, never cut: a reviewer
 that saw part of a diff can approve the defect in the rest. `check-review` exits 2 when the shipped reviewer role
 is missing or declares any write, edit or command tool (required review is blocked,
-never replaced by self-review). `scopes` exits 1 on overlapping scopes. The WorkerPool
+never replaced by self-review) or the checklist file is missing; otherwise it prints the
+`Plugin folder:` line the review prompt must carry. `scopes` exits 1 on overlapping scopes. The WorkerPool
 class starts every command in its own process group, reports overlap, and stops every
 child on cancel or the handoff sentinel.
 """
@@ -31,7 +32,7 @@ from pathlib import Path
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 BRIEF_KEYS = ("role", "tools", "task", "diff", "scopes", "files", "stage_goal",
-              "decisions", "stack_skill")
+              "decisions", "stack_skill", "plugin_folder")
 READ_TOOLS = {"read_file", "send_message"}
 WRITE_TOOLS = {"write_file", "edit_file", "run_command"}
 MAX_BRIEF = 60000
@@ -109,6 +110,16 @@ def require_review_isolated(root=DEFAULT_ROOT):
     return role
 
 
+def review_folder(root=DEFAULT_ROOT):
+    """The plugin folder a reviewer must be told: it can only read files, so it cannot
+    search for the checklists the review works from."""
+    root = Path(root).resolve()
+    catalogs = root / "references" / "review-catalogs.md"
+    if not catalogs.is_file():
+        raise DispatchError(f"required review blocked: {catalogs} is missing; reinstall the plugin")
+    return root
+
+
 def require_whole_diff(size, limit, unit):
     if size > limit:
         raise DispatchError(
@@ -142,6 +153,7 @@ def make_brief(role, task, *, diff="", scopes=None, files=None, stage_goal="",
         "stage_goal": whole("stage goal", stage_goal, 4000),
         "decisions": whole("decisions", decisions, 4000),
         "stack_skill": str(stack_skill)[:200],
+        "plugin_folder": str(Path(root).resolve()),
     }
     # A parent mapping is deliberately not merged: a canary, transcript or old history
     # passed there cannot reach the fresh child.
@@ -319,7 +331,10 @@ def main(argv=None):
             return 0
         if a.cmd == "check-review":
             require_review_isolated(a.root)
+            folder = review_folder(a.root)
             print("review-isolated")
+            print("Copy this line into the review prompt:")
+            print(f"Plugin folder: {folder}")
             return 0
         if a.cmd == "scopes":
             conflicts = scopes_disjoint(a.scopes)

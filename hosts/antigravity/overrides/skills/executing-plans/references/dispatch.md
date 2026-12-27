@@ -102,8 +102,10 @@ gate runs the stage-scope command once. Then back to `stage-execution.md` § Ste
   <head>` and puts it in the brief. A diff over 60000 bytes is refused, never cut: add
   `--path <path>` (repeatable) and send one review per part, so that every part is
   reviewed. Before dispatch run
-  `python3 <planning-plugin>/scripts/dispatch.py check-review`; if it exits non-zero the
-  shipped reviewer is missing or has a write/command tool, so the required review is
+  `python3 <planning-plugin>/scripts/dispatch.py check-review` and copy the
+  `Plugin folder:` line it prints into the review prompt: the reviewer cannot search for
+  its checklists. If it exits non-zero the shipped reviewer or its checklist file is
+  missing, or the reviewer has a write/command tool, so the required review is
   blocked and reported — never replaced by self-review.
 - **Fresh and independent.** Each required review gets a new `invoke_subagent` call with
   no prior review history, including after a failed gate or a fix round.

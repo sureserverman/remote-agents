@@ -1,8 +1,8 @@
 /**
  * Pi context-usage telemetry: capture ctx.getContextUsage() into a bounded,
  * atomic, private sample for the host context-usage.py override and bind a
- * session to its run only through a successful state transition observed in
- * that session.
+ * session to its run only through a successful state transition, a resume of the
+ * held run or an accepted handoff observed in that session.
  *
  * Deterministic helpers only; the extension entry (index.ts) supplies the Pi
  * event handlers and calls these functions.
@@ -36,6 +36,7 @@ export const MAX_BINDING_AGE_S = 12 * 3600;
 export const MAX_STORE_BYTES = 64 * 1024;
 export const MAX_BINDING_BYTES = 64 * 1024;
 export const MAX_STATE_BYTES = 8 * 1024 * 1024;
+export const MAX_ENVELOPE_BYTES = 4096;
 export const PENDING_QUESTION_MAX_BYTES = 8192;
 export const MAX_SESSIONS = 8;
 export const MAX_BINDINGS = 32;
@@ -136,8 +137,10 @@ function claudeDir(root: string): string | null {
 function safeReadText(root: string, name: string, limit: number): string | null {
   if (!name || name.includes("/") || name.includes("\\") || name.includes("\0")) return null;
   const dir = claudeDir(root);
-  if (!dir) return null;
-  const path = join(dir, name);
+  return dir ? readRegular(join(dir, name), limit) : null;
+}
+
+function readRegular(path: string, limit: number): string | null {
   let fd: number | undefined;
   try {
     const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -168,7 +171,10 @@ function safeReadText(root: string, name: string, limit: number): string | null 
 }
 
 function safeReadJson(root: string, name: string, limit: number): any {
-  const text = safeReadText(root, name, limit);
+  return jsonObject(safeReadText(root, name, limit));
+}
+
+function jsonObject(text: string | null): any {
   if (text === null) return null;
   try {
     const doc = JSON.parse(text);
@@ -1170,6 +1176,13 @@ function nearestState(cwd: string): { root: string; statePath: string } | null {
   }
 }
 
+/** A receipt that shows its session runs the plan: a transition, or taking the run off hold. */
+function takesRun(receipt: any): boolean {
+  return receipt?.operation === "transition"
+    || (receipt?.operation === "set-blocker"
+        && (receipt.disposition === "working" || receipt.disposition === "repairing"));
+}
+
 /** The receipts plan-state.py printed in this result: whole lines only, so a receipt quoted
  *  inside a printed state file does not count. */
 function printedReceipts(content: unknown): any[] {
@@ -1178,10 +1191,10 @@ function printedReceipts(content: unknown): any[] {
   for (const part of content) {
     if (part?.type !== "text" || typeof part.text !== "string") continue;
     for (const line of part.text.split("\n")) {
-      if (!line.startsWith("{") || line.length > 4096 || !line.includes('"transition"')) continue;
+      if (!line.startsWith("{") || line.length > 4096 || !line.includes('"operation"')) continue;
       try {
         const row = JSON.parse(line);
-        if (row?.operation === "transition" && row.status === "ok"
+        if (takesRun(row) && row.status === "ok"
             && typeof row.operation_id === "string") found.push(row);
       } catch {
         /* not a receipt */
@@ -1191,15 +1204,39 @@ function printedReceipts(content: unknown): any[] {
   return found;
 }
 
+const ACCEPT_COMMAND = /handoff-envelope\.py["']?\s+accept\b/;
+const ACCEPTED_PATH = /^(\/.+)\/\.claude\/handoffs\/(h-[0-9a-f]{20})\.accepted\.json$/;
+
+/** The plan of the handoff this call accepted, or null. `accept` prints the outcome's path
+ *  only when it wrote it, so another session's accept is never taken for this one. */
+function acceptedPlan(command: string, content: unknown): string | null {
+  if (!ACCEPT_COMMAND.test(command) || !Array.isArray(content)) return null;
+  for (const part of content) {
+    if (part?.type !== "text" || typeof part.text !== "string") continue;
+    for (const line of part.text.split("\n")) {
+      const match = line.length <= 4096 ? ACCEPTED_PATH.exec(line.trimEnd()) : null;
+      if (!match) continue;
+      const doc = jsonObject(readRegular(line.trimEnd(), MAX_ENVELOPE_BYTES));
+      if (doc?.event === "HANDOFF_ACCEPTED" && doc.handoff_id === match[2]
+          && typeof doc.plan === "string") return realpathOrNull(doc.plan) ?? doc.plan;
+    }
+  }
+  return null;
+}
+
 export function bindFromToolResult(input: BindInput): { bound: boolean; reason?: string; root?: string; run_id?: string; revision?: number; branch?: string } {
   if (input.toolName !== "bash") return { bound: false, reason: "not a bash call" };
   // A printed receipt proves the transition even when a later command in the call failed.
   const printed = printedReceipts(input.content);
-  if (input.isError && !printed.length) return { bound: false, reason: "tool call failed" };
+  const given = input.input && typeof input.input === "object" ? input.input.command : null;
+  const command = typeof given === "string" ? given : "";
+  const accepted = acceptedPlan(command, input.content);
+  if (input.isError && !printed.length && !accepted) return { bound: false, reason: "tool call failed" };
   if (input.parentToolCallId) return { bound: false, reason: "nested tool call" };
-  const command = input.input && typeof input.input === "object" ? input.input.command : null;
-  const parsed = parseTransitionCommand(typeof command === "string" ? command : "");
-  if (!parsed && !printed.length) return { bound: false, reason: "not a plan-state.py transition command" };
+  const parsed = parseTransitionCommand(command);
+  if (!parsed && !printed.length && !accepted) {
+    return { bound: false, reason: "not a transition, a resume or an accepted handoff" };
+  }
   const cwd = realpathOrNull(String(input.cwd || ""));
   if (!cwd || !statSync(cwd).isDirectory()) return { bound: false, reason: "cwd is not a directory" };
   let root: string | null = null;
@@ -1232,23 +1269,29 @@ export function bindFromToolResult(input: BindInput): { bound: boolean; reason?:
   }
   const ownerReal = realpathOrNull(ownerRoot);
   if (!ownerReal || ownerReal !== root) return { bound: false, reason: "state owner root differs" };
+  const adopted = accepted !== null && typeof stateDoc.plan === "string"
+    && (stateDoc.disposition === "working" || stateDoc.disposition === "repairing")
+    && (realpathOrNull(resolve(root, stateDoc.plan)) ?? resolve(root, stateDoc.plan)) === accepted;
   const shown = printed.filter((row) => row.run_id === runId && row.revision === revision);
-  if (input.isError && !shown.length) return { bound: false, reason: "tool call failed" };
-  if (!shown.length && (!parsed || (parsed.expected !== null && parsed.expected + 1 !== revision))) {
-    return { bound: false, reason: "expected revision does not advance to state revision" };
-  }
-  const receipts = stateDoc.receipts;
-  const entry = receipts && typeof receipts === "object" && !Array.isArray(receipts)
-    ? Object.values(receipts).find((row: any) => row?.receipt?.revision === revision
-      && typeof row.receipt.operation_id === "string"
-      && (shown.length
-        ? shown.some((seen) => seen.operation_id === row.receipt.operation_id)
-        : opIdMatches(parsed!.op_id, row.receipt.operation_id))) as any : null;
-  const receipt = entry && typeof entry === "object" ? entry.receipt : null;
-  if (!receipt || typeof receipt !== "object" || receipt.operation !== "transition"
-      || receipt.status !== "ok"
-      || receipt.run_id !== runId || receipt.revision !== revision) {
-    return { bound: false, reason: "no matching successful transition receipt" };
+  if (input.isError && !shown.length && !adopted) return { bound: false, reason: "tool call failed" };
+  if (!adopted) {
+    if (!shown.length && (!parsed || (parsed.expected !== null && parsed.expected + 1 !== revision))) {
+      return { bound: false, reason: "expected revision does not advance to state revision" };
+    }
+    const receipts = stateDoc.receipts;
+    const entry = receipts && typeof receipts === "object" && !Array.isArray(receipts)
+      ? Object.values(receipts).find((row: any) => row?.receipt?.revision === revision
+        && typeof row.receipt.operation_id === "string"
+        && (shown.length
+          ? shown.some((seen) => seen.operation_id === row.receipt.operation_id)
+          : opIdMatches(parsed!.op_id, row.receipt.operation_id))) as any : null;
+    const receipt = entry && typeof entry === "object" ? entry.receipt : null;
+    if (!receipt || typeof receipt !== "object"
+        || !(shown.length ? takesRun(receipt) : receipt.operation === "transition")
+        || receipt.status !== "ok"
+        || receipt.run_id !== runId || receipt.revision !== revision) {
+      return { bound: false, reason: "no matching successful receipt" };
+    }
   }
   const now = nowDate(input.now);
   const stamp = stampOf(now);

@@ -9,7 +9,9 @@ records every request, so these are facts about the host and not about a fake Pi
   - a dispatched child asks for the parent's model, not the profile's default one;
   - a diff over the brief limit starts no child and the parent is told why;
   - a stack skill reaches the child as a file it can read, and an uninstalled one is refused;
-  - context-usage.py, run by Pi's own bash tool, measures the session (never `unknown`).
+  - context-usage.py, run by Pi's own bash tool, measures the session (never `unknown`);
+  - a new session that resumes a held run, or accepts a handoff, is linked before its first
+    transition.
 """
 import json
 import os
@@ -142,12 +144,13 @@ def main():
             return ("planning_dispatch", {"requests": [
                 {"role": "general-worker", "task": "Edit.", "scopes": ["a"], "stack_skill": skill}]})
 
+        usage_call = ("bash", {"command": f"python3 -B {SCRIPTS / 'context-usage.py'} --format json"})
         big = "+line of diff\n" * 9000 + "+SEEDED-DEFECT at the end\n"
         srv = Stub([
             state("init", 0, {"plan": "plan.md", "source": "test", "scope": "plan"}),
             state("transition", 1, {"phase": "task", "stage": 1, "task": "1.1",
                                     "task_desc": "First"}),
-            ("bash", {"command": f"python3 -B {SCRIPTS / 'context-usage.py'} --format json"}),
+            usage_call,
             review("+small SMALL-DIFF change\n"),
             review(big),
             worker("backlog"),
@@ -202,6 +205,44 @@ def main():
         check("the parent is told the diff was refused and how to split it",
               "Dispatch blocked" in results[4] and "80000" in results[4]
               and "split" in results[4], results[4][:300])
+
+        # Each successor is a new Pi session that makes no transition. It is linked when
+        # context-usage.py can measure it.
+        def successor(script, **extra):
+            srv = Stub([*script, usage_call, "ACTION NEEDED: owner."])
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            doc = json.loads((agent / "models.json").read_text())
+            doc["providers"]["fake"]["baseUrl"] = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+            (agent / "models.json").write_text(json.dumps(doc))
+            try:
+                subprocess.run([PI, "--provider", "fake", "--model", "parent-model", "-p", "go"],
+                               env={**env, **extra}, cwd=repo, timeout=90, capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+            out = [text_of(b["messages"][-1]) for b in srv.parent[1:]]
+            try:
+                return json.loads(out[-1]).get("verdict"), out
+            except (IndexError, ValueError):
+                return None, out
+
+        hold = {"prevented_operation": "Task 1.1", "evidence": "handoff", "remaining_work": ["Task 1.1"],
+                "dependency": "a new session"}
+        hid = "h-a7ee187d1342b57b2eb8"
+        held = subprocess.run(["bash", "-c", state("set-blocker", 2, {
+            **hold, "disposition": "handoff", "handoff_id": hid,
+            "reason": "context 70%"})[1]["command"]],
+            env=env, capture_output=True, text=True)
+        check("the run is put on hold for a handoff", held.returncode == 0, held.stdout + held.stderr)
+        verdict, out = successor([])
+        check("a new session that only reads the run is not linked", verdict == "unknown", out)
+        verdict, out = successor([state("set-blocker", 3, {**hold, "disposition": "working"})])
+        check("a new session that resumes the held run is linked", verdict == "continue", out)
+        accept = ("bash", {"command": f"python3 -B {SCRIPTS / 'handoff-envelope.py'} accept --root . "
+                                      f"--handoff-id {hid} --plan {repo / 'plan.md'}; echo EXIT=$?"})
+        verdict, out = successor([accept], PLANNING_SUPERVISOR_ID_CMD="echo next-session")
+        check("a new session that accepts the handoff is linked", verdict == "continue", out)
     print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
     return 1 if FAILS else 0
 

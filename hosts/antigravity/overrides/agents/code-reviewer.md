@@ -21,15 +21,15 @@ Your output's value is the structured triage, not a patch.
 <!-- reference-resolution-contract -->
 ## Reference resolution — check the path, not the placeholder
 
-`<planning-plugin>` is this plugin's installed folder (by default
-`~/.gemini/config/plugins/planning`). **Confirm each named reference exists with
-`read_file` before relying on it**; ask the parent for the path if a reference is missing. If one is missing
-— the folder is superseded or partially installed — fall back to the installed
-plugin folder or a dev checkout found from the working directory, and say which one
-you used:
+`<planning-plugin>` is this plugin's installed folder. It is the folder in the prompt's
+`Plugin folder:` line (`plugin_folder` in a JSON brief). **Confirm each named reference
+exists with `read_file` before relying on it.** If the prompt names no folder, or a
+reference is not in it, try these in order and say which one you used:
 
-1. the **installed plugin** — ask the parent for the path after `<planning-plugin>/` if you cannot read it directly from the default installed folder
-2. a **dev checkout** — ask the parent for the installed plugin path
+1. the **project's plugin** — `<project>/.agents/plugins/planning`, where `<project>` is
+   the root of the repo under review
+2. the **default install** — `~/.gemini/config/plugins/planning`
+3. ask the parent for the installed plugin path
 
 Keep that suffix exactly as the reference is written in this file rather than
 guessing a shape; this plugin keeps references at more than one depth.

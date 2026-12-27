@@ -178,7 +178,7 @@ def cu(repo, *args, env=None):
 JS = r"""
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync, symlinkSync, renameSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
@@ -571,6 +571,67 @@ async function main() {
       const r = mod.bindFromToolResult({ cwd: repo7, sessionId: `out-${label}`, toolName: "bash",
         input: { command: script }, isError: false, ...over });
       record(`${label} ${want ? "binds" : "never binds"}`, r.bound === want, JSON.stringify(r));
+    }
+    // A session that adopts a handoff is linked before its first transition. The commands
+    // and the receipt are the 2026-12-26 live successor's (paths replaced).
+    const S = "S=/x/skills/executing-plans/scripts";
+    const hid = "h-a7ee187d1342b57b2eb8";
+    const resumeId = `resume-handoff-${hid}`;
+    const write = (repo, change) => {
+      const p = join(repo, ".claude", "plan-progress.json");
+      const doc = JSON.parse(readFileSync(p, "utf8"));
+      writeFileSync(p, JSON.stringify({ ...doc, ...change }));
+    };
+    const blocker = (disposition, over = {}) => ({ blocker: null, disposition,
+      operation: "set-blocker", operation_id: resumeId, revision: 3, run_id: "run-1", status: "ok", ...over });
+    const resume = `cd REPO; ${S}\nprintf '%s' '{"disposition": "working"}' | python3 "$S/plan-state.py" --repo . --expected-revision 2 --operation-id ${resumeId} set-blocker; echo "RESUME_EXIT=$?"`;
+    for (const [label, want, disposition, over] of [
+      ["resuming a held run", true, "working", {}],
+      ["putting a run on hold for a handoff", false, "handoff", {}],
+      ["putting a run on hold for the owner", false, "awaiting_owner_decision", {}],
+      ["a resume of another run", false, "working", { run_id: "run-9" }],
+      ["a resume the state has moved past", false, "working", { revision: 2 }],
+    ]) {
+      const { repo } = makeRepo(`resume-${label.replaceAll(" ", "-")}`);
+      write(repo, { disposition, receipts: { [resumeId]: { request: "x", receipt: blocker(disposition) } } });
+      const r = mod.bindFromToolResult({ cwd: repo, sessionId: "successor", toolName: "bash",
+        input: { command: resume.replace("REPO", repo) }, isError: false,
+        content: text(`${JSON.stringify(blocker(disposition, over))}\nRESUME_EXIT=0\n`) });
+      record(`${label} ${want ? "links the session" : "never links"}`, r.bound === want, JSON.stringify(r));
+      if (want) {
+        const state = JSON.parse(readFileSync(join(repo, ".claude", "plan-progress.json"), "utf8"));
+        record("the resumed run belongs to the successor alone",
+               mod.bindingOk(repo, state, "successor") && !mod.bindingOk(repo, state, "sess-1"));
+      }
+    }
+
+    // Into another folder the successor inits its own run, so only accept shows the adoption.
+    const accept = `cd REPO; ${S}; python3 "$S/handoff-envelope.py" accept --root . --handoff-root SOURCE --handoff-id ${hid} --plan REPO/plan.md; echo "ACCEPT_EXIT=$?"; ls -la .claude`;
+    const { repo: source } = makeRepo("handoff-source");
+    const adopt = (name, { change = {}, envelope = {}, command = accept, printed = true, over = {} } = {}) => {
+      const { repo } = makeRepo(name);
+      write(repo, { phase: "preflight", receipts: { init: { request: "x", receipt: {
+        operation: "init", operation_id: "init", revision: 3, run_id: "run-1", status: "ok" } } }, ...change });
+      const file = join(source, ".claude", "handoffs", `${hid}.accepted.json`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ protocol: "planning-handoff", version: 2,
+        event: "HANDOFF_ACCEPTED", handoff_id: hid, managed_session_id: "live-successor",
+        timestamp: "2026-12-26T23:26:28Z", plan: join(repo, "plan.md"), ...envelope }) + "\n");
+      return mod.bindFromToolResult({ cwd: repo, sessionId: "successor", toolName: "bash",
+        input: { command: command.replaceAll("REPO", repo).replace("SOURCE", source) }, isError: false,
+        content: text(`${printed ? file : "no-ready"}\nACCEPT_EXIT=0\ntotal 24\n`), ...over });
+    };
+    for (const [label, want, options] of [
+      ["accepting a handoff from another folder", true, {}],
+      ["a refused accept", false, { printed: false }],
+      ["an accepted handoff for another plan", false, { envelope: { plan: "/elsewhere/plan.md" } }],
+      ["a failed handoff", false, { envelope: { event: "HANDOFF_FAILED" } }],
+      ["an accept while the run is on hold", false, { change: { disposition: "handoff" } }],
+      ["listing the accepted file", false, { command: "ls SOURCE/.claude/handoffs/*" }],
+      ["an accept inside a nested call", false, { over: { parentToolCallId: "p1" } }],
+    ]) {
+      const r = adopt(`adopt-${label.replaceAll(" ", "-")}`, options);
+      record(`${label} ${want ? "links the session" : "never links"}`, r.bound === want, JSON.stringify(r));
     }
     for (const [label, tail] of [
       ["an id whose fixed part differs", `--expected-revision 2 --operation-id gate$(date +%s)`],
