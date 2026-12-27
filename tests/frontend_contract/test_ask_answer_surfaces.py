@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import replace
 
 import pytest
 from ask_phone import (
     ANSWERED,
+    ASK,
     IN_PANE,
     NEXT,
     SERVED,
@@ -180,3 +182,46 @@ async def test_the_console_leaves_the_ask_to_the_pane_it_shows(profile) -> None:
 
     assert rows
     assert not [row for row in rows if re.search(r"allow|deny|reject", row, re.IGNORECASE)]
+
+
+HELPER_ASK = replace(ASK, asker="0123456789abcdef")
+
+
+@pytest.mark.parametrize("profile", ANSWERED)
+async def test_the_notice_and_session_page_show_the_same_helper_words(profile) -> None:
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+
+    phone = AskPhone(AskSessions(profile, AskingAgent()))
+    phone.sessions.agent.pending = HELPER_ASK
+    await phone.notice()
+
+    assert HELPER_ASK_NOTE in phone.text
+    detail = await phone.boundary.sessions._detail_reply(str(phone.sessions.record.session_id))
+    assert HELPER_ASK_NOTE in html.unescape(detail.text)
+
+
+@pytest.mark.parametrize("profile", SERVED)
+async def test_the_console_shows_the_same_helper_words(profile) -> None:
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending = HELPER_ASK
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=sessions,  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability(profile, True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        rows = [str(one.prompt) for one in app.screen.query_one("#choices", OptionList).options]
+
+    assert rows and any(HELPER_ASK_NOTE in row for row in rows)

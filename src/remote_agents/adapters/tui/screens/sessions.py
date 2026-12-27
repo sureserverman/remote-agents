@@ -44,6 +44,7 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
+    HELPER_ASK_NOTE,
     PERMISSION_CHANGED,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
@@ -2303,6 +2304,8 @@ class SessionDetailScreen(ChoiceScreen):
                     entries.append(
                         (PERMISSION_GRANT_ENTRY, Content(f"Always allow would permit: {grants}"))
                     )
+            if permission.asker is not None:
+                entries.append((PERMISSION_HELPER_ENTRY, Content(HELPER_ASK_NOTE)))
         # A question that only a pane can answer is a fact too, in the bot's words: the form is
         # pending but this project has no measured way to fill it (several values, or nothing
         # to fill), so the row says so rather than offering a press that would refuse itself.
@@ -3404,6 +3407,9 @@ PERMISSION_ENTRY = "\x00permission"
 PERMISSION_GRANT_ENTRY = "\x00permission-grant"
 """What "Always allow" would permit, shown whole: a fact row."""
 
+PERMISSION_HELPER_ENTRY = "\x00permission-helper"
+"""A helper agent's question: who asks and the stated wait, in the shared words."""
+
 PERMISSION_KEYS = {
     "ask.once": PermissionAnswer.ONCE,
     "ask.always": PermissionAnswer.ALWAYS,
@@ -3422,6 +3428,7 @@ FACT_ENTRIES = frozenset(
         SERVER_ENTRY,
         PERMISSION_ENTRY,
         PERMISSION_GRANT_ENTRY,
+        PERMISSION_HELPER_ENTRY,
     }
 )
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""

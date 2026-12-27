@@ -29,41 +29,32 @@ The hook loads this module only for an ask, so it imports nothing the hook does 
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import os
-import re
 import select
 import signal
-import stat
 import time
 from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.claude.hooks import ASK_TIMEOUT_SECONDS
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.ports.ask_spool import (
+    ABSENT as _ABSENT,
+)
+from remote_agents.ports.ask_spool import (
+    ASKS_DIRECTORY,
+    HELPER_ACK_SECONDS,
+    HELPER_WAIT_SECONDS,
+    asker_name,
+    private_document,
+)
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
 
-ASKS_DIRECTORY = "asks"
 #: The hook leaves by itself this long before Claude would end it (`hooks.ASK_TIMEOUT_SECONDS`).
 _LEAVES_BEFORE = 60
 _POLL_SECONDS = 0.25
-#: How long a helper's hook waits for an answer once the service has acknowledged its question.
-HELPER_WAIT_SECONDS = 30
-#: How long a helper's hook waits for the service's acknowledgement before it leaves at once.
-HELPER_ACK_SECONDS = 3.0
-_ASKER_NAME = re.compile(r"[0-9a-f]{16}")
-
-
-def asker_name(agent_id: str) -> str:
-    """A helper's name in its file names: a digest of its `agent_id`, never the id itself."""
-    return hashlib.sha256(agent_id.encode("utf-8")).hexdigest()[:16]
-
-
-def is_asker_name(value: str) -> bool:
-    """Whether `value` is the shape `asker_name` returns."""
-    return bool(_ASKER_NAME.fullmatch(value))
 
 
 #: Tools whose question is a choice of its own. `allow` left the first one open; the second was
@@ -273,39 +264,6 @@ def _reader_gone() -> bool:
         return bool(poller.poll(0))
     except (OSError, ValueError):
         return True
-
-
-#: No file at all, which is not the same as one that says nothing usable.
-_ABSENT = object()
-
-
-def private_document(path: Path) -> object:
-    """The JSON in one owner-only regular file, `_ABSENT` with no file, None for anything else."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return _ABSENT
-    except OSError:
-        return None
-    try:
-        return document_in(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def document_in(descriptor: int) -> object:
-    status = os.fstat(descriptor)
-    if (
-        not stat.S_ISREG(status.st_mode)
-        or status.st_uid != os.getuid()
-        or status.st_mode & 0o077
-        or status.st_size > _MAXIMUM_BYTES
-    ):
-        return None
-    try:
-        return json.loads(os.read(descriptor, _MAXIMUM_BYTES))
-    except (OSError, ValueError, RecursionError):
-        return None
 
 
 def _remove(path: Path) -> None:

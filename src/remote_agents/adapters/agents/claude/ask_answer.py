@@ -6,7 +6,6 @@ The hook's side, and the two files both use, are `ask_hook`'s.
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import time
@@ -15,11 +14,6 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from remote_agents.adapters.agents.claude.ask_hook import (
-    ASKS_DIRECTORY,
-    document_in,
-    is_asker_name,
-)
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 from remote_agents.ports.ask_answer import (
@@ -28,8 +22,15 @@ from remote_agents.ports.ask_answer import (
     AskPane,
     AskUnreadable,
 )
+from remote_agents.ports.ask_spool import (
+    ASKS_DIRECTORY,
+    is_asker_name,
+)
+from remote_agents.ports.ask_spool import acknowledge_helper_asks as acknowledge_helper_asks
+from remote_agents.ports.ask_spool import (
+    waiting_ask as _waiting_ask,
+)
 from remote_agents.ports.private_directory import open_private_directory
-from remote_agents.ports.session_identity import safe_session_id
 
 #: Claude draws the question as it starts the hook; by this many seconds it is there or over.
 _DRAWN_WITHIN = 5.0
@@ -82,6 +83,7 @@ class ClaudeAskAnswers:
             resources=text,
             generation=sha256(f"{session_id}\0{token}".encode()).hexdigest(),
             payload_digest=sha256(json.dumps([tool, *text]).encode()).hexdigest(),
+            asker=asker,
         )
 
     async def answer_permission(
@@ -234,86 +236,3 @@ class ClaudeAskAnswers:
 
     def _asked(self, path: Path) -> tuple[str, str, tuple[str, ...]] | None:
         return _waiting_ask(path)
-
-
-def _waiting_ask(path: Path) -> tuple[str, str, tuple[str, ...]] | None:
-    """The ask a live hook is waiting on. One whose hook has died is emptied: what it held is
-    no longer needed, and through its own descriptor a newer ask is never touched."""
-    try:
-        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return None
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            pass
-        else:
-            os.ftruncate(descriptor, 0)
-            return None
-        asked = document_in(descriptor)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
-    if not isinstance(asked, dict) or set(asked) != {"ask", "tool", "text"}:
-        return None
-    token, tool, text = asked["ask"], asked["tool"], asked["text"]
-    if (
-        safe_session_id(token) is None
-        or not isinstance(tool, str)
-        or not isinstance(text, list)
-        or not all(isinstance(line, str) for line in text)
-    ):
-        return None
-    return token, tool, tuple(text)
-
-
-def acknowledge_helper_asks(activity_directory: Path) -> tuple[Path, ...]:
-    """Acknowledge every live helper ask under its own name, and return those ask files.
-
-    A helper's hook waits for its `<session>.<asker>.ack` before it waits for an answer. One
-    whose hook has died is emptied by `_waiting_ask` and acknowledges nothing."""
-    directory = activity_directory / ASKS_DIRECTORY
-    try:
-        names = sorted(entry.name for entry in os.scandir(directory))
-    except OSError:
-        return ()
-    acknowledged: list[Path] = []
-    for name in names:
-        if not name.endswith(".ask"):
-            continue
-        session, sep, asker = name[: -len(".ask")].partition(".")
-        if not sep or safe_session_id(session) is None or not is_asker_name(asker):
-            continue
-        path = directory / name
-        asked = _waiting_ask(path)
-        if asked is None:
-            continue
-        token, _tool, _text = asked
-        if not _acknowledge(path.with_suffix(".ack"), token):
-            continue
-        acknowledged.append(path)
-    return tuple(acknowledged)
-
-
-def _acknowledge(place: Path, token: str) -> bool:
-    """Write the service's acknowledgement for one ask, whole and owner-only."""
-    directory = open_private_directory(place.parent)
-    if directory is None:
-        return False
-    pending = directory / f".pending-{os.urandom(16).hex()}"
-    descriptor = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    try:
-        os.write(descriptor, json.dumps({"ask": token}).encode())
-    finally:
-        os.close(descriptor)
-    try:
-        os.replace(pending, place)
-    except OSError:
-        try:
-            os.unlink(pending)
-        except OSError:
-            pass
-        return False
-    return True

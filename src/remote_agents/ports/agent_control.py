@@ -110,6 +110,8 @@ class PendingPermission:
     generation: str = field(default="", repr=False)
     payload_digest: str = field(default="", repr=False)
     """The patterns an "always allow" would grant. Part of what the owner is agreeing to."""
+    asker: str | None = None
+    """For a helper agent's question, its asker's name: a digest, never the agent id."""
 
 
 @dataclass(frozen=True, slots=True)

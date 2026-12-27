@@ -47,3 +47,16 @@ def test_text_that_is_seen_as_it_is_can_be_approved(text) -> None:
 )
 def test_text_that_is_not_seen_as_it_is_cannot(text) -> None:
     assert whole_request((text,), 100) is None
+
+
+def test_a_helpers_question_says_who_asks_and_the_stated_wait() -> None:
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+
+    assert "helper agent" in HELPER_ASK_NOTE.lower()
+    assert "30 seconds" in HELPER_ASK_NOTE
+
+
+def test_a_helpers_wait_over_says_the_question_is_in_the_pane() -> None:
+    from remote_agents.application.ask_text import HELPER_IN_THE_PANE
+
+    assert "question is in the pane" in HELPER_IN_THE_PANE

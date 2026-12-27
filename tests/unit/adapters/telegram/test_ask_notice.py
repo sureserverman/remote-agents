@@ -625,3 +625,29 @@ async def test_the_answers_are_drawn_only_on_the_message_they_were_minted_for() 
 
     assert len(book.view(str(SESSION), message_id).buttons) == 2
     assert book.view(str(SESSION), message_id + 1).buttons == ()
+
+
+HELPER_ASK = replace(ASK, asker="0123456789abcdef")
+
+
+async def test_a_helpers_ask_says_who_asks_and_the_wait_on_the_notice() -> None:
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+
+    chat = _Chat(_Asks(AskReading(HELPER_ASK)))
+    await chat.report()
+
+    assert HELPER_ASK_NOTE in chat.text
+    assert chat.answers() == ["Allow", "Deny"]
+
+
+async def test_when_a_helpers_wait_ends_the_notice_loses_its_buttons_and_says_the_pane() -> None:
+    from remote_agents.application.ask_text import HELPER_IN_THE_PANE
+
+    chat = _Chat(_Asks(AskReading(HELPER_ASK)))
+    await chat.report()
+    allowed = chat.buttons["Allow"]
+    await chat.look(NOTHING)
+
+    assert HELPER_IN_THE_PANE in chat.text
+    assert chat.answers() == []
+    assert await chat.press_token(allowed) == NO_LONGER_WAITING

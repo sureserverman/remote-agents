@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import json
+import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -3100,3 +3102,94 @@ def test_telegram_ui_audit_without_the_environment_file_says_so_in_one_line(
 
     assert main(["telegram-ui-audit"]) == 1
     assert "Telegram environment file is" in capsys.readouterr().err
+
+
+# --- a helper agent's question: acknowledged by the fast check, woken into the next pass -------
+
+
+def _helper_ask_locked(spool, session_id: str, token: str = "ask-token-1"):
+    from remote_agents.adapters.agents.claude.ask_hook import asker_name
+
+    asks = spool / "asks"
+    asks.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = asks / f"{session_id}.{asker_name('helper-1')}.ask"
+    path.write_text(json.dumps({"ask": token, "tool": "Bash", "text": ["cp a b"]}))
+    path.chmod(0o600)
+    descriptor = os.open(path, os.O_RDWR)
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return path, descriptor
+
+
+async def test_fast_check_acknowledges_a_helpers_question_and_wakes_its_pass(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session)
+    try:
+        relay = _WaitingRelay({})
+        composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+        await _check_waiting_turns_once(composition)
+
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "ask-token-1"}
+        assert composition.activity_wake.is_set()
+        composition.activity_wake.clear()
+        await _check_waiting_turns_once(composition)
+        assert not composition.activity_wake.is_set(), "one unread ask wakes the pass once"
+        assert relay.retried == []
+    finally:
+        os.close(holding)
+
+
+async def test_a_helpers_question_reaches_the_notice_in_one_fast_check_and_one_pass(
+    tmp_path,
+) -> None:
+    from ask_phone import AskingAgent, AskPhone, AskSessions
+
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+    from remote_agents.ports.agent_control import PendingPermission
+
+    phone = AskPhone(AskSessions("claude", AskingAgent()))
+    phone.sessions.agent.pending = PendingPermission(
+        "r-helper", "Bash", ("cp a b",), generation="gh", asker="0123456789abcdef"
+    )
+    session = str(phone.sessions.record.session_id)
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    _spool(spool, session, event="PermissionRequest", stamp="000001")
+    path, holding = _helper_ask_locked(spool, session, token="r-helper")
+    started, woken = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def roster() -> None:
+        nonlocal calls
+        calls += 1
+        (started if calls == 1 else woken).set()
+
+    composition = ServiceComposition(
+        recording_channels(deliver=phone.boundary.notifier.deliver),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+        prompt_relay=_WaitingRelay({}),
+        turn_markers=_MarkedSessions(),
+        hook_roster=roster,
+    )
+    loop = asyncio.create_task(_watch_activity_periodically(composition, 3600.0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        await _check_waiting_turns_once(composition)
+        assert path.with_suffix(".ack").exists()
+        await asyncio.wait_for(woken.wait(), timeout=5.0)
+        for _ in range(500):
+            if phone.chat.content_messages:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop
+        os.close(holding)
+
+    assert HELPER_ASK_NOTE in phone.text
+    assert {"Allow", "Deny"} <= set(phone.buttons)

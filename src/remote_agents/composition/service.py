@@ -171,6 +171,7 @@ from remote_agents.ports.agent_activity import (
 )
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
+from remote_agents.ports.ask_spool import acknowledge_helper_asks
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -1811,11 +1812,15 @@ async def _check_waiting_turns_once(
     screen catches up with its Stop. A result that is still QUEUED is said to nobody: the owner
     was told it was queued, and a tick that changes nothing must not message them again.
 
+    A helper's waiting question is acknowledged here first and its activity pass woken once, so
+    it reaches the notice without waiting for the long activity interval (BL-181).
+
     An unmarked session with a message waiting and a spool file of its own wakes the activity
     pass instead of retrying here (BL-185): its "finished" event has arrived and is waiting to
     be drained, and that pass is the one place it may be acted on. Its file name is remembered
     so a record that stays unread wakes the pass once, not on every tick.
     """
+    await _acknowledge_helper_asks_once(composition)
     relay = composition.prompt_relay
     if relay is None:
         return
@@ -1845,6 +1850,36 @@ async def _check_waiting_turns_once(
         rechecks.pop(session_id, None)
         await _announce_relayed(composition, session_id, result)
     await _wake_activity_for_waiting_sessions(composition, relay, set(marked))
+
+
+async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
+    """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
+
+    The ask file names live in `activity_wakes` beside the spool record names the waiting
+    message path uses; `_wake_activity_for_waiting_sessions` prunes a name once its file is
+    gone, so the next ask with that name wakes the pass again.
+    """
+    spool = getattr(composition, "activity_directory", None)
+    if spool is None:
+        return
+    try:
+        asks = acknowledge_helper_asks(spool)
+    except Exception:
+        _LOG.exception("acknowledging helper asks failed")
+        return
+    wake = getattr(composition, "activity_wake", None)
+    woken = getattr(composition, "activity_wakes", None)
+    if wake is None or woken is None:
+        return
+    for path in asks:
+        try:
+            name = str(path.relative_to(spool))
+        except ValueError:
+            continue
+        if name in woken:
+            continue
+        woken.add(name)
+        wake.set()
 
 
 async def _wake_activity_for_waiting_sessions(
