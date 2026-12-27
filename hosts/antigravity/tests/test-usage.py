@@ -509,6 +509,46 @@ def main():
             bind_session(rr, command=f"echo '{{}}' | {tr} {tail}")
             got = (rr / ".claude" / "plan-session-bindings.json").exists()
             check(f"real shape: {label} {'binds' if want else 'never binds'}", got is want, got)
+        # A session that adopts a handoff takes the run off hold before its first transition.
+        # The hook sees no output, so the command and the saved receipt have to agree. The
+        # commands are real successors' (paths and texts replaced).
+        ps = "python3 /x/skills/executing-plans/scripts/plan-state.py"
+        flags = "--expected-revision 2 --operation-id s3-resume"
+        accept = "python3 $S/handoff-envelope.py accept --root $R --handoff-id $ID --plan $P"
+        resumes = [
+            ("a resume", f'{ps} set-blocker --repo "$R" {flags}; echo "exit $?"', "working", True),
+            ("a resume into repair", f"{ps} set-blocker --repo . {flags}", "repairing", True),
+            ("a resume with its flags first", f"{ps} --repo . {flags} set-blocker", "working", True),
+            ("a resume and the accept after it",
+             f'{ps} set-blocker --repo $R {flags}; e=$?; echo "exit $e"\n'
+             f'[ $e = 0 ] && {{ {accept}; echo "accept $?"; }}', "working", True),
+            ("a resume under timeout", f"timeout -k 2 30 {ps} set-blocker --repo $R {flags}",
+             "working", True),
+            ("a hold for a handoff", f"{ps} set-blocker --repo . {flags}", "handoff", False),
+            ("a hold for the owner", f"{ps} set-blocker --repo . {flags}",
+             "awaiting_owner_decision", False),
+            ("a resume the state has moved past",
+             f"{ps} set-blocker --repo . --expected-revision 1 --operation-id s3-resume",
+             "working", False),
+            ("a refused resume, whose id has no receipt",
+             f"{ps} set-blocker --repo . --expected-revision 2 --operation-id other", "working", False),
+            ("a transition command naming a resume's id", f"{ps} transition --repo . {flags}",
+             "working", False),
+            ("an accept alone", accept, "working", False),
+            ("a mention of a resume", f"echo {ps} set-blocker --repo . {flags}", "working", False),
+        ]
+        for i, (label, command, disposition, want) in enumerate(resumes):
+            rr = t / f"resume-{i}"
+            state = make_repo(rr)  # the predecessor, conv-1, is linked
+            state.update(disposition=disposition, receipts={"s3-resume": {"request": "x", "receipt": {
+                "operation": "set-blocker", "operation_id": "s3-resume", "revision": 3,
+                "run_id": "run-1", "status": "ok", "disposition": disposition, "blocker": None}}})
+            (rr / ".claude" / "plan-progress.json").write_text(json.dumps(state))
+            bind_session(rr, conversation="successor", command=f"echo '{{}}' | {command}")
+            linked = list(json.loads((rr / ".claude" / "plan-session-bindings.json")
+                                     .read_text())["bindings"])
+            check(f"{label} {'links the successor alone' if want else 'never links'}",
+                  linked == (["successor"] if want else ["conv-1"]), linked)
         check("session bindings need the state-bound transition hook", bind_session(r))
         check("the observed transition writes the binding file", bind_file.is_file())
         rc, doc, _ = cu(r)

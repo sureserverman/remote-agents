@@ -26,7 +26,7 @@ every other case returns `{"decision": "allow"}`. It always exits 0 and fails op
   `rootConversationId` when present) must be positively bound to the exact run/worktree/
   branch by `.claude/plan-session-bindings.json`, written only when the `PostToolUse`
   `session-bind` hook observes this conversation's own successful `plan-state.py`
-  transition (never by cwd proximity), and it must have a fresh top-level sample in
+  transition or its resume of a held run (never by cwd proximity), and it must have a fresh top-level sample in
   `.claude/plan-context.json` (written internally by the installed
   `scripts/statusline.py` command through `scripts/usage-capture.py`; under 12 hours). Two conversations bound to one run are
   ambiguous and refused. The hook process cwd is the plugin folder; only the payload's

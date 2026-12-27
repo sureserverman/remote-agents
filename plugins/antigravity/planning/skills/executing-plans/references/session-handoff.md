@@ -21,7 +21,7 @@ python3 <planning-plugin>/skills/executing-plans/scripts/context-usage.py \
 
 **The window.** `--window N` wins. Otherwise the exact `window` from the run-bound
 Antigravity status-line sample in `.claude/plan-context.json` supplies it; its top-level
-`conversationId` must be positively bound by a successful state transition observed in
+`conversationId` must be positively bound by a successful state transition, or a resume of the held run, observed in
 that session (`.claude/plan-session-bindings.json`), match the run id, worktree, branch
 and revision, and be fresh (the sample is under 2 minutes old for context use, the
 binding under 12 hours). The file is opened as a regular owner file with no links

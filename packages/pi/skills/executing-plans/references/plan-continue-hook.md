@@ -26,7 +26,7 @@ through its `--inputs` contract and classifier CLI. A turn continues only when:
    text does not carry an `ACTION NEEDED:` block;
 2. `--inputs` finds a valid owned run state and the exact active top-level session has
    a positive session-to-run binding recorded by its own successful `plan-state.py
-   transition` (see `session-handoff.md`); repository proximity never binds a session;
+   transition`, resume of a held run or accepted handoff (see `session-handoff.md`); repository proximity never binds a session;
 3. the run state is fresh (`updated` within 12 h), not in the future, and the classifier
    returns `block` for the durable counter's current count under the cap.
 

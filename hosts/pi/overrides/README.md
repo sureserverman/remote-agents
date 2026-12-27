@@ -72,7 +72,8 @@ branch, provider/model and effective compaction settings (including model-specif
 `reserveTokens` overrides and disabled compaction) into a bounded, private, atomic sample
 at `.claude/plan-context.json`. A successful `session_compact` observation is compared
 with the configured threshold, and a sample counts for the run only when that session
-recorded a successful `plan-state.py transition`; stale, foreign, disabled, null or
+recorded a successful `plan-state.py transition`, resumed the held run or accepted its
+handoff; stale, foreign, disabled, null or
 wrong-model samples return `unknown`. `/planning-diagnose` reports the loaded telemetry
 helper.
 
@@ -82,6 +83,7 @@ The optional `agent_before_settle` adapter is opt-in with `PI_PLAN_CONTINUE=1`
 (`PI_PLAN_CONTINUE_MAX` default 3). It asks the core
 `hooks/plan_continue_classify.py` classifier through its `--inputs` contract, requires a
 positive session-to-run binding from an observed successful `plan-state.py transition`,
+resume of a held run (`set-blocker` back to `working`) or accepted handoff,
 and keeps a durable private per-run/per-position counter. Aborted, stale, pending,
 blocked, held, finished, malformed or timed-out boundaries and counter-write failures
 allow the stop; an eligible working/repairing run or owed master close-out gets one
@@ -131,7 +133,7 @@ a non-interactive run it persists `.claude/pending-question.json` tagged with th
 session and tells the caller to stop safely, never treating timeout or cancellation as
 consent. The pending marker suppresses continuation only for its own session and is
 removed when that session resumes, when the owner sends a new user prompt, or when an
-observed transition binds the run. An incompatible Pi extension API fails loudly at load
+observed transition, resume or accepted handoff binds the run. An incompatible Pi extension API fails loudly at load
 instead of loading a partial toolset.
 
 ## Setup, trust, model selection and limits

@@ -148,7 +148,43 @@ def card_in(out):
         return ""
 
 
+def successor_checks():
+    """A session that resumes a held run gets the card before its first transition: the real
+    plan-state.py, status-line sample and hooks, with the step list agy 1.6.4 wrote."""
+    hold = {"prevented_operation": "Task 1.2", "evidence": "e", "dependency": "a new session",
+            "remaining_work": ["Task 1.2"]}
+    after = json.loads(FIXTURE.read_text())[
+        "transcript_after_compaction"]
+    with tempfile.TemporaryDirectory() as t:
+        repo = Path(t).resolve() / "repo"
+        make_repo(repo)
+        r = plan_state(repo, "set-blocker", 2, "hold", {
+            **hold, "disposition": "handoff", "reason": "context",
+            "handoff_id": "h-a7ee187d1342b57b2eb8"})
+        check("the predecessor puts the run on hold", r.returncode == 0, r.stdout + r.stderr)
+        command = (f"echo '{json.dumps({**hold, 'disposition': 'working'})}' | "
+                   f"python3 -B {shlex.quote(str(PLAN_STATE))} set-blocker --repo \"$PWD\" "
+                   '--expected-revision 3 --operation-id resume; echo "exit $?"')
+        r = subprocess.run(["bash", "-c", command], cwd=repo, capture_output=True, text=True, timeout=60)
+        check("the successor resumes the run", "exit 0" in r.stdout, r.stdout + r.stderr)
+        bind(repo, "successor")  # the status line's sample
+        tp = transcript(repo, after)
+        rc, out, _ = run_hook(pre_payload(repo, tp, "successor"), repo)
+        check("a session the hook has not linked gets no card", rc == 0 and not card_in(out), out)
+        subprocess.run([sys.executable, "-B", str(BIND)], timeout=30, text=True, capture_output=True,
+                       input=json.dumps({
+                           "conversationId": "successor", "rootConversationId": "successor",
+                           "cwd": str(repo), "hookEventName": "PostToolUse", "toolCall": {
+                               "id": "t1", "name": "run_command", "args": {"CommandLine": command}}}))
+        rc, out, _ = run_hook(pre_payload(repo, tp, "successor"), repo)
+        check("the successor gets the card before its first transition",
+              rc == 0 and "Task 1.2" in card_in(out), out)
+        rc, out, _ = run_hook(pre_payload(repo, tp, "successor", invocation=1), repo)
+        check("the successor gets the card once", rc == 0 and not card_in(out), out)
+
+
 def main():
+    successor_checks()
     check("recovery adapter ships and is executable",
           HOOK.is_file() and os.access(HOOK, os.X_OK), str(HOOK))
     try:

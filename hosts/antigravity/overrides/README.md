@@ -67,7 +67,7 @@ owned run continue an early normal stop once per bounded phase/stage/task window
 (`ANTIGRAVITY_PLAN_CONTINUE_MAX`, default 3); cancellations, errors, blocked/held runs,
 pending approvals and completed work always stop. The `session-bind` hook binds a
 conversation only when it observes that session's own successful `plan-state.py`
-transition. The statusLine command installed by the setup script is
+transition, or its resume of a held run (`set-blocker` back to `working`). The statusLine command installed by the setup script is
 `python3 <planning-plugin>/scripts/statusline.py`; it records the run-bound sample
 internally by calling the sibling `scripts/usage-capture.py` so the sample carries fresh
 `current_usage`/`context_window` numbers (a rounded `used_percentage` is never used).
@@ -132,7 +132,7 @@ as pending review/trust by Antigravity; approve it only for the package you inst
   selected model. Per-agent model overrides are not documented in 1.6.4.
 - **Continuation opt-in:** set `ANTIGRAVITY_PLAN_CONTINUE=1` (or `AGY_PLAN_CONTINUE=1`)
   in the host environment; optional `ANTIGRAVITY_PLAN_CONTINUE_MAX` (default 3). Until
-  the statusLine command and the `session-bind` hook have observed a transition, the
+  the statusLine command and the `session-bind` hook have observed a transition or a resume, the
   lifecycle hooks fail open (allow/no card).
 - **Usage availability:** install the statusLine command with `statusline-install.py`
   (it runs `scripts/statusline.py`, which records the sample through
