@@ -1989,7 +1989,7 @@ class SessionScreens(ScreenActions):
         """Interrupt the turn that is running now, and report the provider's own answer.
 
         One call. The session is left as it is: nothing is stopped, and an unsent draft stays
-        where the owner left it (DEC-155). Which agents take a key for it is not known here.
+        where the owner left it (DEC-191). Which agents take a key for it is not known here.
         """
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "interrupt":

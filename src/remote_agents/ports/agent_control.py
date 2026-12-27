@@ -250,7 +250,7 @@ class AgentControl(Protocol):
 
         The provider has no turn identifier on its API, so the turn's own marker is what an
         interrupt can be bound to: a control drawn for turn A must not stop turn B that began
-        after A finished (DEC-155). None means the provider keeps no such record, and a
+        after A finished (DEC-191). None means the provider keeps no such record, and a
         surface then offers no interrupt rather than one it cannot aim.
         """
         ...

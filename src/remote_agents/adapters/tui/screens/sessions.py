@@ -2708,7 +2708,7 @@ class SessionDetailScreen(ChoiceScreen):
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.
 
-        The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
+        The turn is re-checked inside the use case at press time (DEC-191), and the outcome is
         the provider's own acknowledgement rather than an inference. Nothing here stops the
         session, or knows which agents take a key for it.
         """

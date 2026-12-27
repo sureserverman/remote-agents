@@ -20,7 +20,9 @@ still required before these become canonical.
   3. The choice is saved with the session before anything starts.
   4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set
-     on its daemon once the session is known.
+     on its daemon once the session is known; the preset follows the conversation the pane runs now
+     (DEC-202): a trusted hook mark within its two bounds, else the resumed conversation, else the
+     bound thread.
 - **Postconditions:** The session's detail names the choice it was started with. The default is as it
   was.
 - **Side effects:** One write to `config.toml` for a default. The session's own record for a launch.
@@ -30,23 +32,31 @@ still required before these become canonical.
   - OpenCode rules that do not read back as sent open no pane.
   - Codex is given no permission argument at launch (DEC-139).
   - An agent with no permission modes is never drawn with a choice, and a pick for it is refused.
-  - The detail says what was asked for at launch. A change made inside the agent is not seen.
+  - The detail says what was asked for at launch. A change made inside the agent is not seen,
+    except a `/new` or `/resume` conversation a trusted hook mark addresses, which the pass follows
+    (DEC-202).
+  - A mark that cannot be trusted sets nothing and records why on the session's page.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
-  running Codex session, DEC-191, DEC-193.
-- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stages 1 and 4),
-  by the tests of both surfaces and the records it cites:
-  `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on branch `pi-agent`, by
-  the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`, by the same tests and
-  `tests/integration/test_launch_permission_arguments.py`.
+  running Codex session, DEC-191, DEC-193, DEC-202.
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4):
+  the Codex permission pass follows a trusted mark on the conversation the pane runs now, within its
+  two bounds, by `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
+  `agent-controls` (project-first Sub-plan 6, Stages 1 and 4), by the tests of both surfaces and the
+  records it cites: `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on
+  branch `pi-agent`, by the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`,
+  by the same tests and `tests/integration/test_launch_permission_arguments.py`.
 
 ## WF-CTRL-002 — Interrupt a running turn
 
 - **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt`, above the
   stops.
 - **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
-  known. Otherwise the button is not drawn. For Codex both come from its daemon. For the others the
-  start comes from the agent's hook (OpenCode's plugin), so without their hooks installed there is no
-  button.
+  known. Otherwise the button is not drawn. For Codex both come from its daemon and the pane must
+  read busy, not a dialog: the turn is looked up in the conversation the pane runs now (DEC-202), a
+  trusted hook mark within its two bounds, else the conversation it resumed, else its bound thread.
+  For the others the start comes from the agent's hook (OpenCode's plugin), so without their hooks
+  installed there is no button.
 - **Steps:**
   1. The button is bound to the turn it was drawn for.
   2. A press reads the turn again. Another turn, or none, is refused.
@@ -73,8 +83,15 @@ still required before these become canonical.
     then answered "not confirmed".
   - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so. A press
     that ended a wait of Pi's own is answered "not confirmed".
-- **See also:** DEC-155, DEC-177, DEC-191; the runbook's "Interrupting a turn".
-- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 2):
+  - For Codex the turn is addressed in the conversation the pane runs now; a mark that cannot be
+    trusted offers no Interrupt, and the owner acts in the pane.
+- **See also:** DEC-177, DEC-191, DEC-202; the runbook's "Interrupting a turn".
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  Codex conversation the pane runs now and its two mark bounds, by
+  `tests/unit/adapters/agents/codex/test_turn_interrupt.py`,
+  `tests/unit/application/test_session_interrupt.py`, `tests/live/test_codex_present_conversation.py`
+  and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
+  `agent-controls` (project-first Sub-plan 6, Stage 2):
   `docs/acceptance-2026-12-21-claude-interrupt.md`, `docs/acceptance-2026-12-21-grok-interrupt.md` and
   `docs/acceptance-2026-12-21-codex-interrupt.md`, and the tests of both surfaces. Pi: 2026-12-23 on
   branch `pi-agent`, `docs/acceptance-pi-screens.md` § Interrupt. Antigravity: 2026-12-24 on branch

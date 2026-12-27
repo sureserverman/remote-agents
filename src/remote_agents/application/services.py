@@ -1708,7 +1708,7 @@ class SessionService:
         """When the turn an interrupt would end started, or None when there is nothing to end.
 
         None too for an agent that declares no interrupt, and when the read failed: a surface
-        offers no interrupt it cannot aim (DEC-155). An agent told over its own server is held
+        offers no interrupt it cannot aim (DEC-191). An agent told over its own server is held
         to the screen too: the pane must read busy and not show a dialog.
         """
         record = await self._store.get(session_id)

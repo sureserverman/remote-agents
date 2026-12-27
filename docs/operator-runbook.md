@@ -1099,7 +1099,7 @@ One key or one request is sent, never two.
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
 | Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
-| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. After `/new` or `/resume` in the session, Interrupt still looks at the conversation before it (BL-180). |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt follows the conversation the pane runs now: a trusted hook mark (the folder's one live Codex session and its latest mark), else the conversation it resumed, else its bound thread. After `/new` or `/resume` in the pane, Interrupt follows the new conversation; with another live Codex session in the same folder, or a mark it cannot trust, Interrupt is not offered and you act in the pane (DEC-202). |
 | OpenCode | its server | A subagent it started may work on: look at the session. See the OpenCode section on its queue and interrupt. |
 
 Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
@@ -1125,7 +1125,10 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
   shows the same question; whichever comes first wins. It waits for a day at most, and only for the
   newest question of the session: if a helper agent asks meanwhile, answer the older one in the pane.
-- **Codex:** a session on its daemon. One started with its own permission flag has no buttons.
+- **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
+  ask is read and answered in the conversation the pane runs now (a trusted hook mark within its
+  two bounds, else the resumed conversation, else its bound thread); a mark it cannot trust has no
+  buttons (DEC-202).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long

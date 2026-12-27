@@ -4,6 +4,10 @@ Measured on 0.179.0 (`docs/acceptance-2026-12-21-codex-interrupt.md`): `thread/t
 the running turn of an active thread, and `turn/interrupt` answers once it has ended. The attached
 pane draws `Conversation interrupted` and keeps its draft. Another turn's id is refused. No key is
 sent, so a session off the daemon has nothing to end here.
+
+The thread is the conversation the pane runs now (DEC-202): a trusted hook mark within its two
+bounds (the folder's one live Codex session and its latest mark), else the resumed conversation,
+else the bound thread; a mark that cannot be trusted addresses nothing.
 """
 
 from __future__ import annotations

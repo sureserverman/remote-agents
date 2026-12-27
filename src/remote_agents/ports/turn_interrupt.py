@@ -3,7 +3,7 @@
 One question and one act for an agent reached without an `AgentControl`: over its own server by
 the turn's id (Codex), or with the one key its screen was measured to take (`InterruptKey`, sent
 by the terminal under its key lock). A turn is named by when it started, as `AgentControl` names
-it: what was offered for one turn must not end the next (DEC-155).
+it: what was offered for one turn must not end the next (DEC-191).
 """
 
 from __future__ import annotations

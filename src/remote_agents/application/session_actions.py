@@ -172,7 +172,7 @@ def interrupt_offered(state: SessionState, turn_running: bool, started_at: objec
 
     **The turn's identity is required too**, and it is why this takes a start time rather than
     a bare flag. A control drawn for turn A must not stop turn B that began after A finished;
-    with no identity to bind, the surface offers nothing (DEC-155).
+    with no identity to bind, the surface offers nothing (DEC-191).
     """
     return state is SessionState.RUNNING and turn_running and started_at is not None
 

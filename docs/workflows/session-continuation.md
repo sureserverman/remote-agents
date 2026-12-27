@@ -35,7 +35,10 @@ qualification remains an independent final gate.
      adds none: any Codex config override runs the TUI on an
      embedded app server, off the shared daemon and out of Remote Control's reach. The
      `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with
-     `thread/settings/update` once the thread is bound; `provider_default` sends nothing.
+     `thread/settings/update` once the thread is bound; `provider_default` sends nothing. For Codex
+     the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
+     `/resume` thread is given the preset once, even when the row already says applied for the old
+     thread; a mark that cannot be trusted sets nothing.
 - **Postconditions:** A new managed process of an agent with presets has one inspectable requested preset.
   Its default is unchanged by an override. Failed validation starts no pane; failed saves are
   visible. Existing sessions retain their launch metadata. Automatic work (rollover template,
@@ -45,9 +48,14 @@ qualification remains an independent final gate.
   idempotency and permission records, then creates its owned terminal pane.
 - **Invariants:** Full access is a deliberate named choice. No raw launch arguments,
   model/provider change, installed-profile edit or hook-trust change comes from this control.
-  Session inspection reports the stored launch request, not unobserved native in-pane edits.
-- **Last verified:** 2026-10-27 against commit `9e86563a`; 163 task tests passed, and disabling
-  override forwarding produced four expected failures. Native qualification is not claimed.
+  Session inspection reports the stored launch request, not unobserved native in-pane edits, except
+  that the Codex pass follows a trusted mark to the conversation the pane runs now (DEC-202).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  Codex pass follows a trusted mark within its two bounds, by
+  `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-10-27 against commit
+  `9e86563a`; 163 task tests passed, and disabling override forwarding produced four expected
+  failures. Native qualification is not claimed.
 
 ## WF-CONT-002 — Continuation inherits its source preset
 
@@ -315,8 +323,9 @@ qualification remains an independent final gate.
      apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
      re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
-  3. Set `requested`; the `serve` pass applies it with `thread/settings/update`. Wait up to
-     10 s for `applied == requested` or a recorded failure.
+  3. Set `requested`; the `serve` pass applies it with `thread/settings/update` to the
+     conversation the pane runs now (DEC-202). Wait up to 10 s for `applied == requested` or a
+     recorded failure.
   4. On a failure or no outcome, restore the earlier request with a compare-and-set and clear
      what the daemon confirmed, so the pass applies the earlier mode afresh.
 - **Postconditions:** The surface says the shared sentence: "now <mode>" or
@@ -326,10 +335,15 @@ qualification remains an independent final gate.
   `thread/settings/update` call from `serve`. The Settings default is unchanged.
 - **Invariants:** Nothing is typed into the pane. A late confirmation or failure of an
   abandoned request is never recorded against the current one. A failed change never leaves a
-  stored mode the daemon was not asked to hold. No global key is added on the console.
-- **Last verified:** 2026-11-12 on branch `codex-permissions-daemon` (Stage 3): unit tests of
-  the use case, the bot and the console action, each proven by breaking it. Native turns
-  under a changed mode are Stage 4's drill.
+  stored mode the daemon was not asked to hold. No global key is added on the console. For Codex a
+  trusted mark moves the apply to the conversation the pane runs now; a mark that cannot be trusted
+  sets nothing and records the reason on the session's page (DEC-202).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  pass follows a trusted mark to the conversation the pane runs now, by
+  `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
+  `codex-permissions-daemon` (Stage 3): unit tests of the use case, the bot and the console action,
+  each proven by breaking it. Native turns under a changed mode are Stage 4's drill.
 
 
 ## WF-CONT-007 — Roll over a session that runs no plan

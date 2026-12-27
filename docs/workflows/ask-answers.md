@@ -11,7 +11,9 @@ required before these become canonical.
 - **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
   it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
   says so; one that cannot be read adds nothing to the notice. Claude, Grok and Antigravity need their
-  hooks. Codex needs a session on its daemon.
+  hooks. Codex needs a session on its daemon and addresses the conversation the pane runs now
+  (DEC-202): a trusted hook mark within its two bounds, else the resumed conversation, else its
+  bound thread; a mark that cannot be trusted has no buttons.
 - **Steps:**
   1. The agent asks. Its pane shows its own question meanwhile.
   2. The notice shows the action and the whole request, then the two buttons. An OpenCode request for a
@@ -57,11 +59,16 @@ required before these become canonical.
     and the one command noted wraps to the same rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
-- **See also:** DEC-192; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's "Answering a
-  permission request from the bot".
-- **Last verified:** 2026-12-23 on branch `bot-answers` (project-first Sub-plan 7), by
-  `docs/acceptance-2026-12-21-ask-answers-built.md` for Claude, Codex and Grok with a stand-in model, and
-  `tests/security/test_ask_answers.py`.
+  - For Codex the ask is read and answered in the conversation the pane runs now; a mark that cannot
+    be trusted answers nothing.
+- **See also:** DEC-192, DEC-202; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
+  "Answering a permission request from the bot".
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  Codex conversation the pane runs now and its two mark bounds, by
+  `tests/unit/adapters/agents/codex/test_ask_answer.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-23 on branch `bot-answers`
+  (project-first Sub-plan 7), by `docs/acceptance-2026-12-21-ask-answers-built.md` for Claude, Codex
+  and Grok with a stand-in model, and `tests/security/test_ask_answers.py`.
 
 ## WF-ASK-002 — Answer in the pane
 
