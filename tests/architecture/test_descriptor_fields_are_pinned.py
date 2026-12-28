@@ -119,6 +119,10 @@ import typing
 #: `2026-12-26-settings-and-limits-redesign-sub-02-limit-accounts-plan.md` (Task 3.2), which grew
 #: the capability half: `key_store` reads one provider's key from the agent's own login store, for
 #: the accounts the composition hands it to. A real `None`: an agent whose store holds no such key.
+#: It moved 32 -> 33 on 2026-12-28 by the plan
+#: `2026-12-26-backlog-sweep-sub-04-live-permissions-plan.md` (Task 1.1), which grew the
+#: capability half: `live_permissions` declares a provider's live choices and their session-
+#: addressed applier. A real `None`: an agent whose running sessions offer no change.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -163,9 +167,9 @@ def _descriptor_fields() -> tuple[str, ...]:
 
 
 def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
-    """Twelve fields: three identity, eight capabilities, one reservation.
+    """Every identity, capability, reservation, flag and defaulted field is pinned below.
 
-    A thirteenth is a decision.
+    A new field is a decision.
     """
     fields = _descriptor_fields()
     expected = (

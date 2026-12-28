@@ -1093,6 +1093,27 @@ def test_permission_failure_or_success_reads_as_one_inspection_line() -> None:
     assert permission_state_line(None, None) is None
 
 
+async def test_a_thread_addressed_provider_keeps_its_thread_path_when_both_are_declared() -> None:
+    rig = Rig(_record(profile=PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.apply_pass = PermissionApplyPass(
+        rig.bindings,
+        sessions=rig._sessions,
+        appliers={str(PROVIDER): rig.server},
+        live_appliers={str(PROVIDER): rig.live},
+        thread_of=rig._thread_of,
+        notify=rig._notify,
+        resolve_conversation=rig._resolve,
+    )
+    rig.threads[str(SESSION)] = THREAD
+
+    await rig.tick()
+
+    assert str(PROVIDER) not in rig.apply_pass._live_appliers
+    assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert rig.live.calls == []
+
+
 async def test_a_session_addressed_change_is_handed_once_and_stored() -> None:
     rig = Rig(_record(profile=LIVE_PROVIDER))
     rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)

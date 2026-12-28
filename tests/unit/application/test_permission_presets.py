@@ -682,6 +682,20 @@ async def test_picking_a_mode_whose_apply_failed_retries_it(change_rig):
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
 
 
+async def test_change_refuses_an_agent_that_declares_no_live_choices(tmp_path):
+    rig = _ChangeRig(tmp_path, live=())
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+        assert not outcome.changed
+        assert "takes them only when it starts" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.ASK
+        assert rig.waits == 0
+    finally:
+        rig.connection.close()
+
+
 async def test_change_refuses_a_choice_the_agent_does_not_declare_live(tmp_path):
     rig = _ChangeRig(tmp_path, live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS))
     try:

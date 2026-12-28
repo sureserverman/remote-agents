@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -103,6 +104,18 @@ class Rig:
             },
         )()
         definitions = {d.profile_id: d for d in closed_profiles() if d.profile_id in AT_LAUNCH}
+        live = {
+            d.profile_id: d.live_permissions(
+                SimpleNamespace(
+                    activity_directory=tmp_path,
+                    pane=None,
+                    present_conversation=None,
+                    servers={},
+                )
+            )
+            for d in DESCRIPTORS
+            if d.live_permissions is not None
+        }
         self.settings = PermissionSettings(
             ConfigPermissionSetting(self.config),
             profiles={
@@ -111,6 +124,10 @@ class Rig:
                 if d.permission_presets is not None
             },
             launch_only=launch_permissions(DESCRIPTORS),
+            live_permissions=live,
+            thread_addressed=frozenset(
+                d.profile_id for d in DESCRIPTORS if d.thread_permissions is not None
+            ),
         )
         self.service = SessionService(
             self.store,

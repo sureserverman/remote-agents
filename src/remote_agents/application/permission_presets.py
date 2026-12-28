@@ -44,8 +44,9 @@ PERMISSION_CHOICES = (
         "Send no mode; the agent uses its own configuration.",
     ),
 )
-#: What a running session can be changed to (OD-3). The provider's own configuration is a launch
-#: choice only: it sends the server nothing, so there is nothing to change a live thread to.
+#: The full non-default choice set (OD-3). Each agent declares its own subset through its
+#: `live_permissions` factory; the provider's own configuration is a launch choice only, because
+#: it sends the server nothing, so there is nothing to change a live session to.
 LIVE_CHOICES = tuple(
     choice for choice in PERMISSION_CHOICES if choice.value is not PermissionPreset.PROVIDER_DEFAULT
 )
@@ -145,9 +146,7 @@ class PermissionSettings:
 
     def changes_live(self, profile_id: ProfileId) -> bool:
         """Whether a running session of this agent can be given another preset."""
-        if profile_id in self._live_permissions:
-            return bool(self.live_choices(profile_id))
-        return profile_id in self.profiles and profile_id not in self._launch_only
+        return bool(self.live_choices(profile_id))
 
     def restores_on_failure(self, profile_id: ProfileId) -> bool:
         """Whether a failed live change restores the earlier mode instead of keeping the new
@@ -339,7 +338,7 @@ class SessionPermissions:
         if record is None:
             return PermissionChange(False, preset, "the session has ended")
         declared = {choice.value for choice in self.settings.live_choices(record.profile_id)}
-        if declared and preset not in declared:
+        if preset not in declared:
             return PermissionChange(
                 False,
                 preset,

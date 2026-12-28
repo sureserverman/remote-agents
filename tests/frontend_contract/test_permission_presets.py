@@ -47,6 +47,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 
 PROJECT = CatalogProject("a" * 24, "fixture", "infra", "Registered")
@@ -106,6 +107,17 @@ class Conversations:
         return RESOLVED if reference == SUMMARY.reference else None
 
 
+class _Live:
+    choices = (
+        PermissionPreset.APPROVE_FOR_ME,
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    )
+
+    async def apply(self, session_id, preset) -> LivePermissionOutcome:
+        return LivePermissionOutcome.done()
+
+
 @pytest.fixture
 def settings(tmp_path):
     path = tmp_path / "config.toml"
@@ -114,6 +126,8 @@ def settings(tmp_path):
         ConfigPermissionSetting(path),
         profiles={CODEX: tuple(PermissionPreset)},
         names={CODEX: "Codex"},
+        live_permissions={CODEX: _Live()},
+        thread_addressed={CODEX},
     )
 
 

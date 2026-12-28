@@ -118,8 +118,11 @@ def permission_state_line(
     if not changes_live:
         return None
     if state is None:
-        # No state row: the current choice is not known until the first live change reads the
-        # pane or sets the rules.
+        # No state row: an agent told at launch has no server to confirm anything, and an agent
+        # with no snapshot says nothing about its launch; otherwise the current choice is not
+        # known until the first live change reads the pane or sets the rules.
+        if launched_with is None or launched_with is PermissionPreset.PROVIDER_DEFAULT:
+            return None
         return "not known until changed"
     if state.failure is not None:
         outcome = (
@@ -141,10 +144,9 @@ def permission_state_line(
             if agent_label is not None
             else "not applied yet"
         )
-    if launched_with is not None and state.requested is not launched_with:
-        # A live change moved it since launch: the launch snapshot no longer says what it asks.
-        return f"now {permission_label(state.requested)}; {outcome}"
-    if launched_with is None:
+    if launched_with is not state.requested:
+        # A live change moved it since launch, or no launch snapshot was stored: the launch
+        # snapshot no longer says what it asks.
         return f"now {permission_label(state.requested)}; {outcome}"
     return outcome
 
@@ -315,8 +317,8 @@ class PermissionApplyPass:
         *,
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         appliers: Mapping[str, ThreadPermissions],
+        thread_of: Callable[[str, str], str | None],
         live_appliers: Mapping[str, LivePermissions] | None = None,
-        thread_of: Callable[[str, str], str | None] = lambda _session, _profile: None,
         unbound: Callable[[str], bool] | None = None,
         bound: Callable[..., Awaitable[bool]] | None = None,
         notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
@@ -341,7 +343,13 @@ class PermissionApplyPass:
         self._bindings = bindings
         self._sessions = sessions
         self._appliers = dict(appliers)
-        self._live_appliers = dict(live_appliers or {})
+        # A provider whose preset is applied to its thread keeps that path even when it also
+        # declares live choices, so its session-addressed applier is not registered here.
+        self._live_appliers = {
+            profile: applier
+            for profile, applier in (live_appliers or {}).items()
+            if profile not in self._appliers
+        }
         self._thread_of = thread_of
         self._unbound = unbound
         self._bound = bound
@@ -466,7 +474,7 @@ class PermissionApplyPass:
 
     async def _step(self, record: SessionRecord) -> ApplyStep:
         profile = str(record.profile_id)
-        if profile in self._live_appliers and profile not in self._appliers:
+        if profile in self._live_appliers:
             return await self._live_step(record, self._live_appliers[profile])
         applier = self._appliers.get(profile)
         if applier is None:
