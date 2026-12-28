@@ -97,11 +97,19 @@ def _dim_free(screen: str) -> str:
 
     for found in _SGR.finditer(screen):
         kept.append(piece(screen[at : found.start()]))
-        for value in found.group(1).replace(":", ";").split(";"):
+        values = found.group(1).replace(":", ";").split(";") if found.group(1) else ["0"]
+        index = 0
+        while index < len(values):
+            value = values[index]
             if value in ("", "0", "22"):
                 dim = False
             elif value == "2":
                 dim = True
+            elif value in ("38", "48", "58") and index + 1 < len(values):
+                # An extended colour's parameters are not styles (`38;2;r;g;b`, `38;5;n`).
+                index += 5 if values[index + 1] == "2" else 3
+                continue
+            index += 1
         at = found.end()
     kept.append(piece(screen[at:]))
     return "".join(kept)
@@ -256,6 +264,7 @@ async def step_to_mode(
         return LivePermissionOutcome.done()
     start = mode
     pressed = 0
+    last_from: ClaudeMode | None = None
     while True:
         screen = await pane.screen(session_id)
         if screen is None:
@@ -286,6 +295,8 @@ async def step_to_mode(
             )
         if here is target:
             return LivePermissionOutcome.done()
+        if pressed and here is last_from:
+            return LivePermissionOutcome.refused("the mode did not change after Shift+Tab")
         if here is start and pressed:
             return LivePermissionOutcome.refused(
                 f"the mode did not reach {target.value}", retryable=False
@@ -294,6 +305,7 @@ async def step_to_mode(
             return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
             return LivePermissionOutcome.refused("the pane changed before the key could be sent")
+        last_from = here
         pressed += 1
         await sleep(STEP_SETTLE_SECONDS)
 
@@ -321,9 +333,11 @@ class ClaudeLivePermissions:
             # Launch-only (OD-2): the pass confirms a session launched on Full access is already
             # in bypass permissions; it never steps any session into it. Before the warning
             # dialog is accepted there is no mode line yet, so the confirmation is retried.
-            mode, problem, _retryable = await _read_idle(pane, session_id)
+            mode, problem, retryable = await _read_idle(pane, session_id)
             if mode is None:
-                return LivePermissionOutcome.refused(problem or "its pane could not be read")
+                return LivePermissionOutcome.refused(
+                    problem or "its pane could not be read", retryable=retryable
+                )
             if mode is ClaudeMode.BYPASS:
                 return LivePermissionOutcome.done()
             return LivePermissionOutcome.refused(

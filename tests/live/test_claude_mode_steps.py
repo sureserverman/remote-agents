@@ -412,7 +412,8 @@ async def _drill_async() -> None:
             why=f"the pass did not hold {await bindings.state(full_id)}",
         )
         held_state = await bindings.state(full_id)
-        assert held_state is not None and "mode line" in (held_state.failure or "")
+        failure = "" if held_state is None else held_state.failure or ""
+        assert "mode line" in failure or "dialog" in failure
 
         async def accept_full_warning() -> None:
             tmux("send-keys", "-t", full_pane, "Down")

@@ -54,8 +54,8 @@ def _unknown_mode_screen() -> str:
 def _with_draft(screen: str) -> str:
     lines = screen.splitlines()
     for at, line in enumerate(lines):
-        if line.startswith("❯"):
-            lines[at] = "❯ keep this draft"
+        if "❯" in line:
+            lines[at] = "\x1b[38;2;136;136;136m❯ keep this draft\x1b[39m"
             return "\n".join(lines) + "\n"
     raise AssertionError("no composer")
 
@@ -301,6 +301,44 @@ async def test_stepper_accepts_an_idle_pane_with_a_dim_suggestion() -> None:
     assert [key for key, _ in pane.presses] == ["BTab"]
 
 
+async def test_stepper_accepts_a_truecolor_idle_pane_with_a_dim_suggestion() -> None:
+    pane = FakePane([_screen("idle_under_plan_band"), _mode("manual_mode")])
+    outcome = await _step(pane, ASK)
+    assert outcome.changed
+    assert [key for key, _ in pane.presses] == ["BTab"]
+
+
+async def test_under_lock_guard_refuses_a_truecolor_draft() -> None:
+    class GuardedPane(FakePane):
+        async def press_when(self, _session_id, key, allowed) -> bool:
+            if allowed(_with_draft(_screen("idle_under_plan_band"))):
+                self.presses.append((key, "accepted"))
+            return False
+
+    pane = GuardedPane([_screen("idle_under_plan_band")])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and outcome.retryable
+    assert pane.presses == []
+
+
+async def test_stepper_does_not_press_again_when_a_stale_capture_shows_the_mode_pressed_from() -> (
+    None
+):
+    pane = FakePane(
+        [
+            _mode("manual_mode"),
+            _mode("accept_edits"),
+            _mode("accept_edits"),
+            _mode("plan_mode"),
+            _mode("auto_mode"),
+        ]
+    )
+    outcome = await _step(pane, APPROVE)
+    assert not outcome.changed and outcome.retryable
+    assert "did not change" in (outcome.reason or "")
+    assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
+
+
 def test_claude_declares_only_ask_and_approve_for_me_live() -> None:
     pane = FakePane(
         [
@@ -356,6 +394,15 @@ async def test_claude_live_applier_confirms_a_session_launched_on_full_access() 
     live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
     outcome = await live.apply(SESSION, FULL)
     assert outcome.changed and outcome.reason is None
+    assert pane.presses == []
+
+
+async def test_full_access_confirmation_refuses_an_unknown_mode_without_retrying() -> None:
+    pane = FakePane([_unknown_mode_screen()])
+    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    outcome = await live.apply(SESSION, FULL)
+    assert not outcome.changed and not outcome.retryable
+    assert "turbo mode on" in (outcome.reason or "")
     assert pane.presses == []
 
 
