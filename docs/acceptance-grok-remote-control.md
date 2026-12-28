@@ -8,8 +8,9 @@ Verdict (switch): the panel is a switch on the Remote Control row; Enter turns i
 Verdict (across windows): while the first Grok still has it on, a second Grok reads `On in another Grok window` with `t take over`; after the first has ended, a new Grok reads Connected; after the remove, a new Grok reads Off
 Verdict (first start in a new folder): Grok asks `Do you trust the contents of this directory?` (`Yes, proceed  y`, `No, quit  n`); there is no separate workspace question, and the composer names the folder
 Verdict (menu): `/remote` is a one-entry command menu, drawn one column left, showing `Control this computer from your phone`
+Verdict (pairing): not measured: no device asked
 Switch after the measurement: Off
-Not measured: a device asking to pair (Task 1.2); what pause or remove does to a paired device; whether a first start in a folder trusted by the owner asks the trust question; any version other than Grok Build 2.0.25
+Not measured: what the panel shows while a device asks and the row and key that approve or refuse it — the owner agreed to make their phone ask, the switch was Connected in a private Grok pane for ten minutes, and no device asked; what pause or remove does to a paired device; whether a first start in a folder trusted by the owner asks the trust question; any version other than Grok Build 2.0.25
 
 ## What was done
 
@@ -67,3 +68,13 @@ with `Enter turn on` back in the footer. A Grok started afterwards also reads Of
 - `tests/fixtures/grok_migration/remote_paused_120.txt` — after Enter paused it.
 - `tests/fixtures/grok_migration/remote_remove_confirm_120.txt` — after x asked to remove it.
 - `tests/fixtures/grok_migration/remote_off_after_remove_120.txt` — after Enter remove turned it off.
+
+## Pairing measurement (Task 1.2)
+
+The owner was asked under OD-25 and answered, 2026-12-28: "Yes — I will make my phone ask".
+The switch was turned on in a fresh throwaway folder on the owner's login and the panel read
+Connected for ten minutes while the measurement waited. No device asked to pair during that
+time, nothing was approved, and the switch was returned to Off by `x` then Enter remove. The
+panel while a device asks, its code, and the keys that approve or refuse it remain unmeasured.
+The panel was polled every second without a refresh key; a waiting device that only appears on
+`r refresh` was not tried.
