@@ -44,6 +44,16 @@ def _permissions(agent: ProviderDescriptor) -> str | None:
     return "yes, set on its daemon after launch" if agent.thread_permissions else None
 
 
+def _live_mode(agent: ProviderDescriptor) -> str | None:
+    if agent.live_permissions is None:
+        return None
+    if agent.thread_permissions is not None:
+        return "yes, through its daemon"
+    if agent.runtime is not None:
+        return "yes, through its server"
+    return "yes, by guarded Shift+Tab steps"
+
+
 def _preset(preset: PermissionPreset) -> Callable[[ProviderDescriptor], str | None]:
     return lambda agent: "yes" if preset in (agent.permission_presets or ()) else None
 
@@ -140,8 +150,8 @@ ROWS = (
     Row('An "edits without asking" choice', (), _nobody),
     Row(
         "Change its permission mode mid-session",
-        ("thread_permissions",),
-        _has("thread_permissions", "yes, through its daemon"),
+        ("live_permissions",),
+        _live_mode,
     ),
     Row("Set its model and effort", (), _nobody),
     Row("Send it a message", ("composer",), _has("composer")),
@@ -217,10 +227,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "Only OpenCode declares a control that can end a session with its subagents; the others "
         "have no family to interrupt.",
     ),
-    ("Change its permission mode mid-session", ("claude", "opencode", "cursor-agent", "agy")): (
+    ("Change its permission mode mid-session", ("agy",)): (
         "BL-174",
-        "Not built yet. Claude and Grok change theirs with a key that steps through the modes, so "
-        "the mode has to be read first.",
+        "Its `/config` and `/permissions` pages save a change to its own settings, which this "
+        "project never writes (DEC-196); change it in the pane.",
     ),
     ("Set its model and effort", _ALL): (
         "BL-175",

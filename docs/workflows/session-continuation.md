@@ -312,38 +312,81 @@ qualification remains an independent final gate.
   `SessionScreens._live_permissions_question` / `_live_permissions_reply`; terminal session
   detail → `Permissions` row → `SessionDetailScreen.show_permissions` → `PermissionsScreen`.
   Both call `Backend.change_session_permissions` → `SessionPermissions.change`.
-- **Preconditions:** A RUNNING session of a provider that can be told after launch (Codex), with a
-  `session_permission_state` row (launched from v0.70.0), launched with an explicit mode.
+- **Preconditions:** A RUNNING session of a provider whose descriptor declares `live_permissions`
+  and at least one live choice. A provider that declares none offers no action, and its session
+  page says to change it in the pane: Antigravity's `/config` and `/permissions` pages save to
+  its own settings, which this project never writes (DEC-196), and Pi has no permission modes
+  (DEC-193). A session on "Agent's own configuration" (OD-12) or a pre-release session with no
+  state row is refused by name; a session-addressed agent may take its first change from a
+  snapshot that is not "Agent's own configuration" (`seed_requested`).
 - **Steps:**
-  1. Offer `LIVE_CHOICES` (Approve for me, Ask me, Full access; OD-3) with the current request
-     marked. "Agent's own configuration" is launch-only.
-  2. On a pick, refuse by name: a target outside `LIVE_CHOICES`; a provider without presets; a
-     session ended or not running; a v0.69.0 session ("launched with flags; relaunch to change
-     permissions"); a session on "Agent's own configuration" (OD-12); a session whose earlier
-     apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
-     re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
-     and runs once.
-  3. Set `requested`; the `serve` pass applies it with `thread/settings/update` to the
-     conversation the pane runs now (DEC-202). Wait up to 10 s for `applied == requested` or a
-     recorded failure.
-  4. On a failure or no outcome, restore the earlier request with a compare-and-set and clear
-     what the daemon confirmed, so the pass applies the earlier mode afresh.
+  1. Offer the choices the agent's `live_permissions` declares, in the shared order, with the
+     current request marked and the declared note beside each choice. "Agent's own
+     configuration" is launch-only. Each agent changes its running session its own way:
+     - **Codex:** `thread/settings/update` on its daemon, addressed to the conversation the pane
+       runs now (DEC-202); a trusted hook mark within its two bounds, else the resumed
+       conversation, else its bound thread.
+     - **OpenCode:** `PATCH /api/session/<id>` session rules through its server, read back; safe
+       while the pane is attached, during a turn and with a question pending
+       (`docs/acceptance-opencode-live-permissions.md`).
+     - **Claude:** guarded `Shift+Tab` steps through `press_when`, one key at a time, on an idle
+       empty pane only; live choices are Ask and Approve for me, and Full access stays
+       launch-only (OD-2, DEC-133). Accept edits and bypass permissions are passed, never
+       stopped on; an unknown label steps back and fails (DEC-201,
+       `docs/acceptance-claude-mode-steps.md`).
+     - **Grok:** the same guarded `Shift+Tab` steps; live choices are Ask and Approve for me,
+       and Full access stays launch-only; the note says Grok keeps the change as its default,
+       because it writes `[ui] permission_mode` to `$GROK_HOME/config.toml`
+       (`docs/acceptance-grok-mode-steps.md`).
+     - **Antigravity:** none; its session page says to change it in the pane
+       (`docs/acceptance-agy-live-permissions.md`).
+  2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
+     without presets or without a live declaration; a session ended or not running; a session on
+     "Agent's own configuration" (OD-12); a session whose earlier apply is still pending; the
+     mode it already has, confirmed ("it is already <mode>"). A re-pick of a mode whose apply
+     failed retries it. A Telegram pick is a claimed mutation and runs once.
+  3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
+     the thread applier for Codex. Wait up to 10 s for `applied == requested` or a recorded
+     failure. A stepper reads the mode before the first press and after each one, presses only
+     when the screen shows the mode it expected next, and presses nothing on a busy pane, a
+     dialog or a draft.
+  4. On a failure or no outcome, a thread-addressed (Codex) change restores the earlier request
+     with a compare-and-set and clears what the daemon confirmed, so the pass applies the
+     earlier mode afresh. A session-addressed change keeps its request and reason on the
+     session's page as held, and the pass retries it; a permanent refusal stands until a new
+     pick.
 - **Postconditions:** The surface says the shared sentence: "now <mode>" or
-  "not changed: <reason>". Inspection shows "now <mode>" beside the launch snapshot.
-  A rollover or restart successor inherits the confirmed mode.
+  "not changed: <reason>". Inspection shows "now <mode>" beside the launch snapshot, or the held
+  or failed sentence with its reason. A rollover or restart successor inherits the confirmed
+  mode.
 - **Side effects:** One `session_permission_state` update (and one undo on failure); one
-  `thread/settings/update` call from `serve`. The Settings default is unchanged.
-- **Invariants:** Nothing is typed into the pane. A late confirmation or failure of an
-  abandoned request is never recorded against the current one. A failed change never leaves a
-  stored mode the daemon was not asked to hold. No global key is added on the console. For Codex a
-  trusted mark moves the apply to the conversation the pane runs now; a mark that cannot be trusted
-  sets nothing and records the reason on the session's page (DEC-202).
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
-  pass follows a trusted mark to the conversation the pane runs now, by
-  `tests/unit/application/test_permission_apply.py` and
-  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
+  `thread/settings/update` call, one rules `PATCH`, or one guarded `Shift+Tab` per step. The
+  Settings default is unchanged. Grok's saved mode outlives the session in its own
+  `config.toml`. An Antigravity session is not changed here.
+- **Invariants:** No live change is a launch-only choice: Full access is never a live choice
+  (DEC-133, OD-2). A stepper sends one key at a time, judged on an idle empty composer before
+  and after, never stops on a mode that edits without asking (DEC-201), and steps back on an
+  unknown label. Nothing is typed into the pane as a message. A late confirmation or failure of
+  an abandoned request is never recorded against the current one. A failed change never leaves
+  a stored mode the daemon was not asked to hold. No global key is added on the console. For
+  Codex a trusted mark moves the apply to the conversation the pane runs now; a mark that
+  cannot be trusted sets nothing and records the reason on the session's page (DEC-202).
+- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204.
+- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+  Codex, OpenCode, Claude and Grok live changes and Antigravity's none, by
+  `tests/unit/application/test_permission_presets.py`, `tests/unit/application/test_permission_apply.py`,
+  `tests/unit/adapters/agents/opencode/test_permissions.py`,
+  `tests/unit/adapters/agents/claude/test_mode_steps.py`,
+  `tests/unit/adapters/agents/cursor/test_mode_steps.py`,
+  `tests/architecture/test_live_permissions_are_declared.py`, `tests/frontend_contract/test_permission_presets.py`,
+  the live drills `tests/live/test_opencode_live_permissions.py`, `tests/live/test_claude_mode_steps.py`
+  and `tests/live/test_grok_mode_steps.py`, and the four records `docs/acceptance-opencode-live-permissions.md`,
+  `docs/acceptance-claude-mode-steps.md`, `docs/acceptance-grok-mode-steps.md` and
+  `docs/acceptance-agy-live-permissions.md`. Before that: 2026-12-27 (Sub-plan 3, Task 1.4):
+  Codex's trusted mark on the conversation the pane runs now, by `tests/unit/application/test_permission_apply.py`
+  and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
   `codex-permissions-daemon` (Stage 3): unit tests of the use case, the bot and the console action,
-  each proven by breaking it. Native turns under a changed mode are Stage 4's drill.
+  each proven by breaking it.
 
 
 ## WF-CONT-007 — Roll over a session that runs no plan
