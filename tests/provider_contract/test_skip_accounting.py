@@ -120,7 +120,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # `test_permission_preset_contracts.py` drives it through `drive_or_skip`.
     # 71 -> 70 the same day: OpenCode declared its live applier (Sub-plan 4 Task 2.2), so its
     # skip became a driven contract test.
-    assert expected_skips() == 70, (
+    # 70 -> 69 the same day: Claude declared its live applier (Sub-plan 4 Task 3.3), so its
+    # skip became a driven contract test.
+    assert expected_skips() == 69, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )
