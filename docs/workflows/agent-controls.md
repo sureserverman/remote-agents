@@ -40,8 +40,9 @@ still required before these become canonical.
     except a `/new` or `/resume` conversation a trusted hook mark addresses, which the pass follows
     (DEC-202).
   - A mark that cannot be trusted sets nothing and records why on the session's page.
-  - A live mode change is made by guarded steps on an idle, empty pane only, and Full access is
-    never a live choice.
+  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only, and
+    Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
+    choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
   running session, DEC-191, DEC-193, DEC-196, DEC-202, DEC-204.
 - **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):

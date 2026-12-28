@@ -363,10 +363,12 @@ qualification remains an independent final gate.
   `thread/settings/update` call, one rules `PATCH`, or one guarded `Shift+Tab` per step. The
   Settings default is unchanged. Grok's saved mode outlives the session in its own
   `config.toml`. An Antigravity session is not changed here.
-- **Invariants:** No live change is a launch-only choice: Full access is never a live choice
-  (DEC-133, OD-2). A stepper sends one key at a time, judged on an idle empty composer before
-  and after, never stops on a mode that edits without asking (DEC-201), and steps back on an
-  unknown label. Nothing is typed into the pane as a message. A late confirmation or failure of
+- **Invariants:** A choice is never offered live just because it is a launch choice. For Claude
+  and Grok, Full access stays launch-only and is never a stepper target (DEC-133, OD-2); Codex
+  and OpenCode offer their declared Full access live. A stepper sends one key at a time, judged
+  on an idle empty composer before and after, never stops on a mode that edits without asking
+  (DEC-201), and steps back on an unknown label. Nothing is typed into the pane as a message.
+  A late confirmation or failure of
   an abandoned request is never recorded against the current one. A failed change never leaves
   a stored mode the daemon was not asked to hold. No global key is added on the console. For
   Codex a trusted mark moves the apply to the conversation the pane runs now; a mark that

@@ -20,6 +20,12 @@ _RECORDS = {
     "cursor-agent": _DOCS / "acceptance-grok-mode-steps.md",
     "agy": _DOCS / "acceptance-agy-live-permissions.md",
 }
+_VERTICALS = {
+    "opencode": "opencode",
+    "claude": "claude",
+    "cursor-agent": "cursor",
+    "agy": "agy",
+}
 _NO_LIVE_VERDICTS = {"saved to its settings", "cannot be changed"}
 
 
@@ -44,7 +50,7 @@ def test_each_agent_declares_live_choices_as_its_record_allows(profile: str) -> 
         vertical = (
             Path(__file__).resolve().parents[2] / "src" / "remote_agents" / "adapters" / "agents"
         )
-        assert not (vertical / profile / "mode_steps.py").exists(), (
+        assert not (vertical / _VERTICALS[profile] / "mode_steps.py").exists(), (
             f"{profile} declares no live choice, so it has no mode stepper"
         )
 

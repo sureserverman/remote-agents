@@ -418,8 +418,8 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert isinstance(apply_pass, PermissionApplyPass)
     assert list(apply_pass._appliers) == ["codex"]
     assert isinstance(apply_pass._appliers["codex"], CodexThreadPermissions)
-    assert list(apply_pass._live_appliers) == ["opencode"], (
-        "OpenCode's session-addressed applier; Codex keeps its thread-addressed path"
+    assert list(apply_pass._live_appliers) == ["claude", "opencode", "cursor-agent"], (
+        "Claude, OpenCode and Grok live appliers; Codex keeps its thread-addressed path"
     )
     assert isinstance(apply_pass._bindings, SQLitePermissionBindings)
     assert apply_pass._bound == composition.thread_binder.wait_bound
@@ -646,12 +646,16 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         presets = backend.permission_presets
         by_name = {str(profile): profile for profile in presets.profiles}
         assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {
+            "claude",
             "codex",
             "opencode",
+            "cursor-agent",
         }
         assert set(presets.live_permission_appliers) == {
+            ProfileId("claude"),
             ProfileId("codex"),
             ProfileId("opencode"),
+            ProfileId("cursor-agent"),
         }
         assert [choice.value for choice in presets.live_choices(ProfileId("codex"))] == [
             PermissionPreset.APPROVE_FOR_ME,

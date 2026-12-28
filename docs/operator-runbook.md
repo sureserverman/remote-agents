@@ -807,8 +807,9 @@ the pane is attached, mid-turn and with a question pending); Claude and Grok cha
 A stepper only presses `Shift+Tab` on an idle, empty pane, reading the mode before the first press
 and after each one. A busy pane, a dialog or a draft holds the change without pressing anything;
 an unknown label steps back and reports a failure. Claude's live choices are Ask and Approve for
-me, and Grok's are Ask and Approve for me; **Full access is never a live choice** — it is picked
-at launch only. Grok writes the new mode to its own settings, so the choice's label says
+me, and Grok's are Ask and Approve for me; **Full access is never a live choice for Claude or
+Grok** — for them it is picked at launch only. Codex offers Approve for me, Ask me and Full access
+live, and OpenCode offers Ask me and Full access live. Grok writes the new mode to its own settings, so the choice's label says
 `Grok keeps this as its default`. Antigravity's `/config` and `/permissions` pages write to its
 own settings, which this project never writes (DEC-196), so its session page says to change it
 in the pane. Pi has no permission modes (DEC-193).
