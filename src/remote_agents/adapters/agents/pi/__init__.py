@@ -17,6 +17,7 @@ from remote_agents.adapters.agents.pi.screens import (
 from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
 from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -51,6 +52,11 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         # plain circle, which is what every status mark is.
         glyph="🥧",
         name="Pi",
+        model_defaults=ModelDefaults(
+            ProfileId("pi"),
+            ModelDefaultWay.LAUNCH,
+            ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+        ),
         sessions=sessions,
         usage=PiUsageReader(),
         context_screen=footer_context,

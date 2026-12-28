@@ -28,7 +28,12 @@ from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.profiles import (
+    LaunchPermissions,
+    ModelDefaults,
+    ModelDefaultWay,
+    PermissionPreset,
+)
 from remote_agents.ports.limit_account import RowLayout
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, VerifiedProgram
 from remote_agents.ports.turn_interrupt import InterruptKey
@@ -99,6 +104,11 @@ def descriptor(
             PermissionPreset.ASK,
             PermissionPreset.APPROVE_FOR_ME,
             PermissionPreset.FULL_ACCESS,
+        ),
+        model_defaults=ModelDefaults(
+            ProfileId("cursor-agent"),
+            ModelDefaultWay.LAUNCH,
+            ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
         ),
         # Measured on 2.0.25 (`docs/acceptance-grok-mode-steps.md`): Shift+Tab steps between Ask
         # (Agent) and Approve for me (auto-review), passing plan, ask and always-approve. Full

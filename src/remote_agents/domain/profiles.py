@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from remote_agents.domain.model_defaults import (
+    OWN_DEFAULT,
+    ModelDefaultError,
+    ModelDefaultWay,
+    validate_model_name,
+)
 from remote_agents.domain.models import ProfileId
 
 
@@ -91,6 +97,92 @@ class LaunchPermissions:
         if row is None:
             raise ProfileError("this agent takes no such permission preset at launch")
         return row
+
+
+#: What each launch agent's default model and effort become on its launch line. Only the four
+#: agents whose records say `told at launch` have a row: Codex and OpenCode are told after
+#: launch through their own server and have no launch words (`docs/acceptance-model-defaults.md`).
+_MODEL_ARGUMENTS: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "claude": ("--model", "--effort"),
+        "cursor-agent": ("--model", "--reasoning-effort"),
+        "pi": ("--model", "--thinking"),
+        "agy": ("--model", "--effort"),
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelDefaults:
+    """One agent's declared model default: how it is told, and the effort levels it accepts.
+
+    A launch agent's words are curated in `_MODEL_ARGUMENTS`, beside the permission table, and
+    validated against it: a provider cannot declare launch words the table does not hold, nor
+    claim a launch route for an agent its record says is told after launch. An after-launch
+    agent declares no launch words; the settings adapter later uses its own route. `None` on
+    the descriptor is the declared answer for an agent whose record says `not offered`.
+    """
+
+    profile_id: ProfileId
+    way: ModelDefaultWay
+    effort_levels: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        row = _MODEL_ARGUMENTS.get(str(self.profile_id))
+        if self.way is ModelDefaultWay.LAUNCH and row is None:
+            raise ProfileError("a launch model default needs curated launch words")
+        if self.way is not ModelDefaultWay.LAUNCH and row is not None:
+            raise ProfileError("an agent told after launch has no model launch words")
+        if self.way is ModelDefaultWay.LAUNCH and not self.effort_levels:
+            raise ProfileError("a launch model default must declare its effort levels")
+        if any(
+            not isinstance(level, str)
+            or not level
+            or level.strip() != level
+            or any(character.isspace() for character in level)
+            for level in self.effort_levels
+        ) or len(set(self.effort_levels)) != len(self.effort_levels):
+            raise ProfileError("effort levels must be distinct non-empty words")
+
+    @property
+    def model_flag(self) -> str | None:
+        """The model flag this agent's launch takes, or None for an after-launch agent."""
+        row = _MODEL_ARGUMENTS.get(str(self.profile_id))
+        return None if row is None else row[0]
+
+    @property
+    def effort_flag(self) -> str | None:
+        """The effort flag this agent's launch takes, or None for an after-launch agent."""
+        row = _MODEL_ARGUMENTS.get(str(self.profile_id))
+        return None if row is None else row[1]
+
+    def validate_effort(self, value: str) -> str:
+        """Return `value` when it is one of the levels this agent declares, or raise."""
+        if value not in self.effort_levels:
+            raise ModelDefaultError(
+                "An effort must be one of the levels this agent declares: "
+                + (", ".join(self.effort_levels) if self.effort_levels else "none")
+                + "."
+            )
+        return value
+
+    def launch_arguments(self, model: str | None, effort: str | None) -> tuple[str, ...]:
+        """The arguments a fresh launch adds for this default, model then effort.
+
+        `None` or `own` adds nothing: the agent's own configuration stands. Only an agent told
+        at launch adds words here; an after-launch agent is given its default by its own pass.
+        """
+        if self.way is not ModelDefaultWay.LAUNCH:
+            return ()
+        row = _MODEL_ARGUMENTS.get(str(self.profile_id))
+        if row is None:
+            raise ProfileError("a launch model default needs curated launch words")
+        arguments: list[str] = []
+        if model not in (None, OWN_DEFAULT):
+            arguments.extend((row[0], validate_model_name(model)))
+        if effort not in (None, OWN_DEFAULT):
+            arguments.extend((row[1], self.validate_effort(effort)))
+        return tuple(arguments)
 
 
 #: Each profile's executable, its ordinary launch argv, and the one remote-control variant

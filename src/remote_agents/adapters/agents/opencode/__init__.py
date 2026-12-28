@@ -23,7 +23,7 @@ from remote_agents.adapters.agents.opencode.usage import (
     OpenCodeUsageReader,
 )
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay, PermissionPreset
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
@@ -161,6 +161,9 @@ def descriptor(
         # colour is only the second signal (DEC-010).
         glyph="🔺",
         name="OpenCode",
+        # Told after launch through its session model route; variants depend on the chosen
+        # model, so no effort levels are curated here (docs/acceptance-model-defaults.md).
+        model_defaults=ModelDefaults(ProfileId("opencode"), ModelDefaultWay.AFTER_LAUNCH),
         # No `APPROVE_FOR_ME`: OpenCode has nothing that reviews a request for the owner.
         permission_presets=(
             PermissionPreset.ASK,

@@ -123,6 +123,10 @@ import typing
 #: `2026-12-26-backlog-sweep-sub-04-live-permissions-plan.md` (Task 1.1), which grew the
 #: capability half: `live_permissions` declares a provider's live choices and their session-
 #: addressed applier. A real `None`: an agent whose running sessions offer no change.
+#: It moved 33 -> 34 on 2026-12-28 by the plan
+#: `2026-12-26-backlog-sweep-sub-05-model-and-effort-plan.md` (Task 2.1), which grew the
+#: capability half: `model_defaults` declares how an agent takes a default model and effort
+#: and the effort levels it accepts. A real `None`: an agent its record says is not offered.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -151,6 +155,7 @@ _CAPABILITY_FIELDS = (
     "key_store",
     "remote_control_default",
     "program",
+    "model_defaults",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")

@@ -151,6 +151,19 @@ def test_no_dialog_wording_is_a_readiness_blocker(
         assert resumed.readiness_blockers == expected_blockers
 
 
+def test_the_model_argument_words_are_curated_only_for_launch_agents() -> None:
+    from remote_agents.domain.profiles import _MODEL_ARGUMENTS
+
+    assert _MODEL_ARGUMENTS == {
+        "claude": ("--model", "--effort"),
+        "cursor-agent": ("--model", "--reasoning-effort"),
+        "pi": ("--model", "--thinking"),
+        "agy": ("--model", "--effort"),
+    }
+    assert "codex" not in _MODEL_ARGUMENTS
+    assert "opencode" not in _MODEL_ARGUMENTS
+
+
 def test_profile_availability_is_not_version_pinned() -> None:
     results = probe_profiles(
         closed_profiles(),
