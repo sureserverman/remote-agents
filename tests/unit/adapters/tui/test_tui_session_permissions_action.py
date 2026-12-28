@@ -35,9 +35,43 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 
 _EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
+_LIVE = (
+    PermissionPreset.APPROVE_FOR_ME,
+    PermissionPreset.ASK,
+    PermissionPreset.FULL_ACCESS,
+)
+
+
+class _Live:
+    note = None
+
+    def __init__(self, choices=_LIVE) -> None:
+        self.choices = tuple(choices)
+
+    async def apply(self, session_id, preset) -> LivePermissionOutcome:
+        return LivePermissionOutcome.done()
+
+
+_CLAUDE_LIVE = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
+
+
+def _settings(choices=_LIVE, claude_choices=_CLAUDE_LIVE):
+    return PermissionSettings(
+        _Setting(),
+        profiles={
+            ProfileId("codex"): tuple(PermissionPreset),
+            ProfileId("claude"): tuple(PermissionPreset),
+        },
+        live_permissions={
+            ProfileId("codex"): _Live(choices),
+            ProfileId("claude"): _Live(claude_choices),
+        },
+        thread_addressed={ProfileId("codex")},
+    )
 
 
 def _record(profile: str = "codex", state: SessionState = SessionState.RUNNING) -> SessionRecord:
@@ -93,7 +127,7 @@ class _Sessions(SessionUseCaseDouble):
         return outcome
 
 
-def _app(sessions: _Sessions) -> RemoteAgentsTui:
+def _app(sessions: _Sessions, choices=_LIVE) -> RemoteAgentsTui:
     backend = replace(
         backend_for(
             sessions=sessions,  # type: ignore[arg-type]
@@ -101,9 +135,7 @@ def _app(sessions: _Sessions) -> RemoteAgentsTui:
             refresh_catalogue=lambda: (_EXISTING,),
             catalogue=(_EXISTING,),
         ),
-        permission_presets=PermissionSettings(
-            _Setting(), profiles={ProfileId("codex"): tuple(PermissionPreset)}
-        ),
+        permission_presets=_settings(choices),
     )
     return RemoteAgentsTui(
         TuiContext(
@@ -139,14 +171,31 @@ async def test_a_running_codex_session_lists_permissions() -> None:
     assert "Permissions" in rows
 
 
-async def test_a_claude_or_not_running_session_lists_no_permissions() -> None:
-    for record in (_record("claude"), _record(state=SessionState.STARTING)):
-        app = _app(_Sessions((record,)))
-        async with app.run_test() as pilot:
-            await app.show_detail(str(record.session_id))
-            await pilot.pause()
-            rows = _rows(app)
-        assert "Permissions" not in rows, record
+async def test_a_running_claude_session_lists_only_its_live_choices() -> None:
+    record = _record("claude")
+    app = _app(_Sessions((record,)))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        assert "Permissions" in _rows(app)
+        await _open_picker(app, pilot, record)
+        keys = [key for key in _keys(app) if key in {p.value for p in PermissionPreset}]
+        rows = _rows(app)
+    assert keys == [
+        PermissionPreset.APPROVE_FOR_ME.value,
+        PermissionPreset.ASK.value,
+    ]
+    assert not any("Full access" in row for row in rows)
+
+
+async def test_a_not_running_session_lists_no_permissions() -> None:
+    record = _record(state=SessionState.STARTING)
+    app = _app(_Sessions((record,)))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = _rows(app)
+    assert "Permissions" not in rows, record
 
 
 async def test_the_screens_choices_are_exactly_the_live_choices() -> None:
@@ -159,6 +208,25 @@ async def test_the_screens_choices_are_exactly_the_live_choices() -> None:
     assert keys == [choice.value.value for choice in LIVE_CHOICES]
     assert not any("own configuration" in row for row in rows)
     assert not any("default" in row.casefold() for row in rows)
+
+
+async def test_the_screens_choices_are_what_the_agent_declares_live() -> None:
+    record = _record()
+    app = _app(_Sessions((record,)), choices=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS))
+    async with app.run_test() as pilot:
+        await _open_picker(app, pilot, record)
+        keys = [key for key in _keys(app) if key in {p.value for p in PermissionPreset}]
+    assert keys == [PermissionPreset.ASK.value, PermissionPreset.FULL_ACCESS.value]
+
+
+async def test_a_session_whose_agent_declares_no_live_choice_lists_no_permissions() -> None:
+    record = _record()
+    app = _app(_Sessions((record,)), choices=())
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = _rows(app)
+    assert "Permissions" not in rows
 
 
 async def test_the_picker_highlights_the_current_mode() -> None:

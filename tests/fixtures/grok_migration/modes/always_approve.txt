@@ -1,0 +1,50 @@
+
+  /t/o/grok_fixtures_run/project                                                       [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ⠙ Starting session… 1.3s
+
+    Switched to mode: Always-Approve
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────────── Stand-in · always-approve ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                    [unified]
+

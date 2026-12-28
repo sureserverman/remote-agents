@@ -39,6 +39,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import (
@@ -47,6 +48,7 @@ from remote_agents.ports.turn_interrupt import (
 )
 
 PROVIDER = ProfileId("shared-server-provider")
+LIVE_PROVIDER = ProfileId("session-addressed-provider")
 OTHER = ProfileId("no-capability-provider")
 SESSION = SessionId(UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e01"))
 SECOND = SessionId(UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e02"))
@@ -104,6 +106,25 @@ class FakeServer:
 
     async def server_identity(self) -> str | None:
         return self.identity
+
+
+class FakeLive:
+    """A session-addressed live applier, in memory."""
+
+    note = None
+
+    def __init__(self) -> None:
+        self.choices = (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
+        self.calls: list[tuple[SessionId, PermissionPreset]] = []
+        self.failures: list[str] = []
+        self.retryable: list[bool] = []
+
+    async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
+        self.calls.append((session_id, preset))
+        if self.failures:
+            retryable = self.retryable.pop(0) if self.retryable else True
+            return LivePermissionOutcome.refused(self.failures.pop(0), retryable=retryable)
+        return LivePermissionOutcome.done()
 
 
 class FakeBindings:
@@ -166,6 +187,7 @@ class Rig:
     def __init__(self, *records: SessionRecord) -> None:
         self.records = list(records)
         self.server = FakeServer()
+        self.live = FakeLive()
         self.bindings = FakeBindings()
         self.threads: dict[str, str] = {}
         self.gave_up: set[str] = set()
@@ -181,6 +203,7 @@ class Rig:
             self.bindings,
             sessions=self._sessions,
             appliers={str(PROVIDER): self.server},
+            live_appliers={str(LIVE_PROVIDER): self.live},
             thread_of=self._thread_of,
             unbound=self.gave_up.__contains__,
             bound=self._bound,
@@ -1067,14 +1090,110 @@ def test_permission_failure_or_success_reads_as_one_inspection_line() -> None:
         permission_state_line(default, PermissionState(default, None, None, None))
         == "nothing to apply"
     )
-    assert (
-        permission_state_line(ask, None)
-        == "launched with flags (v0.69.0); relaunch for Remote Control"
-    )
+    assert permission_state_line(ask, None) == "not known until changed"
     # Launched before this version with no flag at all: it is on the daemon already.
     assert permission_state_line(default, None) is None
     # No snapshot either: nothing is known about how it was launched.
     assert permission_state_line(None, None) is None
+
+
+async def test_a_thread_addressed_provider_keeps_its_thread_path_when_both_are_declared() -> None:
+    rig = Rig(_record(profile=PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.apply_pass = PermissionApplyPass(
+        rig.bindings,
+        sessions=rig._sessions,
+        appliers={str(PROVIDER): rig.server},
+        live_appliers={str(PROVIDER): rig.live},
+        thread_of=rig._thread_of,
+        notify=rig._notify,
+        resolve_conversation=rig._resolve,
+    )
+    rig.threads[str(SESSION)] = THREAD
+
+    await rig.tick()
+
+    assert str(PROVIDER) not in rig.apply_pass._live_appliers
+    assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert rig.live.calls == []
+
+
+async def test_a_session_addressed_change_is_handed_once_and_stored() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
+
+    await rig.tick()
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.calls == []
+    assert rig.live.calls == [(SESSION, PermissionPreset.FULL_ACCESS)]
+    assert rig.bindings.states[SESSION] == PermissionState(
+        PermissionPreset.FULL_ACCESS, PermissionPreset.FULL_ACCESS, "", None
+    )
+
+
+async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.live.failures = ["the pane is busy"]
+
+    await rig.tick()
+    state = rig.bindings.states[SESSION]
+    assert (state.requested, state.applied, state.failure) == (
+        PermissionPreset.ASK,
+        None,
+        "the pane is busy",
+    )
+    assert permission_state_line(PermissionPreset.ASK, state) == "not applied: the pane is busy"
+    assert rig.told == [(SESSION, "the pane is busy")]
+
+    await rig.tick()
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK), (SESSION, PermissionPreset.ASK)]
+    state = rig.bindings.states[SESSION]
+    assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
+
+
+async def test_a_permanent_session_addressed_refusal_is_not_retried_until_a_new_pick() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.live.failures = ["the session rules were refused (status 400)"]
+    rig.live.retryable = [False]
+
+    await rig.tick()
+    assert rig.bindings.states[SESSION].failure == ("the session rules were refused (status 400)")
+    await rig.tick()
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+
+    rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
+    await rig.tick()
+    assert rig.live.calls == [
+        (SESSION, PermissionPreset.ASK),
+        (SESSION, PermissionPreset.FULL_ACCESS),
+    ]
+
+
+def test_a_session_addressed_failure_is_held_with_its_reason() -> None:
+    state = PermissionState(PermissionPreset.ASK, None, None, "the pane is busy")
+    assert permission_state_line(PermissionPreset.ASK, state) == "not applied: the pane is busy"
+    assert (
+        permission_state_line(
+            PermissionPreset.ASK, state, agent_label="OpenCode", retries_failure=True
+        )
+        == "OpenCode permissions change is held: the pane is busy"
+    )
+    moved = PermissionState(PermissionPreset.FULL_ACCESS, None, None, "the pane is busy")
+    assert (
+        permission_state_line(
+            PermissionPreset.ASK, moved, agent_label="OpenCode", retries_failure=True
+        )
+        == "requested Full access; OpenCode permissions change is held: the pane is busy"
+    )
+    notice = permissions_notice(_record(), "orchard", "the pane is busy", held=True)
+    assert notice == (
+        "shared-server-provider in orchard #1 permissions change is held: the pane is busy. "
+        "It keeps its current mode."
+    )
 
 
 # --- The pass as `serve` builds it: over the real binding store and the real state rows. ---

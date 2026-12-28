@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.101.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.102.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.101.0 bash
+  | REMOTE_AGENTS_VERSION=v0.102.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -794,6 +794,34 @@ open(path, "w").write(json.dumps(keys, indent=2) + "\n")' ~/.config/remote-agent
 A `KeyError` means that the file holds no key under that name, and nothing was changed.
 `rm ~/.config/remote-agents/account-keys.json` removes them all. Nothing is restarted: the next reading does without
 the key. It is still valid at the provider, so revoke it there if it got out.
+
+### Changing a running session's permissions
+
+A running session's detail offers **Permissions** when its agent declares live choices, on both
+the bot and the console. The choice is for that running session; the Settings default and the
+session's stored launch choice are unchanged. The offered choices are the ones the agent declares
+live: Codex changes on its daemon; OpenCode changes its session rules on its server (safe while
+the pane is attached, mid-turn and with a question pending); Claude and Grok change by guarded
+`Shift+Tab` steps; Antigravity and Pi offer none. A session launched on "Agent's own
+configuration" can be moved to a named live choice for Claude, Grok and OpenCode; it cannot be
+moved back to the agent's own configuration, and Codex refuses that change (relaunch with a
+mode).
+
+A stepper only presses `Shift+Tab` on an idle, empty pane, reading the mode before the first press
+and after each one. A busy pane, a dialog or a draft holds the change without pressing anything;
+an unknown label steps back and reports a failure. Claude's live choices are Ask and Approve for
+me, and Grok's are Ask and Approve for me; **Full access is never a live choice for Claude or
+Grok** — for them it is picked at launch only. Codex offers Approve for me, Ask me and Full access
+live, and OpenCode offers Ask me and Full access live. Grok writes the new mode to its own settings, so the choice's label says
+`Grok keeps this as its default`. Antigravity's `/config` and `/permissions` pages write to its
+own settings, which this project never writes (DEC-196), so its session page says to change it
+in the pane. Pi has no permission modes (DEC-193).
+
+**To set Grok's saved mode back**, close Grok and edit `$GROK_HOME/config.toml` (default
+`~/.grok/config.toml`). Under `[ui]`, set `permission_mode` to `"auto"` (auto-review),
+`"always-approve"` or `"ask"` (Agent); remove the line to return to Grok's own default
+(auto-review). A mode changed by `Shift+Tab` in a managed session is saved there too, and stays
+after the session ends.
 
 ## OpenCode 2 control
 

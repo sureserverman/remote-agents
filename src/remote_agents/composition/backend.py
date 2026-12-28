@@ -112,6 +112,7 @@ from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWind
 from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
+from remote_agents.ports.live_permissions import LivePermissionsContext
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import SessionFolderLookup
@@ -781,17 +782,6 @@ def compose_backend(
         for descriptor in descriptors
         if descriptor.remote_control is not None and descriptor.remote_control.launches_share_daemon
     ]
-    permission_settings = PermissionSettings(
-        ConfigPermissionSetting(config.path or paths.config_path),
-        profiles={
-            descriptor.profile_id: descriptor.permission_presets
-            for descriptor in descriptors
-            if descriptor.permission_presets is not None
-        },
-        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
-        launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
-        limits={agent: rules.limits for agent, rules in server_permissions(descriptors).items()},
-    )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
     marks = FileConversationMarks(paths.activity_directory)
@@ -812,6 +802,41 @@ def compose_backend(
     async def present_conversation(session_id: SessionId) -> str | None:
         resolved = await resolve_conversation(session_id)
         return None if resolved.refusal is not None else resolved.thread
+
+    server_map = {
+        ProfileId(profile): servers for profile, servers in getattr(runtime, "servers", {}).items()
+    }
+    live_permissions = {}
+    for descriptor in descriptors:
+        factory = descriptor.live_permissions
+        if factory is None:
+            continue
+        live_permissions[descriptor.profile_id] = factory(
+            LivePermissionsContext(
+                activity_directory=paths.activity_directory,
+                pane=runtime.terminal,
+                present_conversation=present_conversation,
+                servers=server_map,
+            )
+        )
+    thread_addressed = frozenset(
+        descriptor.profile_id
+        for descriptor in descriptors
+        if descriptor.thread_permissions is not None
+    )
+    permission_settings = PermissionSettings(
+        ConfigPermissionSetting(config.path or paths.config_path),
+        profiles={
+            descriptor.profile_id: descriptor.permission_presets
+            for descriptor in descriptors
+            if descriptor.permission_presets is not None
+        },
+        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
+        launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
+        limits={agent: rules.limits for agent, rules in server_permissions(descriptors).items()},
+        live_permissions=live_permissions,
+        thread_addressed=thread_addressed,
+    )
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))

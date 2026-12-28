@@ -7,7 +7,8 @@ still required before these become canonical.
 ## WF-CTRL-001 — Choose an agent's permissions
 
 - **Entry:** Settings → Launch permissions → the agent, for its default. The agent choice behind
-  `New session`, for one launch. Both on the bot and on the terminal.
+  `New session`, for one launch. Both on the bot and on the terminal. A running session's detail
+  offers `Permissions` for an agent that declares a live choice (WF-CONT-006).
 - **Preconditions:** The agent's descriptor declares `permission_presets` and exactly one way to say
   them: `launch_permissions`, `server_permissions` or `thread_permissions`.
 - **Steps:**
@@ -23,8 +24,11 @@ still required before these become canonical.
      on its daemon once the session is known; the preset follows the conversation the pane runs now
      (DEC-202): a trusted hook mark within its two bounds, else the resumed conversation, else the
      bound thread.
-- **Postconditions:** The session's detail names the choice it was started with. The default is as it
-  was.
+  5. A running session's mode is changed by WF-CONT-006, only for the choices its agent declares
+     live. An agent declaring none (Antigravity) offers no live choice and its page says to change
+     it in the pane; Pi has no permission modes.
+- **Postconditions:** The session's detail names the choice it was started with, or says where to
+  change it when the agent offers no live choice. The default is as it was.
 - **Side effects:** One write to `config.toml` for a default. The session's own record for a launch.
 - **Invariants:**
   - Full access is picked by name, never reached by stepping through another setting.
@@ -36,11 +40,18 @@ still required before these become canonical.
     except a `/new` or `/resume` conversation a trusted hook mark addresses, which the pass follows
     (DEC-202).
   - A mark that cannot be trusted sets nothing and records why on the session's page.
+  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only, and
+    Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
+    choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
-  running Codex session, DEC-191, DEC-193, DEC-202.
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4):
-  the Codex permission pass follows a trusted mark on the conversation the pane runs now, within its
-  two bounds, by `tests/unit/application/test_permission_apply.py` and
+  running session, DEC-191, DEC-193, DEC-196, DEC-202, DEC-204.
+- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+  per-agent live mode changes and the page's "change it in the pane" for Antigravity, by
+  `tests/architecture/test_live_permissions_are_declared.py`,
+  `tests/frontend_contract/test_permission_presets.py` and the four measured records. Before
+  that: 2026-12-27 (Sub-plan 3, Task 1.4): the Codex permission pass follows a trusted mark on
+  the conversation the pane runs now, within its two bounds, by
+  `tests/unit/application/test_permission_apply.py` and
   `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
   `agent-controls` (project-first Sub-plan 6, Stages 1 and 4), by the tests of both surfaces and the
   records it cites: `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on

@@ -94,6 +94,69 @@ def test_the_string_schema_and_typed_choices_have_the_same_closed_values():
     assert set(PERMISSION_PRESETS) == {preset.value for preset in PermissionPreset}
 
 
+# --- Live choices declared by the agent ---------------------------------------------------------
+
+
+class _DeclaredLive:
+    note = None
+
+    def __init__(self, choices):
+        self.choices = tuple(choices)
+
+    async def apply(self, session_id, preset):
+        raise NotImplementedError
+
+
+def _settings_with_live(path, profiles, live):
+    return PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles=profiles,
+        live_permissions=live,
+    )
+
+
+def test_live_choices_are_exactly_what_the_agent_declares(tmp_path):
+    codex, other = ProfileId("codex"), ProfileId("other")
+    settings = _settings_with_live(
+        setting_file(tmp_path),
+        {
+            codex: tuple(PermissionPreset),
+            other: (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        },
+        {codex: _DeclaredLive((PermissionPreset.FULL_ACCESS, PermissionPreset.ASK))},
+    )
+    assert [choice.value for choice in settings.live_choices(codex)] == [
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    ]
+    assert [choice.label for choice in settings.live_choices(codex)] == [
+        "Ask me",
+        "Full access",
+    ]
+    assert settings.live_choices(other) == ()
+    assert settings.live_choices(ProfileId("missing")) == ()
+
+
+def test_a_live_choice_not_offered_at_launch_is_refused_at_registration(tmp_path):
+    codex = ProfileId("codex")
+    with pytest.raises(ValueError, match="live permission"):
+        _settings_with_live(
+            setting_file(tmp_path),
+            {codex: (PermissionPreset.ASK, PermissionPreset.PROVIDER_DEFAULT)},
+            {codex: _DeclaredLive((PermissionPreset.FULL_ACCESS,))},
+        )
+
+
+def test_the_agent_s_own_configuration_is_never_a_live_choice(tmp_path):
+    codex = ProfileId("codex")
+    with pytest.raises(ValueError, match="live permission"):
+        _settings_with_live(
+            setting_file(tmp_path),
+            {codex: tuple(PermissionPreset)},
+            {codex: _DeclaredLive((PermissionPreset.PROVIDER_DEFAULT,))},
+        )
+
+
 # --- Resume follows the current default (Task 3.1, supersedes part of DEC-133) ---------------
 
 
@@ -234,7 +297,15 @@ class _ChangeRig:
     """A running Codex session over the real store, and a stand-in for `serve`'s apply pass:
     each wait the change takes runs `pass_step` once, as one pass would."""
 
-    def __init__(self, tmp_path: Path, *, profile: str = "codex", state: str = "running"):
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        profile: str = "codex",
+        state: str = "running",
+        live=None,
+        thread_applied=("codex",),
+    ):
         from datetime import UTC, datetime
 
         from remote_agents.adapters.sqlite.database import open_database
@@ -255,8 +326,20 @@ class _ChangeRig:
         self.bindings = SQLitePermissionBindings(self.connection)
         path = tmp_path / "config.toml"
         path.write_text('[codex]\ndefault_permissions = "approve_for_me"\n')
+        declared = (
+            live
+            if live is not None
+            else (
+                PermissionPreset.APPROVE_FOR_ME,
+                PermissionPreset.ASK,
+                PermissionPreset.FULL_ACCESS,
+            )
+        )
         self.settings = PermissionSettings(
-            ConfigPermissionSetting(path), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+            ConfigPermissionSetting(path),
+            profiles={ProfileId("codex"): tuple(PermissionPreset)},
+            live_permissions={ProfileId("codex"): _DeclaredLive(declared)},
+            thread_addressed=frozenset(ProfileId(name) for name in thread_applied),
         )
         self.clock = 0.0
         self.waits = 0
@@ -375,6 +458,97 @@ async def test_change_refuses_a_session_that_is_not_running_by_name(tmp_path, st
         assert not outcome.changed
         assert "ended" in outcome.reason or "not running" in outcome.reason
         assert (await rig.bindings.state(rig.session)).requested is PermissionPreset.ASK
+    finally:
+        rig.connection.close()
+
+
+async def test_a_pre_release_session_addressed_session_takes_its_first_live_change(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        # Launched by a build before live changes: no state row and no snapshot.
+        await rig.store.save(rig.record)
+        assert await rig.bindings.state(rig.session) is None
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+
+        assert outcome.changed
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
+        assert state.applied is PermissionPreset.FULL_ACCESS
+    finally:
+        rig.connection.close()
+
+
+async def test_a_session_addressed_session_on_its_own_configuration_can_change(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        await rig.store.save(rig.record, permissions=PermissionPreset.PROVIDER_DEFAULT)
+        state = await rig.bindings.state(rig.session)
+        assert state is not None and state.requested is PermissionPreset.PROVIDER_DEFAULT
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.ASK)
+
+        assert outcome.changed and outcome.preset is PermissionPreset.ASK
+        state = await rig.bindings.state(rig.session)
+        assert (state.requested, state.applied) == (PermissionPreset.ASK, PermissionPreset.ASK)
+    finally:
+        rig.connection.close()
+
+
+async def test_a_pre_release_session_addressed_session_on_its_own_configuration_takes_a_change(
+    tmp_path,
+):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        await rig.launch(PermissionPreset.PROVIDER_DEFAULT, legacy=True)
+        assert await rig.bindings.state(rig.session) is None
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.ASK)
+
+        assert outcome.changed
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.ASK
+        assert state.applied is PermissionPreset.ASK
+    finally:
+        rig.connection.close()
+
+
+async def test_a_pre_release_session_keeps_its_launch_snapshot_after_its_first_change(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        await rig.launch(PermissionPreset.ASK, legacy=True)
+        assert await rig.bindings.state(rig.session) is None
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+
+        assert outcome.changed
+        assert await rig.bindings.for_session(rig.session) is PermissionPreset.ASK
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
     finally:
         rig.connection.close()
 
@@ -599,6 +773,97 @@ async def test_picking_a_mode_whose_apply_failed_retries_it(change_rig):
     assert outcome.changed
     state = await change_rig.bindings.state(change_rig.session)
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
+
+
+async def test_change_refuses_an_agent_with_no_live_declaration(tmp_path):
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.permission_presets import SessionPermissions
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        bindings = SQLitePermissionBindings(connection)
+        path = setting_file(tmp_path)
+        settings = PermissionSettings(
+            ConfigPermissionSetting(path), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+        )
+        session = SessionId.new()
+        record = SessionRecord(
+            session,
+            ProjectId("fixture-project"),
+            ProfileId("codex"),
+            SessionDisplayIdentity("fixture-project", "codex", "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        await store.save(record, permissions=PermissionPreset.ASK)
+        await bindings.mark_applied(session, PermissionPreset.ASK, "daemon-1")
+        permissions = SessionPermissions(settings, bindings, store)
+        assert not settings.changes_live(ProfileId("codex"))
+
+        outcome = await permissions.change(session, PermissionPreset.FULL_ACCESS)
+
+        assert not outcome.changed
+        assert "takes them only when it starts" in outcome.reason
+        state = await bindings.state(session)
+        assert state.requested is PermissionPreset.ASK
+    finally:
+        connection.close()
+
+
+async def test_change_refuses_an_agent_that_declares_no_live_choices(tmp_path):
+    rig = _ChangeRig(tmp_path, live=())
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+        assert not outcome.changed
+        assert "takes them only when it starts" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.ASK
+        assert rig.waits == 0
+    finally:
+        rig.connection.close()
+
+
+async def test_change_refuses_a_choice_the_agent_does_not_declare_live(tmp_path):
+    rig = _ChangeRig(tmp_path, live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS))
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.APPROVE_FOR_ME)
+        assert not outcome.changed
+        assert "not offered" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.ASK
+        assert rig.waits == 0
+    finally:
+        rig.connection.close()
+
+
+async def test_a_session_addressed_failure_keeps_the_requested_preset(tmp_path):
+    rig = _ChangeRig(tmp_path, thread_applied=())
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        rig.pass_step = _fails
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+        assert not outcome.changed
+        assert "no Codex daemon" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
+        assert state.failure == "no Codex daemon"
+    finally:
+        rig.connection.close()
 
 
 async def test_a_cancel_whose_restore_fails_still_reports_the_cancellation(change_rig):

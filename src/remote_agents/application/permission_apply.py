@@ -47,6 +47,7 @@ from remote_agents.application.thread_binding import LIVE_STATES
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverKind
+from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.rollover_store import Rollover
 from remote_agents.ports.thread_permissions import ThreadPermissions, ThreadPermissionsError
@@ -93,9 +94,18 @@ class Readiness:
 READY = Readiness()
 
 
-def permissions_notice(record: SessionRecord, project_name: str, reason: str) -> str:
+def permissions_notice(
+    record: SessionRecord, project_name: str, reason: str, *, held: bool = False
+) -> str:
     """The one sentence both surfaces say about a session whose preset was not applied
-    (DEC-091). `reason` is the port's own: short, and holding no secret."""
+    (DEC-091). `reason` is the port's own: short, and holding no secret. `held` is a
+    session-addressed live change that keeps its current mode for the next pass, rather than
+    a session left on the agent's own configuration."""
+    if held:
+        return (
+            f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
+            f"permissions change is held: {reason}. It keeps its current mode."
+        )
     return (
         f"{record.display.agent_label} in {project_name} #{record.display.sequence} could not "
         f"be given its permissions: {reason}. It runs on the agent's own configuration, and "
@@ -108,35 +118,84 @@ def permission_state_line(
     state: PermissionState | None,
     *,
     changes_live: bool = True,
+    agent_label: str | None = None,
+    retries_failure: bool = False,
 ) -> str | None:
     """What session inspection says about the preset on the server, on both surfaces, or None
     when there is nothing to say. `launched_with` is the launch snapshot. An agent told at launch
-    (`changes_live` False) has no server to confirm anything, so its launch choice says it all."""
+    (`changes_live` False) has no server to confirm anything and can only be changed in its pane.
+    `agent_label` is the session's display name, which the held and failed sentences carry.
+    `retries_failure` says a refusal is kept for the next pass (a session-addressed live
+    change) instead of standing as a failure (a thread-addressed change restores instead)."""
     if not changes_live:
-        return None
+        return "change it in the pane"
     if state is None:
-        # No state row: launched before presets were applied on the server. A preset was then
-        # a launch flag, which runs the pane off the shared server; the provider's own default
-        # added no flag, and a session with no snapshot says nothing about its launch.
+        # No state row: an agent told at launch has no server to confirm anything, and an agent
+        # with no snapshot says nothing about its launch; otherwise the current choice is not
+        # known until the first live change reads the pane or sets the rules.
         if launched_with is None or launched_with is PermissionPreset.PROVIDER_DEFAULT:
             return None
-        return "launched with flags (v0.69.0); relaunch for Remote Control"
+        return "not known until changed"
     if state.failure is not None:
-        outcome = f"not applied: {state.failure}"
+        if retries_failure:
+            outcome = (
+                f"{agent_label} permissions change is held: {state.failure}"
+                if agent_label is not None
+                else f"held: {state.failure}"
+            )
+        else:
+            outcome = (
+                f"{agent_label} permissions change failed: {state.failure}"
+                if agent_label is not None
+                else f"not applied: {state.failure}"
+            )
         if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
             outcome += "; act in the pane"
-    elif state.requested is PermissionPreset.PROVIDER_DEFAULT:
+        if launched_with is not state.requested:
+            return f"requested {permission_label(state.requested)}; {outcome}"
+        return outcome
+    if state.requested is PermissionPreset.PROVIDER_DEFAULT:
         # Nothing is sent for it, so nothing was confirmed: "applied" read as a check that
         # never ran (close-out demo, 2026-11-14).
         outcome = "nothing to apply"
     elif state.applied is state.requested:
         outcome = "applied"
     else:
-        outcome = "not applied yet"
-    if launched_with is not None and state.requested is not launched_with:
-        # A live change moved it since launch: the launch snapshot no longer says what it asks.
+        outcome = (
+            f"{agent_label} permissions change is held"
+            if agent_label is not None
+            else "not applied yet"
+        )
+    if launched_with is not state.requested:
+        # A live change moved it since launch, or no launch snapshot was stored: the launch
+        # snapshot no longer says what it asks.
         return f"now {permission_label(state.requested)}; {outcome}"
     return outcome
+
+
+def permission_inspection_fact(
+    launched_with: PermissionPreset | None,
+    state: PermissionState | None,
+    *,
+    changes_live: bool,
+    agent_label: str,
+    retries_failure: bool = False,
+) -> str:
+    """The sentence both surfaces show on a session's page about its permissions."""
+    if launched_with is None:
+        fact = "Launch permissions: not known until changed"
+    else:
+        fact = f"Launch permissions: {permission_label(launched_with)} (requested at launch)"
+    applied = permission_state_line(
+        launched_with,
+        state,
+        changes_live=changes_live,
+        agent_label=agent_label,
+        retries_failure=retries_failure,
+    )
+    if applied is None:
+        return fact
+    return f"{fact}; {applied}"
 
 
 async def preset_owed(bindings: PermissionBindings, session_id: SessionId) -> bool:
@@ -284,6 +343,7 @@ class PermissionApplyPass:
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         appliers: Mapping[str, ThreadPermissions],
         thread_of: Callable[[str, str], str | None],
+        live_appliers: Mapping[str, LivePermissions] | None = None,
         unbound: Callable[[str], bool] | None = None,
         bound: Callable[..., Awaitable[bool]] | None = None,
         notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
@@ -308,6 +368,13 @@ class PermissionApplyPass:
         self._bindings = bindings
         self._sessions = sessions
         self._appliers = dict(appliers)
+        # A provider whose preset is applied to its thread keeps that path even when it also
+        # declares live choices, so its session-addressed applier is not registered here.
+        self._live_appliers = {
+            profile: applier
+            for profile, applier in (live_appliers or {}).items()
+            if profile not in self._appliers
+        }
         self._thread_of = thread_of
         self._unbound = unbound
         self._bound = bound
@@ -324,6 +391,9 @@ class PermissionApplyPass:
         self._attempts: dict[str, _Attempt] = {}
         #: The server a standing failure was recorded under, None when it could not be read.
         self._failed_under: dict[str, str | None] = {}
+        #: Session-addressed refusals that another pass cannot clear: requested preset and its
+        #: reason. Cleared by a success or a new request.
+        self._live_standing: dict[str, tuple[PermissionPreset, str]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         #: The thread each session was last successfully applied to in this process. A
         #: trusted mark that names another thread is applied there even while the state row
@@ -338,6 +408,7 @@ class PermissionApplyPass:
         return (
             frozenset(self._attempts)
             | frozenset(self._failed_under)
+            | frozenset(self._live_standing)
             | frozenset(self._locks)
             | frozenset(self._granted)
             | frozenset(self._applied_threads)
@@ -350,13 +421,15 @@ class PermissionApplyPass:
         for key in self.tracked - live:
             self._attempts.pop(key, None)
             self._failed_under.pop(key, None)
+            self._live_standing.pop(key, None)
             self._locks.pop(key, None)
             self._granted.pop(key, None)
             self._applied_threads.pop(key, None)
         for record in records:
             if record.state is not SessionState.RUNNING:
                 continue
-            if str(record.profile_id) not in self._appliers:
+            profile = str(record.profile_id)
+            if profile not in self._appliers and profile not in self._live_appliers:
                 continue
             try:
                 await self._look(record)
@@ -387,7 +460,7 @@ class PermissionApplyPass:
                 # permissions: a provider that takes no preset is still owed none.
                 _LOG.exception("waiting for the binding of %s failed", session_id)
                 bound = False
-        if str(profile) not in self._appliers:
+        if str(profile) not in self._appliers and str(profile) not in self._live_appliers:
             return Readiness(bound=bound)
         waited = 0.0
         while True:
@@ -430,7 +503,10 @@ class PermissionApplyPass:
         return step
 
     async def _step(self, record: SessionRecord) -> ApplyStep:
-        applier = self._appliers.get(str(record.profile_id))
+        profile = str(record.profile_id)
+        if profile in self._live_appliers:
+            return await self._live_step(record, self._live_appliers[profile])
+        applier = self._appliers.get(profile)
         if applier is None:
             return ApplyStep.APPLIED
         key = str(record.session_id)
@@ -609,6 +685,53 @@ class PermissionApplyPass:
             return ApplyStep.WAITING
         self._failed_under[key] = identity
         return ApplyStep.FAILED if state.failure is None else ApplyStep.OVER
+
+    async def _live_step(self, record: SessionRecord, applier: LivePermissions) -> ApplyStep:
+        """Apply a session-addressed change once and store its result.
+
+        A retryable refusal is recorded so the session's page says it is held, and is retried
+        on the next pass: a busy pane, a dialog or an unreachable server clears of its own. A
+        refusal marked not retryable stands for that request until the owner picks again.
+        """
+        key = str(record.session_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            state = await self._bindings.state(record.session_id)
+            if state is None:
+                return ApplyStep.APPLIED
+            if state.requested is PermissionPreset.PROVIDER_DEFAULT:
+                return ApplyStep.APPLIED
+            if state.failure is None and state.applied is state.requested:
+                self._attempts.pop(key, None)
+                self._live_standing.pop(key, None)
+                return ApplyStep.APPLIED
+            standing = self._live_standing.get(key)
+            if standing == (state.requested, state.failure):
+                return ApplyStep.OVER
+            previous_failure = state.failure
+            retryable = True
+            try:
+                outcome = await applier.apply(record.session_id, state.requested)
+                changed, reason = outcome.changed, outcome.reason
+                retryable = outcome.retryable
+            except Exception:
+                _LOG.exception("applying permissions to %s failed unexpectedly", key)
+                changed, reason = False, _UNEXPECTED_REASON
+            if changed:
+                self._attempts.pop(key, None)
+                self._live_standing.pop(key, None)
+                if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
+                    return ApplyStep.WAITING
+                return ApplyStep.APPLIED
+            reason = reason or _UNEXPECTED_REASON
+            if not retryable:
+                self._live_standing[key] = (state.requested, reason)
+            if previous_failure == reason:
+                return ApplyStep.OVER
+            if not await self._bindings.mark_failed(
+                record.session_id, reason, requested=state.requested
+            ):
+                return ApplyStep.WAITING
+            return ApplyStep.FAILED
 
     @staticmethod
     async def _identity(applier: ThreadPermissions) -> str | None:

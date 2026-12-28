@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from html import unescape
+from types import SimpleNamespace
 
 import pytest
 import settings_page
@@ -47,6 +48,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 
 PROJECT = CatalogProject("a" * 24, "fixture", "infra", "Registered")
@@ -106,6 +108,18 @@ class Conversations:
         return RESOLVED if reference == SUMMARY.reference else None
 
 
+class _Live:
+    choices = (
+        PermissionPreset.APPROVE_FOR_ME,
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    )
+    note = None
+
+    async def apply(self, session_id, preset) -> LivePermissionOutcome:
+        return LivePermissionOutcome.done()
+
+
 @pytest.fixture
 def settings(tmp_path):
     path = tmp_path / "config.toml"
@@ -114,6 +128,8 @@ def settings(tmp_path):
         ConfigPermissionSetting(path),
         profiles={CODEX: tuple(PermissionPreset)},
         names={CODEX: "Codex"},
+        live_permissions={CODEX: _Live()},
+        thread_addressed={CODEX},
     )
 
 
@@ -369,10 +385,13 @@ async def test_session_inspection_names_the_snapshot_instead_of_the_new_default(
         (PermissionState(PermissionPreset.ASK, PermissionPreset.ASK, "d", None), "applied"),
         (
             PermissionState(PermissionPreset.ASK, None, None, "no Codex daemon"),
-            "not applied: no Codex daemon",
+            "codex permissions change failed: no Codex daemon",
         ),
-        (PermissionState(PermissionPreset.ASK, None, None, None), "not applied yet"),
-        (None, "launched with flags (v0.69.0); relaunch for Remote Control"),
+        (
+            PermissionState(PermissionPreset.ASK, None, None, None),
+            "codex permissions change is held",
+        ),
+        (None, "not known until changed"),
     ],
 )
 async def test_session_inspection_says_whether_the_permissions_were_applied_on_both_surfaces(
@@ -386,7 +405,7 @@ async def test_session_inspection_says_whether_the_permissions_were_applied_on_b
 
     sessions = Existing()
     sessions.state = state
-    assert permission_state_line(PermissionPreset.ASK, state) == said
+    assert permission_state_line(PermissionPreset.ASK, state, agent_label="codex") == said
     expected = f"Launch permissions: Ask me (requested at launch); {said}"
 
     screen = await bot_for(settings, sessions).sessions._detail_reply(
@@ -400,6 +419,29 @@ async def test_session_inspection_says_whether_the_permissions_were_applied_on_b
         from tui_feedback import status
 
         assert expected in status(app)
+
+
+async def test_a_session_with_no_stored_choice_says_not_known_until_changed(settings):
+    class Existing(Sessions):
+        async def list_sessions(self):
+            return (self.record,)
+
+        async def permission_preset(self, session_id):
+            return None
+
+    sessions = Existing()
+    screen = await bot_for(settings, sessions).sessions._detail_reply(
+        str(sessions.record.session_id)
+    )
+    text = unescape(screen.text)
+    assert "Launch permissions: not known until changed" in text
+    app = app_for(settings, sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        from tui_feedback import status
+
+        assert "Launch permissions: not known until changed" in status(app)
 
 
 async def test_stale_override_for_an_unsupported_agent_is_refused_before_launch(settings):
@@ -790,6 +832,121 @@ async def test_a_default_the_agent_does_not_take_is_never_saved(every, entity):
     assert [await every.read(agent) for agent in AGENTS] == before
 
 
+async def test_both_surfaces_offer_opencodes_two_choices_on_a_pre_release_session(tmp_path):
+    """No state row yet: the detail draws Permissions and the picker lists exactly Ask and Full."""
+    from tui_feedback import status
+
+    (opencode,) = [one for one in provider_descriptors() if str(one.profile_id) == "opencode"]
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    live = opencode.live_permissions(
+        SimpleNamespace(
+            activity_directory=tmp_path,
+            pane=None,
+            present_conversation=None,
+            servers={},
+        )
+    )
+    settings = PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles={opencode.profile_id: opencode.permission_presets},
+        names={opencode.profile_id: opencode.name},
+        live_permissions={opencode.profile_id: live},
+    )
+
+    class Existing(Sessions):
+        def __init__(self):
+            super().__init__()
+            self.record = replace(
+                self.record,
+                profile_id=opencode.profile_id,
+                display=SessionDisplayIdentity("fixture", "OpenCode", "regular", 1),
+            )
+
+        async def list_sessions(self):
+            return (self.record,)
+
+    sessions = Existing()
+    profiles = (ProfileAvailability("opencode", True),)
+    bot = build_private_bot(
+        7,
+        11,
+        backend=backend(settings, sessions),
+        profiles=profiles,
+        names={"opencode": "OpenCode"},
+    )
+    detail = await bot.sessions._detail_reply(str(sessions.record.session_id))
+    detail_labels = [unpadded(item.text) for row in detail.keyboard for item in row]
+    assert any(label.endswith("Permissions") for label in detail_labels)
+    assert "not known until changed" in unescape(detail.text)
+
+    question = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
+    offered = [
+        unpadded(button.text).removesuffix(" ✓") for row in question.keyboard for button in row
+    ]
+    assert "Ask me" in offered and "Full access" in offered
+    assert "Approve for me" not in offered
+
+    app = RemoteAgentsTui(replace(app_for(settings, sessions)._services, profiles=profiles))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+        assert "Permissions" in rows
+        assert "not known until changed" in status(app)
+        await app.screen.choose("permissions")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        keys = [choices.get_option_at_index(i).id for i in range(choices.option_count)]
+        assert "ask" in keys and "full_access" in keys
+        assert "approve_for_me" not in keys
+
+
+async def test_both_surfaces_show_a_declaration_note_on_each_live_choice(settings):
+    note = "Keeps this as its default"
+
+    class Noted:
+        choices = (PermissionPreset.APPROVE_FOR_ME, PermissionPreset.ASK)
+
+        def __init__(self, said: str) -> None:
+            self.note = said
+
+        async def apply(self, session_id, preset) -> LivePermissionOutcome:
+            return LivePermissionOutcome.done()
+
+    noted = PermissionSettings(
+        settings._setting,
+        profiles={CODEX: tuple(PermissionPreset)},
+        names={CODEX: "Codex"},
+        live_permissions={CODEX: Noted(note)},
+    )
+
+    class Existing(Sessions):
+        async def list_sessions(self):
+            return (self.record,)
+
+    sessions = Existing()
+    bot = bot_for(noted, sessions)
+    message = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
+    labels = [unpadded(item.text) for row in message.keyboard for item in row]
+    picks = [label for label in labels if label.startswith(("Approve for me", "Ask me"))]
+    assert len(picks) == 2 and all(note in label for label in picks), labels
+
+    app = app_for(noted, sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        await app.screen.choose("permissions")
+        await pilot.pause()
+        prompts = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+        picks = [prompt for prompt in prompts if prompt.startswith(("Approve for me", "Ask me"))]
+        assert len(picks) == 2 and all(note in prompt for prompt in picks), prompts
+
+
 async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(every):
     """Nothing confirms it later, so neither surface says `applied` or `launched with flags`."""
 
@@ -811,6 +968,7 @@ async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(ever
         rows = [str(r.prompt) for r in app.screen.query_one("#choices", OptionList).options]
         for text in (unescape(detail.text), status(app)):
             assert "Launch permissions: Ask me (requested at launch)" in text
+            assert "change it in the pane" in text
             assert "applied" not in text and "launched with flags" not in text
         for labels in (rows, [item.text for row in detail.keyboard for item in row]):
             assert not any("permissions" in label.lower() for label in labels)

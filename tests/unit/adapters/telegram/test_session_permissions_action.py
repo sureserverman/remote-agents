@@ -35,11 +35,17 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 
 OWNER = 7
 CHAT = 11
 _SESSION = SessionId(UUID(int=1))
+_LIVE = (
+    PermissionPreset.APPROVE_FOR_ME,
+    PermissionPreset.ASK,
+    PermissionPreset.FULL_ACCESS,
+)
 
 
 class _Setting:
@@ -48,6 +54,34 @@ class _Setting:
 
     async def write(self, preset: PermissionPreset) -> None:
         raise AssertionError("a live change never writes the Settings default")
+
+
+class _Live:
+    note = None
+
+    def __init__(self, choices=_LIVE) -> None:
+        self.choices = tuple(choices)
+
+    async def apply(self, session_id, preset) -> LivePermissionOutcome:
+        return LivePermissionOutcome.done()
+
+
+_CLAUDE_LIVE = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
+
+
+def _settings(choices=_LIVE, claude_choices=_CLAUDE_LIVE):
+    return PermissionSettings(
+        _Setting(),
+        profiles={
+            ProfileId("codex"): tuple(PermissionPreset),
+            ProfileId("claude"): tuple(PermissionPreset),
+        },
+        live_permissions={
+            ProfileId("codex"): _Live(choices),
+            ProfileId("claude"): _Live(claude_choices),
+        },
+        thread_addressed={ProfileId("codex")},
+    )
 
 
 class _Sessions(SessionUseCaseDouble):
@@ -88,13 +122,8 @@ def _record(profile: str = "codex", state: SessionState = SessionState.RUNNING):
     )
 
 
-def _boundary(sessions: _Sessions):
-    backend = replace(
-        backend_for(sessions=sessions),
-        permission_presets=PermissionSettings(
-            _Setting(), profiles={ProfileId("codex"): tuple(PermissionPreset)}
-        ),
-    )
+def _boundary(sessions: _Sessions, choices=_LIVE):
+    backend = replace(backend_for(sessions=sessions), permission_presets=_settings(choices))
     return build_private_bot(
         OWNER,
         CHAT,
@@ -140,11 +169,15 @@ async def test_a_running_codex_session_offers_permissions() -> None:
     assert "Permissions" in [label.split(" ", 1)[-1] for label in _labels(chat.messages[anchor])]
 
 
-async def test_a_claude_session_has_no_permissions_button() -> None:
+async def test_a_running_claude_session_offers_permissions_with_only_its_live_choices() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record("claude")))
     anchor = await _detail(chat, boundary)
-    assert not any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
+    assert any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
+    anchor = await _picker(chat, boundary)
+    labels = [label.removesuffix(" ✓") for label in _labels(chat.messages[anchor])]
+    assert "Ask me" in labels and "Approve for me" in labels
+    assert "Full access" not in labels
 
 
 async def test_a_codex_session_that_is_not_running_has_no_permissions_button() -> None:
@@ -176,6 +209,24 @@ async def test_the_keyboards_choices_are_exactly_the_live_choices() -> None:
     ]
     # Every button that is not navigation is a pick, and the picks are exactly the live set.
     assert picks == [choice.label for choice in LIVE_CHOICES]
+
+
+async def test_the_picker_lists_exactly_what_the_agent_declares_live() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(
+        _Sessions(_record()), choices=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
+    )
+    anchor = await _picker(chat, boundary)
+    labels = [label.removesuffix(" ✓") for label in _labels(chat.messages[anchor])]
+    assert "Ask me" in labels and "Full access" in labels
+    assert "Approve for me" not in labels
+
+
+async def test_a_session_whose_agent_declares_no_live_choice_has_no_permissions_button() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Sessions(_record()), choices=())
+    anchor = await _detail(chat, boundary)
+    assert not any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
 
 
 async def test_a_pick_changes_once_even_when_the_press_is_redelivered() -> None:
@@ -217,9 +268,7 @@ async def test_a_session_on_the_providers_configuration_is_refused_with_the_od12
         store = SQLiteSessionStore(connection)
         record = _record()
         await store.save(record, permissions=PermissionPreset.PROVIDER_DEFAULT)
-        settings = PermissionSettings(
-            _Setting(), profiles={ProfileId("codex"): tuple(PermissionPreset)}
-        )
+        settings = _settings()
         use_case = SessionPermissions(settings, SQLitePermissionBindings(connection), store)
 
         class _Real(_Sessions):
@@ -255,9 +304,7 @@ async def test_a_session_that_can_never_change_is_refused_before_any_mode_is_off
         store = SQLiteSessionStore(connection)
         record = _record()
         await store.save(record, permissions=PermissionPreset.PROVIDER_DEFAULT)
-        settings = PermissionSettings(
-            _Setting(), profiles={ProfileId("codex"): tuple(PermissionPreset)}
-        )
+        settings = _settings()
         use_case = SessionPermissions(settings, SQLitePermissionBindings(connection), store)
 
         class _Real(_Sessions):

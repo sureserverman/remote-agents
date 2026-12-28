@@ -1,8 +1,51 @@
 """Drive preset support from the provider's own declaration."""
 
+from types import SimpleNamespace
+
 from kit import drive_or_skip
 
 from remote_agents.domain.profiles import PermissionPreset
+
+
+def _live_permissions(descriptor):
+    factory = drive_or_skip(descriptor, "live_permissions")
+    return factory(
+        SimpleNamespace(
+            activity_directory=None,
+            pane=None,
+            present_conversation=None,
+            servers={},
+        )
+    )
+
+
+def test_live_permissions_declare_only_choices_offered_at_launch(descriptor):
+    live = _live_permissions(descriptor)
+    offered = set(descriptor.permission_presets or ()) - {PermissionPreset.PROVIDER_DEFAULT}
+    assert tuple(live.choices), "a declared live applier must declare at least one choice"
+    assert set(live.choices) <= offered
+    assert len(tuple(live.choices)) == len(set(live.choices))
+    assert PermissionPreset.PROVIDER_DEFAULT not in live.choices
+    assert callable(live.apply)
+    assert live.note is None or (isinstance(live.note, str) and live.note)
+
+
+def test_codex_declares_the_three_explicit_modes():
+    from remote_agents.adapters.agents.codex import descriptor
+
+    live = descriptor().live_permissions(
+        SimpleNamespace(
+            activity_directory=None,
+            pane=None,
+            present_conversation=None,
+            servers={},
+        )
+    )
+    assert tuple(live.choices) == (
+        PermissionPreset.APPROVE_FOR_ME,
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    )
 
 
 def test_permission_preset_contract(descriptor):

@@ -63,9 +63,8 @@ from remote_agents.application.pane_reconnect import (
     reconnect_offered,
     reconnect_sentence,
 )
-from remote_agents.application.permission_apply import permission_state_line
+from remote_agents.application.permission_apply import permission_inspection_fact
 from remote_agents.application.permission_presets import (
-    LIVE_CHOICES,
     permission_change_sentence,
     permission_label,
     permission_refusal_sentence,
@@ -1083,20 +1082,17 @@ class SessionScreens(ScreenActions):
         if settings is not None and record.profile_id in settings.profiles:
             try:
                 preset = await self.backend.sessions.permission_preset(record.session_id)
-                label = (
-                    permission_label(preset) if preset is not None else "unknown (legacy session)"
-                )
-                # Whether the daemon confirmed it, in the sentence both surfaces share.
-                applied = permission_state_line(
+                fact = permission_inspection_fact(
                     preset,
                     await self.backend.sessions.permission_state(record.session_id),
                     changes_live=settings.changes_live(record.profile_id),
+                    agent_label=record.display.agent_label,
+                    retries_failure=not settings.restores_on_failure(record.profile_id),
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
-                label, applied = "unknown (snapshot unavailable)", None
-            fact = f"Launch permissions: {label} (requested at launch)"
-            facts.append(("permissions", fact if applied is None else f"{fact}; {applied}"))
+                fact = "Launch permissions: snapshot unavailable"
+            facts.append(("permissions", fact))
         read, usage = await self._usage(record)
         # No reader, or a read that failed, draws no usage line at all; a read that answered
         # nothing is `usage_lines`' own sentence.
@@ -1460,11 +1456,11 @@ class SessionScreens(ScreenActions):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and settings.changes_live(record.profile_id)
+            and bool(settings.live_choices(record.profile_id))
         )
 
     async def _live_permissions_question(self, session_value: str) -> RenderedMessage:
-        """The three live choices (`LIVE_CHOICES`, OD-3), the session's current one marked."""
+        """The live choices the session's agent declares, its current one marked."""
         back = self._callback("session.detail", session_value)
         record = await self._record(session_value)
         if record is None or not self._live_permissions_offered(record):
@@ -1492,10 +1488,14 @@ class SessionScreens(ScreenActions):
             _LOG.exception("the permission state of %s could not be read", session_value)
             state = None
         current = None if state is None else state.requested
+        settings = self.backend.permission_presets
+        live = () if settings is None else settings.live_choices(record.profile_id)
         choices = tuple(
             (
                 Button(
-                    choice.label + (" ✓" if choice.value == current else ""),
+                    choice.label
+                    + (f" · {choice.note}" if choice.note else "")
+                    + (" ✓" if choice.value == current else ""),
                     self._callback(
                         "session.permissions.set",
                         f"{choice.value.value}:{session_value}",
@@ -1503,7 +1503,7 @@ class SessionScreens(ScreenActions):
                     ),
                 ),
             )
-            for choice in LIVE_CHOICES
+            for choice in live
         )
         return self._message(
             "<b>Permissions</b>\nChange this session's mode now. Its continuations keep it; "
@@ -1524,7 +1524,12 @@ class SessionScreens(ScreenActions):
             preset = PermissionPreset(value)
         except ValueError:
             preset = None
-        if preset not in {choice.value for choice in LIVE_CHOICES}:
+        record = await self._record(session_value)
+        settings = self.backend.permission_presets
+        live = (
+            () if record is None or settings is None else settings.live_choices(record.profile_id)
+        )
+        if preset is None or preset not in {choice.value for choice in live}:
             return _reply_arguments(self._message("That permission selection is invalid."))
         if not self.callbacks.claim_mutation(
             token,

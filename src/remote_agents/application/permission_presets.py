@@ -4,8 +4,9 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -13,12 +14,16 @@ from remote_agents.ports.permission_bindings import PermissionBindings
 from remote_agents.ports.permission_setting import PermissionSettingPort
 from remote_agents.ports.session_store import SessionStore
 
+if TYPE_CHECKING:
+    from remote_agents.ports.live_permissions import LivePermissions
+
 
 @dataclass(frozen=True, slots=True)
 class PermissionChoice:
     value: PermissionPreset
     label: str
     description: str
+    note: str | None = None
 
 
 PERMISSION_CHOICES = (
@@ -43,8 +48,9 @@ PERMISSION_CHOICES = (
         "Send no mode; the agent uses its own configuration.",
     ),
 )
-#: What a running session can be changed to (OD-3). The provider's own configuration is a launch
-#: choice only: it sends the server nothing, so there is nothing to change a live thread to.
+#: The full non-default choice set (OD-3). Each agent declares its own subset through its
+#: `live_permissions` factory; the provider's own configuration is a launch choice only, because
+#: it sends the server nothing, so there is nothing to change a live session to.
 LIVE_CHOICES = tuple(
     choice for choice in PERMISSION_CHOICES if choice.value is not PermissionPreset.PROVIDER_DEFAULT
 )
@@ -106,19 +112,60 @@ class PermissionSettings:
         names: Mapping[ProfileId, str] | None = None,
         launch_only: Collection[ProfileId] = (),
         limits: Mapping[ProfileId, str] | None = None,
+        live_permissions: Mapping[ProfileId, LivePermissions] | None = None,
+        thread_addressed: Collection[ProfileId] = (),
     ) -> None:
         """`profiles` are the presets each agent takes and `names` what it is called. `launch_only`
         are the agents told at launch, whose running sessions cannot be changed. `limits` is what
-        an agent's vertical says about its own choices."""
+        an agent's vertical says about its own choices. `live_permissions` are the agents' live
+        appliers, whose declared choices must be among the agent's launch choices.
+        `thread_addressed` are the live agents whose change is carried by a shared-thread
+        applier, whose failure restores the earlier mode instead of holding the new request."""
         self._setting = setting
         self.profiles = MappingProxyType(dict(profiles or {}))
         self._names = dict(names or {})
         self._launch_only = frozenset(launch_only)
         self._limits = dict(limits or {})
+        self._live_permissions = dict(live_permissions or {})
+        self._thread_addressed = frozenset(thread_addressed)
+        for profile_id, declaration in self._live_permissions.items():
+            supported = self.profiles.get(profile_id, ())
+            declared = tuple(declaration.choices)
+            if PermissionPreset.PROVIDER_DEFAULT in declared or any(
+                preset not in supported for preset in declared
+            ):
+                raise ValueError(
+                    "a live permission choice must be one this agent offers at launch, and "
+                    "never its own configuration"
+                )
+
+    def live_choices(self, profile_id: ProfileId) -> tuple[PermissionChoice, ...]:
+        """The choices this agent declares for a running session, in the shared order. Empty when
+        the agent declares none: a launch choice is never offered live by default. The
+        declaration's note, when it has one, rides on each choice for both surfaces to show."""
+        declaration = self._live_permissions.get(profile_id)
+        if declaration is None:
+            return ()
+        declared = set(declaration.choices)
+        return tuple(
+            replace(choice, note=declaration.note)
+            for choice in PERMISSION_CHOICES
+            if choice.value in declared
+        )
 
     def changes_live(self, profile_id: ProfileId) -> bool:
         """Whether a running session of this agent can be given another preset."""
-        return profile_id in self.profiles and profile_id not in self._launch_only
+        return bool(self.live_choices(profile_id))
+
+    def restores_on_failure(self, profile_id: ProfileId) -> bool:
+        """Whether a failed live change restores the earlier mode instead of keeping the new
+        request for the pass to retry (a shared-thread applier's failure restores)."""
+        return profile_id in self._thread_addressed
+
+    @property
+    def live_permission_appliers(self) -> Mapping[ProfileId, LivePermissions]:
+        """The declared session-addressed appliers, keyed by profile id."""
+        return MappingProxyType(self._live_permissions)
 
     def title(self, profile_id: ProfileId) -> str:
         """What both surfaces call one agent's row, such as "Codex launch permissions"."""
@@ -270,14 +317,25 @@ class SessionPermissions:
         state = await self.bindings.state(session_id)
         if state is None:
             launched = await self.bindings.for_session(session_id)
+            # A session-addressed live agent can take its first change even when it predates
+            # live changes: the pass seeds a row and applies the pick. Its agent's own
+            # configuration is no mode to return to, but a named live choice can start there.
+            # A thread-addressed one (Codex) without a row was launched with flags, off its
+            # shared daemon.
+            if not self.settings.restores_on_failure(record.profile_id):
+                return None
             flags = launched is not None and launched is not PermissionPreset.PROVIDER_DEFAULT
             return (
                 "launched with flags" if flags else "launched before permissions could change"
             ) + "; relaunch to change permissions"
-        if state.requested is PermissionPreset.PROVIDER_DEFAULT:
-            # OD-12: the server was never sent anything for it, and nothing can be sent that
-            # means "the provider's own configuration" again. A failed change could then not
-            # be undone while the surface said "not changed".
+        if (
+            state.requested is PermissionPreset.PROVIDER_DEFAULT
+            and self.settings.restores_on_failure(record.profile_id)
+        ):
+            # OD-12 (Codex, thread-addressed): the daemon was never sent anything for it, and
+            # nothing can be sent that means "the provider's own configuration" again, so a
+            # failed change could not be undone. A session-addressed agent reads its pane or
+            # sets its session rules and may move from its own configuration to a live choice.
             return "uses the agent's own configuration; relaunch with a mode to change it live"
         return None
 
@@ -296,29 +354,56 @@ class SessionPermissions:
         reason = await self.refusal(session_id)
         if reason is not None:
             return PermissionChange(False, preset, reason)
+        record = await self._sessions.get(session_id)
+        if record is None:
+            return PermissionChange(False, preset, "the session has ended")
+        declared = {choice.value for choice in self.settings.live_choices(record.profile_id)}
+        if preset not in declared:
+            return PermissionChange(
+                False,
+                preset,
+                f"{permission_label(preset)} is not offered for a running "
+                f"{record.display.agent_label} session",
+            )
         state = await self.bindings.state(session_id)
         if state is None:
-            return PermissionChange(False, preset, "the session has ended")
-        if state.failure is None and state.applied is not state.requested:
-            # An apply is under way: the launch's own, or another surface's change. Changing
-            # over it would make that request the one a failure restores, a preset nobody
-            # saw confirmed. One change at a time: the earlier preset is then what was applied.
-            return PermissionChange(
-                False, preset, "its permissions are still being applied; try again shortly"
+            try:
+                await self.bindings.seed_requested(session_id, preset)
+            except LookupError:
+                return PermissionChange(False, preset, "the session has ended")
+            earlier = preset
+        else:
+            if (
+                state.failure is None
+                and state.requested is not PermissionPreset.PROVIDER_DEFAULT
+                and state.applied is not state.requested
+            ):
+                # An apply is under way: the launch's own, or another surface's change. Changing
+                # over it would make that request the one a failure restores, a preset nobody
+                # saw confirmed. One change at a time: the earlier preset is then what was
+                # applied.
+                return PermissionChange(
+                    False, preset, "its permissions are still being applied; try again shortly"
+                )
+            earlier = state.requested
+            if earlier is preset and state.failure is None:
+                # Already asked for and confirmed. Nothing is touched: forcing a fresh apply
+                # could turn a working pane into a standing failure with nothing to restore.
+                # After a server restart the pass applies it again by itself.
+                return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
+            try:
+                # A re-pick of a mode whose apply failed clears the failure: the pass retries
+                # it.
+                await self.bindings.set_requested(session_id, preset)
+            except LookupError:
+                return PermissionChange(False, preset, "the session has ended")
+        try:
+            return await self._await_outcome(
+                session_id,
+                preset,
+                earlier,
+                restores=self.settings.restores_on_failure(record.profile_id),
             )
-        earlier = state.requested
-        if earlier is preset and state.failure is None:
-            # Already asked for and confirmed. Nothing is touched: forcing a fresh apply could
-            # turn a working pane into a standing failure with nothing to restore. After a
-            # server restart the pass applies it again by itself.
-            return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
-        try:
-            # A re-pick of a mode whose apply failed clears the failure: the pass retries it.
-            await self.bindings.set_requested(session_id, preset)
-        except LookupError:
-            return PermissionChange(False, preset, "the session has ended")
-        try:
-            return await self._await_outcome(session_id, preset, earlier)
         except asyncio.CancelledError:
             # The surface went away mid-wait (a restart, a closed console): undo the pick, so
             # nothing the owner was not told about is left asked for.
@@ -329,7 +414,12 @@ class SessionPermissions:
             raise
 
     async def _await_outcome(
-        self, session_id: SessionId, preset: PermissionPreset, earlier: PermissionPreset
+        self,
+        session_id: SessionId,
+        preset: PermissionPreset,
+        earlier: PermissionPreset,
+        *,
+        restores: bool,
     ) -> PermissionChange:
         deadline = self._clock() + CHANGE_WAIT_SECONDS
         reason = "it was not applied in time"
@@ -342,10 +432,14 @@ class SessionPermissions:
                 return PermissionChange(False, preset, "another change replaced it")
             if state.failure is not None:
                 reason = state.failure
+                if not restores:
+                    # A session-addressed refusal is held: the request stays and the pass
+                    # retries it, while the page shows why it has not been applied yet.
+                    return PermissionChange(False, preset, reason)
                 break
             if state.applied is preset:
                 return PermissionChange(True, preset)
-        if earlier is not preset:
+        if restores and earlier is not preset:
             if await self.bindings.restore_requested(session_id, earlier, replacing=preset):
                 # The apply may still land late, so the pane is not promised the earlier mode;
                 # the pass applies it again.

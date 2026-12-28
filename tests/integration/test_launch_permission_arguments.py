@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -103,6 +104,18 @@ class Rig:
             },
         )()
         definitions = {d.profile_id: d for d in closed_profiles() if d.profile_id in AT_LAUNCH}
+        live = {
+            d.profile_id: d.live_permissions(
+                SimpleNamespace(
+                    activity_directory=tmp_path,
+                    pane=None,
+                    present_conversation=None,
+                    servers={},
+                )
+            )
+            for d in DESCRIPTORS
+            if d.live_permissions is not None
+        }
         self.settings = PermissionSettings(
             ConfigPermissionSetting(self.config),
             profiles={
@@ -111,6 +124,10 @@ class Rig:
                 if d.permission_presets is not None
             },
             launch_only=launch_permissions(DESCRIPTORS),
+            live_permissions=live,
+            thread_addressed=frozenset(
+                d.profile_id for d in DESCRIPTORS if d.thread_permissions is not None
+            ),
         )
         self.service = SessionService(
             self.store,
@@ -200,7 +217,11 @@ async def test_a_launch_and_a_resume_say_the_chosen_preset_once(rig, profile_id,
     assert rig.argv(fresh) == ["/fixture/agent", *own, *modes[preset]]
     assert rig.argv(resumed) == ["/fixture/agent", *own, resume, "source-123", *modes[preset]]
     assert await rig.bindings.for_session(fresh.record.session_id) == preset
-    assert await rig.bindings.state(fresh.record.session_id) is None, "nothing would confirm it"
+    state = await rig.bindings.state(fresh.record.session_id)
+    if rig.settings.changes_live(profile_id):
+        assert state is not None and state.requested is preset and state.applied is None
+    else:
+        assert state is None, "nothing would confirm it"
 
 
 @pytest.mark.parametrize("profile_id", AT_LAUNCH, ids=str)
@@ -251,8 +272,8 @@ async def test_a_default_the_agent_does_not_take_refuses_the_launch(rig) -> None
 
 
 @pytest.mark.parametrize("profile_id", AT_LAUNCH, ids=str)
-async def test_a_running_session_says_it_is_told_only_at_launch(rig, profile_id) -> None:
-    assert not rig.settings.changes_live(profile_id)
+async def test_a_running_session_says_whether_its_mode_changes_live(rig, profile_id) -> None:
+    assert rig.settings.changes_live(profile_id) is (profile_id in (CLAUDE, GROK))
     assert rig.settings.changes_live(ProfileId("codex"))
 
 

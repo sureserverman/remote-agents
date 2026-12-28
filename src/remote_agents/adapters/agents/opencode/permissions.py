@@ -13,10 +13,19 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
-from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.agent_server import AgentServerAddress
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
+from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.domain.profiles import PermissionPreset, opencode_session_id
+from remote_agents.ports.agent_server import AgentServerAddress, AgentServers
+from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
+from remote_agents.ports.session_identity import safe_session_id
+from remote_agents.ports.turn_interrupt import UNTRUSTED_CONVERSATION_PREFIX
 
 _LOG = logging.getLogger(__name__)
+_PROFILE_ID = ProfileId("opencode")
+
+#: "Approve for me" is not a live choice: OpenCode has nothing that reviews a request (BL-176).
+_LIVE_CHOICES = (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
 
 
 def _rules(effect: str, *actions: str) -> list[dict[str, str]]:
@@ -84,3 +93,102 @@ class OpenCodeSessionRules:
             _LOG.warning("the permission rules were not taken (status %s)", status)
             return False
         return True
+
+
+class OpenCodeLivePermissions:
+    """OpenCode's live choices and their session-addressed applier over its server.
+
+    Measured on 2.6.7 (`docs/acceptance-opencode-live-permissions.md`): a `PATCH` while the pane
+    is attached changes the next tool call, idle, mid-turn and with a question pending. A
+    pending question still needs its own answer; all three measured states are safe to change.
+    """
+
+    choices = _LIVE_CHOICES
+    note = None
+
+    def __init__(
+        self,
+        context: LivePermissionsContext,
+        *,
+        api_factory: Callable[[AgentServerAddress], OpenCodeApi] = OpenCodeApi,
+    ) -> None:
+        self._context = context
+        self._api_factory = api_factory
+
+    async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
+        if preset not in self.choices:
+            return LivePermissionOutcome.refused(
+                "that choice is not a live OpenCode choice", retryable=False
+            )
+        servers = (self._context.servers or {}).get(_PROFILE_ID)
+        if servers is None:
+            return LivePermissionOutcome.refused(
+                "its session server is not available", retryable=False
+            )
+        address = await servers.address(session_id)
+        if address is None:
+            return LivePermissionOutcome.refused("its session server is not running")
+        conversation, problem, retryable = await self._conversation(servers, session_id)
+        if conversation is None:
+            return LivePermissionOutcome.refused(problem, retryable=retryable)
+        api = self._api_factory(address)
+        wanted = RULES[preset]
+        status, held = await api.permission_rules(conversation)
+        if status != 200:
+            return LivePermissionOutcome.refused(
+                f"the session rules could not be read (status {status})",
+                retryable=status == 404 or self._retryable(status),
+            )
+        if (held or []) == wanted:
+            return LivePermissionOutcome.done()
+        status = await api.set_permission_rules(conversation, wanted)
+        if status not in (200, 204):
+            return LivePermissionOutcome.refused(
+                f"the session rules were refused (status {status})",
+                retryable=self._retryable(status),
+            )
+        status, held = await api.permission_rules(conversation)
+        if status != 200:
+            return LivePermissionOutcome.refused(
+                "the session rules were not taken", retryable=self._retryable(status)
+            )
+        if (held or []) != wanted:
+            return LivePermissionOutcome.refused(
+                "the session rules were not taken", retryable=False
+            )
+        return LivePermissionOutcome.done()
+
+    @staticmethod
+    def _retryable(status: int) -> bool:
+        return status == 0 or status >= 500 or status in (408, 429)
+
+    async def _conversation(
+        self, servers: AgentServers, session_id: SessionId
+    ) -> tuple[str | None, str, bool]:
+        """The conversation this session runs on its server, with why not when missing."""
+        marked = None
+        if self._context.activity_directory is not None:
+            try:
+                marked = FileConversationMarks(self._context.activity_directory).latest_strict(
+                    str(session_id)
+                )
+            except UntrustedMark:
+                return (
+                    None,
+                    f"{UNTRUSTED_CONVERSATION_PREFIX}: the conversation mark is not a private "
+                    "regular file",
+                    False,
+                )
+            except OSError:
+                return None, "its conversation could not be read", True
+        recorded = await servers.conversation(session_id)
+        if marked and recorded and marked != recorded:
+            return (
+                None,
+                "its conversation changed since launch; relaunch to change permissions",
+                False,
+            )
+        conversation = recorded or marked or opencode_session_id(str(session_id))
+        if safe_session_id(conversation) is None:
+            return None, "its conversation could not be read", False
+        return conversation, "", True
