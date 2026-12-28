@@ -252,7 +252,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "permission_presets": (SUPPORTED, "three presets; its reviewing mode needs a sandbox"),
         "launch_permissions": (SUPPORTED, "one `--settings` object, or one flag; 1.6.4"),
         "server_permissions": (UNSUPPORTED, "told by a launch argument"),
-        "live_permissions": (UNSUPPORTED, "its presets are told at launch; not yet measured live"),
+        "live_permissions": (
+            UNSUPPORTED,
+            "its /config and /permissions pages save to its own settings, measured 2026-12-28",
+        ),
         "ask_answers": (SUPPORTED, "one key on its own command card, read back; 1.6.3"),
         "turn_interrupt": (SUPPORTED, "one `Escape`; 1.6.3, 2026-12-23"),
         "sessions": (SUPPORTED, "its own list of conversations, read from a copy; 1.6.3"),

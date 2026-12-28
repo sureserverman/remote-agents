@@ -123,12 +123,12 @@ def permission_state_line(
 ) -> str | None:
     """What session inspection says about the preset on the server, on both surfaces, or None
     when there is nothing to say. `launched_with` is the launch snapshot. An agent told at launch
-    (`changes_live` False) has no server to confirm anything, so its launch choice says it all.
+    (`changes_live` False) has no server to confirm anything and can only be changed in its pane.
     `agent_label` is the session's display name, which the held and failed sentences carry.
     `retries_failure` says a refusal is kept for the next pass (a session-addressed live
     change) instead of standing as a failure (a thread-addressed change restores instead)."""
     if not changes_live:
-        return None
+        return "change it in the pane"
     if state is None:
         # No state row: an agent told at launch has no server to confirm anything, and an agent
         # with no snapshot says nothing about its launch; otherwise the current choice is not
@@ -194,8 +194,6 @@ def permission_inspection_fact(
         retries_failure=retries_failure,
     )
     if applied is None:
-        return fact
-    if launched_with is None and state is None:
         return fact
     return f"{fact}; {applied}"
 

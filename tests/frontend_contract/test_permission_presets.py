@@ -968,6 +968,7 @@ async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(ever
         rows = [str(r.prompt) for r in app.screen.query_one("#choices", OptionList).options]
         for text in (unescape(detail.text), status(app)):
             assert "Launch permissions: Ask me (requested at launch)" in text
+            assert "change it in the pane" in text
             assert "applied" not in text and "launched with flags" not in text
         for labels in (rows, [item.text for row in detail.keyboard for item in row]):
             assert not any("permissions" in label.lower() for label in labels)
