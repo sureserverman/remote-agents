@@ -52,6 +52,11 @@ class LivePermissions(Protocol):
         """The presets a running session can be changed to, in the provider's declaration."""
         ...
 
+    @property
+    def note(self) -> str | None:
+        """What both surfaces add beside each live choice, or None when there is nothing to say."""
+        ...
+
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         """Change this session's permissions to `preset` and say what was done or why not."""
         ...

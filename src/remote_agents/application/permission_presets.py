@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ class PermissionChoice:
     value: PermissionPreset
     label: str
     description: str
+    note: str | None = None
 
 
 PERMISSION_CHOICES = (
@@ -140,12 +141,16 @@ class PermissionSettings:
 
     def live_choices(self, profile_id: ProfileId) -> tuple[PermissionChoice, ...]:
         """The choices this agent declares for a running session, in the shared order. Empty when
-        the agent declares none: a launch choice is never offered live by default."""
+        the agent declares none: a launch choice is never offered live by default. The
+        declaration's note, when it has one, rides on each choice for both surfaces to show."""
         declaration = self._live_permissions.get(profile_id)
         if declaration is None:
             return ()
         declared = set(declaration.choices)
-        return tuple(choice for choice in PERMISSION_CHOICES if choice.value in declared)
+        note = getattr(declaration, "note", None)
+        return tuple(
+            replace(choice, note=note) for choice in PERMISSION_CHOICES if choice.value in declared
+        )
 
     def changes_live(self, profile_id: ProfileId) -> bool:
         """Whether a running session of this agent can be given another preset."""

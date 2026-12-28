@@ -903,6 +903,49 @@ async def test_both_surfaces_offer_opencodes_two_choices_on_a_pre_release_sessio
         assert "approve_for_me" not in keys
 
 
+async def test_both_surfaces_show_a_declaration_note_on_each_live_choice(settings):
+    note = "Keeps this as its default"
+
+    class Noted:
+        choices = (PermissionPreset.APPROVE_FOR_ME, PermissionPreset.ASK)
+
+        def __init__(self, said: str) -> None:
+            self.note = said
+
+        async def apply(self, session_id, preset) -> LivePermissionOutcome:
+            return LivePermissionOutcome.done()
+
+    noted = PermissionSettings(
+        settings._setting,
+        profiles={CODEX: tuple(PermissionPreset)},
+        names={CODEX: "Codex"},
+        live_permissions={CODEX: Noted(note)},
+    )
+
+    class Existing(Sessions):
+        async def list_sessions(self):
+            return (self.record,)
+
+    sessions = Existing()
+    bot = bot_for(noted, sessions)
+    message = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
+    labels = [unpadded(item.text) for row in message.keyboard for item in row]
+    picks = [label for label in labels if label.startswith(("Approve for me", "Ask me"))]
+    assert len(picks) == 2 and all(note in label for label in picks), labels
+
+    app = app_for(noted, sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        await app.screen.choose("permissions")
+        await pilot.pause()
+        prompts = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+        picks = [prompt for prompt in prompts if prompt.startswith(("Approve for me", "Ask me"))]
+        assert len(picks) == 2 and all(note in prompt for prompt in picks), prompts
+
+
 async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(every):
     """Nothing confirms it later, so neither surface says `applied` or `launched with flags`."""
 

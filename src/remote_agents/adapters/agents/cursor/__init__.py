@@ -23,6 +23,7 @@ from remote_agents.adapters.agents.cursor.grok_screens import (
 )
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.limits_source import LIMITS_SOURCE, CursorLimitsSource
+from remote_agents.adapters.agents.cursor.mode_steps import GrokLivePermissions
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
@@ -99,6 +100,11 @@ def descriptor(
             PermissionPreset.APPROVE_FOR_ME,
             PermissionPreset.FULL_ACCESS,
         ),
+        # Measured on 2.0.25 (`docs/acceptance-grok-mode-steps.md`): Shift+Tab steps between Ask
+        # (Agent) and Approve for me (auto-review), passing plan, ask and always-approve. Full
+        # access stays launch-only (DEC-133): only a session started with it shows always-approve.
+        # Both surfaces carry the declared note because Grok saves the change to its config.
+        live_permissions=GrokLivePermissions,
         # One `Ctrl+C` ended an answer and a running command and fired `StopCancelled`; `Esc` did
         # nothing. Onto a draft it clears the draft and the turn goes on (2.0.25, 2026-12-22,
         # `docs/acceptance-2026-12-21-grok-interrupt.md`).

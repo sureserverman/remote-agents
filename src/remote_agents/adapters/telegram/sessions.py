@@ -1493,7 +1493,9 @@ class SessionScreens(ScreenActions):
         choices = tuple(
             (
                 Button(
-                    choice.label + (" ✓" if choice.value == current else ""),
+                    choice.label
+                    + (f" · {choice.note}" if choice.note else "")
+                    + (" ✓" if choice.value == current else ""),
                     self._callback(
                         "session.permissions.set",
                         f"{choice.value.value}:{session_value}",

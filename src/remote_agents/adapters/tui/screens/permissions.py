@@ -53,10 +53,10 @@ class PermissionsScreen(ChoiceScreen):
             else PERMISSION_EFFECT
         )
         self.set_status(said if self._lacks is None else f"{said} {self._lacks}")
-        entries = [
-            (choice.value.value, f"{choice.label} · {choice.description}")
-            for choice in self.choices
-        ]
+        entries: list[tuple[str, str]] = []
+        for choice in self.choices:
+            note = f" · {choice.note}" if choice.note else ""
+            entries.append((choice.value.value, f"{choice.label}{note} · {choice.description}"))
         if self.allow_inherit:
             entries.insert(0, ("inherit", PERMISSION_INHERIT_LABEL))
         selected = self.current.value if self.current is not None else "inherit"
