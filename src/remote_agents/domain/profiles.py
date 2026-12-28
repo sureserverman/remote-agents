@@ -174,15 +174,29 @@ class ModelDefaults:
         """
         if self.way is not ModelDefaultWay.LAUNCH:
             return ()
-        row = _MODEL_ARGUMENTS.get(str(self.profile_id))
-        if row is None:
-            raise ProfileError("a launch model default needs curated launch words")
-        arguments: list[str] = []
-        if model not in (None, OWN_DEFAULT):
-            arguments.extend((row[0], validate_model_name(model)))
         if effort not in (None, OWN_DEFAULT):
-            arguments.extend((row[1], self.validate_effort(effort)))
-        return tuple(arguments)
+            self.validate_effort(effort)
+        return model_launch_arguments(self.profile_id, model, effort)
+
+
+def model_launch_arguments(
+    profile_id: ProfileId, model: str | None, effort: str | None
+) -> tuple[str, ...]:
+    """Build the launch words for one profile from the curated table.
+
+    The adapter terminal calls this only after the service has checked the values against the
+    agent's declaration. A profile with no row in `_MODEL_ARGUMENTS` (Codex and OpenCode) adds
+    nothing, so its launch line stays plain (DEC-139).
+    """
+    row = _MODEL_ARGUMENTS.get(str(profile_id))
+    if row is None:
+        return ()
+    arguments: list[str] = []
+    if model not in (None, OWN_DEFAULT):
+        arguments.extend((row[0], validate_model_name(model)))
+    if effort not in (None, OWN_DEFAULT):
+        arguments.extend((row[1], validate_model_name(effort)))
+    return tuple(arguments)
 
 
 #: Each profile's executable, its ordinary launch argv, and the one remote-control variant

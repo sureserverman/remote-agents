@@ -47,9 +47,19 @@ def _terminal(captured: list[tuple[str, ...]]) -> TmuxTerminal:
 
 
 @pytest.mark.parametrize("preset", [None, *PermissionPreset])
-def test_a_codex_launch_is_plain_for_every_preset(preset) -> None:
+@pytest.mark.parametrize(("model", "effort"), [(None, None), ("standin-model", None)])
+def test_a_codex_launch_is_plain_for_every_preset(preset, model, effort) -> None:
     captured: list[tuple[str, ...]] = []
-    asyncio.run(_terminal(captured).launch(SessionId.new(), PROJECT, CODEX, permissions=preset))
+    asyncio.run(
+        _terminal(captured).launch(
+            SessionId.new(),
+            PROJECT,
+            CODEX,
+            permissions=preset,
+            model=model,
+            effort=effort,
+        )
+    )
     assert captured == [(str(EXECUTABLE),)]
 
 
