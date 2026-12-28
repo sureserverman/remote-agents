@@ -10,6 +10,8 @@ Verdict (first start in a new folder): Grok asks `Do you trust the contents of t
 Verdict (menu): `/remote` is a one-entry command menu, drawn one column left, showing `Control this computer from your phone`
 Verdict (pairing): not measured: no device asked
 Switch after the measurement: Off
+permission_mode after: unchanged
+Result (built path): passed
 Not measured: what the panel shows while a device asks and the row and key that approve or refuse it — the owner agreed to make their phone ask, the switch was Connected in a private Grok pane for ten minutes, and no device asked; what pause or remove does to a paired device; whether a first start in a folder trusted by the owner asks the trust question; any version other than Grok Build 2.0.25
 
 ## What was done
@@ -80,3 +82,23 @@ throwaway folder's trust entry was taken out of `~/.grok/trusted_folders.toml` a
 panel while a device asks, its code, and the keys that approve or refuse it remain unmeasured.
 The panel was polled every second without a refresh key; a waiting device that only appears on
 `r refresh` was not tried.
+
+## Built path (Task 3.3)
+
+Owner decision OD-2, 2026-12-28: "Yes, run it once". Through the built service path
+(`HostRemoteControlService` over `cursor-agent`'s declared `remote_control`, with no idle Grok
+session open) the service opened its short-lived Grok pane in
+`~/.local/state/remote-agents/remote-control/cursor-agent`, read Grok's panel, turned the switch
+on, read it back as on, turned it off by `x` then `Enter remove`, read it back as off, and closed
+the temporary pane. The first use answered Grok's folder-trust question for that fixed folder once
+(it is now in the owner's `trusted_folders.toml`); the service itself presses no trust key. The
+owner's `~/.grok/config.toml` was unchanged (`permission_mode = "auto"` before and after), the
+switch is Off, and `reap_drill_leftovers.py --check` listed nothing.
+
+The live run found two states the Stage 1 captures did not show: the panel can show `Loading…`,
+`Working…` or `Connecting…` while it fetches or applies the switch, and after turning on it briefly
+closes to the composer with a connecting toast. The control now waits through those transient
+states, reopens `/remote` on the idle composer to read the resulting state, and only then reports
+it. Pinned by `tests/unit/adapters/agents/cursor/test_remote_control.py` and
+`tests/live/test_grok_remote_control.py` (opt in with `REMOTE_AGENTS_LIVE_ACCEPTANCE=1` and
+`REMOTE_AGENTS_GROK_REMOTE_LIVE=1`).

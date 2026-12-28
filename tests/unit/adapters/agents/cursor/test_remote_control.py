@@ -38,6 +38,8 @@ def _capture(name: str) -> str:
 IDLE = _capture("signed_in_idle_100.txt")
 MENU = _capture("remote_menu_120.txt")
 OFF = _capture("remote_off_120.txt")
+LOADING = OFF.replace("Remote Control    Off", "Loading…")
+CONNECTING = OFF.replace("Remote Control    Off", "Remote Control    Connecting…")
 CONNECTED = _capture("remote_connected_120.txt")
 PAUSED = _capture("remote_paused_120.txt")
 OTHER_WINDOW = _capture("remote_other_window_120.txt")
@@ -157,6 +159,40 @@ def _control(pane: FakePane, **kwargs) -> GrokRemoteControl:
     return GrokRemoteControl(pane, **kwargs)
 
 
+class _LoadingPane(FakePane):
+    """A pane whose panel shows Loading or Connecting for a few captures after `/remote`."""
+
+    def __init__(
+        self,
+        *args,
+        loading_screens: tuple[str, ...] = (LOADING, CONNECTING, LOADING),
+        **kwargs,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._loading_left = 0
+        self._loading_then: str | None = None
+        self._loading_screens = loading_screens
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        opened = await super().open_command_menu(session_id, command, allowed, between)
+        if opened:
+            self._loading_then = self.screen_text
+            self.screen_text = self._loading_screens[0]
+            self._loading_left = len(self._loading_screens)
+        return opened
+
+    async def screen(self, session_id):
+        self._session(session_id)
+        self.reads += 1
+        if self._loading_left:
+            index = len(self._loading_screens) - self._loading_left
+            self._loading_left -= 1
+            if self._loading_left == 0:
+                self.screen_text = self._loading_then or self.screen_text
+            return self._loading_screens[index]
+        return self.screen_text
+
+
 # --- status ---------------------------------------------------------------------------------
 
 
@@ -202,6 +238,17 @@ async def test_on_opens_the_panel_presses_enter_only_on_the_switch_and_closes_it
     assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
     assert pane.refused == []
     assert "F2" not in pane.keys
+
+
+async def test_a_panel_still_loading_is_waited_for_then_switched() -> None:
+    pane = _LoadingPane(after_open=OFF, transitions={"Enter": CONNECTED})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+    assert pane.refused == []
 
 
 async def test_on_from_connected_changes_nothing_and_still_closes_the_panel() -> None:

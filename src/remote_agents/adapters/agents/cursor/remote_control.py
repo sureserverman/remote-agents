@@ -54,6 +54,12 @@ from remote_agents.ports.provider_errors import ProviderUnavailable
 
 #: How long to let the panel redraw after `/remote`, a key or a confirmation.
 SETTLE_SECONDS = 0.5
+#: How long a freshly opened panel may show a transient state while Grok fetches its state.
+PANEL_LOAD_SECONDS = 20.0
+#: How often the panel is read again while it is loading, connecting or working.
+PANEL_POLL_SECONDS = 0.25
+#: What Grok draws inside the panel while it is still fetching or applying the switch.
+_PANEL_TRANSITIONS = ("Loading", "Connecting", "Working", "Disconnecting")
 #: How long a change waits for the other surface's change before giving up.
 LOCK_WAIT_SECONDS = 30.0
 _LOCK_POLL_SECONDS = 0.02
@@ -306,8 +312,7 @@ class GrokRemoteControl:
                 return _unknown(seen)
             return _unknown("Grok's Remote Control panel did not open; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
-        screen = await pane.screen(session)
-        panel = parse_remote_panel(screen) if screen is not None else None
+        screen, panel = await self._read_panel(pane, session)
         if panel is None:
             await self._close(pane, session)
             return _unknown(_parse_seen_screen(screen))
@@ -357,7 +362,7 @@ class GrokRemoteControl:
         if not await pane.press_when(session, "x", _same_switch(panel)):
             return _unknown("Grok's panel changed before x could be pressed; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
-        confirmation = parse_remote_panel(await pane.screen(session) or "")
+        _screen, confirmation = await self._read_panel(pane, session)
         if confirmation is None or not _remove_confirmation_screen(confirmation):
             return _unknown(
                 "Grok's panel did not ask to remove this computer; nothing was changed."
@@ -365,8 +370,7 @@ class GrokRemoteControl:
         if not await pane.press_when(session, "Enter", _remove_confirmation):
             return _unknown("Grok's confirmation changed before Enter; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
-        screen = await pane.screen(session)
-        after = parse_remote_panel(screen) if screen is not None else None
+        screen, after = await self._after_enter_until(pane, session)
         if after is None:
             return _unknown(_parse_seen_screen(screen))
         if after.switch is PanelSwitch.OFF:
@@ -385,13 +389,64 @@ class GrokRemoteControl:
                 "Grok's panel changed before Enter could be pressed; nothing was changed."
             )
         await self._sleep(SETTLE_SECONDS)
-        screen = await pane.screen(session)
-        after = parse_remote_panel(screen) if screen is not None else None
+        screen, after = await self._after_enter_until(pane, session)
         if after is None:
             return _unknown(_parse_seen_screen(screen))
         if after.switch is expected and after.selected is PanelRow.REMOTE_CONTROL:
             return _status_from_panel(after)
         return _unknown(f"Grok's panel showed {_switch_word(after.switch)} after the press.")
+
+    async def _after_enter_until(
+        self, pane: RemoteControlPane, session: SessionId
+    ) -> tuple[str | None, RemotePanel | None]:
+        """The panel after an action, reopening it if Grok closed it to show a toast."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PANEL_LOAD_SECONDS
+        last_screen: str | None = None
+        last_panel: RemotePanel | None = None
+        while True:
+            screen = await pane.screen(session)
+            last_screen = screen
+            if screen is not None:
+                panel = parse_remote_panel(screen)
+                last_panel = panel
+                if panel is not None:
+                    return screen, panel
+                plain = _plain(screen)
+                if _panel_frame_open(screen):
+                    if not any(word in plain for word in _PANEL_TRANSITIONS):
+                        return screen, None
+                elif _idle_for_remote(screen):
+                    opened = await pane.open_command_menu(
+                        session, _COMMAND, _idle_for_remote, _remote_menu_ready
+                    )
+                    if opened:
+                        await self._sleep(SETTLE_SECONDS)
+                        continue
+                else:
+                    return screen, None
+            if loop.time() >= deadline:
+                return last_screen, last_panel
+            await self._sleep(PANEL_POLL_SECONDS)
+
+    async def _read_panel(
+        self, pane: RemoteControlPane, session: SessionId
+    ) -> tuple[str | None, RemotePanel | None]:
+        """The whole panel, waiting while Grok draws a transient state in its frame."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PANEL_LOAD_SECONDS
+        while True:
+            screen = await pane.screen(session)
+            if screen is not None:
+                panel = parse_remote_panel(screen)
+                if panel is not None:
+                    return screen, panel
+                plain = _plain(screen)
+                if not any(word in plain for word in _PANEL_TRANSITIONS):
+                    return screen, None
+            if loop.time() >= deadline:
+                return screen, None
+            await self._sleep(PANEL_POLL_SECONDS)
 
     async def _close(self, pane: RemoteControlPane, session: SessionId) -> None:
         """Close a panel frame this change opened, confirmation or not. Other screens get no key."""
