@@ -1002,12 +1002,12 @@ def probe_live(bin_path, timeout, source, redact_home, project=None):
 PANE_STAGE = "Stage 1: Draw the pane"
 
 
-def pane_screen(bed, bin_path, root, name, package, cols):
+def pane_screen(bed, bin_path, root, name, package, cols, rows=45, more=""):
     """Pi's default screen on a fresh repo with a plan in flight, once its commands are in."""
-    ws, home, agent = bed.repo(root / name), root / f"home-{name}", root / f"agent-{name}"
+    ws, home, agent = bed.repo(root / name, more=more), root / f"home-{name}", root / f"agent-{name}"
     write_agent(agent, {"defaultProjectTrust": "never", "packages": [str(package)]})
     env = base_env(home, agent, {"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
-    return ws, bed.Screen(f"pi-{name}", [bin_path, "--offline", "--no-mcp"], ws, env, cols)
+    return ws, bed.Screen(f"pi-{name}", [bin_path, "--offline", "--no-mcp"], ws, env, cols, rows)
 
 
 def pane_beside(bed, bin_path, root, package, check):
@@ -1056,6 +1056,22 @@ def pane_beside(bed, bin_path, root, package, check):
         s.close()
 
 
+def pane_short(bed, bin_path, root, package, check):
+    """In 24 rows, with a plan longer than the pane, a six-line prompt stays clear of it."""
+    ws, s = pane_screen(bed, bin_path, root, "short", package, 140, 24, bed.LONG)
+    try:
+        s.until("Second thing", 20)
+        s.slash("plan-view")
+        s.until("Plan view", 8)
+        words = [f"word{n:03d}" for n in range(1, 104)]
+        s.type(" ".join(words))
+        got = s.text()
+        check("Plan view" in got and all(w in got for w in words),
+              "in 24 rows a six-line prompt is not covered by the pane", got)
+    finally:
+        s.close()
+
+
 def pane_centred(bed, bin_path, root, package, check):
     ws, s = pane_screen(bed, bin_path, root, "narrow", package, 90)
     try:
@@ -1086,9 +1102,9 @@ def probe_pane(bin_path, source):
     check = bed.Checks()
     with tempfile.TemporaryDirectory(prefix="pi-pane.", ignore_cleanup_errors=True) as t:
         try:
-            with ThreadPoolExecutor(2) as pool:
+            with ThreadPoolExecutor(3) as pool:
                 for f in [pool.submit(case, bed, shutil.which(bin_path), Path(t), package, check)
-                          for case in (pane_beside, pane_centred)]:
+                          for case in (pane_beside, pane_centred, pane_short)]:
                     f.result()
         except bed.BedError as e:
             raise ProbeError(str(e)) from None

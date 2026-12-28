@@ -536,7 +536,9 @@ export class PlanViewOverlay {
   /** Pi calls this when the overlay goes away, also on a reload that never calls `done`. */
   dispose: () => void = () => {};
   scroll = 0;
+  private picked = false;
   private cachedFocus = false;
+  private cachedHeight = 0;
   private cachedWidth = 0;
   private cachedLines: string[] | null = null;
 
@@ -564,12 +566,12 @@ export class PlanViewOverlay {
     return Math.max(0, this.groups.findIndex((g) => g && g.role === "pinned"));
   }
 
-  /** Shows a newer document, on the plan that was selected while it is still in flight. */
+  /** Shows a newer document: on the plan the person picked while it is in flight, else on the run's. */
   setDoc(doc: any): void {
     const id = this.groups[this.selected]?.id;
     this.doc = doc;
     this.groups = Array.isArray(doc?.groups) ? doc.groups : [];
-    const same = this.groups.findIndex((g) => g && g.id === id);
+    const same = this.picked ? this.groups.findIndex((g) => g && g.id === id) : -1;
     this.selected = same >= 0 ? same : this.pinnedIndex();
     this.redraw();
   }
@@ -588,10 +590,11 @@ export class PlanViewOverlay {
     }
   }
 
-  // Beside the editor, a short terminal's last rows stay free for the editor and footer.
+  // Beside the editor the view, with its head and foot, takes at most half the screen: the
+  // prompt grows upwards from the bottom and must not run under it.
   private viewHeight(): number {
     const rows = Number(this.tui?.terminal?.rows);
-    return this.side && rows > 0 ? Math.max(5, Math.min(VIEW_ROWS, rows - 10)) : VIEW_ROWS;
+    return this.side && rows > 0 ? Math.max(3, Math.min(VIEW_ROWS, Math.floor(rows / 2) - 2)) : VIEW_ROWS;
   }
 
   private headAndFoot(range: string): [string, string] {
@@ -601,7 +604,7 @@ export class PlanViewOverlay {
         `${plans}PgUp/PgDn scroll · Enter/Esc close${range}`];
     }
     return [`Plan view${range}`, this.cachedFocus
-      ? `${plans}PgUp/PgDn scroll · Esc editor · q close`
+      ? `${plans}PgUp/PgDn · Esc editor · q close`
       : `/${this.command} focus: scroll · /${this.command}: close`];
   }
 
@@ -609,8 +612,11 @@ export class PlanViewOverlay {
     const w = typeof width === "number" && Number.isFinite(width) && width > 0
       ? Math.floor(width) : 80;
     const focused = this.side && this.handle?.isFocused?.() === true;
-    if (this.cachedLines && this.cachedWidth === w && this.cachedFocus === focused) return this.cachedLines;
+    const viewHeight = this.viewHeight();
+    if (this.cachedLines && this.cachedWidth === w && this.cachedFocus === focused
+        && this.cachedHeight === viewHeight) return this.cachedLines;
     this.cachedFocus = focused;
+    this.cachedHeight = viewHeight;
     const accent = (text: string) =>
       (this.theme?.fg ? this.theme.fg("accent", text) : text);
     const dim = (text: string) =>
@@ -635,7 +641,6 @@ export class PlanViewOverlay {
     }
     // The overlay is a scrollable viewport, not the widget's fixed 10-line cap:
     // long details and master sub-plan registers stay reachable with PgUp/PgDn.
-    const viewHeight = this.viewHeight();
     const maxScroll = Math.max(0, content.length - viewHeight);
     if (this.scroll > maxScroll) this.scroll = maxScroll;
     if (this.scroll < 0) this.scroll = 0;
@@ -676,11 +681,13 @@ export class PlanViewOverlay {
     };
     let changed = true;
     if (matches("tui.select.up", "\u001b[A") || data === "k") {
+      this.picked = true;
       if (this.groups.length) {
         this.selected = (this.selected - 1 + this.groups.length) % this.groups.length;
       }
       this.ensureSelectedVisible();
     } else if (matches("tui.select.down", "\u001b[B") || data === "j") {
+      this.picked = true;
       if (this.groups.length) this.selected = (this.selected + 1) % this.groups.length;
       this.ensureSelectedVisible();
     } else if (matches("tui.select.pageUp", "\u001b[5~") || data === "u") {

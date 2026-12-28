@@ -117,7 +117,8 @@ lines with no terminal escapes; print and JSON modes mount nothing.
 
 `/plan-view` opens a pane at the right of the screen listing every plan in flight with
 the selected plan's stage/task/gate detail and sub-plans. It stays open while you type in
-the editor, and a ticked task shows within a few seconds. `/plan-view focus` gives the pane
+the editor, and a ticked task shows within a few seconds. It lies over the chat text at the
+right and takes at most half the screen's rows, so the prompt stays clear of it. `/plan-view focus` gives the pane
 the keyboard: ↑/↓ picks a plan, PgUp/PgDn scrolls, Esc returns to the editor and leaves the
 pane open. `q` in the pane, or `/plan-view` again, closes it. In a terminal narrower than
 100 columns it opens as a centred overlay that keeps the keyboard until Esc. In headless modes (and with

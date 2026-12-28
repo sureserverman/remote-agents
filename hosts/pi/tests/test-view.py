@@ -515,9 +515,23 @@ for (const tick of [0, 1, 2]) {
   c.pane.handleInput("\r");
   record("centred, Esc and Enter close the view as before",
          c.seen.done === 2 && c.seen.unfocus.length === 0, JSON.stringify(c.seen));
-  record("beside the editor in a 24-row terminal, the view leaves the editor's rows free",
-         open(true, 24).pane.render(60).length <= 16 && open(true).pane.render(60).length <= 22,
-         String(open(true, 24).pane.render(60).length));
+  const tall = (o) => { o.pane.handleInput("\x1b[B"); return o.pane.render(60).length; };
+  const at = [24, 30, 45].map((rows) => [rows, tall(open(true, rows))]);
+  record("beside the editor, the view takes at most half the screen's rows",
+         at.every(([rows, lines]) => lines > 5 && lines <= rows / 2), JSON.stringify(at));
+  const d = open(true);
+  const first = tall(d);
+  d.tui.terminal.rows = 24;
+  record("a terminal made shorter at the same width gets a shorter view",
+         first > 12 && d.pane.render(60).length <= 12, JSON.stringify({ first, then: d.pane.render(60).length }));
+  const e = open(true);
+  const moved = planDoc(0);
+  moved.groups[0].role = "other";
+  moved.groups[1].role = "pinned";
+  e.pane.setDoc(moved);
+  record("with no plan picked, the view goes on to the plan the run moved to", /▶ second/.test(e.text()), e.text());
+  record("the keys fit the narrowest pane beside the editor",
+         /q close$/.test(strip(e.pane.render(45).at(-1))), strip(e.pane.render(45).at(-1)));
 }
 
 // 4. Widget runtime: TUI, RPC/print, poll, lifecycle, existing UI retention.
