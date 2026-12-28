@@ -27,6 +27,7 @@ def test_live_permissions_declare_only_choices_offered_at_launch(descriptor):
     assert len(tuple(live.choices)) == len(set(live.choices))
     assert PermissionPreset.PROVIDER_DEFAULT not in live.choices
     assert callable(live.apply)
+    assert live.note is None or (isinstance(live.note, str) and live.note)
 
 
 def test_codex_declares_the_three_explicit_modes():

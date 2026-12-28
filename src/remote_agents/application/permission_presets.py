@@ -147,9 +147,10 @@ class PermissionSettings:
         if declaration is None:
             return ()
         declared = set(declaration.choices)
-        note = getattr(declaration, "note", None)
         return tuple(
-            replace(choice, note=note) for choice in PERMISSION_CHOICES if choice.value in declared
+            replace(choice, note=declaration.note)
+            for choice in PERMISSION_CHOICES
+            if choice.value in declared
         )
 
     def changes_live(self, profile_id: ProfileId) -> bool:

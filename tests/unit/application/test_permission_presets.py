@@ -98,6 +98,8 @@ def test_the_string_schema_and_typed_choices_have_the_same_closed_values():
 
 
 class _DeclaredLive:
+    note = None
+
     def __init__(self, choices):
         self.choices = tuple(choices)
 

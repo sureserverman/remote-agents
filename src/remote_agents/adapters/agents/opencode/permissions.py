@@ -104,6 +104,7 @@ class OpenCodeLivePermissions:
     """
 
     choices = _LIVE_CHOICES
+    note = None
 
     def __init__(
         self,

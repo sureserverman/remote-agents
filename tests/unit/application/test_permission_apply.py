@@ -111,6 +111,8 @@ class FakeServer:
 class FakeLive:
     """A session-addressed live applier, in memory."""
 
+    note = None
+
     def __init__(self) -> None:
         self.choices = (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
         self.calls: list[tuple[SessionId, PermissionPreset]] = []

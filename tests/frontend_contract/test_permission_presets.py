@@ -114,6 +114,7 @@ class _Live:
         PermissionPreset.ASK,
         PermissionPreset.FULL_ACCESS,
     )
+    note = None
 
     async def apply(self, session_id, preset) -> LivePermissionOutcome:
         return LivePermissionOutcome.done()

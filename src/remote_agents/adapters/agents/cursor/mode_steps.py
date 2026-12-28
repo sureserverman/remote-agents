@@ -64,6 +64,13 @@ _TARGET = {
     PermissionPreset.ASK: GrokMode.AGENT,
     PermissionPreset.APPROVE_FOR_ME: GrokMode.AUTO_REVIEW,
 }
+_CYCLE_NEXT = {
+    GrokMode.AGENT: GrokMode.PLAN,
+    GrokMode.PLAN: GrokMode.ASK,
+    GrokMode.ASK: GrokMode.AUTO_REVIEW,
+    GrokMode.AUTO_REVIEW: GrokMode.ALWAYS_APPROVE,
+    GrokMode.ALWAYS_APPROVE: GrokMode.AGENT,
+}
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _SGR = re.compile(r"\x1b\[([0-9;:]*)m")
@@ -292,28 +299,49 @@ async def step_to_mode(
     start = mode
     pressed = 0
     last_from: GrokMode | None = None
+
+    def refused(
+        reason: str, here: GrokMode | None, *, retryable_flag: bool = True
+    ) -> LivePermissionOutcome:
+        # Grok saves each landing mode to `$GROK_HOME/config.toml`, and the cycle from
+        # auto-review to Agent passes through always-approve (Full access, launch-only). A
+        # failure while there must keep retrying, never stand as a non-retryable failure with
+        # the owner's default left on always-approve.
+        if here is GrokMode.ALWAYS_APPROVE:
+            return LivePermissionOutcome.refused(
+                f"{reason}; the pane is in always-approve and Grok saved always-approve as "
+                "its default",
+                retryable=True,
+            )
+        if here is None and last_from is GrokMode.AUTO_REVIEW:
+            return LivePermissionOutcome.refused(
+                f"{reason}; the last press may have left always-approve saved as Grok's default",
+                retryable=True,
+            )
+        return LivePermissionOutcome.refused(reason, retryable=retryable_flag)
+
     while True:
         screen = await pane.screen(session_id)
         if screen is None:
-            return LivePermissionOutcome.refused("its pane could not be read")
+            return refused("its pane could not be read", None)
         label, _line = _mode_line(screen)
         if label is None:
-            return LivePermissionOutcome.refused("its mode line could not be read")
+            return refused("its mode line could not be read", None)
+        here = _mode_from_label(label)
         idle = await _pane_idle(pane, session_id)
         if idle is False:
-            return LivePermissionOutcome.refused(_screen_refusal(screen) or "the pane is not idle")
+            return refused(_screen_refusal(screen) or "the pane is not idle", here)
         if idle is None:
             refusal = _screen_refusal(screen)
             if refusal is not None:
-                return LivePermissionOutcome.refused(refusal)
-        here = _mode_from_label(label)
+                return refused(refusal, here)
         if here is None:
             if pressed:
                 restored = await _restore(pane, session_id, start, label, sleep)
                 reason = f"the mode line showed a mode this service does not know: {label}"
                 if not restored:
                     reason += "; it could not be stepped back"
-                return LivePermissionOutcome.refused(reason, retryable=False)
+                return refused(reason, None, retryable_flag=False)
             return LivePermissionOutcome.refused(
                 f"the mode line showed a mode this service does not know: {label}",
                 retryable=False,
@@ -321,15 +349,13 @@ async def step_to_mode(
         if here is target:
             return LivePermissionOutcome.done()
         if pressed and here is last_from:
-            return LivePermissionOutcome.refused("the mode did not change after Shift+Tab")
+            return refused("the mode did not change after Shift+Tab", here)
         if here is start and pressed:
-            return LivePermissionOutcome.refused(
-                f"the mode did not reach {target.value}", retryable=False
-            )
+            return refused(f"the mode did not reach {target.value}", here, retryable_flag=False)
         if pressed >= MAX_PRESSES:
-            return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
+            return refused("the mode did not settle", here, retryable_flag=False)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
-            return LivePermissionOutcome.refused("the pane changed before the key could be sent")
+            return refused("the pane changed before the key could be sent", here)
         last_from = here
         pressed += 1
         await sleep(STEP_SETTLE_SECONDS)

@@ -314,6 +314,7 @@ class ClaudeLivePermissions:
     """Claude's live choices and their guarded Shift+Tab applier."""
 
     choices = LIVE_CHOICES
+    note = None
 
     def __init__(
         self,

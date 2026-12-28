@@ -295,6 +295,36 @@ async def test_stepper_refuses_a_stale_capture_that_shows_the_mode_pressed_from(
     assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
 
 
+async def test_a_hold_in_always_approve_is_retryable_and_names_the_saved_default() -> None:
+    class BusyAfterFirstPress(FakePane):
+        async def pane_idle(self, _session_id):
+            return not self.presses
+
+    pane = BusyAfterFirstPress([_mode("auto_review"), _mode("always_approve")])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and outcome.retryable
+    assert "always-approve" in (outcome.reason or "")
+    assert "saved" in (outcome.reason or "")
+    assert [key for key, _ in pane.presses] == ["BTab"]
+    assert read_mode(pane.screens[0]) is GrokMode.ALWAYS_APPROVE
+
+
+async def test_a_refused_second_press_in_always_approve_is_retryable_and_names_it() -> None:
+    class RefusesSecondPress(FakePane):
+        async def press_when(self, _session_id, key, allowed) -> bool:
+            if self.presses:
+                return False
+            return await super().press_when(_session_id, key, allowed)
+
+    pane = RefusesSecondPress([_mode("auto_review"), _mode("always_approve")])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and outcome.retryable
+    assert "always-approve" in (outcome.reason or "")
+    assert "saved" in (outcome.reason or "")
+    assert len(pane.presses) == 1
+    assert read_mode(pane.screens[0]) is GrokMode.ALWAYS_APPROVE
+
+
 async def test_stepper_refuses_an_unknown_starting_label_without_pressing() -> None:
     pane = FakePane([_unknown_mode_screen()])
     outcome = await _step(pane, APPROVE)

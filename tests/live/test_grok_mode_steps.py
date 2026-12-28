@@ -15,6 +15,7 @@ import contextlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,33 @@ pytestmark = pytest.mark.live_acceptance
 _ROOT = Path(__file__).resolve().parents[2]
 
 
+def _owner_config_bytes(path: Path, *, before: bool) -> bytes | None:
+    """The owner's file bytes when it is absent or a readable regular file; fail otherwise."""
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        pytest.fail(
+            f"BLOCKED: the owner's {path} cannot be read ({error}); "
+            "the live drill must prove it is unchanged",
+            pytrace=False,
+        )
+    if not stat.S_ISREG(info.st_mode):
+        pytest.fail(
+            f"BLOCKED: the owner's {path} is not a regular file",
+            pytrace=False,
+        )
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        which = "before" if before else "after"
+        pytest.fail(
+            f"BLOCKED: cannot read the owner's {path} {which} the drill ({error})",
+            pytrace=False,
+        )
+
+
 def test_a_running_grok_session_follows_steps_and_the_owner_config_is_unchanged(
     tmp_path: Path,
 ) -> None:
@@ -40,7 +68,7 @@ def test_a_running_grok_session_follows_steps_and_the_owner_config_is_unchanged(
         if shutil.which(needed) is None:
             pytest.fail(f"BLOCKED: executable_missing: {needed}", pytrace=False)
     owner_config = Path.home() / ".grok" / "config.toml"
-    owner_before = owner_config.read_bytes() if owner_config.exists() else None
+    owner_before = _owner_config_bytes(owner_config, before=True)
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     sockets = Path(tempfile.mkdtemp(prefix="ra-grmode-", dir="/tmp"))
@@ -67,7 +95,7 @@ def test_a_running_grok_session_follows_steps_and_the_owner_config_is_unchanged(
         )
     finally:
         shutil.rmtree(sockets, ignore_errors=True)
-    owner_after = owner_config.read_bytes() if owner_config.exists() else None
+    owner_after = _owner_config_bytes(owner_config, before=False)
     assert owner_after == owner_before, "the owner's ~/.grok/config.toml changed"
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
 

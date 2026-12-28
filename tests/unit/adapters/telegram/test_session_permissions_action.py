@@ -57,6 +57,8 @@ class _Setting:
 
 
 class _Live:
+    note = None
+
     def __init__(self, choices=_LIVE) -> None:
         self.choices = tuple(choices)
 

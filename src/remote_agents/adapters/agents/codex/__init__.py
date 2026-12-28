@@ -43,6 +43,7 @@ class _CodexLivePermissions:
         PermissionPreset.ASK,
         PermissionPreset.FULL_ACCESS,
     )
+    note = None
 
     def __init__(self, daemon: CodexThreadPermissions, context: LivePermissionsContext) -> None:
         self._daemon = daemon
