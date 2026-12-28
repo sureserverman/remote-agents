@@ -121,8 +121,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "launch_permissions": (UNSUPPORTED, "takes no permission mode as a launch argument"),
         "server_permissions": (SUPPORTED, "session rules, measured 2026-12-22 on 2.6.4"),
         "live_permissions": (
-            UNSUPPORTED,
-            "its session rules are set at launch; no live applier yet",
+            SUPPORTED,
+            "Ask and Full access changed on its running session rules, measured 2026-12-28",
         ),
         "ask_answers": (UNSUPPORTED, "its runtime control answers them"),
         "turn_interrupt": (UNSUPPORTED, "its runtime control interrupts (DEC-155)"),

@@ -8,7 +8,10 @@ from pathlib import Path
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
-from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
+from remote_agents.adapters.agents.opencode.permissions import (
+    OpenCodeLivePermissions,
+    OpenCodeSessionRules,
+)
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
@@ -165,6 +168,9 @@ def descriptor(
             PermissionPreset.PROVIDER_DEFAULT,
         ),
         server_permissions=OpenCodeSessionRules(),
+        # Ask me and Full access may be changed on a running session through its session rules;
+        # "Approve for me" is not a choice OpenCode has (BL-176).
+        live_permissions=OpenCodeLivePermissions,
         sessions=_sessions,
         usage=_usage(limits_switch, home),
         hooks="opencode",

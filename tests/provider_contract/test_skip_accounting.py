@@ -118,7 +118,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 66 -> 71 on 2026-12-28: `live_permissions` joined the capability set (backlog-sweep
     # Sub-plan 4 Task 1.1); codex declares it, the other five are UNSUPPORTED for now and
     # `test_permission_preset_contracts.py` drives it through `drive_or_skip`.
-    assert expected_skips() == 71, (
+    # 71 -> 70 the same day: OpenCode declared its live applier (Sub-plan 4 Task 2.2), so its
+    # skip became a driven contract test.
+    assert expected_skips() == 70, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )
