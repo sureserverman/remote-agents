@@ -473,8 +473,13 @@ for (const tick of [0, 1, 2]) {
   a.pane.setDoc(planDoc(1));
   const after = a.text();
   record("setDoc shows a ticked task and asks for a redraw",
-         /beta 1 \[open\]/.test(before) && /beta 1 \[done\]/.test(after) && a.tui.requested > asked,
+         /\[open\] Task 1\.1: beta 1\b/.test(before) && /\[done\] Task 1\.1: beta 1\b/.test(after) && a.tui.requested > asked,
          JSON.stringify({ before, after, asked, now: a.tui.requested }));
+  const long = planDoc(1);
+  long.details.bb.stages[0].tasks[0].title = "a title longer than the pane ".repeat(8);
+  a.pane.setDoc(long);
+  record("a title longer than the pane leaves the task's mark in view",
+         /\[done\] Task 1\.1: a title longer/.test(a.text()), a.text());
   record("setDoc keeps the selected plan by its id",
          /▶ second/.test(before) && /▶ second/.test(after)
          && (a.pane.setDoc({ ...planDoc(1), groups: [{ id: "new", name: "newer", role: "other",
@@ -486,7 +491,7 @@ for (const tick of [0, 1, 2]) {
   a.pane.setDoc(short);
   const shortened = a.text();
   record("setDoc keeps the scroll in range",
-         /beta 30/.test(bottom) && a.pane.scroll === 0 && /beta 1 \[done\]/.test(shortened),
+         /beta 30/.test(bottom) && a.pane.scroll === 0 && /\[done\] Task 1\.1: beta 1\b/.test(shortened),
          JSON.stringify({ scroll: a.pane.scroll, shortened }));
   a.pane.setDoc({ ...planDoc(1), groups: planDoc(1).groups.slice(0, 1) });
   record("a selected plan that is gone gives way to the one being executed", /▶ ⚙ first/.test(a.text()), a.text());

@@ -27,6 +27,7 @@ claude plugin install planning@staged-planning
 On Claude Code 2.1.288 or later the plugin also draws plan progress as a band above
 the prompt; its tests are pinned to 2.1.303. Elsewhere, `/planning:statusline` puts the
 bar in the status line. How the other hosts show the plan is in
+[docs/configuration.md](docs/configuration.md), and what each one supports is in
 [docs/host-matrix.md](docs/host-matrix.md). Claude Code does not auto-update a
 third-party marketplace: take a new release with `claude plugin update planning@staged-planning`.
 

@@ -91,13 +91,26 @@ export default Plugin.define({
         return `${key ? `${key} to scroll here · ` : ""}/plan-view close`;
       };
       const PlanPanel = (props: { panel: any }) => {
-        // OpenCode runs a panel's own keys only while the panel holds the keyboard.
+        // OpenCode runs a panel's own keys only while the panel holds the keyboard. The scroll
+        // keys are bound here too: given the keyboard beside the chat, the scrollbox itself
+        // never gets them (2.6.7).
+        let box: any;
+        const key = (id: string, bind: string, run: () => void) =>
+          ({ id: `staged-planning.plan-view.${id}`, bind, run });
         context.keymap.layer(() => ({
-          commands: [{ id: "staged-planning.plan-view.close", bind: "q", run: () => props.panel.close() }],
+          commands: [
+            key("close", "q", () => props.panel.close()),
+            key("up", "up", () => box?.scrollBy(-1)),
+            key("down", "down", () => box?.scrollBy(1)),
+            key("page-up", "pageup", () => box?.scrollBy(-0.5, "viewport")),
+            key("page-down", "pagedown", () => box?.scrollBy(0.5, "viewport")),
+            key("home", "home", () => box?.scrollTo(0)),
+            key("end", "end", () => box?.scrollTo(box.scrollHeight)),
+          ],
         }));
         return (
           <box flexGrow={1} minHeight={0} flexDirection="column">
-            <scrollbox flexGrow={1} minHeight={0} focused={props.panel.focused}>
+            <scrollbox ref={(el: any) => { box = el; }} flexGrow={1} minHeight={0}>
               <For each={paneRows(paneDoc(), props.panel.width - 2)}>
                 {(row) => (
                   <text>

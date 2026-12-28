@@ -285,7 +285,8 @@ export function detailLines(input: unknown, id?: string, width?: number): string
       add(`Stage ${number}:${name} (gate ${Number(stage.gate_checked) || 0}/${Number(stage.gate_total) || 0})`);
       for (const task of Array.isArray(stage.tasks) ? stage.tasks : []) {
         if (!task || typeof task !== "object") continue;
-        add(`  Task ${plainText(task.id) || "?"}: ${plainText(task.title)} [${statusWord(task.status)}]`);
+        // The mark leads: a long title is cut at the pane's edge.
+        add(`  [${statusWord(task.status)}] Task ${plainText(task.id) || "?"}: ${plainText(task.title)}`);
       }
     }
     const subplans = Array.isArray(detail.subplans) ? detail.subplans : [];
@@ -293,9 +294,10 @@ export function detailLines(input: unknown, id?: string, width?: number): string
       add("Sub-plans:");
       for (const sub of subplans) {
         if (!sub || typeof sub !== "object") continue;
-        add(`  Sub-plan ${sub.number ?? "?"}: ${plainText(sub.title)} [${statusWord(sub.status)}]`
-            + ` ${sub.name ? `(${plainText(sub.name)})` : ""}`
-            + (sub.done !== null && sub.done !== undefined ? ` ${sub.done}/${sub.total ?? "?"}` : ""));
+        add(`  [${statusWord(sub.status)}]`
+            + (sub.done !== null && sub.done !== undefined ? ` ${sub.done}/${sub.total ?? "?"}` : "")
+            + ` Sub-plan ${sub.number ?? "?"}: ${plainText(sub.title)}`
+            + (sub.name ? ` (${plainText(sub.name)})` : ""));
       }
     }
   } else {

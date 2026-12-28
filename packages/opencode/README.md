@@ -126,7 +126,7 @@ record landed where the records home says, and treat a missing one as a failed r
 
 ## What differs from the Claude Code build
 
-The progress bar draws above the prompt from the package's `plugins` entry, the same rows as in Claude Code's status line. In a session, `/plan-view` opens the whole plan beside the chat: every stage with its gate count and every task with its mark, following the run. `/plan-view` again closes it. In a terminal narrower than 108 columns it fills the screen, and `q` closes it. Continuing a run at
+The progress bar draws above the prompt from the package's `plugins` entry, the same rows as in Claude Code's status line. In a session, `/plan-view` opens the whole plan beside the chat: every stage with its gate count and every task with its mark, following the run. `Ctrl+X`, then `→` moves the keyboard to the panel to scroll it. `/plan-view` again closes it. In a terminal narrower than 108 columns it fills the screen, and `q` closes it. Continuing a run at
 the end of a turn is on by default (`OPENCODE_PLAN_CONTINUE=0` turns it off) and runs on OpenCode's idle hook. A design handoff is read from a local export only: OpenCode has no design tool.
 A handoff works as on every host: the same tool writes the `RESUME HERE` block and tells a
 supervisor (`ready`), and a session started with `--adopt-handoff <id>` verifies and accepts

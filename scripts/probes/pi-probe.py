@@ -1019,7 +1019,7 @@ def pane_beside(bed, bin_path, root, package, check):
             return
         s.slash("plan-view")
         got = s.until(opened, 8)
-        if not check(got and bed.column(got, PANE_STAGE) > 70 and bed.column(got, "Task 1.1: First thing [done]") > 70,
+        if not check(got and bed.column(got, PANE_STAGE) > 70 and bed.column(got, "[done] Task 1.1: First thing") > 70,
                      "/plan-view draws the stage and its tasks at the right of the screen", s.text()):
             return
         s.type("typed while open")
@@ -1027,7 +1027,7 @@ def pane_beside(bed, bin_path, root, package, check):
         check(0 <= bed.column(got, "typed while open") < 60 and opened(got),
               "typed text is in the editor while the pane is open", got)
         bed.tick(ws)
-        check(s.until("Second thing [done]", 6), "the tick shows within 6 s", s.text())
+        check(s.until("[done] Task 1.2: Second thing", 6), "the tick shows within 6 s", s.text())
         s.erase(len("typed while open"))
         s.slash("plan-view focus")
         check(s.until("q close", 5), "/plan-view focus gives the pane the keyboard", s.text())
@@ -1082,7 +1082,7 @@ def pane_centred(bed, bin_path, root, package, check):
                      "at 90 columns the centred overlay opens", s.text()):
             return
         bed.tick(ws)
-        check(s.until("Second thing [done]", 6), "the centred overlay shows the tick within 6 s", s.text())
+        check(s.until("[done] Task 1.2: Second thing", 6), "the centred overlay shows the tick within 6 s", s.text())
         s.keys("Escape")
         check(s.until(lambda t: PANE_STAGE not in t, 5), "Esc closes the centred overlay", s.text())
         s.type("typed after")

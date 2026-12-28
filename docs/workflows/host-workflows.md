@@ -113,16 +113,19 @@ session; every block is a draft pending observation until reviewed on the host.
      `python3 <planning-plugin>/scripts/statusline-install.py --install`; use `--chain`
      only to keep an existing custom status line and `--remove` to clear it.
   2. Open the whole plan beside the chat, on demand:
-     - OpenCode: `/plan-view` in an open session opens a panel; `/plan-view` again, or `q`
-       in the panel, closes it.
+     - Claude Code: `/plan-view` opens a pane.
+     - OpenCode: `/plan-view` in an open session opens a panel and leaves the keyboard in
+       the prompt; `Ctrl+X` then `→` gives the panel the keyboard to scroll, and `q` there or
+       `/plan-view` again closes it. Under 108 columns it fills the screen, with the keyboard.
      - Pi: `/plan-view` opens a pane and leaves the keyboard in the editor;
        `/plan-view focus` gives the pane the keyboard, Esc gives it back, and `q` in the
-       pane or `/plan-view` again closes it.
+       pane or `/plan-view` again closes it. Under 100 columns it is a centred overlay that
+       has the keyboard until Esc closes it.
      - Codex: `Ctrl+X` then `t`, down to `plan-view.md`, Enter opens the file in the
        sidebar. The run's first report links it; asked to show the plan, Codex opens it as
        a snapshot, which `Ctrl+X` then `s`, then Enter makes live.
      - Antigravity has no pane:
-       `python3 <planning-plugin>/scripts/plan-view.py --cwd <repo> --json` prints the plan.
+       `python3 <planning-plugin>/scripts/plan-view.py --cwd <repo>` prints the plan.
   3. Watch stage, task, progress bar and tail markers update from the shared core
      renderer. `[?]` Confirm the visual row and colours in the signed-in host UI.
 - **Outcome:** the host shows the current plan, stage, task and status, preserving any

@@ -136,6 +136,37 @@ def with_run(root, package, check):
         s.close()
 
 
+def beside(root, package, check):
+    """A plan longer than the screen, beside the chat: the keyboard goes to the panel on demand."""
+    s = start(root, "beside", package, bed.repo(root / "beside", more=bed.LONG))
+    try:
+        if not ready(s, check):
+            return
+        session(s)
+        s.until("Second thing", 15)
+        s.slash("plan-view")
+        if not check(s.until(STAGE, 8), "a long plan opens beside the chat", s.text()):
+            return
+        s.keys("C-x", "Right")
+        s.until("q close", 5)
+        s.keys("End")
+        check(s.until("Far thing 60", 3), "beside the chat, <leader>right then End scrolls the panel", s.text())
+        s.keys("Home")
+        check(s.until(STAGE, 3), "Home scrolls it back", s.text())
+        s.keys("Down", "Down", "Down", "Down")
+        check(s.until(lambda t: STAGE not in t, 3), "Down scrolls it a line at a time", s.text())
+        s.keys("Up", "Up", "Up", "Up")
+        check(s.until(STAGE, 3), "Up scrolls it back", s.text())
+        s.keys("PageDown")
+        check(s.until(lambda t: STAGE not in t and "Far thing 60" not in t, 3), "PageDown scrolls it part of the way", s.text())
+        s.keys("C-x", "Left")
+        s.type("typed after scrolling")
+        got = s.text()
+        check(0 <= bed.column(got, "typed after scrolling") < 60, "<leader>left gives the prompt the keyboard back", got)
+    finally:
+        s.close()
+
+
 def without_plan(root, package, check):
     s = start(root, "none", package, bed.repo(root / "none", plan=False))
     try:
@@ -190,8 +221,8 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="opencode-panel."))
     check = bed.Checks()
     try:
-        with ThreadPoolExecutor(3) as pool:
-            for f in [pool.submit(case, root, a.package.resolve(), check) for case in (with_run, without_plan, narrow)]:
+        with ThreadPoolExecutor(4) as pool:
+            for f in [pool.submit(case, root, a.package.resolve(), check) for case in (with_run, beside, without_plan, narrow)]:
                 f.result()
     except bed.BedError as e:
         print(f"opencode-panel-probe: {e}", file=sys.stderr)
