@@ -13,13 +13,21 @@
 // a shorter line is never stretched. A piece's colour is a <span> style, its `fg` a
 // `#rrggbb` and its `attributes` OpenTUI's dim bit. The logic is in progress-lines.ts,
 // where Node's test runner can reach it.
+//
+// /plan-view opens the whole plan in OpenCode's session panel, beside the chat (measured on
+// 2.6.7: the host gives it half of 170 columns, and the whole screen under 108). The panel
+// draws the document the bar's timer already reads; its rows come from pane-lines.ts. A
+// build with no session panels gets the bar and no command.
 import { Plugin } from "@opencode/plugin/tui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { fileURLToPath } from "node:url";
+import { paneRows, panelSupported } from "./pane-lines.ts";
 import { progressRows, readProgressDoc, type Span } from "./progress-lines.ts";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url)).replace(/\/+$/, "");
 const SLOT = "session.composer.top";
+const PANEL_SLOT = "session.panel";
+const PANEL = "staged-planning.plan";
 const EVERY_MS = 2000;
 // OpenTUI's text attribute bits (OT_ATTR_DIM in the 2.6.4 binary).
 const DIM = 2;
@@ -38,6 +46,8 @@ export default Plugin.define({
     // 0 until the box is laid out, which cuts nothing.
     const [width, setWidth] = createSignal(0);
     const rows = createMemo(() => progressRows(doc(), width()));
+    // The last document the renderer gave: a read that fails leaves the panel as it was.
+    const [paneDoc, setPaneDoc] = createSignal<unknown>(null);
     let busy = false;
     const folder = (): string => {
       const loc = context?.location;
@@ -49,7 +59,9 @@ export default Plugin.define({
       if (busy) return;
       busy = true;
       try {
-        setDoc(await readProgressDoc(folder(), PACKAGE_ROOT));
+        const next = await readProgressDoc(folder(), PACKAGE_ROOT);
+        setDoc(next);
+        if (next !== null) setPaneDoc(next);
       } finally {
         busy = false;
       }
@@ -73,6 +85,64 @@ export default Plugin.define({
         </Show>
       ),
     });
+    if (panelSupported(context)) {
+      const scrollHint = (): string => {
+        const key = context.keymap.shortcuts?.("pane.focus.right")?.[0];
+        return `${key ? `${key} to scroll here · ` : ""}/plan-view close`;
+      };
+      const PlanPanel = (props: { panel: any }) => {
+        // OpenCode runs a panel's own keys only while the panel holds the keyboard.
+        context.keymap.layer(() => ({
+          commands: [{ id: "staged-planning.plan-view.close", bind: "q", run: () => props.panel.close() }],
+        }));
+        return (
+          <box flexGrow={1} minHeight={0} flexDirection="column">
+            <scrollbox flexGrow={1} minHeight={0} focused={props.panel.focused}>
+              <For each={paneRows(paneDoc(), props.panel.width - 2)}>
+                {(row) => (
+                  <text>
+                    <For each={row}>{(s) => <span style={styleOf(s)}>{s.text}</span>}</For>
+                  </text>
+                )}
+              </For>
+            </scrollbox>
+            <text flexShrink={0}>
+              <span style={{ attributes: DIM }}>{props.panel.focused ? "↑/↓ scroll · q close" : scrollHint()}</span>
+            </text>
+          </box>
+        );
+      };
+      context.ui.slot({
+        append: PANEL_SLOT,
+        render: (panel: any) => (
+          <Show when={panel.name === PANEL}>
+            <PlanPanel panel={panel} />
+          </Show>
+        ),
+      });
+      context.keymap.layer(() => ({
+        mode: "global",
+        commands: [{
+          id: "staged-planning.plan-view",
+          title: "Plan view",
+          group: "Planning",
+          palette: true,
+          slash: { name: "plan-view" },
+          run: () => {
+            if (context.ui.panel.current()?.name === PANEL) {
+              context.ui.panel.close();
+            } else if (!context.ui.panel.open(PANEL)) {
+              context.ui.toast.show({ message: "Open a session to see the plan view", variant: "info" });
+            } else {
+              // OpenCode gives a panel it opens the keyboard. This is its own "Focus session
+              // pane" command, off while the panel fills the screen: beside the chat the
+              // person goes on typing, and full screen the panel keeps its keys.
+              context.keymap.dispatch?.("pane.focus.left");
+            }
+          },
+        }],
+      }));
+    }
     return () => clearInterval(timer);
   },
 });

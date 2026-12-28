@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Does /plan-view open the plan beside the chat in OpenCode's TUI, and follow the run?
+
+  python3 scripts/probes/opencode-panel-probe.py [--package <dir>] [--keep]
+
+Runs the built packages/opencode in the real OpenCode, in tmux at 170 columns, under a
+throwaway HOME with no sign-in and no model call. A helper plugin made here adds
+/probe-session, which opens an empty session: the panel exists in a session only.
+
+  in a project with a run   /plan-view on the home screen shows a toast; in a session it
+                            opens the panel beside the chat with the stage and both task
+                            marks; typed text lands in the prompt while it is open; a tick
+                            in the plan shows within 6 s; a second /plan-view closes it
+  in a project with none    the panel reads "No plan in flight"
+  at 100 columns            the panel, opened from the command palette, fills the screen,
+                            scrolls to the plan's end, and q returns to the chat
+
+Exit: 0 all of it held, 1 something did not, 2 the bed could not be made, 3 NOT CHECKED
+(opencode is not installed).
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import pane_bed as bed
+
+HELPER = """\
+import { Plugin } from "@opencode/plugin/tui"
+
+export default Plugin.define({
+  id: "probe.session",
+  setup(context) {
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [{
+        id: "probe.session.open", title: "Open an empty session (probe)", group: "Probe",
+        palette: true, slash: { name: "probe-session" },
+        run: async () => {
+          const made = context.data.session.create({ location: context.location ?? context.data.location.default() })
+          await made.request
+          context.ui.router.navigate({ type: "session", sessionID: made.id })
+        },
+      }],
+    }))
+  },
+})
+"""
+STAGE = "Stage 1 — Draw the pane"
+TOAST = "Open a session to see the plan view"
+
+
+def start(root, name, package, ws, cols=170):
+    home = root / f"home-{name}"
+    conf = home / ".config/opencode"
+    helper = home / "helper"
+    for d in (conf, helper):
+        d.mkdir(parents=True)
+    (helper / "package.json").write_text(json.dumps(
+        {"name": "probe-session", "version": "0.0.1", "type": "module", "exports": {"./tui": "./tui.tsx"}}))
+    (helper / "tui.tsx").write_text(HELPER)
+    (conf / "opencode.json").write_text(json.dumps({"plugins": [str(package)]}))
+    (conf / "cli.json").write_text(json.dumps({"plugins": [str(helper)]}))
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TERM": "xterm-256color", "LANG": "C.UTF-8",
+           "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_FREE_MODELS": "1",
+           "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "1"}
+    return bed.Screen(f"oc-{name}", [shutil.which("opencode"), "--standalone"], ws, env, cols)
+
+
+def session(s):
+    """From the home screen into an empty session; the helper's command is the sign it is ready."""
+    s.slash("probe-session")
+
+
+def ready(s, check):
+    # The prompt takes keys a little before the plugins are in: wait for the command list.
+    for _ in range(12):
+        s.type("/plan-v")
+        found = s.until("Plan view", 1)
+        s.erase(7)
+        if found:
+            return True
+    return check(False, "/plan-view is offered on the home screen", s.text())
+
+
+def with_run(root, package, check):
+    ws = bed.repo(root / "run")
+    s = start(root, "run", package, ws)
+    try:
+        if not ready(s, check):
+            return
+        s.slash("plan-view")
+        got = s.until(TOAST, 5)
+        check(got, "on the home screen /plan-view shows the toast", s.text())
+        s.until(lambda t: TOAST not in t, 12)
+        session(s)
+        if not check(s.until("Second thing", 15), "an empty session opened, with the bar above its prompt", s.text()):
+            return
+        s.slash("plan-view")
+        got = s.until(STAGE, 8)
+        if not check(got, "/plan-view in a session draws the stage heading", s.text()):
+            return
+        check(bed.column(got, STAGE) > 60, "the panel is beside the chat, not over it", got)
+        check((bed.mark(got, "First thing"), bed.mark(got, "Second thing")) == ("✔", "○"),
+              "both task marks are drawn", got)
+        s.type("typed while open")
+        got = s.text()
+        at = bed.column(got, "typed while open")
+        check(0 <= at < 60 and STAGE in got, "typed text lands in the prompt while the panel is open", got)
+        s.erase(len("typed while open"))
+        bed.tick(ws)
+        check(s.until(lambda t: bed.mark(t, "Second thing") == "✔", 6), "the tick shows within 6 s", s.text())
+        s.slash("plan-view")
+        check(s.until(lambda t: STAGE not in t, 5), "a second /plan-view closes the panel", s.text())
+    finally:
+        s.close()
+
+
+def without_plan(root, package, check):
+    s = start(root, "none", package, bed.repo(root / "none", plan=False))
+    try:
+        if not ready(s, check):
+            return
+        session(s)
+        s.until("nothing to wait for", 3)
+        s.slash("plan-view")
+        check(s.until("No plan in flight", 10), "with no plan in flight the panel says so", s.text())
+    finally:
+        s.close()
+
+
+def narrow(root, package, check):
+    s = start(root, "narrow", package, bed.repo(root / "narrow", more=bed.LONG), cols=100)
+    try:
+        if not ready(s, check):
+            return
+        session(s)
+        s.until("Second thing", 15)
+        s.keys("C-p")
+        s.type("Plan view")
+        s.until("Planning", 3)
+        s.keys("Enter")
+        got = s.until(STAGE, 8)
+        if not check(got and bed.column(got, STAGE) < 20, "at 100 columns the panel fills the screen", s.text()):
+            return
+        s.keys("End")
+        check(s.until("Far thing 60", 3), "the panel scrolls to the plan's last task", s.text())
+        s.keys("q")
+        check(s.until(lambda t: "Far thing" not in t, 5), "q in the panel returns to the chat", s.text())
+    finally:
+        s.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--package", type=Path, default=bed.REPO / "packages/opencode")
+    ap.add_argument("--keep", action="store_true", help="leave the scratch folder")
+    a = ap.parse_args()
+    if not shutil.which("opencode"):
+        print("NOT CHECKED: opencode is not installed")
+        return 3
+    if not shutil.which("tmux"):
+        print("opencode-panel-probe: tmux is required", file=sys.stderr)
+        return 2
+    root = Path(tempfile.mkdtemp(prefix="opencode-panel."))
+    check = bed.Checks()
+    try:
+        with ThreadPoolExecutor(3) as pool:
+            for f in [pool.submit(case, root, a.package.resolve(), check) for case in (with_run, without_plan, narrow)]:
+                f.result()
+    except bed.BedError as e:
+        print(f"opencode-panel-probe: {e}", file=sys.stderr)
+        return 2
+    finally:
+        if a.keep:
+            print(f"kept: {root}")
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    print("opencode-panel-probe: " + (f"{check.failed} failed" if check.failed else "every check held"))
+    return 1 if check.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
