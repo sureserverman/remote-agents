@@ -13,6 +13,7 @@ import fcntl
 import subprocess
 import sys
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,7 @@ class FakePane:
         after_open: str = OFF,
         idle: bool = True,
         session: SessionId | None = SESSION,
+        temporary: SessionId | None = None,
         transitions: dict[str, str] | None = None,
         slow: bool = False,
     ) -> None:
@@ -62,6 +64,7 @@ class FakePane:
         self.after_open = after_open
         self.idle = idle
         self.session = session
+        self.temporary = temporary
         self.transitions = dict(transitions or {})
         self.slow = slow
         self.keys: list[str] = []
@@ -69,17 +72,30 @@ class FakePane:
         self.reads = 0
         self._active = 0
         self.max_active = 0
+        self.temporary_opened = 0
+        self.temporary_closed = 0
+
+    def _session(self, session_id: SessionId) -> None:
+        assert session_id in {self.session, self.temporary}
 
     async def idle_session(self) -> SessionId | None:
         return self.session
 
+    @asynccontextmanager
+    async def temporary_session(self):
+        self.temporary_opened += 1
+        try:
+            yield self.temporary
+        finally:
+            self.temporary_closed += 1
+
     async def screen(self, session_id: SessionId) -> str | None:
-        assert session_id == SESSION
+        self._session(session_id)
         self.reads += 1
         return self.screen_text
 
     async def pane_idle(self, session_id: SessionId) -> bool:
-        assert session_id == SESSION
+        self._session(session_id)
         return self.idle
 
     async def _enter(self) -> None:
@@ -92,7 +108,7 @@ class FakePane:
             self._active -= 1
 
     async def open_command_menu(self, session_id: SessionId, command, allowed, between) -> bool:
-        assert session_id == SESSION
+        self._session(session_id)
         await self._enter()
         if not allowed(self.screen_text):
             self.refused.append("open")
@@ -107,7 +123,7 @@ class FakePane:
         return True
 
     async def press_when(self, session_id: SessionId, key: str, allowed) -> bool:
-        assert session_id == SESSION
+        self._session(session_id)
         await self._enter()
         if not allowed(self.screen_text):
             self.refused.append(key)
@@ -290,7 +306,7 @@ async def test_an_unexpected_state_after_enter_is_reported_and_the_panel_is_clos
 # --- the pane it may use --------------------------------------------------------------------
 
 
-async def test_no_idle_session_opens_nothing_and_says_so() -> None:
+async def test_no_idle_session_opens_nothing_when_no_temporary_pane_can_start() -> None:
     pane = FakePane(session=None)
     control = _control(pane)
 
@@ -299,6 +315,57 @@ async def test_no_idle_session_opens_nothing_and_says_so() -> None:
     assert status.connection is HostConnection.UNREACHABLE
     assert "idle" in (status.reason or "").lower()
     assert pane.keys == []
+    assert pane.temporary_opened == 1 and pane.temporary_closed == 1
+
+
+async def test_no_idle_session_uses_a_temporary_pane_and_closes_it() -> None:
+    temp = SessionId.new()
+    pane = FakePane(
+        session=None,
+        temporary=temp,
+        after_open=OFF,
+        transitions={"Enter": CONNECTED},
+    )
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.temporary_opened == 1 and pane.temporary_closed == 1
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+
+
+async def test_a_temporary_pane_is_used_without_touching_an_idle_one_and_is_closed_on_refusal() -> (
+    None
+):
+    idle = FakePane(session=SESSION, after_open=OFF, transitions={"Enter": CONNECTED})
+    control = _control(idle)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert idle.temporary_opened == 0 and idle.temporary_closed == 0
+
+    temp = SessionId.new()
+    refusing = FakePane(
+        session=None,
+        temporary=temp,
+        after_open=OFF.replace("Off", "Maybe"),
+    )
+    status = await _control(refusing).set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert refusing.temporary_opened == 1 and refusing.temporary_closed == 1
+    assert refusing.keys == ["/remote", "Enter"]
+
+
+async def test_an_unwired_control_says_so_without_a_key() -> None:
+    control = GrokRemoteControl()
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "wired" in (status.reason or "").lower()
 
 
 async def test_a_non_idle_pane_gets_no_key() -> None:
@@ -393,3 +460,4 @@ async def test_grok_has_no_pairing_code_to_mint() -> None:
     control = _control(FakePane())
     with pytest.raises(ProviderUnavailable):
         await control.pair()
+

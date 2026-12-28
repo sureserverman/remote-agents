@@ -59,6 +59,10 @@ from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.schedule_store import SQLiteScheduleStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+from remote_agents.adapters.tmux.control_pane import (
+    PanelControlPane,
+    TemporaryPaneSettings,
+)
 from remote_agents.adapters.workflow.roots import acceptable_root
 from remote_agents.application.backend import Backend
 from remote_agents.application.cli_generations import GenerationBinder
@@ -744,6 +748,7 @@ def compose_backend(
         folder_for=folders.folder_for,
         generation_of=SQLiteCliGenerations(connection).generation_of,
     )
+    _bind_control_panes(descriptors, runtime, paths)
     registered = {str(descriptor.profile_id) for descriptor in descriptors}
     curated = {definition.executable for definition in closed_profiles()}
     if registered != curated:
@@ -1098,6 +1103,49 @@ def _schedule_composers(descriptors) -> dict[str, object]:
         )
         for profile in closed_profiles()
     }
+
+
+def _bind_control_panes(descriptors, runtime, paths: ProductionPaths) -> None:
+    """Bind each panel-driven host switch to the one pane adapter built from the runtime.
+
+    A provider's descriptor is built before the runtime exists, so its switch declares a
+    late-bound control. Here, where the terminal, gateway, executable and curated environment
+    are all known, it gets the pane adapter: idle managed panes first, and one short-lived
+    pane of its own on a private tmux server when none is open.
+    """
+    terminal = getattr(runtime, "terminal", None)
+    gateway = getattr(runtime, "gateway", None)
+    executables = getattr(runtime, "executables", {})
+    environment = getattr(runtime, "environment", {})
+    if terminal is None or gateway is None:
+        return
+    for descriptor in descriptors:
+        decoration = descriptor.remote_control
+        if decoration is None:
+            continue
+        bind = getattr(decoration.control, "bind_pane", None)
+        if not callable(bind):
+            continue
+        executable = executables.get(descriptor.profile_id)
+        if executable is None:
+            continue
+        temp_environment = dict(environment)
+        if descriptor.program is not None:
+            temp_environment.update(descriptor.program.environment)
+        temp_environment.setdefault("TERM", "xterm-256color")
+        folder = paths.state_directory / "remote-control"
+        pane = PanelControlPane(
+            terminal=terminal,
+            profile_id=descriptor.profile_id,
+            descriptor=descriptor,
+            temporary=TemporaryPaneSettings(
+                socket_name=f"{gateway.socket_name}-control",
+                working_directory=folder / str(descriptor.profile_id),
+                argv=(str(executable),),
+                environment=temp_environment,
+            ),
+        )
+        bind(pane, lock=folder / f"{descriptor.profile_id}.lock")
 
 
 def _host_remote_controls(

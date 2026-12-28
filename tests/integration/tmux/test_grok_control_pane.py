@@ -1,0 +1,258 @@
+"""A panel-driven host switch started in a temporary Grok pane on a real tmux server.
+
+The program is a stand-in that draws the measured Grok screens and answers only the panel's
+own keys. The temporary server is the product's own socket name, owned by this test run, so
+the test also proves the pane is a window of its own and leaves no server behind.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from owned_sockets import owned_socket
+
+from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+from remote_agents.adapters.agents.registry import (
+    profile_composers,
+    profile_trust_dialogs,
+    provider_descriptors,
+)
+from remote_agents.adapters.tmux.control_pane import (
+    PanelControlPane,
+    TemporaryPaneSettings,
+)
+from remote_agents.adapters.tmux.gateway import TmuxGateway
+from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
+from remote_agents.domain.models import ProfileId
+from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+
+_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "grok_migration"
+_PROFILE = ProfileId("cursor-agent")
+
+_FAKE_GROK = """\
+import os, sys, termios, time, tty
+from pathlib import Path
+
+fixtures = Path(os.environ["FAKE_FIXTURES"])
+keys_log = Path(os.environ["FAKE_KEYS_LOG"])
+mode = os.environ.get("FAKE_MODE", "panel")
+
+
+def show(name: str) -> None:
+    sys.stdout.write("\\x1b[2J\\x1b[H")
+    text = (fixtures / name).read_text(encoding="utf-8").rstrip("\\n")
+    sys.stdout.write(text.replace("\\n", "\\r\\n"))
+    sys.stdout.flush()
+
+
+fd = sys.stdin.fileno()
+old = termios.tcgetattr(fd)
+tty.setraw(fd)
+try:
+    if mode == "trust":
+        show("remote_trust_120.txt")
+        while True:
+            time.sleep(1)
+    if mode == "signed_out":
+        show("throwaway_home/signed_out_idle.txt")
+        while True:
+            time.sleep(1)
+    show("signed_in_idle_100.txt")
+    state = "idle"
+    buf = ""
+    while True:
+        raw = os.read(fd, 1)
+        if not raw:
+            break
+        with keys_log.open("ab") as log:
+            log.write(raw)
+        char = raw.decode("utf-8", "ignore")
+        if state == "idle":
+            if char in "\\r\\n":
+                if buf == "/remote":
+                    show("remote_off_120.txt")
+                    state = "panel_off"
+                buf = ""
+            elif char == "\\x1b":
+                buf = ""
+            else:
+                buf += char
+                if buf == "/remote":
+                    show("remote_menu_120.txt")
+                    state = "menu"
+        elif state == "menu":
+            if char in "\\r\\n":
+                show("remote_off_120.txt")
+                state = "panel_off"
+                buf = ""
+            elif char == "\\x1b":
+                show("signed_in_idle_100.txt")
+                state = "idle"
+                buf = ""
+        elif state == "panel_off":
+            if char in "\\r\\n":
+                show("remote_connected_120.txt")
+                state = "panel_connected"
+            elif char == "\\x1b":
+                show("signed_in_idle_100.txt")
+                state = "idle"
+        elif state == "panel_connected":
+            if char == "x":
+                show("remote_remove_confirm_120.txt")
+                state = "confirm"
+            elif char in "\\r\\n":
+                show("remote_paused_120.txt")
+                state = "paused"
+            elif char == "\\x1b":
+                show("signed_in_idle_100.txt")
+                state = "idle"
+        elif state == "confirm":
+            if char in "\\r\\n":
+                show("remote_off_after_remove_120.txt")
+                state = "panel_off"
+            elif char == "\\x1b":
+                show("remote_connected_120.txt")
+                state = "panel_connected"
+finally:
+    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+"""
+
+
+def _descriptor():
+    return next(d for d in provider_descriptors() if d.profile_id == _PROFILE)
+
+
+def _terminal(socket: str) -> TmuxTerminal:
+    gateway = TmuxGateway(socket, AsyncTmuxRunner())
+    return TmuxTerminal(
+        gateway,
+        {},
+        {},
+        startup_timeout=1,
+        composers=profile_composers(),
+        trust_dialogs=profile_trust_dialogs(),
+    )
+
+
+def _pane(tmp_path: Path, *, mode: str = "panel", verify=None):
+    script = tmp_path / "fake_grok.py"
+    script.write_text(_FAKE_GROK, encoding="utf-8")
+    keys_log = tmp_path / "keys.bin"
+    home = tmp_path / "home"
+    home.mkdir()
+    managed = owned_socket("managed")
+    control_socket = owned_socket("control")
+    environment = {
+        "HOME": str(home),
+        "PATH": os.environ.get("PATH", os.defpath),
+        "TERM": "xterm-256color",
+        "FAKE_FIXTURES": str(_FIXTURES),
+        "FAKE_KEYS_LOG": str(keys_log),
+        "FAKE_MODE": mode,
+    }
+    settings = TemporaryPaneSettings(
+        socket_name=control_socket,
+        working_directory=tmp_path / "state" / "remote-control" / "cursor-agent",
+        argv=(sys.executable, str(script)),
+        environment=environment,
+        verify=verify or _always_verified,
+        ready_seconds=10.0,
+    )
+    descriptor = _descriptor()
+    pane = PanelControlPane(
+        terminal=_terminal(managed),
+        profile_id=_PROFILE,
+        descriptor=descriptor,
+        temporary=settings,
+    )
+    return pane, control_socket, keys_log, managed, settings.working_directory
+
+
+async def _always_verified(_pid: int) -> bool:
+    return True
+
+
+def _session_exists(socket: str) -> bool:
+    completed = subprocess.run(
+        ("tmux", "-L", socket, "has-session", "-t", "=control"),
+        capture_output=True,
+        timeout=5,
+    )
+    return completed.returncode == 0
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_no_idle_session_starts_one_pane_switches_and_closes_it(tmp_path: Path) -> None:
+    pane, control_socket, keys_log, managed, folder = _pane(tmp_path)
+    control = GrokRemoteControl(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert folder.is_dir(), "one fixed folder under the state directory"
+    assert not _session_exists(control_socket), "the temporary pane was closed"
+    keys = keys_log.read_bytes()
+    assert b"/remote" in keys
+    assert keys.count(b"\r") == 2, "menu Enter and the switch Enter"
+    assert b"\x1b" in keys, "the panel was closed with Escape"
+    assert b"F2" not in keys
+    # No prompt was typed: every byte is one of the panel's own keys.
+    assert set(keys) <= set(b"/remote\rx\x1b")
+    from remote_agents.adapters.tmux.gateway import TmuxInventory
+
+    inventory = await TmuxGateway(managed, AsyncTmuxRunner()).inventory()
+    assert inventory == TmuxInventory((), ()), "the temporary pane is no managed session"
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_a_trust_screen_is_reported_answered_by_nothing_and_closed(tmp_path: Path) -> None:
+    pane, control_socket, keys_log, _managed, folder = _pane(tmp_path, mode="trust")
+    control = GrokRemoteControl(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "trust this folder" in (status.reason or "")
+    assert not keys_log.exists() or keys_log.read_bytes() == b""
+    assert not _session_exists(control_socket)
+    assert folder.is_dir()
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_a_signed_out_screen_is_reported_and_closed(tmp_path: Path) -> None:
+    pane, control_socket, keys_log, _managed, _folder = _pane(tmp_path, mode="signed_out")
+    control = GrokRemoteControl(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "signed out" in (status.reason or "")
+    assert not keys_log.exists() or keys_log.read_bytes() == b""
+    assert not _session_exists(control_socket)
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_a_failed_reading_leaves_no_temporary_pane_running(tmp_path: Path) -> None:
+    pane, control_socket, _keys_log, _managed, _folder = _pane(tmp_path)
+
+    async def refuse(_pid: int) -> bool:
+        return False
+
+    pane._temporary = TemporaryPaneSettings(
+        socket_name=pane._temporary.socket_name,
+        working_directory=pane._temporary.working_directory,
+        argv=pane._temporary.argv,
+        environment=pane._temporary.environment,
+        verify=refuse,
+        ready_seconds=0.5,
+    )
+    control = GrokRemoteControl(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert not _session_exists(control_socket), "a failed reading must leave no pane running"
