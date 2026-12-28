@@ -310,6 +310,11 @@ class SessionPermissions:
             return "the session is not running"
         state = await self.bindings.state(session_id)
         if state is None:
+            # A session-addressed live agent can take its first change even when it predates
+            # live changes: the pass seeds a row and applies the pick. A thread-addressed one
+            # (Codex) without a row was launched with flags, off its shared daemon.
+            if not self.settings.restores_on_failure(record.profile_id):
+                return None
             launched = await self.bindings.for_session(session_id)
             flags = launched is not None and launched is not PermissionPreset.PROVIDER_DEFAULT
             return (
@@ -350,25 +355,32 @@ class SessionPermissions:
             )
         state = await self.bindings.state(session_id)
         if state is None:
-            return PermissionChange(False, preset, "the session has ended")
-        if state.failure is None and state.applied is not state.requested:
-            # An apply is under way: the launch's own, or another surface's change. Changing
-            # over it would make that request the one a failure restores, a preset nobody
-            # saw confirmed. One change at a time: the earlier preset is then what was applied.
-            return PermissionChange(
-                False, preset, "its permissions are still being applied; try again shortly"
-            )
-        earlier = state.requested
-        if earlier is preset and state.failure is None:
-            # Already asked for and confirmed. Nothing is touched: forcing a fresh apply could
-            # turn a working pane into a standing failure with nothing to restore. After a
-            # server restart the pass applies it again by itself.
-            return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
-        try:
-            # A re-pick of a mode whose apply failed clears the failure: the pass retries it.
-            await self.bindings.set_requested(session_id, preset)
-        except LookupError:
-            return PermissionChange(False, preset, "the session has ended")
+            try:
+                await self.bindings.seed_requested(session_id, preset)
+            except LookupError:
+                return PermissionChange(False, preset, "the session has ended")
+            earlier = preset
+        else:
+            if state.failure is None and state.applied is not state.requested:
+                # An apply is under way: the launch's own, or another surface's change. Changing
+                # over it would make that request the one a failure restores, a preset nobody
+                # saw confirmed. One change at a time: the earlier preset is then what was
+                # applied.
+                return PermissionChange(
+                    False, preset, "its permissions are still being applied; try again shortly"
+                )
+            earlier = state.requested
+            if earlier is preset and state.failure is None:
+                # Already asked for and confirmed. Nothing is touched: forcing a fresh apply
+                # could turn a working pane into a standing failure with nothing to restore.
+                # After a server restart the pass applies it again by itself.
+                return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
+            try:
+                # A re-pick of a mode whose apply failed clears the failure: the pass retries
+                # it.
+                await self.bindings.set_requested(session_id, preset)
+            except LookupError:
+                return PermissionChange(False, preset, "the session has ended")
         try:
             return await self._await_outcome(
                 session_id,

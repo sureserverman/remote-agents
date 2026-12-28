@@ -61,6 +61,14 @@ class PermissionBindings(Protocol):
         """Raises `LookupError` for a session with no state: its request cannot be kept."""
         ...
 
+    async def seed_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
+        """Start a state row for a session launched before a live change was recorded.
+
+        The session-addressed first change has no earlier confirmed mode to restore; write
+        `preset` as the row's request so the pass applies it. A row that exists already keeps
+        any confirmation it has and only takes the new request."""
+        ...
+
     async def restore_requested(
         self, session_id: SessionId, preset: PermissionPreset, *, replacing: PermissionPreset
     ) -> bool:

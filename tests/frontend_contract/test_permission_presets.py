@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from html import unescape
+from types import SimpleNamespace
 
 import pytest
 import settings_page
@@ -828,6 +829,78 @@ async def test_a_default_the_agent_does_not_take_is_never_saved(every, entity):
     result = await bot._reply_for("settings.permissions.set", entity, token="old", message_id=1)
     assert "no longer available" in result["text"]
     assert [await every.read(agent) for agent in AGENTS] == before
+
+
+async def test_both_surfaces_offer_opencodes_two_choices_on_a_pre_release_session(tmp_path):
+    """No state row yet: the detail draws Permissions and the picker lists exactly Ask and Full."""
+    from tui_feedback import status
+
+    (opencode,) = [one for one in provider_descriptors() if str(one.profile_id) == "opencode"]
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    live = opencode.live_permissions(
+        SimpleNamespace(
+            activity_directory=tmp_path,
+            pane=None,
+            present_conversation=None,
+            servers={},
+        )
+    )
+    settings = PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles={opencode.profile_id: opencode.permission_presets},
+        names={opencode.profile_id: opencode.name},
+        live_permissions={opencode.profile_id: live},
+    )
+
+    class Existing(Sessions):
+        def __init__(self):
+            super().__init__()
+            self.record = replace(
+                self.record,
+                profile_id=opencode.profile_id,
+                display=SessionDisplayIdentity("fixture", "OpenCode", "regular", 1),
+            )
+
+        async def list_sessions(self):
+            return (self.record,)
+
+    sessions = Existing()
+    profiles = (ProfileAvailability("opencode", True),)
+    bot = build_private_bot(
+        7,
+        11,
+        backend=backend(settings, sessions),
+        profiles=profiles,
+        names={"opencode": "OpenCode"},
+    )
+    detail = await bot.sessions._detail_reply(str(sessions.record.session_id))
+    detail_labels = [unpadded(item.text) for row in detail.keyboard for item in row]
+    assert any(label.endswith("Permissions") for label in detail_labels)
+    assert "not known until changed" in unescape(detail.text)
+
+    question = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
+    offered = [
+        unpadded(button.text).removesuffix(" ✓") for row in question.keyboard for button in row
+    ]
+    assert "Ask me" in offered and "Full access" in offered
+    assert "Approve for me" not in offered
+
+    app = RemoteAgentsTui(replace(app_for(settings, sessions)._services, profiles=profiles))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+        assert "Permissions" in rows
+        assert "not known until changed" in status(app)
+        await app.screen.choose("permissions")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        keys = [choices.get_option_at_index(i).id for i in range(choices.option_count)]
+        assert "ask" in keys and "full_access" in keys
+        assert "approve_for_me" not in keys
 
 
 async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(every):

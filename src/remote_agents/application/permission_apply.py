@@ -110,11 +110,14 @@ def permission_state_line(
     *,
     changes_live: bool = True,
     agent_label: str | None = None,
+    retries_failure: bool = False,
 ) -> str | None:
     """What session inspection says about the preset on the server, on both surfaces, or None
     when there is nothing to say. `launched_with` is the launch snapshot. An agent told at launch
     (`changes_live` False) has no server to confirm anything, so its launch choice says it all.
-    `agent_label` is the session's display name, which the held and failed sentences carry."""
+    `agent_label` is the session's display name, which the held and failed sentences carry.
+    `retries_failure` says a refusal is kept for the next pass (a session-addressed live
+    change) instead of standing as a failure (a thread-addressed change restores instead)."""
     if not changes_live:
         return None
     if state is None:
@@ -125,11 +128,18 @@ def permission_state_line(
             return None
         return "not known until changed"
     if state.failure is not None:
-        outcome = (
-            f"{agent_label} permissions change failed: {state.failure}"
-            if agent_label is not None
-            else f"not applied: {state.failure}"
-        )
+        if retries_failure:
+            outcome = (
+                f"{agent_label} permissions change is held: {state.failure}"
+                if agent_label is not None
+                else f"held: {state.failure}"
+            )
+        else:
+            outcome = (
+                f"{agent_label} permissions change failed: {state.failure}"
+                if agent_label is not None
+                else f"not applied: {state.failure}"
+            )
         if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
             outcome += "; act in the pane"
     elif state.requested is PermissionPreset.PROVIDER_DEFAULT:
@@ -157,6 +167,7 @@ def permission_inspection_fact(
     *,
     changes_live: bool,
     agent_label: str,
+    retries_failure: bool = False,
 ) -> str:
     """The sentence both surfaces show on a session's page about its permissions."""
     if launched_with is None:
@@ -164,7 +175,11 @@ def permission_inspection_fact(
     else:
         fact = f"Launch permissions: {permission_label(launched_with)} (requested at launch)"
     applied = permission_state_line(
-        launched_with, state, changes_live=changes_live, agent_label=agent_label
+        launched_with,
+        state,
+        changes_live=changes_live,
+        agent_label=agent_label,
+        retries_failure=retries_failure,
     )
     if applied is None:
         return fact
@@ -366,6 +381,9 @@ class PermissionApplyPass:
         self._attempts: dict[str, _Attempt] = {}
         #: The server a standing failure was recorded under, None when it could not be read.
         self._failed_under: dict[str, str | None] = {}
+        #: Session-addressed refusals that another pass cannot clear: requested preset and its
+        #: reason. Cleared by a success or a new request.
+        self._live_standing: dict[str, tuple[PermissionPreset, str]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         #: The thread each session was last successfully applied to in this process. A
         #: trusted mark that names another thread is applied there even while the state row
@@ -380,6 +398,7 @@ class PermissionApplyPass:
         return (
             frozenset(self._attempts)
             | frozenset(self._failed_under)
+            | frozenset(self._live_standing)
             | frozenset(self._locks)
             | frozenset(self._granted)
             | frozenset(self._applied_threads)
@@ -392,6 +411,7 @@ class PermissionApplyPass:
         for key in self.tracked - live:
             self._attempts.pop(key, None)
             self._failed_under.pop(key, None)
+            self._live_standing.pop(key, None)
             self._locks.pop(key, None)
             self._granted.pop(key, None)
             self._applied_threads.pop(key, None)
@@ -671,20 +691,29 @@ class PermissionApplyPass:
                 return ApplyStep.APPLIED
             if state.failure is None and state.applied is state.requested:
                 self._attempts.pop(key, None)
+                self._live_standing.pop(key, None)
                 return ApplyStep.APPLIED
+            standing = self._live_standing.get(key)
+            if standing == (state.requested, state.failure):
+                return ApplyStep.OVER
             previous_failure = state.failure
+            retryable = True
             try:
                 outcome = await applier.apply(record.session_id, state.requested)
                 changed, reason = outcome.changed, outcome.reason
+                retryable = outcome.retryable
             except Exception:
                 _LOG.exception("applying permissions to %s failed unexpectedly", key)
                 changed, reason = False, _UNEXPECTED_REASON
             if changed:
                 self._attempts.pop(key, None)
+                self._live_standing.pop(key, None)
                 if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
                     return ApplyStep.WAITING
                 return ApplyStep.APPLIED
             reason = reason or _UNEXPECTED_REASON
+            if not retryable:
+                self._live_standing[key] = (state.requested, reason)
             if previous_failure == reason:
                 return ApplyStep.OVER
             if not await self._bindings.mark_failed(

@@ -236,6 +236,26 @@ async def test_every_write_stamps_the_moment_it_happened(connection) -> None:
     assert stamp() == "2026-11-12T10:03:00+00:00"
 
 
+async def test_only_an_explicit_seed_starts_a_state_row_for_an_older_session(connection) -> None:
+    await SQLiteSessionStore(connection).save(_record(OLD))
+    bindings = SQLitePermissionBindings(connection)
+    assert await bindings.state(OLD) is None
+
+    await bindings.seed_requested(OLD, PermissionPreset.ASK)
+
+    assert await bindings.state(OLD) == PermissionState(
+        requested=PermissionPreset.ASK, applied=None, daemon=None, failure=None
+    )
+    assert await bindings.mark_applied(OLD, PermissionPreset.ASK, "")
+    await bindings.seed_requested(OLD, PermissionPreset.FULL_ACCESS)
+    assert await bindings.state(OLD) == PermissionState(
+        requested=PermissionPreset.FULL_ACCESS,
+        applied=PermissionPreset.ASK,
+        daemon="",
+        failure=None,
+    )
+
+
 async def test_a_session_without_a_state_row_is_never_given_one(connection) -> None:
     """No row means the session was launched with flags by an older build. Recording an outcome
     for it would make it look like one the service manages, so nothing writes a row for it."""

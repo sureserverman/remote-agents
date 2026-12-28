@@ -115,11 +115,13 @@ class FakeLive:
         self.choices = (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
         self.calls: list[tuple[SessionId, PermissionPreset]] = []
         self.failures: list[str] = []
+        self.retryable: list[bool] = []
 
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         self.calls.append((session_id, preset))
         if self.failures:
-            return LivePermissionOutcome.refused(self.failures.pop(0))
+            retryable = self.retryable.pop(0) if self.retryable else True
+            return LivePermissionOutcome.refused(self.failures.pop(0), retryable=retryable)
         return LivePermissionOutcome.done()
 
 
@@ -1148,6 +1150,36 @@ async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> 
     assert rig.live.calls == [(SESSION, PermissionPreset.ASK), (SESSION, PermissionPreset.ASK)]
     state = rig.bindings.states[SESSION]
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
+
+
+async def test_a_permanent_session_addressed_refusal_is_not_retried_until_a_new_pick() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.live.failures = ["the session rules were refused (status 400)"]
+    rig.live.retryable = [False]
+
+    await rig.tick()
+    assert rig.bindings.states[SESSION].failure == ("the session rules were refused (status 400)")
+    await rig.tick()
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+
+    rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
+    await rig.tick()
+    assert rig.live.calls == [
+        (SESSION, PermissionPreset.ASK),
+        (SESSION, PermissionPreset.FULL_ACCESS),
+    ]
+
+
+def test_a_session_addressed_failure_is_held_with_its_reason() -> None:
+    state = PermissionState(PermissionPreset.ASK, None, None, "the pane is busy")
+    assert permission_state_line(PermissionPreset.ASK, state) == "not applied: the pane is busy"
+    assert (
+        permission_state_line(
+            PermissionPreset.ASK, state, agent_label="OpenCode", retries_failure=True
+        )
+        == "OpenCode permissions change is held: the pane is busy"
+    )
 
 
 # --- The pass as `serve` builds it: over the real binding store and the real state rows. ---

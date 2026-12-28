@@ -418,7 +418,9 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert isinstance(apply_pass, PermissionApplyPass)
     assert list(apply_pass._appliers) == ["codex"]
     assert isinstance(apply_pass._appliers["codex"], CodexThreadPermissions)
-    assert list(apply_pass._live_appliers) == [], "Codex keeps its thread-addressed path"
+    assert list(apply_pass._live_appliers) == ["opencode"], (
+        "OpenCode's session-addressed applier; Codex keeps its thread-addressed path"
+    )
     assert isinstance(apply_pass._bindings, SQLitePermissionBindings)
     assert apply_pass._bound == composition.thread_binder.wait_bound
     assert apply_pass._unbound is not None
@@ -643,14 +645,25 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         assert {str(profile.profile_id) for profile in backend.profiles} == set(AGENT_IDS)
         presets = backend.permission_presets
         by_name = {str(profile): profile for profile in presets.profiles}
-        assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {"codex"}
-        assert set(presets.live_permission_appliers) == {ProfileId("codex")}
+        assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {
+            "codex",
+            "opencode",
+        }
+        assert set(presets.live_permission_appliers) == {
+            ProfileId("codex"),
+            ProfileId("opencode"),
+        }
         assert [choice.value for choice in presets.live_choices(ProfileId("codex"))] == [
             PermissionPreset.APPROVE_FOR_ME,
             PermissionPreset.ASK,
             PermissionPreset.FULL_ACCESS,
         ]
+        assert [choice.value for choice in presets.live_choices(ProfileId("opencode"))] == [
+            PermissionPreset.ASK,
+            PermissionPreset.FULL_ACCESS,
+        ]
         assert presets.restores_on_failure(ProfileId("codex"))
+        assert not presets.restores_on_failure(ProfileId("opencode"))
         assert "inside the pane has neither" in presets.lacks(by_name["opencode"])
         assert backend.max_label_length == 40
         assert callable(backend.refresh_catalogue)

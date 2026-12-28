@@ -2141,6 +2141,7 @@ class SessionDetailScreen(ChoiceScreen):
                         await sessions.permission_state(record.session_id),
                         changes_live=settings.changes_live(record.profile_id),
                         agent_label=record.display.agent_label,
+                        retries_failure=not settings.restores_on_failure(record.profile_id),
                     )
                     + "."
                 )

@@ -28,18 +28,20 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class LivePermissionOutcome:
     """What a live change did. `reason` is owner-readable, holds no secret, and is None only
-    when the change was made."""
+    when the change was made. `retryable` is False when another pass cannot clear the refusal:
+    the request stays recorded and the owner may pick it again."""
 
     changed: bool
     reason: str | None = None
+    retryable: bool = True
 
     @classmethod
     def done(cls) -> LivePermissionOutcome:
         return cls(True)
 
     @classmethod
-    def refused(cls, reason: str) -> LivePermissionOutcome:
-        return cls(False, reason)
+    def refused(cls, reason: str, *, retryable: bool = True) -> LivePermissionOutcome:
+        return cls(False, reason, retryable)
 
 
 class LivePermissions(Protocol):

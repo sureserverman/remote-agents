@@ -460,6 +460,51 @@ async def test_change_refuses_a_session_that_is_not_running_by_name(tmp_path, st
         rig.connection.close()
 
 
+async def test_a_pre_release_session_addressed_session_takes_its_first_live_change(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        # Launched by a build before live changes: no state row and no snapshot.
+        await rig.store.save(rig.record)
+        assert await rig.bindings.state(rig.session) is None
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+
+        assert outcome.changed
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
+        assert state.applied is PermissionPreset.FULL_ACCESS
+    finally:
+        rig.connection.close()
+
+
+async def test_a_pre_release_session_keeps_its_launch_snapshot_after_its_first_change(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        await rig.launch(PermissionPreset.ASK, legacy=True)
+        assert await rig.bindings.state(rig.session) is None
+        assert await rig.permissions.refusal(rig.session) is None
+
+        rig.pass_step = _applies
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+
+        assert outcome.changed
+        assert await rig.bindings.for_session(rig.session) is PermissionPreset.ASK
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
+    finally:
+        rig.connection.close()
+
+
 async def test_change_refuses_a_session_launched_with_flags_by_name(change_rig):
     from remote_agents.application.permission_presets import permission_change_sentence
 

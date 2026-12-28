@@ -111,6 +111,17 @@ class SQLitePermissionBindings:
         if not changed:
             raise LookupError("session has no permission state")
 
+    async def seed_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
+        with self._connection:
+            self._connection.execute(
+                """INSERT INTO session_permission_state(session_id, requested, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(session_id) DO UPDATE SET
+                       requested = excluded.requested, failure = NULL,
+                       updated_at = excluded.updated_at""",
+                (str(session_id), PermissionPreset(preset).value, self._stamp()),
+            )
+
     async def restore_requested(
         self, session_id: SessionId, preset: PermissionPreset, *, replacing: PermissionPreset
     ) -> bool:

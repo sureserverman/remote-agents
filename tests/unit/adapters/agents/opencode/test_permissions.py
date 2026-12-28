@@ -174,7 +174,7 @@ def test_opencode_declares_ask_and_full_access_live_and_never_approve_for_me() -
     assert PermissionPreset.APPROVE_FOR_ME not in live.choices
 
 
-def test_both_surfaces_list_the_two_choices_for_a_running_opencode_session() -> None:
+def test_the_shared_choice_reader_lists_the_two_declared_choices() -> None:
     declared = descriptor()
     live = declared.live_permissions(_context())
     settings = PermissionSettings(
@@ -221,12 +221,14 @@ async def test_approve_for_me_and_the_agents_own_configuration_are_not_live_choi
     assert server.calls == []
 
 
-@pytest.mark.parametrize("status", [0, 404, 500])
-async def test_a_state_whose_rules_cannot_be_read_is_refused_with_its_reason(status) -> None:
+@pytest.mark.parametrize(("status", "retryable"), [(0, True), (404, False), (500, True)])
+async def test_a_state_whose_rules_cannot_be_read_is_refused_with_its_reason(
+    status, retryable
+) -> None:
     server = Server(ses_live_a=RULES[ASK])
     server.status = status
     outcome = await _live(server).apply(LIVE_SESSION, FULL)
-    assert not outcome.changed
+    assert not outcome.changed and outcome.retryable is retryable
     assert "could not be read" in outcome.reason and str(status) in outcome.reason
 
 
@@ -234,7 +236,7 @@ async def test_a_refused_patch_is_returned_with_its_reason() -> None:
     server = Server(ses_live_a=RULES[ASK])
     server.patch_status = 400
     outcome = await _live(server).apply(LIVE_SESSION, FULL)
-    assert not outcome.changed
+    assert not outcome.changed and not outcome.retryable
     assert outcome.reason == "the session rules were refused (status 400)"
 
 
@@ -242,7 +244,7 @@ async def test_a_live_server_that_does_not_keep_the_rules_is_not_believed() -> N
     server = Server(ses_live_a=RULES[ASK])
     server.deaf = True
     outcome = await _live(server).apply(LIVE_SESSION, FULL)
-    assert not outcome.changed
+    assert not outcome.changed and not outcome.retryable
     assert outcome.reason == "the session rules were not taken"
 
 
@@ -252,8 +254,8 @@ async def test_a_session_with_no_server_or_no_address_is_refused_with_its_reason
         _context(None), api_factory=lambda address: OpenCodeApi(address, call=server.call)
     )
     missing = await no_server.apply(LIVE_SESSION, FULL)
-    assert not missing.changed and "not available" in missing.reason
+    assert not missing.changed and not missing.retryable and "not available" in missing.reason
 
     no_address = await _live(server, servers=_Servers(address=None)).apply(LIVE_SESSION, FULL)
-    assert not no_address.changed and "not running" in no_address.reason
+    assert not no_address.changed and no_address.retryable and "not running" in no_address.reason
     assert server.calls == []
