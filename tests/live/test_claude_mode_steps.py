@@ -252,7 +252,9 @@ async def _drill_async() -> None:
 
     drill_pane = _Pane()
 
-    async def launch(session_id: SessionId, mode: str, expected: ClaudeMode) -> str:
+    async def launch(
+        session_id: SessionId, mode: str, expected: ClaudeMode, *, accept_warning: bool = True
+    ) -> str:
         name = f"ra-{session_id}"
         started = tmux(
             "new-session",
@@ -287,6 +289,8 @@ async def _drill_async() -> None:
         while time.monotonic() < deadline:
             text = tmux("capture-pane", "-p", "-t", pane_id).stdout
             if "Bypass Permissions mode" in text and "Yes, I accept" in text:
+                if not accept_warning:
+                    return pane_id
                 tmux("send-keys", "-t", pane_id, "Down")
                 await asyncio.sleep(0.4)
                 tmux("send-keys", "-t", pane_id, "Enter")
@@ -322,7 +326,9 @@ async def _drill_async() -> None:
     pass_task: asyncio.Task | None = None
     try:
         ask_pane = await launch(ask_id, "default", ClaudeMode.MANUAL)
-        full_pane = await launch(full_id, "bypassPermissions", ClaudeMode.BYPASS)
+        full_pane = await launch(
+            full_id, "bypassPermissions", ClaudeMode.BYPASS, accept_warning=False
+        )
         store = SQLiteSessionStore(connection)
         bindings = SQLitePermissionBindings(connection)
         await store.save(
@@ -395,7 +401,57 @@ async def _drill_async() -> None:
             )
 
         await applied(ask_id, PermissionPreset.ASK)
+
+        async def held_before_accept() -> bool:
+            state = await bindings.state(full_id)
+            return state is not None and state.applied is None and state.failure is not None
+
+        await _until(
+            held_before_accept,
+            timeout=10,
+            why=f"the pass did not hold {await bindings.state(full_id)}",
+        )
+        held_state = await bindings.state(full_id)
+        assert held_state is not None and "mode line" in (held_state.failure or "")
+
+        async def accept_full_warning() -> None:
+            tmux("send-keys", "-t", full_pane, "Down")
+            await asyncio.sleep(0.4)
+            tmux("send-keys", "-t", full_pane, "Enter")
+            await asyncio.sleep(2.0)
+            deadline = time.monotonic() + 60.0
+            while time.monotonic() < deadline:
+                text = tmux("capture-pane", "-p", "-t", full_pane).stdout
+                if "Do you want to use this API key" in text:
+                    tmux("send-keys", "-t", full_pane, "Up")
+                    await asyncio.sleep(0.3)
+                    tmux("send-keys", "-t", full_pane, "Enter")
+                    await asyncio.sleep(2.0)
+                    continue
+                if "Trust this folder" in text:
+                    tmux("send-keys", "-t", full_pane, "Down")
+                    await asyncio.sleep(0.3)
+                    tmux("send-keys", "-t", full_pane, "Enter")
+                    await asyncio.sleep(2.0)
+                    continue
+                if "Make auto mode your default permission mode" in text:
+                    tmux("send-keys", "-t", full_pane, "Down")
+                    await asyncio.sleep(0.3)
+                    tmux("send-keys", "-t", full_pane, "Enter")
+                    await asyncio.sleep(2.0)
+                    continue
+                if read_mode(text) is ClaudeMode.BYPASS and await drill_pane.pane_idle(full_id):
+                    return
+                await asyncio.sleep(0.4)
+            raise AssertionError(
+                f"Full access never reached its composer: "
+                f"{tmux('capture-pane', '-p', '-t', full_pane).stdout}"
+            )
+
+        await accept_full_warning()
         await applied(full_id, PermissionPreset.FULL_ACCESS)
+        full_state = await bindings.state(full_id)
+        assert full_state is not None and full_state.failure is None
 
         change = await use_case.change(ask_id, PermissionPreset.APPROVE_FOR_ME)
         assert change.changed, change

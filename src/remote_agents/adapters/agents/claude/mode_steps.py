@@ -82,6 +82,31 @@ def _plain(screen: str) -> str:
     return _ESCAPE.sub("", screen)
 
 
+_SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+
+
+def _dim_free(screen: str) -> str:
+    """The screen without its dim-styled text: Claude's suggested next message is dim."""
+    kept: list[str] = []
+    dim = False
+    at = 0
+
+    def piece(text: str) -> str:
+        plain = _ESCAPE.sub("", text)
+        return "\n" * plain.count("\n") if dim else plain
+
+    for found in _SGR.finditer(screen):
+        kept.append(piece(screen[at : found.start()]))
+        for value in found.group(1).replace(":", ";").split(";"):
+            if value in ("", "0", "22"):
+                dim = False
+            elif value == "2":
+                dim = True
+        at = found.end()
+    kept.append(piece(screen[at:]))
+    return "".join(kept)
+
+
 def _mode_line(screen: str) -> tuple[str | None, str]:
     """The label of the last drawn mode line and that line, or `(None, last line)`."""
     lines = [line.rstrip() for line in _plain(screen).splitlines() if line.strip()]
@@ -105,7 +130,7 @@ def _screen_refusal(screen: str) -> str | None:
         return "its mode line could not be read"
     if "esc to interrupt" in mode_line:
         return "a turn is running"
-    lines = [line.rstrip() for line in _plain(screen).splitlines()]
+    lines = [line.rstrip() for line in _dim_free(screen).splitlines()]
     rules = [at for at, line in enumerate(lines) if _RULE.match(line)]
     if len(rules) < 2:
         return "the pane is not on Claude's composer"
@@ -141,34 +166,37 @@ async def _pane_idle(pane: ModePane, session_id: SessionId) -> bool | None:
         return False
 
 
-async def _read_idle(pane: ModePane, session_id: SessionId) -> tuple[ClaudeMode | None, str | None]:
+async def _read_idle(
+    pane: ModePane, session_id: SessionId
+) -> tuple[ClaudeMode | None, str | None, bool]:
+    """The idle mode, or why not and whether a later pass can clear the refusal."""
     if await pane.shows_dialog(session_id) is True:
-        return None, "a dialog is showing"
+        return None, "a dialog is showing", True
     screen = await pane.screen(session_id)
     if screen is None:
-        return None, "its pane could not be read"
+        return None, "its pane could not be read", True
     label, _line = _mode_line(screen)
     if label is None:
-        return None, "its mode line could not be read"
+        return None, "its mode line could not be read", True
     mode = _MODE_BY_LABEL.get(label)
     if mode is None:
-        return None, f"the mode line showed a mode this service does not know: {label}"
+        return None, f"the mode line showed a mode this service does not know: {label}", False
     idle = await _pane_idle(pane, session_id)
     if idle is False:
-        return None, _screen_refusal(screen) or "the pane is not idle"
+        return None, _screen_refusal(screen) or "the pane is not idle", True
     if idle is None:
         refusal = _screen_refusal(screen)
         if refusal is not None:
-            return None, refusal
-    return mode, None
+            return None, refusal, True
+    return mode, None, True
 
 
 def _allowed(expected: str) -> Callable[[str], bool]:
-    """One key may land only on the same mode line, with no turn running."""
+    """One key may land only on the same idle screen with an empty composer."""
 
     def accepted(capture: str) -> bool:
-        label, line = _mode_line(capture)
-        return label == expected and "esc to interrupt" not in line
+        label, _line = _mode_line(capture)
+        return label == expected and _screen_refusal(capture) is None
 
     return accepted
 
@@ -219,14 +247,16 @@ async def step_to_mode(
         return LivePermissionOutcome.refused(
             "that choice is not a live Claude choice", retryable=False
         )
-    mode, problem = await _read_idle(pane, session_id)
+    mode, problem, retryable = await _read_idle(pane, session_id)
     if mode is None:
-        return LivePermissionOutcome.refused(problem or "its pane could not be read")
+        return LivePermissionOutcome.refused(
+            problem or "its pane could not be read", retryable=retryable
+        )
     if mode is target:
         return LivePermissionOutcome.done()
     start = mode
-    current = mode
-    for _ in range(MAX_PRESSES):
+    pressed = 0
+    while True:
         screen = await pane.screen(session_id)
         if screen is None:
             return LivePermissionOutcome.refused("its pane could not be read")
@@ -242,32 +272,30 @@ async def step_to_mode(
             refusal = _screen_refusal(screen)
             if refusal is not None:
                 return LivePermissionOutcome.refused(refusal)
-        if not await pane.press_when(session_id, "BTab", _allowed(label)):
-            return LivePermissionOutcome.refused("the pane changed before the key could be sent")
-        await sleep(STEP_SETTLE_SECONDS)
-        screen = await pane.screen(session_id)
-        if screen is None:
-            return LivePermissionOutcome.refused("its pane could not be read")
-        label, line = _mode_line(screen)
-        if label is None:
-            return LivePermissionOutcome.refused("its mode line could not be read")
-        new_mode = _MODE_BY_LABEL.get(label)
-        if new_mode is None:
-            restored = await _restore(pane, session_id, start, label, sleep)
-            reason = f"the mode line showed a mode this service does not know: {label}"
-            if not restored:
-                reason += "; it could not be stepped back"
-            return LivePermissionOutcome.refused(reason, retryable=False)
-        if new_mode is target:
+        here = _MODE_BY_LABEL.get(label)
+        if here is None:
+            if pressed:
+                restored = await _restore(pane, session_id, start, label, sleep)
+                reason = f"the mode line showed a mode this service does not know: {label}"
+                if not restored:
+                    reason += "; it could not be stepped back"
+                return LivePermissionOutcome.refused(reason, retryable=False)
+            return LivePermissionOutcome.refused(
+                f"the mode line showed a mode this service does not know: {label}",
+                retryable=False,
+            )
+        if here is target:
             return LivePermissionOutcome.done()
-        if new_mode is start:
+        if here is start and pressed:
             return LivePermissionOutcome.refused(
                 f"the mode did not reach {target.value}", retryable=False
             )
-        if new_mode is current:
-            return LivePermissionOutcome.refused("the mode did not change after Shift+Tab")
-        current = new_mode
-    return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
+        if pressed >= MAX_PRESSES:
+            return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
+        if not await pane.press_when(session_id, "BTab", _allowed(label)):
+            return LivePermissionOutcome.refused("the pane changed before the key could be sent")
+        pressed += 1
+        await sleep(STEP_SETTLE_SECONDS)
 
 
 class ClaudeLivePermissions:
@@ -291,12 +319,17 @@ class ClaudeLivePermissions:
             return LivePermissionOutcome.refused("its pane is not available", retryable=False)
         if preset is PermissionPreset.FULL_ACCESS:
             # Launch-only (OD-2): the pass confirms a session launched on Full access is already
-            # in bypass permissions; it never steps any session into it.
-            screen = await pane.screen(session_id)
-            if screen is not None and read_mode(screen) is ClaudeMode.BYPASS:
+            # in bypass permissions; it never steps any session into it. Before the warning
+            # dialog is accepted there is no mode line yet, so the confirmation is retried.
+            mode, problem, _retryable = await _read_idle(pane, session_id)
+            if mode is None:
+                return LivePermissionOutcome.refused(problem or "its pane could not be read")
+            if mode is ClaudeMode.BYPASS:
                 return LivePermissionOutcome.done()
             return LivePermissionOutcome.refused(
-                "that choice is not a live Claude choice", retryable=False
+                f"launched with Full access but the pane shows {mode.value}, "
+                "not bypass permissions",
+                retryable=False,
             )
         if preset not in self.choices:
             return LivePermissionOutcome.refused(

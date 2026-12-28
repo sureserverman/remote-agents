@@ -51,12 +51,28 @@ def _unknown_mode_screen() -> str:
     return "\n".join(lines) + "\n"
 
 
+def _with_draft(screen: str) -> str:
+    lines = screen.splitlines()
+    for at, line in enumerate(lines):
+        if line.startswith("❯"):
+            lines[at] = "❯ keep this draft"
+            return "\n".join(lines) + "\n"
+    raise AssertionError("no composer")
+
+
+def _with_busy(screen: str) -> str:
+    lines = screen.splitlines()
+    rules = [at for at, line in enumerate(lines) if line.strip().startswith("─")]
+    lines.insert(rules[-2], "✻ Puttering… (2s)")
+    return "\n".join(lines) + "\n"
+
+
 class FakePane:
     """One fake pane: screens advance only when `press_when` accepts and presses one key."""
 
     def __init__(
         self,
-        screens: list[str],
+        screens: list[str | None],
         *,
         dialog: bool = False,
         idle: bool = True,
@@ -67,12 +83,12 @@ class FakePane:
         self.idle = idle
         self.press_refused = press_refused
         self.presses: list[tuple[str, str]] = []
-        self.reads: list[str] = []
+        self.reads: list[str | None] = []
 
     async def shows_dialog(self, _session_id: SessionId) -> bool:
         return self.dialog
 
-    async def screen(self, _session_id: SessionId) -> str:
+    async def screen(self, _session_id: SessionId) -> str | None:
         self.reads.append(self.screens[0])
         return self.screens[0]
 
@@ -237,6 +253,54 @@ async def test_stepper_stops_when_the_key_is_refused_under_the_lock() -> None:
     assert pane.presses == []
 
 
+async def test_stepper_refuses_a_key_when_a_draft_busy_turn_or_dialog_appeared() -> None:
+    class GuardedPane(FakePane):
+        async def press_when(self, _session_id, key, allowed) -> bool:
+            for candidate in (
+                _with_draft(_mode("manual_mode")),
+                _with_busy(_mode("manual_mode")),
+                _screen("dialog_ask_bash_100"),
+            ):
+                if allowed(candidate):
+                    self.presses.append((key, "accepted"))
+            return False
+
+    pane = GuardedPane([_mode("manual_mode")])
+    outcome = await _step(pane, APPROVE)
+    assert not outcome.changed and outcome.retryable
+    assert pane.presses == []
+
+
+async def test_stepper_stops_when_the_screen_already_reached_the_target_before_pressing() -> None:
+    class ShiftingPane(FakePane):
+        async def screen(self, _session_id):
+            value = self.screens[0]
+            self.reads.append(value)
+            if value == _mode("manual_mode") and len(self.screens) > 1:
+                self.screens.pop(0)
+            return value
+
+    pane = ShiftingPane([_mode("manual_mode"), _mode("auto_mode")])
+    outcome = await _step(pane, APPROVE)
+    assert outcome.changed
+    assert pane.presses == []
+
+
+async def test_stepper_refuses_an_unknown_starting_label_without_pressing() -> None:
+    pane = FakePane([_unknown_mode_screen()])
+    outcome = await _step(pane, APPROVE)
+    assert not outcome.changed and not outcome.retryable
+    assert "turbo mode on" in (outcome.reason or "")
+    assert pane.presses == []
+
+
+async def test_stepper_accepts_an_idle_pane_with_a_dim_suggestion() -> None:
+    pane = FakePane([_screen("idle_suggestion"), _mode("manual_mode")])
+    outcome = await _step(pane, ASK)
+    assert outcome.changed
+    assert [key for key, _ in pane.presses] == ["BTab"]
+
+
 def test_claude_declares_only_ask_and_approve_for_me_live() -> None:
     pane = FakePane(
         [
@@ -260,7 +324,30 @@ async def test_claude_live_applier_refuses_full_access_without_pressing() -> Non
     live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
-    assert "not a live Claude choice" in outcome.reason
+    assert "not bypass permissions" in outcome.reason
+    assert "manual mode on" in outcome.reason
+    assert pane.presses == []
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        None,
+        "  WARNING: Claude Code running in Bypass Permissions mode\n"
+        "  ❯ No, exit\n    Yes, I accept\n",
+    ],
+    ids=["pane-gone", "startup-warning"],
+)
+async def test_full_access_confirmation_is_retryable_until_the_mode_line_is_drawn(screen) -> None:
+    pane = FakePane([screen])
+    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    outcome = await live.apply(SESSION, FULL)
+    assert not outcome.changed and outcome.retryable
+    assert pane.presses == []
+
+    pane.screens = [_mode("bypass_permissions")]
+    outcome = await live.apply(SESSION, FULL)
+    assert outcome.changed and outcome.reason is None
     assert pane.presses == []
 
 
