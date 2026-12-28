@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.cursor import remote_control as remote_control_module
 from remote_agents.adapters.agents.cursor.remote_control import (
     GrokRemoteControl,
     _parse_seen_screen,
@@ -249,6 +250,120 @@ async def test_a_panel_still_loading_is_waited_for_then_switched() -> None:
     assert status.connection is HostConnection.CONNECTED
     assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
     assert pane.refused == []
+
+
+class _AfterEnterPane(FakePane):
+    """A pane whose panel screens after the switch's Enter follow a scripted sequence."""
+
+    def __init__(self, *args, after_enter: tuple[str, ...], **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._after_enter = after_enter
+        self._post_enter: tuple[str, ...] | None = None
+        self._post_index = 0
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self._post_enter = self._after_enter
+            self._post_index = 0
+        return pressed
+
+    async def screen(self, session_id):
+        if self._post_enter is not None:
+            self.screen_text = self._post_enter[min(self._post_index, len(self._post_enter) - 1)]
+            self._post_index += 1
+            if self._post_index >= len(self._post_enter):
+                self._post_enter = None
+        return await super().screen(session_id)
+
+
+async def test_a_working_panel_after_enter_is_waited_for_then_read() -> None:
+    working = OFF.replace("Remote Control    Off", "Remote Control    Working…")
+    pane = _AfterEnterPane(after_open=OFF, after_enter=(working, CONNECTED))
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+
+
+class _ClosesAfterEnterPane(FakePane):
+    """A pane that closes its panel to the composer after Enter, then reopens connected."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        self.opens += 1
+        if self.opens > 1:
+            self.after_open = CONNECTED
+        return await super().open_command_menu(session_id, command, allowed, between)
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+        return pressed
+
+
+async def test_a_panel_closed_to_a_toast_after_enter_is_reopened_and_read() -> None:
+    pane = _ClosesAfterEnterPane(after_open=OFF)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.opens == 2, "the panel was reopened to read the state after the toast"
+    assert pane.keys == ["/remote", "Enter", "Enter", "/remote", "Enter", "Escape"]
+    assert pane.refused == []
+
+
+class _FailsReopenPane(FakePane):
+    """A pane whose panel closes after Enter and whose next `/remote` never opens a menu."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        self.opens += 1
+        if self.opens > 1:
+            self.keys.append(command)
+            self.screen_text = MENU
+            return False
+        return await super().open_command_menu(session_id, command, allowed, between)
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+        return pressed
+
+
+async def test_a_failed_reopen_clears_the_command_draft_it_typed() -> None:
+    pane = _FailsReopenPane(after_open=OFF)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == ["/remote", "Enter", "Enter", "/remote", "Escape"]
+    assert pane.screen_text == IDLE
+
+
+async def test_a_panel_that_never_settles_after_enter_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_LOAD_SECONDS", 0.05)
+    pane = _AfterEnterPane(after_open=OFF, after_enter=(LOADING,))
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "Escape" in pane.keys
 
 
 async def test_on_from_connected_changes_nothing_and_still_closes_the_panel() -> None:

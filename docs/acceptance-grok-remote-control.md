@@ -90,15 +90,17 @@ Owner decision OD-2, 2026-12-28: "Yes, run it once". Through the built service p
 session open) the service opened its short-lived Grok pane in
 `~/.local/state/remote-agents/remote-control/cursor-agent`, read Grok's panel, turned the switch
 on, read it back as on, turned it off by `x` then `Enter remove`, read it back as off, and closed
-the temporary pane. The first use answered Grok's folder-trust question for that fixed folder once
-(it is now in the owner's `trusted_folders.toml`); the service itself presses no trust key. The
-owner's `~/.grok/config.toml` was unchanged (`permission_mode = "auto"` before and after), the
-switch is Off, and `reap_drill_leftovers.py --check` listed nothing.
+the temporary pane. The first use needed Grok's folder-trust question for that fixed folder answered
+once: the drill's one-off Grok pane verified its process as Grok, pressed the measured trust answer
+(`y`) once, then ended (the folder is now in the owner's `trusted_folders.toml`). The service itself
+presses no trust key. The owner's `~/.grok/config.toml` was unchanged (`permission_mode = "auto"`
+before and after), the switch is Off, and `reap_drill_leftovers.py --check` listed nothing.
 
 The live run found two states the Stage 1 captures did not show: the panel can show `Loading…`,
 `Working…` or `Connecting…` while it fetches or applies the switch, and after turning on it briefly
 closes to the composer with a connecting toast. The control now waits through those transient
-states, reopens `/remote` on the idle composer to read the resulting state, and only then reports
-it. Pinned by `tests/unit/adapters/agents/cursor/test_remote_control.py` and
-`tests/live/test_grok_remote_control.py` (opt in with `REMOTE_AGENTS_LIVE_ACCEPTANCE=1` and
-`REMOTE_AGENTS_GROK_REMOTE_LIVE=1`).
+states, reopens `/remote` on the idle composer to read the resulting state, clears a `/remote` draft
+if that reopen fails, and only then reports it. Pinned by
+`tests/unit/adapters/agents/cursor/test_remote_control.py` (transitions, the reopen after the toast,
+the failed-reopen draft clear and the timeout) and `tests/live/test_grok_remote_control.py` (opt in
+with `REMOTE_AGENTS_LIVE_ACCEPTANCE=1` and `REMOTE_AGENTS_GROK_REMOTE_LIVE=1`).

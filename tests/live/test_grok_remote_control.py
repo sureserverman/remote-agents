@@ -83,7 +83,9 @@ def test_the_built_path_turns_the_real_grok_remote_control_on_and_off(tmp_path: 
     )
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     ours = ("ra-drill-", "remote-agents-test-")
-    assert not any(prefix in reap.stdout for prefix in ours), reap.stdout + reap.stderr
+    assert not any(prefix in reap.stdout + reap.stderr for prefix in ours), (
+        reap.stdout + reap.stderr
+    )
 
 
 # --- run by the drill, with its server in $RA_DRILL_SOCKET -----------------------------------
@@ -116,15 +118,27 @@ def _folder_trusted(owner_trust: Path, folder: Path) -> bool:
     return f'[folders."{folder}"]' in text
 
 
-def _trust_folder(socket: str, folder: Path, executable: str, environment: dict[str, str]) -> None:
+def _trust_folder(
+    socket: str,
+    folder: Path,
+    executable: str,
+    environment: dict[str, str],
+    descriptor: object,
+) -> None:
     """Trust the fixed service folder once in Grok itself, when the owner's file lacks it.
 
-    The service reports a trust screen and answers nothing; this one-off Grok pane presses the
-    measured `y` on that screen only, as the owner would, then ends. Nothing else is pressed.
+    The service reports a trust screen and answers nothing. This one-off Grok pane verifies its
+    process as Grok before pressing the measured trust answer, as the owner would, then ends.
+    Nothing else is pressed.
     """
+    from remote_agents.adapters.tmux.control_pane import _runs_program
+
     owner_trust = Path.home() / ".grok" / "trusted_folders.toml"
     if _folder_trusted(owner_trust, folder):
         return
+    dialog = descriptor.trust_dialog
+    program = descriptor.program
+    assert dialog is not None and program is not None
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         started = _tmux(
@@ -148,7 +162,14 @@ def _trust_folder(socket: str, folder: Path, executable: str, environment: dict[
         deadline = time.monotonic() + 40.0
         while time.monotonic() < deadline:
             screen = _tmux(socket, "capture-pane", "-p", "-t", "=grok-trust:").stdout
-            if "Do you trust the contents of this directory?" in screen:
+            if dialog.question in screen:
+                pid_text = _tmux(
+                    socket, "display-message", "-p", "-t", "=grok-trust:", "#{pane_pid}"
+                ).stdout.strip()
+                assert pid_text.isdigit()
+                assert _runs_program(int(pid_text), program.version_line), (
+                    "the trust pane is not verified to run Grok"
+                )
                 _tmux(socket, "send-keys", "-t", "=grok-trust:", "y")
                 break
             time.sleep(0.5)
@@ -217,7 +238,7 @@ async def _drill_async() -> None:
     }
     if descriptor.program is not None:
         environment.update(descriptor.program.environment)
-    _trust_folder(socket, folder, executable, environment)
+    _trust_folder(socket, folder, executable, environment, descriptor)
 
     # An empty managed server means no idle Grok session exists: the service must open and close
     # its own short-lived pane in the fixed folder.
@@ -253,7 +274,7 @@ async def _drill_async() -> None:
     try:
         on = await service.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "live-on"))
         if "trust" in (on.reason or "").lower():
-            _trust_folder(socket, folder, executable, environment)
+            _trust_folder(socket, folder, executable, environment, descriptor)
             on = await service.set_state(
                 HostRemoteControlCommand(RemoteControlState.ACTIVE, "live-on-again")
             )

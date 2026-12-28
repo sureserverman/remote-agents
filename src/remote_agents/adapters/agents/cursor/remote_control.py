@@ -303,10 +303,7 @@ class GrokRemoteControl:
         )
         if not opened:
             screen = await pane.screen(session)
-            if screen is not None and _own_command_visible(screen):
-                if await pane.press_when(session, "Escape", _own_command_visible):
-                    await self._sleep(SETTLE_SECONDS)
-                    screen = await pane.screen(session)
+            screen = await self._clear_own_command(pane, session, screen)
             seen = _parse_seen_screen(screen)
             if any(word in seen for word in ("trust this folder", "signed out", "panel changed")):
                 return _unknown(seen)
@@ -423,11 +420,25 @@ class GrokRemoteControl:
                     if opened:
                         await self._sleep(SETTLE_SECONDS)
                         continue
+                    screen = await pane.screen(session)
+                    screen = await self._clear_own_command(pane, session, screen)
+                    return screen, None
                 else:
                     return screen, None
             if loop.time() >= deadline:
                 return last_screen, last_panel
             await self._sleep(PANEL_POLL_SECONDS)
+
+    async def _clear_own_command(
+        self, pane: RemoteControlPane, session: SessionId, screen: str | None
+    ) -> str | None:
+        """Clear a `/remote` draft this control typed when the menu did not appear."""
+        if screen is None or not _own_command_visible(screen):
+            return screen
+        if await pane.press_when(session, "Escape", _own_command_visible):
+            await self._sleep(SETTLE_SECONDS)
+            return await pane.screen(session)
+        return screen
 
     async def _read_panel(
         self, pane: RemoteControlPane, session: SessionId

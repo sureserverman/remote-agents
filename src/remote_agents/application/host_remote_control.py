@@ -129,7 +129,7 @@ def host_remote_control_explanation(
 
 
 def host_remote_control_age(status: HostRemoteControlStatus) -> str | None:
-    """`read 12s ago` for a cached reading, else None for one taken at the press."""
+    """`read 12s ago` for a reading with an age, else None where the provider serves none."""
     if status.age_seconds is None:
         return None
     seen_at = datetime.now(UTC) - timedelta(seconds=max(0.0, status.age_seconds))

@@ -14,9 +14,9 @@ still required before these become canonical. What was measured is in
 - **Steps:**
   1. The row shows the last reading for this machine: on, off, or unknown, with how long ago it was
      read (`read 12s ago`). Reading status sends no key and opens no panel; before the first reading
-     the row says that it has not been read yet. The row also shows a note carried by the reading,
-     such as when a temporary Grok pane was opened and closed, or that Remote Control is on in
-     another Grok window.
+     the row says that it has not been read yet. The switch's page and result also show a note
+     carried by the reading, such as when a temporary Grok pane was opened and closed, or that
+     Remote Control is on in another Grok window.
   2. Offered directions follow the reading: on offers off; off offers on; an unknown reading offers
      both so that one which may be on can be stopped. What each direction costs is shown before
      the press. One press acts, with no question after it.
