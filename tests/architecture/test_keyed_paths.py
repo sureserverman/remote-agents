@@ -16,6 +16,9 @@ from collections import Counter
 from pathlib import Path
 
 _RUNTIME = Path(__file__).resolve().parents[2] / "src/remote_agents/adapters/tmux/runtime.py"
+_CONTROL_PANE = (
+    Path(__file__).resolve().parents[2] / "src/remote_agents/adapters/tmux/control_pane.py"
+)
 
 #: (method, keys expression) -> how many such calls, and why each may send unguarded.
 _ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
@@ -145,9 +148,23 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
     ("press_when", "(key,)"): (
         "still_shown",
         "still_shown",
-        "anything but the permission card the owner was shown (an ask card), or the same idle "
-        "mode screen the mode stepper just read (Shift+Tab), whole and unchanged, as the agent's "
-        "own vertical reads it (one key, so nothing is ever sent after the first)",
+        "anything but the permission card the owner was shown (an ask card), the same idle "
+        "mode screen the mode stepper just read (Shift+Tab), or the same Remote Control panel "
+        "row the switch just read, whole and unchanged, as the agent's own vertical reads it "
+        "(one key, so nothing is ever sent after the first)",
+    ),
+    ("open_command_menu", "(command,)"): (
+        "accepts",
+        "accepts",
+        "anything but the idle, empty composer the command is opened from, read under the "
+        "pane's key lock and the agent's own vertical (Grok's `/remote` command)",
+    ),
+    ("open_command_menu", "('Enter',)"): (
+        "still",
+        "still",
+        "anything but the command menu showing that command, polled briefly after the command "
+        "and re-read under the pane's key lock before Enter; the menu then opens Grok's "
+        "`/remote` panel",
     ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",
@@ -280,6 +297,63 @@ def test_the_guarded_sweep_catches_a_constant_check() -> None:
         if _constant(call.args[2], where)
     ]
     assert flagged == [("graceful_stop", "profile.graceful_keys")]
+
+
+#: Every raw `send-keys` the temporary pane controller issues, and what licenses it.
+_PANE_KEYED: dict[tuple[str, str], str] = {
+    ("press_when", "key"): (
+        "only after `_usable(capture)` and `allowed(main_area(capture, ...))`, under the pane's "
+        "own lock; the pane is this project's private temporary one"
+    ),
+    ("open_command_menu", "command"): (
+        "only after `_usable(capture)` and `allowed(main_area(capture, ...))` accepts the idle "
+        "composer, under the pane's own lock"
+    ),
+    ("open_command_menu", "'Enter'"): (
+        "only after a fresh capture and `between(...)` accepts the command menu the command opened"
+    ),
+}
+
+
+def pane_keyed_calls(source: str) -> Counter[tuple[str, str]]:
+    """Every raw `send-keys` through a temporary pane's runner, by method and key expression."""
+    found: Counter[tuple[str, str]] = Counter()
+    for method in ast.walk(ast.parse(source)):
+        if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(method):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "_run"
+                and ast.unparse(node.func.value) == "self"
+                and node.args
+                and ast.unparse(node.args[0]) == "'send-keys'"
+            ):
+                key = ast.unparse(node.args[3]) if len(node.args) > 3 else "<missing>"
+                found[(method.name, key)] += 1
+    return found
+
+
+def test_every_temporary_pane_key_is_listed_with_what_it_refuses() -> None:
+    found = pane_keyed_calls(_CONTROL_PANE.read_text(encoding="utf-8"))
+    listed = Counter({key: 1 for key in _PANE_KEYED})
+
+    assert not found - listed, f"temporary pane keys nobody described: {dict(found - listed)}"
+    assert not listed - found, (
+        f"described temporary pane keys no longer sent: {dict(listed - found)}"
+    )
+
+
+def test_the_temporary_pane_key_sweep_catches_an_unlisted_send() -> None:
+    source = _CONTROL_PANE.read_text(encoding="utf-8")
+    mutant = source + (
+        "\n\nclass _Mutant:\n"
+        "    async def escape(self):\n"
+        "        await self._run('send-keys', '-t', self._pane_id or '', 'F2')\n"
+    )
+    added = pane_keyed_calls(mutant) - pane_keyed_calls(source)
+    assert added == Counter({("escape", "'F2'"): 1})
 
 
 def test_the_guarded_sweep_catches_a_blind_or_disguised_recheck() -> None:

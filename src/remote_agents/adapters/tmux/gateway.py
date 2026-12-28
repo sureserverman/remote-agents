@@ -1548,6 +1548,11 @@ class TmuxGateway:
         """Unbind one key from one table, on this socket only; the codec validates the key."""
         await self._runner.run(*self._base_argv(), *console_unbinding_args(table, key))
 
+    @property
+    def socket_name(self) -> str:
+        """The dedicated tmux server this gateway drives."""
+        return self._socket_name
+
     def _base_argv(self) -> tuple[str, str, str]:
         """Return the only valid tmux server selector for this adapter."""
         return ("tmux", "-L", self._socket_name)

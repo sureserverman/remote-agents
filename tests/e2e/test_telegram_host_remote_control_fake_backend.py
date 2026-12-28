@@ -15,6 +15,7 @@ from backends import (
     SessionUseCaseDouble,
     backend_for,
     codex_host,
+    host_spec,
 )
 from fake_telegram import FakeChat
 
@@ -139,6 +140,21 @@ async def test_help_names_the_host_toggle_only_where_this_composition_wired_one(
 
     assert CODEX_HOST.title in wired_chat.content_messages[0].text
     assert CODEX_HOST.title not in bare_chat.content_messages[0].text
+
+
+async def test_help_says_what_the_host_switch_opens_in_the_declared_words() -> None:
+    spec = host_spec(object(), title="Example Remote Control", summary="Example opens its panel.")
+    control = FakeHostRemoteControl(HostConnection.DISABLED, spec=spec)
+    boundary = build_private_bot(
+        7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_controls=codex_host(control))
+    )
+    chat = FakeChat()
+
+    await boundary.help_command(chat.message_update("/help"), None)
+
+    text = chat.content_messages[0].text
+    assert spec.title in text
+    assert spec.summary in text
 
 
 async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> None:

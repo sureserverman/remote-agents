@@ -187,6 +187,7 @@ def test_each_declared_remote_control_row_says_what_it_is_about() -> None:
         "Antigravity · this computer",
         "Claude · new sessions",
         "Codex · this computer",
+        "Grok · this computer",
     ]
 
 

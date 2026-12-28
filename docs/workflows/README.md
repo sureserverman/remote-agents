@@ -13,6 +13,8 @@
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
 - [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch
   it on or off for this computer, and start sessions connected.
+- [Grok's Remote Control](grok-remote-control.md) — WF-GROK-001 through WF-GROK-002: switch this
+  computer from Grok's own panel, and why device approval is not built.
 - [Account limits](account-limits.md) — WF-LIM-001 through WF-LIM-003: switch an account's limits on or
   off, read them, and give an account a key of your own.
 - [Settings](settings.md) — WF-SET-001: the six sections, what a row says before the press, and one

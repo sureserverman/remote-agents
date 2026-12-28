@@ -24,6 +24,7 @@ from remote_agents.adapters.agents.cursor.grok_screens import (
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.limits_source import LIMITS_SOURCE, CursorLimitsSource
 from remote_agents.adapters.agents.cursor.mode_steps import GrokLivePermissions
+from remote_agents.adapters.agents.cursor.remote_control import host_remote_control
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
@@ -38,6 +39,8 @@ from remote_agents.ports.limit_account import RowLayout
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, VerifiedProgram
 from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+__all__ = ["descriptor", "host_remote_control"]
 
 
 def _sessions(
@@ -78,8 +81,8 @@ def descriptor(
     """This provider's declared capability set (ARCH-04).
 
     `hooks` names Grok's native hook file (`grok_hooks.py`), which is what lets the prompt relay
-    queue for it (DEC-099). `remote_control` stays a declared None: Grok has a panel for it,
-    measured and not built on (`docs/acceptance-2026-12-21-grok-remote.md`, BL-173).
+    queue for it (DEC-099). `remote_control` is Grok's panel switch: its control reads the
+    panel on demand and presses only what it read (`docs/acceptance-grok-remote-control.md`).
     `usage` is deliberately NOT None:
     its session read answers "nothing on disk", which renders as "not reported by this agent";
     a None here
@@ -128,6 +131,7 @@ def descriptor(
         confirm_resume=conversations.holds,
         usage=_usage(limits_switch, home),
         hooks="grok",
+        remote_control=host_remote_control(),
         activity=HOOK_LICENCE,
         trust_dialog=GROK_TRUST_DIALOG,
         composer=GROK_COMPOSER,

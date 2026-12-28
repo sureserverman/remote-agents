@@ -83,6 +83,9 @@ GROK_COMPOSER = ComposerScreen(
         _SIGN_IN.marker,
         _SIGNED_OUT.marker,
         _EXIT_NOTICE,
+        # The Remote Control panel drawn over the composer (`remote_*_120.txt`, 2.0.25,
+        # 2026-12-28). A dialog, so no keyed path types into it or reads the composer behind it.
+        r"^ *┌─ Remote Control ─.*─┐ *$",
     ),
     owner_dialogs=(_SIGN_IN, _SIGNED_OUT),
     exit_confirm=_EXIT_NOTICE,
@@ -92,9 +95,10 @@ GROK_COMPOSER = ComposerScreen(
     # The command menu, framed by two rules directly above the input box, its highlighted
     # entry first (`command_menu_open_120.txt`). Typed key by key it is fuzzy and replaces the
     # draft with that entry (`/p` became `/personas`, `command_menu_fuzzy_120.txt`); `Enter`
-    # runs it. Grok 2.0.25, 2026-12-20.
+    # runs it. A one-entry menu (`/remote`, `remote_menu_120.txt`, 2.0.25, 2026-12-28) is drawn
+    # one column further left, with the entry at three spaces instead of four.
     command_menu=(
-        r"^  ─{3,}[^\n]*\n    ❯ (?P<first>/\S+)[^\n]*(?:\n {6,}\S[^\n]*)*\n  ─{3,}[^\n]*\n  ╭"
+        r"^  ─{3,}[^\n]*\n {3,4}❯ (?P<first>/\S+)[^\n]*(?:\n {6,}\S[^\n]*)*\n  ─{3,}[^\n]*\n  ╭"
     ),
     # No menu: the row directly above the input box is not the menu's closing rule. A
     # bracketed paste, as the guarded send types, opens none with arguments

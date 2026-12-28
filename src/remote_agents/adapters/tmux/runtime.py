@@ -1821,6 +1821,62 @@ class TmuxTerminal:
             return False
         return refused is None
 
+    async def open_command_menu(
+        self,
+        session_id: SessionId,
+        command: str,
+        allowed: Callable[[str], bool],
+        between: Callable[[str], bool],
+    ) -> bool:
+        """`RemoteControlPane.open_command_menu`: type one `/` command and Enter, each guarded.
+
+        The first screen and the Enter onto the menu are read under the pane's key lock, so an
+        `Enter` never lands on a dialog raised meanwhile. The menu captures between the command
+        and Enter poll for the menu without the lock, then the second guarded send re-reads it
+        under the lock before pressing Enter. False means no Enter was sent (or the pane is
+        unverified or unreadable).
+        """
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return False
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return False
+
+        def accepts(capture: str) -> bool:
+            return allowed(main_area(capture, descriptor))
+
+        def still(capture: str) -> bool:
+            return between(main_area(capture, descriptor))
+
+        try:
+            refused = await self._gateway.send_keys_when(
+                session_id, (command,), accepts, between=accepts
+            )
+        except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
+            return False
+        if refused is not None:
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 1.0
+        while True:
+            try:
+                capture = await self._gateway.capture(session_id, styled=True)
+            except (KeysBusy, KeysInterrupted, TerminalTargetMissing, RuntimeError):
+                return False
+            if still(capture):
+                break
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        try:
+            refused = await self._gateway.send_keys_when(
+                session_id, ("Enter",), still, between=still
+            )
+        except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
+            return False
+        return refused is None
+
     async def settle_turn(self, session_id: SessionId) -> None:
         """`AskPane.settle_turn`: looked at once the screen has had time to settle."""
         started = self._turn_started(session_id)

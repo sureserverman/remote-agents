@@ -266,10 +266,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-112",
         "Grok's words at a limit have not been seen yet.",
     ),
-    ("Reach it from its maker's own app", ("cursor-agent",)): (
-        "BL-173",
-        "Grok has a switch for it. Whether to offer it here is your decision.",
-    ),
     **{
         (title, ("pi",)): (
             "DEC-193",

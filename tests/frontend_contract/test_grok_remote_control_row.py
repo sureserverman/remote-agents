@@ -1,0 +1,244 @@
+"""Grok's per-computer Remote Control on both surfaces, from its own declaration.
+
+The switch lives in Grok's own panel, read only when it is pressed. Both surfaces therefore draw
+Grok's row from the descriptor, with the last reading and how old it is; a press acts on the
+value the row showed; and a press that had to open a temporary Grok pane says so in the result.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from html import unescape
+
+import pytest
+import settings_page
+from backends import SessionUseCaseDouble, backend_for
+from fake_telegram import FakeChat
+from surfaces import surface_pairs
+from textual.widgets import OptionList
+from tui_feedback import announcements
+from tui_feedback import status as drawn_status
+
+from remote_agents.adapters.agents.cursor.remote_control import host_remote_control as grok_spec
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.adapters.telegram.service import (
+    build_private_bot,
+    owner_commands,
+    unmarked,
+)
+from remote_agents.adapters.tui.app import RemoteAgentsTui
+from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.dashboard import host_settings_row
+from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_LABELS
+from remote_agents.domain.models import ProfileId
+from remote_agents.domain.remote_control import (
+    HostConnection,
+    HostRemoteControlStatus,
+    RemoteControlState,
+)
+
+OWNER, CHAT = 7, 11
+GROK = ProfileId("cursor-agent")
+SPEC = grok_spec()
+ON = HOST_REMOTE_CONTROL_LABELS[RemoteControlState.ACTIVE]
+OFF = HOST_REMOTE_CONTROL_LABELS[RemoteControlState.INACTIVE]
+NOTE = "A Grok pane was opened and closed for it."
+
+
+class _Sessions(SessionUseCaseDouble):
+    async def refresh_readiness(self):
+        return ()
+
+    async def list_sessions(self):
+        return ()
+
+
+class Switch:
+    """A scripted switch shaped like HostRemoteControlService, with settable status."""
+
+    def __init__(
+        self, status: HostRemoteControlStatus, *, after: HostRemoteControlStatus | None = None
+    ):
+        self.spec = SPEC
+        self.current = status
+        self.after = after
+        self.calls: list[str] = []
+
+    async def status(self) -> HostRemoteControlStatus:
+        self.calls.append("status")
+        return self.current
+
+    async def set_state(self, command):
+        self.calls.append(f"set_state:{command.desired_state.value}")
+        if self.after is not None:
+            self.current = self.after
+        return self.current
+
+
+def _status(
+    connection: HostConnection,
+    *,
+    age: float | None = None,
+    note: str | None = None,
+) -> HostRemoteControlStatus:
+    status = HostRemoteControlStatus.observed(connection, server_name=None)
+    changes: dict[str, object] = {}
+    if age is not None:
+        changes["age_seconds"] = age
+    if note is not None:
+        changes["note"] = note
+    return replace(status, **changes)
+
+
+def _backend(switch: Switch):
+    return backend_for(
+        sessions=_Sessions(),  # type: ignore[arg-type]
+        projects=object(),  # type: ignore[arg-type]
+        catalogue=(),
+        refresh_catalogue=lambda: (),
+        host_remote_controls={GROK: switch},
+    )
+
+
+def _buttons(message) -> dict[str, str]:
+    rows = getattr(message, "keyboard", None)
+    if rows is None:
+        rows = message["reply_markup"].inline_keyboard
+    return {unmarked(unpadded(b.text)): b.callback_data for row in rows for b in row}
+
+
+def _plain(text: str) -> str:
+    return unescape(text)
+
+
+async def _telegram_row(switch: Switch) -> str:
+    bot = build_private_bot(OWNER, CHAT, backend=_backend(switch))
+    labels = _buttons(await bot.settings.remote())
+    return next(label for label in labels if label.startswith(SPEC.title))
+
+
+async def _tui_row(switch: Switch) -> str:
+    app = RemoteAgentsTui(
+        TuiContext(backend=_backend(switch), profiles=(), attach_argv=lambda _: ())
+    )
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await app.show_settings(at_row=host_settings_row(GROK))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        return settings_page.told(app, SPEC.title)
+
+
+async def _telegram_detail(switch: Switch) -> str:
+    bot = build_private_bot(OWNER, CHAT, backend=_backend(switch))
+    return _plain((await bot.settings.host_reply(str(GROK))).text)
+
+
+async def _telegram_press(switch: Switch) -> str:
+    bot = build_private_bot(OWNER, CHAT, backend=_backend(switch))
+    screen = await bot.settings.host_reply(str(GROK))
+    labels = _buttons(screen)
+    label = next(label for label in labels if label in {ON, OFF})
+    bot.callbacks.bind_pending(CHAT, 1)
+    state = bot.callbacks.reread(labels[label], owner_id=OWNER, chat_id=CHAT)
+    assert state is not None
+    reply = await bot._reply_for(state.action, state.entity_id, token=labels[label], message_id=1)
+    return _plain(reply["text"])
+
+
+async def _tui_press(switch: Switch) -> tuple[str, str]:
+    app = RemoteAgentsTui(
+        TuiContext(backend=_backend(switch), profiles=(), attach_argv=lambda _: ())
+    )
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await app.show_settings(at_row=host_settings_row(GROK))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        app.screen.query_one("#choices", OptionList).action_select()
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if any(call.startswith("set_state") for call in switch.calls) and not app.busy:
+                break
+        await pilot.pause()
+        return settings_page.told(app, SPEC.title), drawn_status(app)
+
+
+ROWS = surface_pairs(telegram=_telegram_row, tui=_tui_row)
+DETAILS = surface_pairs(telegram=_telegram_detail, tui=_tui_row)
+PRESSES = surface_pairs(telegram=_telegram_press, tui=_tui_press)
+
+
+def test_the_grok_descriptor_declares_the_host_remote_control() -> None:
+    descriptor = next(d for d in provider_descriptors() if d.profile_id == GROK)
+    assert descriptor.remote_control is not None
+    assert descriptor.remote_control.title == SPEC.title
+    assert descriptor.remote_control.row == SPEC.row
+    assert descriptor.remote_control.pairs is False
+    assert descriptor.remote_control.requests is None
+
+
+@pytest.mark.parametrize(("surface", "row"), ROWS)
+async def test_both_surfaces_draw_the_state_and_when_it_was_last_read(surface, row) -> None:
+    switch = Switch(_status(HostConnection.CONNECTED, age=125.5))
+    text = await row(switch)
+    assert SPEC.title in text, (surface, text)
+    assert "on" in text, (surface, text)
+    assert "read 2m ago" in text, (surface, text)
+
+
+@pytest.mark.parametrize(("surface", "detail"), DETAILS)
+async def test_both_surfaces_show_the_note_the_reading_carries(surface, detail) -> None:
+    switch = Switch(
+        _status(
+            HostConnection.CONNECTED,
+            age=3.0,
+            note="Grok's Remote Control is on in another Grok window.",
+        )
+    )
+    text = await detail(switch)
+    assert "Grok's Remote Control is on in another Grok window." in text, (surface, text)
+
+
+@pytest.mark.parametrize(("surface", "press"), PRESSES)
+async def test_a_press_reports_when_a_temporary_pane_was_opened(surface, press) -> None:
+    switch = Switch(
+        _status(HostConnection.DISABLED, age=5.0),
+        after=_status(HostConnection.CONNECTED, age=0.0, note=NOTE),
+    )
+    result = await press(switch)
+    text = result[0] if isinstance(result, tuple) else result
+    assert NOTE in text, (surface, text)
+    if isinstance(result, tuple):
+        assert NOTE in result[1], (surface, result)
+
+
+async def test_the_tui_refuses_a_press_when_the_row_is_no_longer_what_it_showed() -> None:
+    switch = Switch(_status(HostConnection.CONNECTED, age=1.0))
+    app = RemoteAgentsTui(
+        TuiContext(backend=_backend(switch), profiles=(), attach_argv=lambda _: ())
+    )
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await app.show_settings(at_row=host_settings_row(GROK))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        switch.current = _status(HostConnection.DISABLED, age=0.0)
+        app.screen.query_one("#choices", OptionList).action_select()
+        await pilot.pause()
+        assert not any(call.startswith("set_state") for call in switch.calls), switch.calls
+        assert any("not what this row showed" in said for said in announcements(app))
+
+
+async def test_the_help_action_list_uses_the_declared_words() -> None:
+    switch = Switch(_status(HostConnection.DISABLED))
+    backend = _backend(switch)
+    listed = [c for c in owner_commands(backend) if c.command == "remote"]
+    assert listed and listed[0].description == SPEC.title
+    bot = build_private_bot(OWNER, CHAT, backend=backend)
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    await bot.help_command(chat.message_update("/help"), None)
+    text = _plain(chat.content_messages[0].text)
+    assert SPEC.title in text
+    assert SPEC.summary in text

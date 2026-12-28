@@ -24,11 +24,12 @@ whole run.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
@@ -70,6 +71,76 @@ class HostRemoteControl(Protocol):
         ...
 
 
+class RemoteControlPane(Protocol):
+    """The narrow pane port beside `AskPane` that a panel-driven host switch needs.
+
+    A provider whose switch lives inside one of its panes cannot answer `status()` by looking
+    at the pane: a redraw asks for status many times, and opening a panel each time would send
+    keys in the middle of the owner's work. A change instead gets one idle, empty, verified
+    pane (an existing one, or one the port starts and closes for the purpose), sends only the
+    keys a screen it just read allows, and reads the result.
+    """
+
+    async def idle_session(self) -> SessionId | None:
+        """An idle, empty, verified pane of this agent, or None when none is open."""
+        ...
+
+    def temporary_session(self) -> AbstractAsyncContextManager[SessionId | None]:
+        """Start a pane kept outside managed sessions for one read-and-press, and end it."""
+        ...
+
+    def temporary_folder(self) -> str | None:
+        """The fixed folder a temporary pane uses, when one is configured, for its refusals."""
+        ...
+
+    async def screen(self, session_id: SessionId) -> str | None:
+        """This pane's styled capture, verified to run the agent, or None when unreadable."""
+        ...
+
+    async def pane_idle(self, session_id: SessionId) -> bool:
+        """Whether this pane shows the agent's empty composer, with no turn or dialog."""
+        ...
+
+    async def press_when(
+        self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
+    ) -> bool:
+        """Send one key only onto a screen `allowed` accepts under the pane's key lock."""
+        ...
+
+    async def open_command_menu(
+        self,
+        session_id: SessionId,
+        command: str,
+        allowed: Callable[[str], bool],
+        between: Callable[[str], bool],
+    ) -> bool:
+        """Type `command` and press Enter, each only onto a screen its predicate accepts."""
+        ...
+
+
+class HostRemoteControlRequests(Protocol):
+    """An optional second capability: approving a device that asks to pair with this computer.
+
+    No provider declares one yet: Grok's pairing screen was not measured because no device
+    asked, and a provider whose Remote Control pairs another way (minting a code with `pair`)
+    keeps that path untouched. The operations are declared so a measured provider can add
+    them without widening `HostRemoteControl`; an unmeasured provider declares `requests=None`
+    and exposes no approve or refuse call.
+    """
+
+    async def waiting(self) -> tuple[str, ...]:
+        """Rows of devices asking to pair, as the agent's own screen drew them (never a code)."""
+        ...
+
+    async def approve(self, device: str) -> PairingCode:
+        """Approve one named waiting device, re-reading the screen before acting."""
+        ...
+
+    async def refuse(self, device: str) -> None:
+        """Refuse one named waiting device, re-reading the screen before acting."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class HostRemoteControlSpec:
     """A provider's per-computer Remote Control, as its vertical declares it (DEC-167).
@@ -93,6 +164,7 @@ class HostRemoteControlSpec:
     explanations: Mapping[HostConnection, str] = field(default_factory=dict)
     pairs: bool = False
     launches_share_daemon: bool = False
+    requests: HostRemoteControlRequests | None = None
 
 
 class CodexRemoteControlBusy(RuntimeError):

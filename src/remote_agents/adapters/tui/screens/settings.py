@@ -131,6 +131,7 @@ from remote_agents.application.host_remote_control import (
     PairingAction,
     PairingFailure,
     host_remote_control_directions,
+    host_remote_control_timed_word,
     opencode_pairing_line,
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
@@ -396,9 +397,10 @@ def _host_said(spec: HostRemoteControlSpec) -> Callable[[HostRemoteControlStatus
             meaning.append(host_explanation(status, spec))
             if status.server_name:
                 meaning.append(f"This computer's name there: {status.server_name}")
-        word = _host_word(status)
+        word = host_remote_control_timed_word(_host_word(status), status)
+        label = f"{word}. {status.note}" if status.note else word
         press = _host_press(spec, host_remote_control_directions(status))
-        return _Said(word, word, (*press, *meaning))
+        return _Said(word, label, (*press, *meaning))
 
     return said
 

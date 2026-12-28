@@ -37,6 +37,7 @@ from remote_agents.application.host_remote_control import (
     first_profile,
     host_remote_control_directions,
     host_remote_control_explanation,
+    host_remote_control_timed_word,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
@@ -339,7 +340,7 @@ class SettingsScreens(ScreenActions):
         in the one part that needs it, because the escape is a property of the boundary and not
         a judgement made string by string.
         """
-        reading = _host_word(status)
+        reading = host_remote_control_timed_word(_host_word(status), status)
         if status.server_name:
             reading = f"{reading} ({status.server_name})"
         return escape(reading)
@@ -491,9 +492,10 @@ class SettingsScreens(ScreenActions):
                 ),
             )
         explanation = host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
+        note = f"\n{escape(status.note)}" if status.note else ""
         return self._message(
             f"<b>{escape(spec.title)}</b>\n"
-            f"<code>{self._host_reading(status)}</code>\n"
+            f"<code>{self._host_reading(status)}</code>{note}\n"
             f"{escape(explanation)}{cautions}",
             (buttons,) if buttons else (),
             back=self._callback("settings.section", "remote"),
@@ -620,7 +622,8 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {title}: {_host_word(status)}",
+                            f"{_REMOTE_EMOJI} {title}: "
+                            f"{host_remote_control_timed_word(_host_word(status), status)}",
                             self._callback("host.remote.open", str(profile_id)),
                         ),
                     )

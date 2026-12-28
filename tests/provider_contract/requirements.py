@@ -197,8 +197,8 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "Grok Build's user-level hook files (grok), measured on 2.0.13, 2026-12-07",
         ),
         "remote_control": (
-            UNSUPPORTED,
-            "no remote control of its own; the registry declares None",
+            SUPPORTED,
+            "its own /remote panel, read on demand and switched by guarded keys; 2.0.25",
         ),
         "activity": (SUPPORTED, "Grok's hook licence: a parent turn that ended"),
         "trust_dialog": (SUPPORTED, "asks about folder trust, `y` or `n`, measured 2026-12-07"),

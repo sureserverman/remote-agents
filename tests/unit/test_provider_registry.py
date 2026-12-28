@@ -33,7 +33,7 @@ def test_the_registry_covers_the_curated_provider_set_exactly() -> None:
 
 
 def test_capability_absence_is_declared_not_invented() -> None:
-    """`cursor-agent` declares Grok's hook and no remote control (DEC-061).
+    """`cursor-agent` declares Grok's hook and its panel-driven remote control (DEC-061).
 
     Its `usage` is deliberately NOT None: its reader answers "I publish nothing",
     which renders as "not reported by this agent" — the permanent, honest sentence.
@@ -45,7 +45,8 @@ def test_capability_absence_is_declared_not_invented() -> None:
 
     assert by_id["cursor-agent"].usage is not None
     assert by_id["cursor-agent"].hooks == "grok"
-    assert by_id["cursor-agent"].remote_control is None
+    assert by_id["cursor-agent"].remote_control is not None
+    assert by_id["cursor-agent"].remote_control.title == "Grok Remote Control"
     assert by_id["claude"].usage is not None
     assert by_id["codex"].usage is not None
     assert by_id["opencode"].usage is not None

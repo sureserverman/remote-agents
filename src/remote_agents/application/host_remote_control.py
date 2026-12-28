@@ -30,11 +30,13 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.application.relative_time import age as relative_age
 from remote_agents.application.session_views import with_project_names
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.remote_control import (
@@ -124,6 +126,20 @@ def host_remote_control_explanation(
     if status.reason:
         return status.reason
     return spec.explanations.get(status.connection, otherwise.get(status.connection, ""))
+
+
+def host_remote_control_age(status: HostRemoteControlStatus) -> str | None:
+    """`read 12s ago` for a reading with an age, else None where the provider serves none."""
+    if status.age_seconds is None:
+        return None
+    seen_at = datetime.now(UTC) - timedelta(seconds=max(0.0, status.age_seconds))
+    return f"read {relative_age(seen_at)}"
+
+
+def host_remote_control_timed_word(word: str, status: HostRemoteControlStatus) -> str:
+    """A surface's word for a reading, plus when it was last read where that matters."""
+    age_text = host_remote_control_age(status)
+    return word if age_text is None else f"{word} · {age_text}"
 
 
 def pair_available(status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec) -> bool:

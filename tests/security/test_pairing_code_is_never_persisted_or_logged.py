@@ -83,6 +83,16 @@ async def test_minting_a_pairing_code_writes_it_to_no_log_record(
     assert SECRET not in caplog.text
 
 
+def test_grok_declares_no_pairing_request_or_approval_because_none_was_measured() -> None:
+    from remote_agents.adapters.agents.cursor.remote_control import host_remote_control
+
+    spec = host_remote_control()
+    assert spec.requests is None
+    assert spec.pairs is False
+    assert not hasattr(spec.control, "approve")
+    assert not hasattr(spec.control, "refuse")
+
+
 async def test_the_minted_object_does_not_carry_the_code_in_its_repr() -> None:
     """A `repr` reaches tracebacks and debugger dumps nobody decided to write it into."""
     code = await _minted().pair()

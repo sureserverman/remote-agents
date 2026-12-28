@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.103.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.104.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.103.0 bash
+  | REMOTE_AGENTS_VERSION=v0.104.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -967,6 +967,31 @@ section is the operator summary.
   session. Remove the plugin with `remote-agents install-agent-hooks --provider opencode
   --remove`; removal deletes the generated file only if it carries this project's marker and
   restores `opencode.json` byte for byte.
+
+## Grok Remote Control
+
+Grok's Remote Control is a row under **Remote Control** in [Settings](#settings), on both surfaces:
+`Grok Remote Control` in the bot and on its Settings page the console calls `Grok · this computer`.
+The contract is [WF-GROK-001](workflows/grok-remote-control.md), and what was measured is in the
+[record](acceptance-grok-remote-control.md).
+
+The switch lives in Grok's own `/remote` panel, so the row shows the last reading with its age
+(`read 2m ago`) and a press opens that panel to read it. With no idle Grok session open, the
+service starts one short-lived Grok pane on a private tmux server, uses the panel, closes the pane
+and says so in the row's result. That pane runs with the owner's own Grok login in the fixed folder
+`~/.local/state/remote-agents/remote-control/cursor-agent`; Grok's own workspace and trust lists
+gain that folder once. If Grok asks to trust it, the row names the folder and closes the pane
+without answering: trust it in Grok, then press the row again.
+
+**Turn it on or off by hand**, without the bot or the console: open Grok Build in a terminal, type
+`/remote` and press Enter on its one-entry menu. On the Remote Control row press Enter to turn it
+on; to turn it off move to the row, press `x`, then press Enter on `Remove this computer`. The
+panel reads `Off` afterwards. A temporary pane is not left running.
+
+**Pairing a phone is not built here.** Grok's panel while a device asks to pair and the keys that
+approve or refuse it were not measured because no device asked; the row has no approve or refuse
+button, and `HostRemoteControlSpec.requests` is `None`. Pair from Grok's own panel or device if it
+asks.
 
 ## Antigravity Remote Control
 

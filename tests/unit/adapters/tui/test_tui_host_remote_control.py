@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -402,6 +403,28 @@ async def test_one_press_acts_in_the_one_open_direction() -> None:
         assert _set_calls(control) == ["set_state:active"], control.calls
         assert _is_settings(app), "no question was put in front of it"
         assert settings_page.reading(app, CODEX_HOST.title) == f"{CODEX_HOST.title} · on"
+
+
+async def test_the_settings_row_shows_a_cached_reading_s_age_and_note() -> None:
+    control = FakeHostRemoteControl(HostConnection.CONNECTED)
+    note = "A Grok pane was opened and closed for it."
+
+    async def status():
+        control.calls.append("status")
+        reading = HostRemoteControlStatus.observed(
+            control.connection, server_name=control.server_name
+        )
+        return replace(reading, age_seconds=125.5, note=note)
+
+    control.status = status  # type: ignore[method-assign]
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.show_settings()
+        await _settle(app, pilot)
+        told = settings_page.told(app, CODEX_HOST.title)
+        assert "read 2m ago" in told, told
+        assert note in told, told
 
 
 async def test_the_real_key_leaves_the_surface_answering() -> None:

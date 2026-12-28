@@ -127,6 +127,12 @@ class HostRemoteControlStatus:
     connection: HostConnection
     server_name: str | None
     reason: str | None = None
+    age_seconds: float | None = None
+    """How long before the answer was taken this reading was last observed, where a provider
+    reads a panel only on demand and serves that last reading between presses."""
+    note: str | None = None
+    """A provider-supplied fact about how a reading was obtained or what it means, in this
+    project's words, shown beside the reading without changing the state it reports."""
 
     def __post_init__(self) -> None:
         derived = _DERIVED_STATE.get(self.connection)
@@ -147,7 +153,12 @@ class HostRemoteControlStatus:
 
     @classmethod
     def observed(
-        cls, connection: HostConnection, *, server_name: str | None, reason: str | None = None
+        cls,
+        connection: HostConnection,
+        *,
+        server_name: str | None,
+        reason: str | None = None,
+        note: str | None = None,
     ) -> "HostRemoteControlStatus":
         """The snapshot for a connection the daemon reported, with its state derived."""
         return cls(
@@ -155,6 +166,7 @@ class HostRemoteControlStatus:
             connection=connection,
             server_name=server_name,
             reason=reason,
+            note=note,
         )
 
 
