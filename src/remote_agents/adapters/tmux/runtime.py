@@ -1848,9 +1848,25 @@ class TmuxTerminal:
             return between(main_area(capture, descriptor))
 
         try:
-            refused = await self._gateway.send_keys_when(
-                session_id, (command, "Enter"), accepts, between=still
-            )
+            refused = await self._gateway.send_keys_when(session_id, (command,), accepts)
+        except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
+            return False
+        if refused is not None:
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 1.0
+        while True:
+            try:
+                capture = await self._gateway.capture(session_id, styled=True)
+            except (KeysBusy, KeysInterrupted, TerminalTargetMissing, RuntimeError):
+                return False
+            if still(capture):
+                break
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        try:
+            refused = await self._gateway.send_keys_when(session_id, ("Enter",), still)
         except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
             return False
         return refused is None

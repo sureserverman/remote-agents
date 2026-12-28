@@ -11,8 +11,11 @@ the action `terminal.json` records for it.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -683,3 +686,94 @@ def test_a_permission_card_reads_as_a_dialog_with_its_keys_or_without() -> None:
             assert "Tab:permission" not in unstyled(screen), path.stem
             assert "Enter:send  │  Esc:back" not in unstyled(screen), path.stem
             assert "Enter:save  │  Esc:cancel" not in unstyled(screen), path.stem
+
+
+def test_managed_open_command_menu_waits_for_a_delayed_menu() -> None:
+    idle = _capture("signed_in_idle_100.txt")
+    menu = _capture("remote_menu_120.txt")
+    pane = PromptPane([idle] * 5 + [menu], profile="cursor-agent")
+    terminal = _terminal(pane, GROK_PROGRAM)
+
+    opened = asyncio.run(
+        terminal.open_command_menu(
+            pane.session_id,
+            "/remote",
+            lambda screen: "❯" in screen,
+            lambda screen: "Control this computer from your phone" in screen,
+        )
+    )
+
+    assert opened is True
+    assert pane.keys == ["/remote", "Enter"]
+
+
+def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from remote_agents.adapters.agents.cursor import descriptor as cursor_descriptor
+    from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+    from remote_agents.adapters.tmux.control_pane import PanelControlPane
+    from remote_agents.composition.backend import _bind_control_panes
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(tmp_path / "home")
+    descriptor = cursor_descriptor()
+    spec = replace(descriptor.remote_control, control=GrokRemoteControl())
+    descriptor = replace(descriptor, remote_control=spec)
+    runtime = SimpleNamespace(
+        terminal=object(),
+        gateway=SimpleNamespace(socket_name="remote-agents-test-bind"),
+        executables={_PROFILE: Path("/tools/cursor-agent")},
+        environment={
+            "HOME": str(paths.home),
+            "PATH": "/usr/bin:/bin",
+            "TERM": "dumb",
+        },
+    )
+
+    _bind_control_panes([descriptor], runtime, paths)
+
+    pane = spec.control._pane
+    assert isinstance(pane, PanelControlPane)
+    temporary = pane._temporary
+    suffix = hashlib.sha256(str(_PROFILE).encode()).hexdigest()[:8]
+    assert temporary.socket_name == f"remote-agents-test-bind-control-{suffix}"
+    assert temporary.working_directory == paths.state_directory / "remote-control" / str(_PROFILE)
+    assert temporary.argv == ("/tools/cursor-agent",)
+    assert temporary.environment["TERM"] == "xterm-256color"
+    assert temporary.environment["GROK_CLAUDE_HOOKS_ENABLED"] == "0"
+    assert spec.control._lock == paths.state_directory / "remote-control" / f"{_PROFILE}.lock"
+
+
+def test_a_temporary_pane_process_that_ignores_hangup_is_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from remote_agents.adapters.tmux import control_pane
+
+    monkeypatch.setattr(control_pane, "_PROCESS_END_SECONDS", 0.05)
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import signal, time\n"
+                "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+                "print('ready', flush=True)\n"
+                "time.sleep(60)\n"
+            ),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "ready"
+        info = control_pane._proc_info(process.pid)
+        started = info[1] if info is not None else None
+        assert control_pane._end_after_hangup(process.pid, started) is True
+        process.wait(timeout=5)
+        assert process.poll() is not None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)

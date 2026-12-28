@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import re
+import signal
 import subprocess
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -35,6 +38,8 @@ _SESSION = "control"
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PANE_ID = re.compile(r"^%\d+$")
 _POLL_SECONDS = 0.1
+_PROCESS_END_SECONDS = 2.0
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,10 +69,11 @@ class TemporaryControlPane:
         self._runner = runner if runner is not None else AsyncTmuxRunner()
         self._pane_id: str | None = None
         self._pid: int | None = None
+        self._started: str | None = None
         self._verified = False
         self._lock = asyncio.Lock()
         self._socket_path = (
-            Path(os.environ.get("TMUX_TMPDIR", "/tmp"))
+            Path(os.environ.get("TMUX_TMPDIR") or "/tmp")
             / f"tmux-{os.getuid()}"
             / settings.socket_name
         )
@@ -129,6 +135,8 @@ class TemporaryControlPane:
         try:
             pid_text = await self._run("display-message", "-p", "-t", pane_id, "#{pane_pid}")
             self._pid = int(pid_text.strip())
+            info = _proc_info(self._pid)
+            self._started = info[1] if info is not None else None
         except Exception:
             await self.close()
             return False
@@ -251,12 +259,66 @@ class TemporaryControlPane:
             return True
 
     async def close(self) -> None:
+        pid, started = self._pid, self._started
         self._pane_id = None
         self._pid = None
+        self._started = None
         self._verified = False
         await self._quiet("kill-session", "-t", f"={_SESSION}")
         with contextlib.suppress(OSError):
             self._socket_path.unlink(missing_ok=True)
+        if pid is not None:
+            ignored = await asyncio.to_thread(_end_after_hangup, pid, started)
+            if ignored:
+                _LOG.warning("temporary pane process %s outlived its session", pid)
+
+
+def _proc_info(pid: int) -> tuple[str, str] | None:
+    """The process state and start tick, when /proc reports them."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    end = stat.rfind(")")
+    if end < 0:
+        return None
+    fields = stat[end + 2 :].split()
+    if len(fields) < 20:
+        return None
+    return fields[0], fields[19]
+
+
+def _still_running(pid: int, started: str | None) -> bool:
+    info = _proc_info(pid)
+    if info is None:
+        if Path("/proc").is_dir():
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+    state, start = info
+    if state in {"Z", "X"}:
+        return False
+    return started is None or start == started
+
+
+def _end_after_hangup(pid: int, started: str | None) -> bool:
+    """Wait briefly for a pane process to exit, kill it if not; True if it ignored the hangup."""
+    deadline = time.monotonic() + _PROCESS_END_SECONDS
+    while _still_running(pid, started) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not _still_running(pid, started):
+        return False
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 1.0
+    while _still_running(pid, started) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return True
 
 
 def _runs_program(pid: int, version_line: str) -> bool:

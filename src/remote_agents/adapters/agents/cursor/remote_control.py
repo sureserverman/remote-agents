@@ -58,6 +58,8 @@ SETTLE_SECONDS = 0.5
 PANEL_LOAD_SECONDS = 20.0
 #: How often the panel is read again while it is loading, connecting or working.
 PANEL_POLL_SECONDS = 0.25
+#: How long the first panel frame may take to appear after `/remote` opens it.
+PANEL_FRAME_GRACE_SECONDS = 1.5
 #: What Grok draws inside the panel while it is still fetching or applying the switch.
 _PANEL_TRANSITIONS = ("Loading", "Connecting", "Working", "Disconnecting")
 #: How long a change waits for the other surface's change before giving up.
@@ -78,6 +80,10 @@ _SWITCH_WORDS = {
 
 _OTHER_WINDOW_NOTE = "Grok's Remote Control is on in another Grok window."
 _TEMPORARY_PANE_NOTE = "A Grok pane was opened and closed for it."
+_POST_PRESS_UNREADABLE = (
+    "Grok's Remote Control panel could not be read after the press; the switch may have "
+    "changed. Check Grok's panel."
+)
 
 
 class _Busy(Exception):
@@ -359,17 +365,19 @@ class GrokRemoteControl:
         if not await pane.press_when(session, "x", _same_switch(panel)):
             return _unknown("Grok's panel changed before x could be pressed; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
-        _screen, confirmation = await self._read_panel(pane, session)
-        if confirmation is None or not _remove_confirmation_screen(confirmation):
+        screen, confirmation = await self._read_panel(pane, session)
+        if confirmation is None:
+            return _unknown(_POST_PRESS_UNREADABLE)
+        if not _remove_confirmation_screen(confirmation):
             return _unknown(
-                "Grok's panel did not ask to remove this computer; nothing was changed."
+                "Grok's panel did not ask to remove this computer; nothing else was pressed."
             )
         if not await pane.press_when(session, "Enter", _remove_confirmation):
             return _unknown("Grok's confirmation changed before Enter; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
         screen, after = await self._after_enter_until(pane, session)
         if after is None:
-            return _unknown(_parse_seen_screen(screen))
+            return _unknown(_POST_PRESS_UNREADABLE)
         if after.switch is PanelSwitch.OFF:
             return _status_from_panel(after)
         return _unknown(f"Grok's panel showed {_switch_word(after.switch)} after remove.")
@@ -388,7 +396,7 @@ class GrokRemoteControl:
         await self._sleep(SETTLE_SECONDS)
         screen, after = await self._after_enter_until(pane, session)
         if after is None:
-            return _unknown(_parse_seen_screen(screen))
+            return _unknown(_POST_PRESS_UNREADABLE)
         if after.switch is expected and after.selected is PanelRow.REMOTE_CONTROL:
             return _status_from_panel(after)
         return _unknown(f"Grok's panel showed {_switch_word(after.switch)} after the press.")
@@ -445,7 +453,8 @@ class GrokRemoteControl:
     ) -> tuple[str | None, RemotePanel | None]:
         """The whole panel, waiting while Grok draws a transient state in its frame."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + PANEL_LOAD_SECONDS
+        opened = loop.time()
+        deadline = opened + PANEL_LOAD_SECONDS
         while True:
             screen = await pane.screen(session)
             if screen is not None:
@@ -453,8 +462,16 @@ class GrokRemoteControl:
                 if panel is not None:
                     return screen, panel
                 plain = _plain(screen)
-                if not any(word in plain for word in _PANEL_TRANSITIONS):
+                if any(word in plain for word in _PANEL_TRANSITIONS):
+                    pass
+                elif _panel_frame_open(screen):
                     return screen, None
+                else:
+                    seen = _parse_seen_screen(screen)
+                    if "trust this folder" in seen or "signed out" in seen:
+                        return screen, None
+                    if loop.time() >= opened + PANEL_FRAME_GRACE_SECONDS:
+                        return screen, None
             if loop.time() >= deadline:
                 return screen, None
             await self._sleep(PANEL_POLL_SECONDS)
@@ -504,8 +521,9 @@ def host_remote_control() -> HostRemoteControlSpec:
                     "panel."
                 ),
                 RemoteControlState.INACTIVE: (
-                    "Turning it off removes this computer from Grok's Remote Control and resets "
-                    "its pairing, so a paired Grok phone stops reaching it."
+                    "Grok's panel says turning it off removes this computer from its Remote "
+                    "Control and resets its pairing, returning it as a new computer. What that "
+                    "does to a phone already paired was not measured."
                 ),
             }
         ),

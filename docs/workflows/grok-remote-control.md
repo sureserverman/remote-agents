@@ -40,10 +40,11 @@ still required before these become canonical. What was measured is in
 - **Postconditions:** The row shows the state read from Grok's panel after the press, with its age;
   any panel this press opened is closed; any temporary Grok pane it opened is ended.
 - **Side effects:** Turning on lets a phone signed in to the owner's Grok account ask to control
-  this computer through Grok, and it stays on until removed in Grok's panel. Turning off removes
-  this computer from Grok's Remote Control and resets its pairing, so a paired Grok phone stops
-  reaching it. The first temporary pane adds one folder entry to Grok's own workspace and trust
-  lists; trust entries are not written by this service.
+  this computer through Grok, and it stays on until removed in Grok's panel. Grok's panel says
+  turning off removes this computer from its Remote Control and resets its pairing, returning it
+  as a new computer; what that does to a phone already paired was not measured. The first
+  temporary pane adds one folder entry to Grok's own workspace and trust lists; trust entries are
+  not written by this service.
 - **Refusals:**
   - The pane is not idle with an empty composer, or its program is not verified as Grok Build: no
     key is sent (DEC-177). A trust or sign-in screen is reported and answered by nothing.

@@ -349,6 +349,9 @@ async def test_a_failed_reopen_clears_the_command_draft_it_typed() -> None:
     status = await control.set_state(RemoteControlState.ACTIVE)
 
     assert status.connection is HostConnection.UNREACHABLE
+    assert "could not be read after the press" in (status.reason or "")
+    assert "may have changed" in (status.reason or "")
+    assert "nothing was pressed" not in (status.reason or "")
     assert pane.keys == ["/remote", "Enter", "Enter", "/remote", "Escape"]
     assert pane.screen_text == IDLE
 
@@ -363,7 +366,45 @@ async def test_a_panel_that_never_settles_after_enter_fails_closed(
     status = await control.set_state(RemoteControlState.ACTIVE)
 
     assert status.connection is HostConnection.UNREACHABLE
+    assert "could not be read after the press" in (status.reason or "")
+    assert "nothing was pressed" not in (status.reason or "")
     assert "Escape" in pane.keys
+
+
+class _DelayedFramePane(FakePane):
+    """A pane whose panel frame appears one capture after the menu Enter."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._after_frame: str | None = None
+        self._blank = 0
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        opened = await super().open_command_menu(session_id, command, allowed, between)
+        if opened:
+            self._after_frame = self.screen_text
+            self.screen_text = IDLE
+            self._blank = 1
+        return opened
+
+    async def screen(self, session_id):
+        if self._blank:
+            self._blank = 0
+            self.screen_text = self._after_frame or self.screen_text
+            self._after_frame = None
+            self.reads += 1
+            return IDLE
+        return await super().screen(session_id)
+
+
+async def test_a_delayed_first_panel_frame_is_waited_for() -> None:
+    pane = _DelayedFramePane(after_open=OFF, transitions={"Enter": CONNECTED})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
 
 
 async def test_on_from_connected_changes_nothing_and_still_closes_the_panel() -> None:
