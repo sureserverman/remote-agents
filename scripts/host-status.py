@@ -238,15 +238,37 @@ _NPM_SOURCE = re.compile(
     r"(?:@[A-Za-z0-9._^~<>=*+|: -]+)?$")
 
 
+# host and path of a Git source, without its scheme, user, `.git` and `@ref`.
+_GIT_SOURCE = re.compile(
+    r"^(?:git:|(?=https?://|ssh://|git://))(?:[a-z+]+://)?(?:[^@/]+@)?([^/:@]+)(?::\d+(?=/))?[/:]"
+    r"([^@]+?)(?:\.git)?/?(?:@.+)?$")
+
+
+def _pi_identity(pkg):
+    """The id a Pi package declares: at its root, or beside the extension its manifest names."""
+    ident = _declared(pkg)
+    if ident:
+        return ident
+    try:
+        entries = json.loads((Path(pkg) / "package.json").read_text(encoding="utf-8"))["pi"]["extensions"]
+        roots = [_package_root((Path(pkg) / x).parent) for x in entries]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return next((i for i in (_declared(r) for r in roots if r) if i), None)
+
+
 def _pi_package_path(source, base_dir, agent_dir):
-    """The local package directory a Pi package source names, or None for a file source."""
+    """The directory a Pi package source loads from, or None for a Git source not cloned yet."""
     if source.startswith("npm:"):
         m = _NPM_SOURCE.match(source)
         if not m:
             raise Unreadable(f"invalid npm package source {source!r}")
         return (Path(agent_dir) / "npm" / "node_modules" / m.group(1))
-    if source.startswith(("git:", "http://", "https://")):
-        return None
+    m = _GIT_SOURCE.match(source)
+    if m:
+        # Pi clones it under the scope's own folder and fetches a missing clone at its next start.
+        clone = Path(base_dir) / "git" / m.group(1) / m.group(2)
+        return clone if clone.is_dir() else None
     p = Path(os.path.expanduser(source))
     if not p.is_absolute():
         p = Path(base_dir) / p
@@ -362,7 +384,7 @@ def pi():
         opts = dict(opts)
         if _pi_resources_disabled(pkg, opts):
             continue
-        ident = _declared(pkg)
+        ident = _pi_identity(pkg)
         if ident is None:
             try:
                 name = json.loads((pkg / "package.json").read_text(encoding="utf-8")).get("name")

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Installing the Pi package from Git, as the README tells a user to:
+    python3 hosts/pi/tests/test-git-install.py
+
+`pi install git:github.com/sureserverman/staged-planning@vX.Y.Z` clones the whole repo, and
+Pi reads the package.json at its top. So that file must name the built package's resources
+and carry VERSION. With `pi` installed, the command itself runs in a throwaway HOME whose Git
+sends the GitHub address to a scratch copy of this tree: no network, sign-in or model.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+REPO = next(d for d in Path(__file__).resolve().parents if (d / "build" / "build.py").is_file())
+URL = "github.com/sureserverman/staged-planning"
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS  ' if ok else 'FAIL  '}{name}" + ("" if ok else f" — {detail}"))
+    if not ok:
+        FAILS.append(name)
+
+
+def manifest():
+    top = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+    built = json.loads((REPO / "packages/pi/package.json").read_text(encoding="utf-8"))
+    version = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+    want = {k: ["./packages/pi/" + p.removeprefix("./") for p in v] for k, v in built["pi"].items()}
+    check("the top package.json names every resource of the built package", top.get("pi") == want, top.get("pi"))
+    check("the top package.json carries VERSION", top.get("version") == version, top.get("version"))
+    check("the README's install command names VERSION",
+          f"pi install git:{URL}@v{version}\n" in (REPO / "README.md").read_text(encoding="utf-8"))
+    check("the top package.json cannot be published to npm", top.get("private") is True)
+
+
+def live(root):
+    home, src = root / "home", root / "src"
+    agent = home / ".pi" / "agent"
+    agent.mkdir(parents=True)
+    src.mkdir()
+    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "-co", "--exclude-standard"],
+                            capture_output=True, text=True, check=True).stdout.split("\0")
+    for rel in filter(None, listed):
+        if (REPO / rel).is_file() and rel.split("/")[0] in ("package.json", "packages", "CHANGELOG.md"):
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / rel, src / rel)
+    (home / ".gitconfig").write_text(f'[url "file://{src}"]\n  insteadOf = https://{URL}\n', encoding="utf-8")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "TERM": "dumb",
+           "TMPDIR": str(root), "PI_CODING_AGENT_DIR": str(agent),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+    def run(*cmd, cwd=home, stdin=""):
+        r = subprocess.run(cmd, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=90)
+        return r.returncode, r.stdout + r.stderr
+
+    def tag(version):
+        doc = json.loads((src / "package.json").read_text())
+        (src / "package.json").write_text(json.dumps({**doc, "version": version}))
+        for args in (("add", "-A"), ("commit", "-qm", version), ("tag", "v" + version)):
+            rc, out = run("git", *args, cwd=src)
+            assert rc == 0, out
+
+    def loaded():
+        return run(sys.executable, str(REPO / "scripts/host-status.py"), "--host", "pi")[1].strip()
+
+    run("git", "init", "-q", "-b", "main", cwd=src)
+    tag("1.0.0")
+    tag("1.1.0")
+    clone = agent / "git" / URL
+    rc, out = run("pi", "install", f"git:{URL}@v1.0.0")
+    check("pi install takes the tagged version from Git", rc == 0, out)
+    if rc:
+        return
+    at = lambda: json.loads((clone / "package.json").read_text())["version"]
+    check("the install is Pi's own clone, at the tag and not the newest commit", at() == "1.0.0", at())
+    p = subprocess.Popen(["pi", "--mode", "rpc", "--offline"], cwd=home, env=env, text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        p.stdin.write('{"id":"1","type":"get_commands"}\n')
+        p.stdin.flush()
+        names = set()
+        for line in p.stdout:
+            doc = json.loads(line) if line.startswith("{") else {}
+            if doc.get("command") == "get_commands":
+                names = {c["name"] for c in doc["data"]["commands"]}
+                break
+    finally:
+        p.kill()
+        p.communicate()
+    skills = {"skill:" + d.name for d in (REPO / "packages/pi/skills").iterdir() if (d / "SKILL.md").is_file()}
+    check("Pi loads every skill and the extension from it", skills and skills | {"plan-view"} <= names, sorted(names))
+    check("host-status names the Git install", loaded() == "pi: planning@staged-planning", loaded())
+    rc, out = run("pi", "install", f"git:{URL}@v1.1.0")
+    packages = json.loads((agent / "settings.json").read_text())["packages"]
+    check("installing a newer tag replaces the older one",
+          rc == 0 and at() == "1.1.0" and packages == [f"git:{URL}@v1.1.0"], (out, packages))
+    rc, out = run("pi", "remove", f"git:{URL}")
+    check("pi remove takes the entry and the clone away",
+          rc == 0 and not clone.exists() and json.loads((agent / "settings.json").read_text())["packages"] == [], out)
+
+
+def main():
+    manifest()
+    if shutil.which("pi"):
+        with tempfile.TemporaryDirectory(prefix="pi-git.") as tmp:
+            live(Path(tmp))
+    else:
+        print("NOT CHECKED: pi is not installed, so no install was run")
+    print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall checks passed")
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

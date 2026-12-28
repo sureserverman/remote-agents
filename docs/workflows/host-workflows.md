@@ -222,7 +222,7 @@ session; every block is a draft pending observation until reviewed on the host.
 - **Entry:** host disable/remove commands (`agy plugin disable planning`,
   `agy plugin enable planning`; `scripts/statusline-install.py --remove` if the status line
   was installed, then `agy plugin uninstall planning`;
-  `pi remove <clone>/packages/pi`), the shared local design fixture at
+  `pi remove git:github.com/sureserverman/staged-planning`), the shared local design fixture at
   `docs/workflows/fixtures/local-design-pack`, and
   `python3 <planning-plugin>/scripts/design-intake.py --source docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`.
 - **Preconditions:** an installed package; for design intake, a new destination path

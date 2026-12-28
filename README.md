@@ -91,13 +91,14 @@ and coexistence details.
 ### Pi
 
 ```bash
-pi install <clone>/packages/pi
+pi install git:github.com/sureserverman/staged-planning@v6.1.0
 ```
 
-Tested on Pi 1.11.0; later releases are unverified. `pi list` shows the loaded package,
-and `pi remove <clone>/packages/pi` removes it. For one project, use
-`pi install <clone>/packages/pi --local --approve`; project-local packages load only
-after trust. Skills are invoked as `/skill:<name>`, and `/planning-diagnose` reports the
+Pi keeps its own clone at that release and stays on it. To upgrade, run the command again
+with the newer tag; `pi list` shows what is installed, and
+`pi remove git:github.com/sureserverman/staged-planning` removes it. Tested on Pi 1.11.0;
+later releases are unverified. For one project, add `--local --approve`; project-local
+packages load only after trust. Skills are invoked as `/skill:<name>`, and `/planning-diagnose` reports the
 loaded version and helper reachability.
 
 ## Use

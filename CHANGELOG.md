@@ -19,6 +19,10 @@
   links it; press `Ctrl+X`, then `t`, move down to the file and press Enter. Or ask Codex to
   show the plan. The file follows the run while **Plan progress** is picked in `/statusline`.
   A new tool of the plugin's server, `plan_view`, writes the file on request.
+- **Pi installs from Git, at a release.** `pi install
+  git:github.com/sureserverman/staged-planning@v6.1.0` gives Pi its own clone, which stays at that
+  tag until you install a newer one. The old instruction named a folder of your own clone, so
+  Pi ran whatever that folder held. To move over, `pi remove <clone>/packages/pi` first.
 - **Codex's status line needs no feature flag** from 0.178.0: the README no longer asks for
   `codex features enable`.
 

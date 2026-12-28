@@ -299,6 +299,20 @@ with tempfile.TemporaryDirectory() as root:
     rc, out = run(root, "--host", "pi", "--expect", OURS)
     check(rc == 2 and "Traceback" not in out and "unreadable" in out,
           "pi: an unreadable package path is exit 2, never a pass", out)
+    # a Git source: the clone Pi keeps, whose top manifest points into the repo
+    clone = os.path.join(root, "home", ".pi", "agent", "git", "github.com", "o", "r")
+    write(os.path.join(clone, "package.json"),
+          json.dumps({"name": "r", "pi": {"extensions": ["./packages/pi/src/index.ts"]}}))
+    write(os.path.join(clone, "packages", "pi", "agent-plugin.json"), json.dumps({"id": OURS}))
+    write(os.path.join(clone, "packages", "pi", "src", "index.ts"), "")
+    for source in ("git:github.com/o/r@v1.0.0", "git:github.com/o/r", "https://github.com/o/r.git",
+                   "git:git@github.com:o/r@v1.0.0", "ssh://git@github.com/o/r", "git:https://github.com/o/r@main"):
+        write(cfg, json.dumps({"packages": [source]}))
+        rc, out = run(root, "--host", "pi", "--expect", OURS)
+        check(rc == 0, f"pi: {source} is read from its clone", out)
+    write(cfg, json.dumps({"packages": ["git:github.com/o/other@v1"]}))
+    rc, out = run(root, "--host", "pi", "--expect", OURS)
+    check(rc == 1 and "missing" in out, "pi: a Git source with no clone is not loaded", out)
     # missing install in an empty home
     with tempfile.TemporaryDirectory() as empty:
         os.makedirs(os.path.join(empty, "home"))
