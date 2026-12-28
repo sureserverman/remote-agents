@@ -21,11 +21,11 @@ Verdict (Antigravity): told at launch
 | Agent | How it is told | Effort levels the program accepts | Unknown model | Unknown level |
 |---|---|---|---|---|
 | Claude | launch: `--model`, `--effort` | `low`, `medium`, `high`, `xhigh`, `max`; default `high` | warning on the startup screen, starts with the name | warning on stderr, falls back to default `high` |
-| Grok | launch: `-m`/`--model`, `--reasoning-effort` (alias `--effort`) | canonical `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; a model accepts only the levels its `reasoning_efforts` menu declares (a model with none ignores the flag with a warning) | not matched to the configured model; with no login opens sign-in / exits 1, no fallback to the configured default | refused at start, exit 1, naming the model's allowed levels |
+| Grok | launch: `-m`/`--model`, `--reasoning-effort` (alias `--effort`) | canonical `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; a model accepts only the levels its `reasoning_efforts` menu declares (a model with none ignores the flag with a warning) | with no login: opens sign-in / exits 1 `Not signed in`; logged-in behaviour not measured | refused at start, exit 1, naming the model's allowed levels |
 | Pi | launch: `--model` (`provider/id`, optional `:thinking` suffix), `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default `medium` | bare `bogus`: refused at start, exit 1; `provider/bogus`: warning and starts with the custom id | warning on stderr, falls back to default `medium` |
 | Codex | after launch: daemon `thread/settings/update` with `model` and `effort` | schema's `ReasoningEffort` is a non-empty string; `effort` nullable | not measured (no model or effort goes on its launch line, DEC-139) | not measured |
 | OpenCode | after launch: `POST /api/session/<id>/model` with `{model: {id, providerID, variant}}` | the model's declared `variants`; `variant` is optional | not measured | not measured |
-| Antigravity | launch: `--model` and `--effort` beside `--settings` | `none`, `low`, `medium`, `high`, `xhigh`, `max`; `--model` takes a family alias (`gemini-4-hydrogen`) or a full id (`gemini-4-hydrogen-high`) | warning and falls back to `Gemini Helium (High)` | warning and falls back to `Gemini Helium (High)` |
+| Antigravity | launch: `--model` and `--effort` beside `--settings` | CLI accepts `none`, `low`, `medium`, `high`, `xhigh`, `max`; `Gemini Hydrogen` offers `low`, `medium`, `high`, `xhigh` (`none`/`max` warn and fall back); `--model` takes a family alias (`gemini-4-hydrogen`) or a full id (`gemini-4-hydrogen-high`) | warning and falls back to `Gemini Helium (High)` | warning and falls back to `Gemini Helium (High)` |
 
 ## Claude Code 2.1.358
 
@@ -37,8 +37,8 @@ Verdict (Antigravity): told at launch
   the level too: `● high · /effort`; `--effort low` drew `○ low · /effort` and `--effort max` drew
   `◈ max · /effort`. With no `--effort` the header is `standin-model · API Usage Billing` and the
   hint still shows `● high · /effort`. The icon for the remaining levels was not captured.
-- **Unknown model:** `--model bogus-model` does not refuse at start. The header shows
-  `bogus-model with high effort · API Usage Billing` and the startup screen carries
+- **Unknown model:** `--model bogus-model --effort high` does not refuse at start. The header
+  shows `bogus-model with high effort · API Usage Billing` and the startup screen carries
   `⚠ Model "bogus-model" isn't recognized · context assumed to be 1m tokens · update Claude Code,
   or see the docs`. The program starts on the name given; what the provider does with it was not
   measured here (the stand-in answered it).
@@ -66,11 +66,11 @@ Verdict (Antigravity): told at launch
   `--reasoning-effort high`. With no declared effort levels the border shows only `Stand-in` (the
   flag was ignored with the warning above). A non-default permission mode appends its own label
   (for example `· auto-review`); with `--permission-mode default` only `Stand-in (high)` appears.
-- **Unknown model:** `--model bogus` is not matched to the configured model. With no login in the
-  throwaway home the TUI opens the sign-in screen (`A browser window will open for
-  authentication.` / `Waiting for login to complete…`); headless exits 1 with `Error: Not signed
-  in.` It does not silently fall back to the configured initial model. A logged-in home was not
-  measured.
+- **Unknown model:** in the throwaway home with no login, `--model bogus` opened the sign-in
+  screen in the TUI (`A browser window will open for authentication.` / `Waiting for login to
+  complete…`); headless exited 1 with `Error: Not signed in.` In that unauthenticated run it did
+  not start on the configured stand-in model. What a logged-in home does with an unknown model
+  was not measured.
 - **Unknown level:** refused at start before the TUI, exit 1, with the `use one of: ...` message
   above.
 
@@ -95,9 +95,9 @@ Pi's installed version moved from 1.11.0 (the plan's research) to 1.12.0; `--mod
 - **Unknown model:**
   - A bare `--model bogus` is refused at start, exit 1: `Error: Model "bogus" not found. Use
     --list-models to see available models.`
-  - A provider-qualified `--model stand-in/bogus-model` starts with the startup warning
-    `Warning: Model "bogus-model" not found for provider "stand-in". Using custom model id.` and
-    the footer shows the custom id (`bogus-model • high`).
+  - A provider-qualified `--model stand-in/bogus-model --thinking high` starts with the startup
+    warning `Warning: Model "bogus-model" not found for provider "stand-in". Using custom model
+    id.` and the footer shows the custom id and the chosen level (`bogus-model • high`).
 - **Unknown level:** `--thinking bogus` prints on stderr `Warning: Invalid thinking level
   "bogus". Valid values: off, minimal, low, medium, high, xhigh, max` and starts at the default
   `medium` (footer `stand-in-model • medium`). The warning is not drawn on the idle TUI after
@@ -154,11 +154,14 @@ Pi's installed version moved from 1.11.0 (the plan's research) to 1.12.0; `--mod
 - **Accepted model and effort values:** `agy models` lists `gemini-helium-{high,xhigh,medium,low}`
   and `gemini-4-hydrogen-{high,xhigh,medium,low}`. `--model` accepts the family alias
   `gemini-4-hydrogen` (without `--effort` it drew `Gemini Hydrogen (Medium)`) and a full id such
-  as `gemini-4-hydrogen-high`; `--effort` accepts `none`, `low`, `medium`, `high`, `xhigh`, `max`.
-  A family alias with `--effort high` or `--effort low` drew `Gemini Hydrogen (High)` or
-  `Gemini Hydrogen (Low)`. A full id with a conflicting `--effort low` drew
-  `--model gemini-4-hydrogen-high conflicts with --effort=low. Using "Gemini Helium (High)"
-  instead.`
+  as `gemini-4-hydrogen-high`. `--effort` accepts `none`, `low`, `medium`, `high`, `xhigh`, `max`
+  at the flag; for the `gemini-4-hydrogen` family the available levels were `low`, `medium`,
+  `high`, `xhigh`: `--effort xhigh` drew `Gemini Hydrogen (XHigh)`, while `--effort none` and
+  `--effort max` warned `gemini-4-hydrogen has no "<level>" effort (available: low, medium, high,
+  xhigh). Using "Gemini Helium (High)" instead.` and fell back. A family alias with `--effort
+  high` or `--effort low` drew `Gemini Hydrogen (High)` or `Gemini Hydrogen (Low)`. A full id
+  with a conflicting `--effort low` drew `--model gemini-4-hydrogen-high conflicts with
+  --effort=low. Using "Gemini Helium (High)" instead.`
 - **On the screen:** the startup header's model line showed `Gemini Hydrogen (Low)` and the last
   row showed `? for shortcuts ... Gemini Hydrogen · low`; the default is `Gemini Helium (High)` /
   `? for shortcuts ... Gemini Helium · high`. After the short turn the transcript showed the
@@ -188,10 +191,10 @@ Quota after: the same command after the one short turn — Gemini Models / gemin
 Not measured: a real provider refusing an unknown model after launch for Claude, Codex,
 OpenCode, Grok or Pi; Claude's effort icons for medium and xhigh; Pi's `thinkingLevelMap` for
 `xhigh`/`max`; Grok with a logged-in home and an unknown model; Codex and OpenCode unknown
-model/variant values and their behaviour after a refusal; Antigravity a custom model declared in
-settings, other render sizes, or any further turn before the weekly quota resets on
-2026-12-30T20:28:14Z; and no engine's resume or reopen path was measured here (later Sub-plan 5
-tasks).
+model/variant values and their behaviour after a refusal; Antigravity a model other than
+`gemini-4-hydrogen`/`gemini-helium` (including a custom model declared in settings), other
+render sizes, or any further turn before the weekly quota resets on 2026-12-30T20:28:14Z; and no
+engine's resume or reopen path was measured here (later Sub-plan 5 tasks).
 
 `python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap` after the
 measurements.
