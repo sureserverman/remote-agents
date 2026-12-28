@@ -11,6 +11,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 
 
 class ConfigError(ValueError):
@@ -400,6 +401,12 @@ class AppConfig:
     """`[worktrees.projects]`: an absolute project path mapped to the list replacing
     `worktree_copy` for that project only."""
 
+    models: Mapping[str, str] = field(default_factory=dict)
+    """`[models]`: each profile id mapped to its stored default model, `own` or a valid name."""
+
+    efforts: Mapping[str, str] = field(default_factory=dict)
+    """`[efforts]`: each profile id mapped to its stored default effort, `own` or a level."""
+
     path: Path | None = None
     """The file this configuration was loaded from, or `None` for one built in memory.
 
@@ -437,6 +444,8 @@ _OPTIONAL_TOP_LEVEL_KEYS = frozenset(
         "permissions",
         "remote_control",
         "limit_accounts",
+        "models",
+        "efforts",
     }
 )
 _TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
@@ -523,6 +532,35 @@ MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi
 may not import the domain; pinned equal to `domain.profiles.closed_profiles()` by
 `test_mark_at_profiles_are_the_closed_profiles`."""
 
+MODEL_DEFAULT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi", "agy"})
+"""The profile ids `[models]` and `[efforts]` may name.
+
+Spelled here for the reason `MARK_AT_PROFILES` is: this root-layer module may not import the
+domain or the registry. Pinned equal to the profiles whose descriptors declare a model default
+by `test_model_default_profiles_and_levels_match_the_vertical_declarations`.
+"""
+
+MODEL_DEFAULT_OWN = "own"
+"""The stored word meaning "the agent's own configuration": it adds nothing to a launch."""
+
+MODEL_DEFAULT_EFFORT_LEVELS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "claude": ("low", "medium", "high", "xhigh", "max"),
+        "codex": (),
+        "opencode": (),
+        "cursor-agent": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+        "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+        "agy": ("none", "low", "medium", "high", "xhigh", "max"),
+    }
+)
+"""The effort levels each profile declares; an empty tuple means none is curated.
+
+Restated from the vertical declarations because this layer may not import them, and pinned
+equal to each `ProviderDescriptor.model_defaults.effort_levels` by the same test.
+"""
+
+_MODEL_NAME = re.compile(r"[A-Za-z0-9._:/-]{1,100}")
+
 _PERMISSION_KEYS = MARK_AT_PROFILES - _TOP_LEVEL_KEYS
 """The `[permissions]` keys: every agent without a table of its own (`permission_key`)."""
 
@@ -553,6 +591,7 @@ _KEYS = frozenset().union(
     _PERMISSION_KEYS,
     _REMOTE_CONTROL_KEYS,
     _WORKTREE_KEYS,
+    MODEL_DEFAULT_PROFILES,
 )
 """Every name this schema has, of a table or a key: what a message may repeat from the file."""
 
@@ -752,6 +791,8 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
+    models = _model_defaults(_mapping(raw.get("models", {}), "models"), "models")
+    efforts = _effort_defaults(_mapping(raw.get("efforts", {}), "efforts"), "efforts")
     limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
     if (moved := _moved_account(raw)) is not None:
         limit_accounts.setdefault(moved, "on")
@@ -856,6 +897,8 @@ def load_config(path: Path) -> AppConfig:
         limit_accounts=limit_accounts,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
+        models=models,
+        efforts=efforts,
     )
 
 
@@ -1021,6 +1064,71 @@ def _flag(value: object, name: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{name} must be true or false")
     return value
+
+
+def _model_defaults(value: Mapping[str, object], section: str) -> dict[str, str]:
+    """One `[models]` table: each profile id mapped to `own` or a valid model name."""
+    defaults = {}
+    for profile, stored in value.items():
+        if profile not in MODEL_DEFAULT_PROFILES:
+            raise ConfigError(f"{section}.{profile} is not a profile this schema knows")
+        defaults[profile] = _model_default_value(stored, f"{section}.{profile}")
+    return defaults
+
+
+def _effort_defaults(value: Mapping[str, object], section: str) -> dict[str, str]:
+    """One `[efforts]` table: each profile id mapped to `own` or a level it declares."""
+    defaults = {}
+    for profile, stored in value.items():
+        if profile not in MODEL_DEFAULT_PROFILES:
+            raise ConfigError(f"{section}.{profile} is not a profile this schema knows")
+        defaults[profile] = _effort_default_value(profile, stored, f"{section}.{profile}")
+    return defaults
+
+
+def _model_default_value(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f'{name} must be a model name or "{MODEL_DEFAULT_OWN}"')
+    if value == MODEL_DEFAULT_OWN:
+        return value
+    if value.startswith("-") or _MODEL_NAME.fullmatch(value) is None:
+        raise ConfigError(
+            f"{name} must be a model name of at most 100 letters, digits and . _ : / -"
+            " and not starting with -"
+        )
+    return value
+
+
+def _effort_default_value(profile: str, value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f'{name} must be an effort level or "{MODEL_DEFAULT_OWN}"')
+    if value == MODEL_DEFAULT_OWN:
+        return value
+    levels = MODEL_DEFAULT_EFFORT_LEVELS.get(profile, ())
+    if value not in levels:
+        allowed = ", ".join(levels) if levels else "none"
+        raise ConfigError(
+            f'{name} must be "{MODEL_DEFAULT_OWN}" or a level this agent declares: {allowed}'
+        )
+    return value
+
+
+def read_model_default(path: Path, profile: str) -> tuple[str | None, str | None]:
+    """Read one profile's stored default model and effort from `config.toml`.
+
+    Returns `(None, None)` for an absent table or key; a stored `own` is returned as written.
+    A file that cannot be read, or a table value outside the schema, refuses with `ConfigError`
+    naming the offending key, so a launch never sends an unchecked value.
+    """
+    if profile not in MODEL_DEFAULT_PROFILES:
+        raise ConfigError(f"{profile!r} is not a profile this schema knows")
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE as error:
+        raise ConfigError("cannot read model defaults") from error
+    models = _model_defaults(_mapping(raw.get("models", {}), "models"), "models")
+    efforts = _effort_defaults(_mapping(raw.get("efforts", {}), "efforts"), "efforts")
+    return models.get(profile), efforts.get(profile)
 
 
 def _limits_source(value: object) -> str:
@@ -1544,8 +1652,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]`, `[restart]`, `[remote_control]` and `[limit_accounts]` are tables it may
-    add.** Every key in them
+    **`[rollover]`, `[restart]`, `[remote_control]`, `[models]`, `[efforts]` and
+    `[limit_accounts]` are tables it may add.** Every key in them
     is optional (DEC-058), so a host written before one existed has no such table; the first flip
     appends the table and the key at the end of the file. `[limits]` is required, so a file
     without it is refused.
@@ -1579,6 +1687,13 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _REMOTE_CONTROL_KEYS:
             raise ConfigError(f"remote_control.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"remote_control.{key}"))
+    elif table in ("models", "efforts"):
+        if key not in MODEL_DEFAULT_PROFILES:
+            raise ConfigError(f"{table}.{key} is not a profile this schema writes")
+        if table == "models":
+            rendered = _toml_value(_model_default_value(value, f"{table}.{key}"))
+        else:
+            rendered = _toml_value(_effort_default_value(key, value, f"{table}.{key}"))
     elif table == "limit_accounts":
         rendered = _toml_value(_limit_account(key, value))
     elif table != "limits" or key not in _LIMIT_KEYS:

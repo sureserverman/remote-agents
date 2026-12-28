@@ -2087,3 +2087,201 @@ def test_a_table_the_writer_cannot_edit_is_refused_by_the_form_it_needs(
     ):
         write_config_key(path, "limit_accounts", "ollama-cloud", "off")
     assert path.read_text(encoding="utf-8") == stated
+
+
+# --- `[models]` and `[efforts]`: the stored model and effort defaults per profile ------------
+
+
+def _model_tables_body(
+    tmp_path: Path,
+    *,
+    models: dict[str, str] | None = None,
+    efforts: dict[str, str] | None = None,
+) -> str:
+    import json
+
+    body = example(tmp_path)
+    for table, values in (("models", models or {}), ("efforts", efforts or {})):
+        if not values:
+            continue
+        body += f"\n[{table}]\n" + "".join(
+            f"{key} = {json.dumps(value)}\n" for key, value in values.items()
+        )
+    return body
+
+
+def test_model_default_tables_load_per_profile_and_absent_tables_change_nothing(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.config import describe_schema_drift, read_model_default
+
+    plain = write_config(tmp_path, example(tmp_path))
+    config = load_config(plain)
+    assert dict(config.models) == {} and dict(config.efforts) == {}
+    assert (
+        describe_schema_drift(plain)["unknown"] == []
+        and describe_schema_drift(plain)["missing"] == []
+    )
+    assert read_model_default(plain, "claude") == (None, None)
+
+    body = _model_tables_body(
+        tmp_path,
+        models={"claude": "claude-opus-4", "codex": "own"},
+        efforts={"claude": "high", "codex": "own"},
+    )
+    path = write_config(tmp_path, body)
+    config = load_config(path)
+    assert dict(config.models) == {"claude": "claude-opus-4", "codex": "own"}
+    assert dict(config.efforts) == {"claude": "high", "codex": "own"}
+    assert read_model_default(path, "claude") == ("claude-opus-4", "high")
+    assert read_model_default(path, "codex") == ("own", "own")
+    assert read_model_default(path, "pi") == (None, None)
+    drift = describe_schema_drift(path)
+    assert drift["unknown"] == [] and drift["missing"] == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["-leading", "--model", "has space", 'has"quote', "has'single", "has\nnewline", "x" * 101, ""],
+)
+def test_models_table_refuses_a_value_outside_the_rule_by_key(tmp_path: Path, value: str) -> None:
+    import json
+
+    path = write_config(
+        tmp_path, _model_tables_body(tmp_path) + f"\n[models]\nclaude = {json.dumps(value)}\n"
+    )
+
+    with pytest.raises(ConfigError, match=r"models\.claude") as refused:
+        load_config(path)
+    assert "100" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("profile", "value"),
+    [
+        ("claude", "bogus"),
+        ("pi", "bogus"),
+        ("agy", "bogus"),
+        ("codex", "high"),
+        ("opencode", "high"),
+    ],
+)
+def test_efforts_table_refuses_a_level_the_agent_does_not_declare_by_key(
+    tmp_path: Path, profile: str, value: str
+) -> None:
+    path = write_config(tmp_path, _model_tables_body(tmp_path, efforts={profile: value}))
+
+    with pytest.raises(ConfigError, match=rf"efforts\.{profile}"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("table", ["models", "efforts"])
+def test_model_default_tables_refuse_a_key_for_an_unknown_profile(
+    tmp_path: Path, table: str
+) -> None:
+    path = write_config(
+        tmp_path, _model_tables_body(tmp_path) + f'\n[{table}]\nunknown-agent = "own"\n'
+    )
+
+    with pytest.raises(ConfigError, match=rf"{table}\.unknown-agent"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("value", ["1", "true"])
+def test_an_effort_table_value_must_be_text_and_is_refused_by_key(
+    tmp_path: Path, value: str
+) -> None:
+    path = write_config(tmp_path, _model_tables_body(tmp_path) + f"\n[efforts]\nclaude = {value}\n")
+
+    with pytest.raises(ConfigError, match=r"efforts\.claude"):
+        load_config(path)
+
+
+def test_model_defaults_writer_uses_the_one_writer_and_keeps_every_other_byte(
+    tmp_path: Path,
+) -> None:
+    body = _model_tables_body(
+        tmp_path,
+        models={"claude": "own"},
+        efforts={"claude": "low"},
+    )
+    original = body + "\n[rollover]\nauto_rollover = false\n"
+    path = write_config(tmp_path, original)
+
+    write_config_key(path, "models", "claude", "claude-opus-4")
+    edited = path.read_text(encoding="utf-8")
+    before_lines = original.splitlines()
+    after_lines = edited.splitlines()
+    assert len(before_lines) == len(after_lines)
+    changed = [
+        (before, after)
+        for before, after in zip(before_lines, after_lines, strict=True)
+        if before != after
+    ]
+    assert changed == [('claude = "own"', 'claude = "claude-opus-4"')]
+    assert load_config(path).models == {"claude": "claude-opus-4"}
+    assert load_config(path).efforts == {"claude": "low"}
+
+    write_config_key(path, "efforts", "claude", "high")
+    edited = path.read_text(encoding="utf-8")
+    assert load_config(path).models == {"claude": "claude-opus-4"}
+    assert load_config(path).efforts == {"claude": "high"}
+    assert "\n[rollover]\nauto_rollover = false\n" in edited
+
+
+def test_model_default_writer_adds_the_table_and_changes_no_other_table(tmp_path: Path) -> None:
+    body = example(tmp_path)
+    path = write_config(tmp_path, body)
+
+    write_config_key(path, "models", "claude", "claude-opus-4")
+    write_config_key(path, "efforts", "claude", "high")
+
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith(body)
+    assert text.endswith('[models]\nclaude = "claude-opus-4"\n\n[efforts]\nclaude = "high"\n')
+    assert load_config(path).models == {"claude": "claude-opus-4"}
+    assert load_config(path).efforts == {"claude": "high"}
+
+
+@pytest.mark.parametrize(
+    ("table", "key", "value"),
+    [
+        ("models", "unknown-agent", "own"),
+        ("models", "claude", "has space"),
+        ("models", "claude", "-leading"),
+        ("efforts", "unknown-agent", "own"),
+        ("efforts", "claude", "bogus"),
+        ("efforts", "codex", "high"),
+    ],
+)
+def test_model_default_writer_refuses_what_the_loader_would(
+    tmp_path: Path, table: str, key: str, value: object
+) -> None:
+    path = write_config(tmp_path, example(tmp_path))
+    before = path.read_bytes()
+
+    with pytest.raises(ConfigError, match=rf"{table}\.{key}"):
+        write_config_key(path, table, key, value)  # type: ignore[arg-type]
+
+    assert path.read_bytes() == before
+
+
+def test_model_default_profiles_and_levels_match_the_vertical_declarations() -> None:
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.config import (
+        MODEL_DEFAULT_EFFORT_LEVELS,
+        MODEL_DEFAULT_OWN,
+        MODEL_DEFAULT_PROFILES,
+    )
+    from remote_agents.domain.model_defaults import OWN_DEFAULT
+
+    declared = {
+        str(descriptor.profile_id): descriptor.model_defaults
+        for descriptor in provider_descriptors()
+        if descriptor.model_defaults is not None
+    }
+    assert MODEL_DEFAULT_PROFILES == set(declared)
+    assert dict(MODEL_DEFAULT_EFFORT_LEVELS) == {
+        profile: declaration.effort_levels for profile, declaration in declared.items()
+    }
+    assert MODEL_DEFAULT_OWN == OWN_DEFAULT == "own"
