@@ -44,12 +44,18 @@ _COMPACT_KEYS = (
 )
 
 #: Each agent with a Remote Control, as Settings names it and as the bar does, in the bar's order.
-_IN_THE_BAR = {"Claude": "claude", "Codex": "codex", "Antigravity": "agy"}
+_IN_THE_BAR = {
+    "Claude": "claude",
+    "Codex": "codex",
+    "Grok": "cursor-agent",
+    "Antigravity": "agy",
+}
 #: The Settings row each mark is the reading of. The limits pane names an agent on its lines too,
 #: but never with what the row is about.
 _MARKED = {
     "Claude · new sessions": "claude",
     "Codex · this computer": "codex",
+    "Grok · this computer": "cursor-agent",
     "Antigravity · this computer": "agy",
 }
 
@@ -125,7 +131,7 @@ def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
     hosting (DEC-084/DEC-085), so it is the independent witness the limits pane was until the
     console facelift moved these lines off it.
     """
-    drill.resize(240, 50)
+    drill.resize(280, 50)
     assert _wait(lambda: "Remote Control  claude" in drill.bar() or None), drill.bar()
     assert not _remote_control_words(drill.screen()), (
         f"the limits pane still draws a Remote Control line: {drill.screen()}"
