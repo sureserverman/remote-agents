@@ -153,12 +153,18 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "row the switch just read, whole and unchanged, as the agent's own vertical reads it "
         "(one key, so nothing is ever sent after the first)",
     ),
-    ("open_command_menu", "(command, 'Enter')"): (
+    ("open_command_menu", "(command,)"): (
         "accepts",
+        "accepts",
+        "anything but the idle, empty composer the command is opened from, read under the "
+        "pane's key lock and the agent's own vertical (Grok's `/remote` command)",
+    ),
+    ("open_command_menu", "('Enter',)"): (
         "still",
-        "anything but the idle, empty composer the command is opened from, and the command "
-        "menu showing that command before Enter; read under the pane's key lock and the "
-        "agent's own vertical (Grok's `/remote` opens its Remote Control panel)",
+        "still",
+        "anything but the command menu showing that command, polled briefly after the command "
+        "and re-read under the pane's key lock before Enter; the menu then opens Grok's "
+        "`/remote` panel",
     ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",

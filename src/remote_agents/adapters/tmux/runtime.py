@@ -1830,9 +1830,11 @@ class TmuxTerminal:
     ) -> bool:
         """`RemoteControlPane.open_command_menu`: type one `/` command and Enter, each guarded.
 
-        Both the first screen and the menu after the command are read under the pane's key lock,
-        so an `Enter` never lands on a dialog raised meanwhile. False means no Enter was sent
-        (or the pane is unverified or unreadable).
+        The first screen and the Enter onto the menu are read under the pane's key lock, so an
+        `Enter` never lands on a dialog raised meanwhile. The menu captures between the command
+        and Enter poll for the menu without the lock, then the second guarded send re-reads it
+        under the lock before pressing Enter. False means no Enter was sent (or the pane is
+        unverified or unreadable).
         """
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
@@ -1848,7 +1850,9 @@ class TmuxTerminal:
             return between(main_area(capture, descriptor))
 
         try:
-            refused = await self._gateway.send_keys_when(session_id, (command,), accepts)
+            refused = await self._gateway.send_keys_when(
+                session_id, (command,), accepts, between=accepts
+            )
         except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
             return False
         if refused is not None:
@@ -1866,7 +1870,9 @@ class TmuxTerminal:
                 return False
             await asyncio.sleep(0.05)
         try:
-            refused = await self._gateway.send_keys_when(session_id, ("Enter",), still)
+            refused = await self._gateway.send_keys_when(
+                session_id, ("Enter",), still, between=still
+            )
         except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
             return False
         return refused is None
