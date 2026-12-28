@@ -7,9 +7,11 @@ the test also proves the pane is a window of its own and leaves no server behind
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,7 @@ from remote_agents.adapters.agents.registry import (
 from remote_agents.adapters.tmux.control_pane import (
     PanelControlPane,
     TemporaryPaneSettings,
+    _runs_program,
 )
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
@@ -53,6 +56,9 @@ fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
 tty.setraw(fd)
 try:
+    if mode == "silent":
+        while True:
+            time.sleep(1)
     if mode == "trust":
         show("remote_trust_120.txt")
         while True:
@@ -138,7 +144,19 @@ def _terminal(socket: str) -> TmuxTerminal:
     )
 
 
-def _pane(tmp_path: Path, *, mode: str = "panel", verify=None):
+async def _always_verified(_pid: int) -> bool:
+    return True
+
+
+def _pane(
+    tmp_path: Path,
+    *,
+    mode: str = "panel",
+    verify=None,
+    production_verify: bool = False,
+    ready_seconds: float = 10.0,
+    descriptor=None,
+):
     script = tmp_path / "fake_grok.py"
     script.write_text(_FAKE_GROK, encoding="utf-8")
     keys_log = tmp_path / "keys.bin"
@@ -159,10 +177,10 @@ def _pane(tmp_path: Path, *, mode: str = "panel", verify=None):
         working_directory=tmp_path / "state" / "remote-control" / "cursor-agent",
         argv=(sys.executable, str(script)),
         environment=environment,
-        verify=verify or _always_verified,
-        ready_seconds=10.0,
+        verify=None if production_verify else (_always_verified if verify is None else verify),
+        ready_seconds=ready_seconds,
     )
-    descriptor = _descriptor()
+    descriptor = _descriptor() if descriptor is None else descriptor
     pane = PanelControlPane(
         terminal=_terminal(managed),
         profile_id=_PROFILE,
@@ -170,10 +188,6 @@ def _pane(tmp_path: Path, *, mode: str = "panel", verify=None):
         temporary=settings,
     )
     return pane, control_socket, keys_log, managed, settings.working_directory
-
-
-async def _always_verified(_pid: int) -> bool:
-    return True
 
 
 def _session_exists(socket: str) -> bool:
@@ -199,8 +213,7 @@ async def test_no_idle_session_starts_one_pane_switches_and_closes_it(tmp_path: 
     assert b"/remote" in keys
     assert keys.count(b"\r") == 2, "menu Enter and the switch Enter"
     assert b"\x1b" in keys, "the panel was closed with Escape"
-    assert b"F2" not in keys
-    # No prompt was typed: every byte is one of the panel's own keys.
+    # No prompt was typed: every byte is one of the panel's own keys, and F2 is not among them.
     assert set(keys) <= set(b"/remote\rx\x1b")
     from remote_agents.adapters.tmux.gateway import TmuxInventory
 
@@ -216,7 +229,9 @@ async def test_a_trust_screen_is_reported_answered_by_nothing_and_closed(tmp_pat
     status = await control.set_state(RemoteControlState.ACTIVE)
 
     assert status.connection is HostConnection.UNREACHABLE
-    assert "trust this folder" in (status.reason or "")
+    assert "trust" in (status.reason or "").lower()
+    assert str(folder) in (status.reason or ""), "the closed pane names the folder to trust"
+    assert "closed" in (status.reason or "").lower()
     assert not keys_log.exists() or keys_log.read_bytes() == b""
     assert not _session_exists(control_socket)
     assert folder.is_dir()
@@ -237,18 +252,11 @@ async def test_a_signed_out_screen_is_reported_and_closed(tmp_path: Path) -> Non
 
 @pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
 async def test_a_failed_reading_leaves_no_temporary_pane_running(tmp_path: Path) -> None:
-    pane, control_socket, _keys_log, _managed, _folder = _pane(tmp_path)
-
     async def refuse(_pid: int) -> bool:
         return False
 
-    pane._temporary = TemporaryPaneSettings(
-        socket_name=pane._temporary.socket_name,
-        working_directory=pane._temporary.working_directory,
-        argv=pane._temporary.argv,
-        environment=pane._temporary.environment,
-        verify=refuse,
-        ready_seconds=0.5,
+    pane, control_socket, _keys_log, _managed, _folder = _pane(
+        tmp_path, verify=refuse, ready_seconds=0.5
     )
     control = GrokRemoteControl(pane)
 
@@ -256,3 +264,45 @@ async def test_a_failed_reading_leaves_no_temporary_pane_running(tmp_path: Path)
 
     assert status.connection is HostConnection.UNREACHABLE
     assert not _session_exists(control_socket), "a failed reading must leave no pane running"
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_a_descriptor_with_no_program_fails_closed_before_any_key(tmp_path: Path) -> None:
+    pane, control_socket, keys_log, _managed, _folder = _pane(
+        tmp_path,
+        production_verify=True,
+        ready_seconds=0.3,
+        descriptor=replace(_descriptor(), program=None),
+    )
+    control = GrokRemoteControl(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert not keys_log.exists() or keys_log.read_bytes() == b""
+    assert not _session_exists(control_socket)
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_cancelling_startup_leaves_no_temporary_pane_running(tmp_path: Path) -> None:
+    pane, control_socket, _keys_log, _managed, _folder = _pane(
+        tmp_path, mode="silent", ready_seconds=10.0
+    )
+
+    async def open_temporary():
+        async with pane.temporary_session() as opened:
+            return opened
+
+    task = asyncio.create_task(open_temporary())
+    await asyncio.sleep(0.25)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert not _session_exists(control_socket), "a cancelled start must close its tmux server"
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="the process verifier reads /proc")
+def test_the_process_verifier_accepts_only_the_declared_program_version() -> None:
+    assert _runs_program(os.getpid(), r"Python \d+")
+    assert not _runs_program(os.getpid(), r"grok \d+")

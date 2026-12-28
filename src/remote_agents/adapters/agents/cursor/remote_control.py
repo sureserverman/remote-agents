@@ -40,7 +40,7 @@ from remote_agents.adapters.agents.cursor.remote_panel import (
     PanelRow,
     PanelSwitch,
     RemotePanel,
-    remote_panel,
+    parse_remote_panel,
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import (
@@ -61,7 +61,7 @@ _COMMAND = "/remote"
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _PANEL_TITLE = re.compile(r"^ *┌─ Remote Control ─.*─┐ *$", re.MULTILINE)
-_SIGNED_OUT = re.compile(r"^ *Signed out: /feedback works", re.MULTILINE)
+_OWN_COMMAND = re.compile(r"^\s*│? ❯.*?/remote\b|❯ /remote\b", re.MULTILINE)
 
 _SWITCH_WORDS = {
     PanelSwitch.OFF: "off",
@@ -93,12 +93,12 @@ def _status_from_panel(panel: RemotePanel) -> HostRemoteControlStatus:
     return _unknown("Grok's Remote Control panel did not show a switch state.")
 
 
-def _what_was_seen(screen: str | None) -> str:
+def _parse_seen_screen(screen: str | None) -> str:
     """Why this screen is not the panel this service knows, in this project's words only."""
     plain = _plain(screen)
-    if GROK_TRUST_DIALOG.question in plain or "Grok Build may run" in plain:
+    if GROK_TRUST_DIALOG.question in plain or GROK_TRUST_DIALOG.identifies_by in plain:
         return "Grok asked whether to trust this folder. Answer it in its pane."
-    if "Choose a sign-in method" in plain or _SIGNED_OUT.search(plain):
+    if any(re.search(dialog.marker, plain, re.MULTILINE) for dialog in GROK_COMPOSER.owner_dialogs):
         return "Grok is signed out. Sign in to Grok in a terminal."
     if _PANEL_TITLE.search(plain):
         return "Grok's Remote Control panel changed; nothing was pressed."
@@ -109,7 +109,7 @@ def _what_was_seen(screen: str | None) -> str:
 
 def _idle_for_remote(screen: str) -> bool:
     """An idle, empty Grok composer, with no dialog or panel over it."""
-    return remote_panel(screen) is None and _screen_refusal(screen) is None
+    return parse_remote_panel(screen) is None and _screen_refusal(screen) is None
 
 
 def _remote_menu_ready(screen: str) -> bool:
@@ -118,11 +118,21 @@ def _remote_menu_ready(screen: str) -> bool:
     return found is not None and found.group("first") == _COMMAND
 
 
+def _own_command_visible(screen: str) -> bool:
+    """Only the `/remote` command this change typed is still on the screen."""
+    return _OWN_COMMAND.search(_plain(screen)) is not None
+
+
+def _panel_frame_open(screen: str) -> bool:
+    """A Remote Control panel frame this change opened, even if its body changed."""
+    return _PANEL_TITLE.search(_plain(screen)) is not None
+
+
 def _same_switch(original: RemotePanel) -> Callable[[str], bool]:
     """The exact switch row and footer action the panel was read to show."""
 
     def accepted(screen: str) -> bool:
-        now = remote_panel(screen)
+        now = parse_remote_panel(screen)
         return (
             now is not None
             and now.switch is original.switch
@@ -135,17 +145,13 @@ def _same_switch(original: RemotePanel) -> Callable[[str], bool]:
 
 
 def _remove_confirmation(screen: str) -> bool:
-    now = remote_panel(screen)
+    now = parse_remote_panel(screen)
     return (
         now is not None
         and now.switch is None
         and now.selected is PanelRow.REMOVE_CONFIRMATION
         and now.enter is PanelAction.REMOVE
     )
-
-
-def _panel_is_open(screen: str) -> bool:
-    return remote_panel(screen) is not None
 
 
 @asynccontextmanager
@@ -241,33 +247,57 @@ class GrokRemoteControl:
             return _unknown("Grok's Remote Control is not wired on this host.")
         session = await pane.idle_session()
         if session is not None:
-            return await self._change_in(pane, session, desired)
+            return await self._change_in(pane, session, desired, temporary=False)
         async with pane.temporary_session() as opened:
             if opened is None:
                 return _unknown(
                     "No idle Grok session is open and a temporary Grok pane could not be started."
                 )
-            return await self._change_in(pane, opened, desired)
+            return await self._change_in(pane, opened, desired, temporary=True)
 
     async def _change_in(
-        self, pane: RemoteControlPane, session: SessionId, desired: RemoteControlState
+        self,
+        pane: RemoteControlPane,
+        session: SessionId,
+        desired: RemoteControlState,
+        *,
+        temporary: bool,
     ) -> HostRemoteControlStatus:
         if not await pane.pane_idle(session):
             screen = await pane.screen(session)
-            seen = _what_was_seen(screen)
-            if "trust this folder" in seen or "signed out" in seen:
+            panel = parse_remote_panel(screen) if screen is not None else None
+            if panel is not None:
+                return _unknown("Grok's Remote Control panel is already open; nothing was changed.")
+            seen = _parse_seen_screen(screen)
+            if "trust this folder" in seen:
+                folder = pane.temporary_folder() if temporary else None
+                where = f" ({folder})" if folder else ""
+                return _unknown(
+                    f"Grok asked whether to trust the folder of its temporary pane{where}; "
+                    "the pane was closed. Trust that folder in Grok, then press again."
+                )
+            if "signed out" in seen or "panel changed" in seen:
                 return _unknown(seen)
             return _unknown("Grok's pane is not idle with an empty composer.")
         opened = await pane.open_command_menu(
             session, _COMMAND, _idle_for_remote, _remote_menu_ready
         )
         if not opened:
-            return _unknown(_what_was_seen(await pane.screen(session)))
+            screen = await pane.screen(session)
+            if screen is not None and _own_command_visible(screen):
+                if await pane.press_when(session, "Escape", _own_command_visible):
+                    await self._sleep(SETTLE_SECONDS)
+                    screen = await pane.screen(session)
+            seen = _parse_seen_screen(screen)
+            if any(word in seen for word in ("trust this folder", "signed out", "panel changed")):
+                return _unknown(seen)
+            return _unknown("Grok's Remote Control panel did not open; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
         screen = await pane.screen(session)
-        panel = remote_panel(screen) if screen is not None else None
+        panel = parse_remote_panel(screen) if screen is not None else None
         if panel is None:
-            return _unknown(_what_was_seen(screen))
+            await self._close(pane, session)
+            return _unknown(_parse_seen_screen(screen))
         try:
             return await self._apply(pane, session, panel, desired)
         finally:
@@ -316,7 +346,7 @@ class GrokRemoteControl:
         if not await pane.press_when(session, "x", _same_switch(panel)):
             return _unknown("Grok's panel changed before x could be pressed; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
-        confirmation = remote_panel(await pane.screen(session) or "")
+        confirmation = parse_remote_panel(await pane.screen(session) or "")
         if confirmation is None or not _remove_confirmation_screen(confirmation):
             return _unknown(
                 "Grok's panel did not ask to remove this computer; nothing was changed."
@@ -325,9 +355,9 @@ class GrokRemoteControl:
             return _unknown("Grok's confirmation changed before Enter; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
         screen = await pane.screen(session)
-        after = remote_panel(screen) if screen is not None else None
+        after = parse_remote_panel(screen) if screen is not None else None
         if after is None:
-            return _unknown(_what_was_seen(screen))
+            return _unknown(_parse_seen_screen(screen))
         if after.switch is PanelSwitch.OFF:
             return _status_from_panel(after)
         return _unknown(f"Grok's panel showed {_switch_word(after.switch)} after remove.")
@@ -345,18 +375,22 @@ class GrokRemoteControl:
             )
         await self._sleep(SETTLE_SECONDS)
         screen = await pane.screen(session)
-        after = remote_panel(screen) if screen is not None else None
+        after = parse_remote_panel(screen) if screen is not None else None
         if after is None:
-            return _unknown(_what_was_seen(screen))
+            return _unknown(_parse_seen_screen(screen))
         if after.switch is expected and after.selected is PanelRow.REMOTE_CONTROL:
             return _status_from_panel(after)
         return _unknown(f"Grok's panel showed {_switch_word(after.switch)} after the press.")
 
     async def _close(self, pane: RemoteControlPane, session: SessionId) -> None:
-        """Close a recognised panel this change opened. Other screens get no key."""
-        screen = await pane.screen(session)
-        if screen is not None and remote_panel(screen) is not None:
-            await pane.press_when(session, "Escape", _panel_is_open)
+        """Close a panel frame this change opened, confirmation or not. Other screens get no key."""
+        for _ in range(4):
+            screen = await pane.screen(session)
+            if screen is None or not _panel_frame_open(screen):
+                return
+            if not await pane.press_when(session, "Escape", _panel_frame_open):
+                return
+            await self._sleep(SETTLE_SECONDS)
 
 
 def _remove_confirmation_screen(panel: RemotePanel) -> bool:

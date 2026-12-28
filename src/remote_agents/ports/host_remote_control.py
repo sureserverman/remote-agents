@@ -89,6 +89,10 @@ class RemoteControlPane(Protocol):
         """Start a pane kept outside managed sessions for one read-and-press, and end it."""
         ...
 
+    def temporary_folder(self) -> str | None:
+        """The fixed folder a temporary pane uses, when one is configured, for its refusals."""
+        ...
+
     async def screen(self, session_id: SessionId) -> str | None:
         """This pane's styled capture, verified to run the agent, or None when unreadable."""
         ...

@@ -1132,14 +1132,16 @@ def _bind_control_panes(descriptors, runtime, paths: ProductionPaths) -> None:
         temp_environment = dict(environment)
         if descriptor.program is not None:
             temp_environment.update(descriptor.program.environment)
-        temp_environment.setdefault("TERM", "xterm-256color")
+        if temp_environment.get("TERM", "").strip().lower() in {"", "dumb", "unknown"}:
+            temp_environment["TERM"] = "xterm-256color"
         folder = paths.state_directory / "remote-control"
+        socket_suffix = sha256(str(descriptor.profile_id).encode()).hexdigest()[:8]
         pane = PanelControlPane(
             terminal=terminal,
             profile_id=descriptor.profile_id,
             descriptor=descriptor,
             temporary=TemporaryPaneSettings(
-                socket_name=f"{gateway.socket_name}-control",
+                socket_name=f"{gateway.socket_name}-control-{socket_suffix}",
                 working_directory=folder / str(descriptor.profile_id),
                 argv=(str(executable),),
                 environment=temp_environment,

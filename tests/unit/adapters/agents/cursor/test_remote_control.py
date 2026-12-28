@@ -20,6 +20,7 @@ import pytest
 
 from remote_agents.adapters.agents.cursor.remote_control import (
     GrokRemoteControl,
+    _parse_seen_screen,
     host_remote_control,
 )
 from remote_agents.domain.models import SessionId
@@ -62,6 +63,8 @@ class FakePane:
         temporary: SessionId | None = None,
         transitions: dict[str, str] | None = None,
         slow: bool = False,
+        fail_between: bool = False,
+        temp_folder: str | None = None,
     ) -> None:
         self.screen_text = screen
         self.after_open = after_open
@@ -70,6 +73,8 @@ class FakePane:
         self.temporary = temporary
         self.transitions = dict(transitions or {})
         self.slow = slow
+        self.fail_between = fail_between
+        self.temp_folder = temp_folder
         self.keys: list[str] = []
         self.refused: list[str] = []
         self.reads = 0
@@ -97,6 +102,9 @@ class FakePane:
         self.reads += 1
         return self.screen_text
 
+    def temporary_folder(self) -> str | None:
+        return self.temp_folder
+
     async def pane_idle(self, session_id: SessionId) -> bool:
         self._session(session_id)
         return self.idle
@@ -118,7 +126,7 @@ class FakePane:
             return False
         self.keys.append(command)
         self.screen_text = MENU
-        if not between(self.screen_text):
+        if self.fail_between or not between(self.screen_text):
             self.refused.append("between")
             return False
         self.keys.append("Enter")
@@ -132,8 +140,13 @@ class FakePane:
             self.refused.append(key)
             return False
         self.keys.append(key)
-        if key == "Escape" and self.screen_text != IDLE:
-            self.screen_text = IDLE
+        if key == "Escape":
+            if self.screen_text == REMOVE_CONFIRM:
+                self.screen_text = CONNECTED
+            elif self.screen_text == MENU:
+                self.screen_text = IDLE
+            elif self.screen_text != IDLE:
+                self.screen_text = IDLE
         elif key in self.transitions:
             self.screen_text = self.transitions[key]
         return True
@@ -270,7 +283,7 @@ async def test_a_trust_or_sign_in_screen_is_reported_and_answered_by_nothing(aft
     assert pane.keys == ["/remote", "Enter"], "only opening was typed; nothing on the dialog"
 
 
-async def test_a_changed_panel_is_reported_and_nothing_is_pressed_on_it() -> None:
+async def test_a_changed_panel_is_reported_no_action_is_pressed_and_the_panel_closes() -> None:
     changed = OFF.replace("Remote Control    Off", "Remote Control    Maybe")
     pane = FakePane(after_open=changed)
     control = _control(pane)
@@ -279,12 +292,12 @@ async def test_a_changed_panel_is_reported_and_nothing_is_pressed_on_it() -> Non
 
     assert status.connection is HostConnection.UNREACHABLE
     assert "panel" in (status.reason or "").lower()
-    assert pane.keys == ["/remote", "Enter"]
+    assert pane.keys == ["/remote", "Enter", "Escape"]
 
 
 async def test_a_panel_that_does_not_read_the_wanted_action_closes_without_pressing_enter() -> None:
     # The screen still reads Off with Enter turn on, but the footer disagrees with the switch:
-    # the reader refuses it, so no action is pressed and no Escape is sent to an unknown screen.
+    # the reader refuses it, so no action is pressed and the panel is closed with Escape.
     changed = OFF.replace("Enter turn on", "Enter pause")
     pane = FakePane(after_open=changed)
     control = _control(pane)
@@ -292,7 +305,49 @@ async def test_a_panel_that_does_not_read_the_wanted_action_closes_without_press
     status = await control.set_state(RemoteControlState.ACTIVE)
 
     assert status.connection is HostConnection.UNREACHABLE
-    assert pane.keys == ["/remote", "Enter"]
+    assert pane.keys == ["/remote", "Enter", "Escape"]
+
+
+async def test_a_failed_command_menu_clears_its_own_draft_with_escape() -> None:
+    pane = FakePane(fail_between=True)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == ["/remote", "Escape"]
+    assert pane.screen_text == IDLE
+
+
+async def test_a_failed_turn_off_after_x_closes_confirmation_and_panel_with_escapes() -> None:
+    pane = FakePane(after_open=CONNECTED, transitions={"x": REMOVE_CONFIRM})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.INACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == ["/remote", "Enter", "x", "Enter", "Escape", "Escape"]
+    assert pane.screen_text == IDLE
+
+
+async def test_a_trust_screen_in_a_temporary_pane_names_the_folder_it_closed() -> None:
+    temp = SessionId.new()
+    pane = FakePane(
+        screen=TRUST,
+        session=None,
+        temporary=temp,
+        idle=False,
+        temp_folder="/state/remote-control/cursor-agent",
+    )
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "/state/remote-control/cursor-agent" in (status.reason or "")
+    assert "closed" in (status.reason or "").lower()
+    assert pane.keys == []
+    assert pane.temporary_opened == 1 and pane.temporary_closed == 1
 
 
 async def test_an_unexpected_state_after_enter_is_reported_and_the_panel_is_closed() -> None:
@@ -359,7 +414,7 @@ async def test_a_temporary_pane_is_used_without_touching_an_idle_one_and_is_clos
 
     assert status.connection is HostConnection.UNREACHABLE
     assert refusing.temporary_opened == 1 and refusing.temporary_closed == 1
-    assert refusing.keys == ["/remote", "Enter"]
+    assert refusing.keys == ["/remote", "Enter", "Escape"]
 
 
 async def test_an_unwired_control_says_so_without_a_key() -> None:
@@ -369,6 +424,14 @@ async def test_an_unwired_control_says_so_without_a_key() -> None:
 
     assert status.connection is HostConnection.UNREACHABLE
     assert "wired" in (status.reason or "").lower()
+
+
+def test_an_unknown_screen_never_echoes_what_the_provider_printed() -> None:
+    poison = "/home/operator/.grok/auth.json token=sk-abcdef0123456789"
+    said = _parse_seen_screen(poison)
+
+    assert poison not in said
+    assert "auth.json" not in said and "sk-abcdef" not in said
 
 
 async def test_a_non_idle_pane_gets_no_key() -> None:

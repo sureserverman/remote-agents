@@ -94,10 +94,21 @@ _PLACEHOLDERS = {
     "Reading the devices...",
 }
 _REMOVE_ROW = re.compile(r"^Are you sure\?\s{2,}Remove this computer$")
-_CODE = re.compile(r"(?<!\w)\d[\d-]{2,}\d(?!\w)")
 
 
-def remote_panel(screen: str) -> RemotePanel | None:
+def _safe_device_row(row: str) -> str:
+    """Keep a waiting device's name while dropping anything that could be a pairing code."""
+    kept: list[str] = []
+    for word in row.split():
+        if len(word) >= 2 and any(character.isdigit() for character in word):
+            continue
+        if len(word) >= 4 and re.search(r"[-_/:]", word):
+            continue
+        kept.append(word)
+    return " ".join(kept)
+
+
+def parse_remote_panel(screen: str) -> RemotePanel | None:
     """The whole Remote Control panel this screen draws, or None for anything else."""
     lines = _ESCAPE.sub("", screen).splitlines()
 
@@ -178,7 +189,7 @@ def remote_panel(screen: str) -> RemotePanel | None:
             continue
         if not after or row in _PLACEHOLDERS:
             continue
-        device = " ".join(_CODE.sub(" ", row).split())
+        device = _safe_device_row(row)
         if device:
             waiting.append(device)
 
@@ -186,3 +197,7 @@ def remote_panel(screen: str) -> RemotePanel | None:
     if enter is PanelAction.REMOVE:
         remove_offered = False
     return RemotePanel(switch, selected, enter, tuple(waiting), remove_offered)
+
+
+#: The reader's name before the parser sweep learned it by its `parse_` prefix; kept as an alias.
+remote_panel = parse_remote_panel

@@ -85,6 +85,8 @@ def test_the_sweep_can_actually_find_a_parser() -> None:
 OUTPUT_PARSER_MODULES = (
     "adapters/agents/codex/remote_control.py",
     "adapters/agents/codex/thread_settings.py",
+    "adapters/agents/cursor/remote_control.py",
+    "adapters/agents/cursor/remote_panel.py",
 )
 
 #: Text a hostile or merely unlucky provider could print, which must not come back out.

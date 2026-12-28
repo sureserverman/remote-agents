@@ -24,6 +24,7 @@ from remote_agents.adapters.agents.cursor.grok_screens import (
 from remote_agents.adapters.agents.cursor.grok_usage import GrokUsageReader
 from remote_agents.adapters.agents.cursor.limits_source import LIMITS_SOURCE, CursorLimitsSource
 from remote_agents.adapters.agents.cursor.mode_steps import GrokLivePermissions
+from remote_agents.adapters.agents.cursor.remote_control import host_remote_control
 from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.cursor.usage_api import CursorUsageApiReader
@@ -38,6 +39,8 @@ from remote_agents.ports.limit_account import RowLayout
 from remote_agents.ports.provider_descriptor import ProviderDescriptor, VerifiedProgram
 from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+__all__ = ["descriptor", "host_remote_control"]
 
 
 def _sessions(

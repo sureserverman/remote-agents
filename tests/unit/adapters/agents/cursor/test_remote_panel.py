@@ -138,7 +138,7 @@ def test_a_waiting_device_is_a_row_and_its_code_is_never_kept() -> None:
     inner = line[left + 1 : right]
     lines[at] = (
         line[: left + 1]
-        + "   Pixel 9             123456".ljust(len(inner))
+        + "   Pixel 9   ZZZZ-9999   123456".ljust(len(inner))
         + "│"
         + line[right + 1 :]
     )
@@ -147,5 +147,12 @@ def test_a_waiting_device_is_a_row_and_its_code_is_never_kept() -> None:
 
     assert panel is not None
     assert panel.waiting == ("Pixel 9",)
-    assert "123456" not in repr(panel)
-    assert "123456" not in str(panel)
+    for secret in ("ZZZZ-9999", "123456"):
+        assert secret not in repr(panel)
+        assert secret not in str(panel)
+
+
+def test_the_reader_returns_no_provider_text_from_a_screen_it_does_not_know() -> None:
+    poison = "/home/operator/.grok/auth.json token=sk-abcdef0123456789"
+    panel = remote_panel(f"{poison}\n")
+    assert panel is None

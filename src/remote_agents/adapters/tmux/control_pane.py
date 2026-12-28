@@ -83,6 +83,13 @@ class TemporaryControlPane:
             await self._run(*arguments)
 
     async def start(self) -> bool:
+        try:
+            return await self._start()
+        except BaseException:
+            await self.close()
+            raise
+
+    async def _start(self) -> bool:
         folder = self._settings.working_directory
         if not self._settings.argv or not Path(self._settings.argv[0]).is_absolute():
             return False
@@ -92,7 +99,7 @@ class TemporaryControlPane:
                 return False
         except OSError:
             return False
-        await self._quiet("kill-server")
+        await self._quiet("kill-session", "-t", f"={_SESSION}")
         try:
             output = await self._run(
                 "new-session",
@@ -167,7 +174,7 @@ class TemporaryControlPane:
                 return False
         program = self._descriptor.program
         if program is None:
-            return True
+            return False
         return await asyncio.to_thread(_runs_program, pid, program.version_line)
 
     async def _capture(self) -> str | None:
@@ -247,7 +254,7 @@ class TemporaryControlPane:
         self._pane_id = None
         self._pid = None
         self._verified = False
-        await self._quiet("kill-server")
+        await self._quiet("kill-session", "-t", f"={_SESSION}")
         with contextlib.suppress(OSError):
             self._socket_path.unlink(missing_ok=True)
 
@@ -331,6 +338,11 @@ class PanelControlPane:
         if session_id == self._temp_session and self._temp is not None:
             return await self._temp.screen()
         return await self._terminal.screen(session_id)
+
+    def temporary_folder(self) -> str | None:
+        if self._temporary is None:
+            return None
+        return str(self._temporary.working_directory)
 
     async def pane_idle(self, session_id: SessionId) -> bool:
         if session_id == self._temp_session and self._temp is not None:
