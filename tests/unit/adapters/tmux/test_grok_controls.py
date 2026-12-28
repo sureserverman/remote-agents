@@ -710,6 +710,8 @@ def test_managed_open_command_menu_waits_for_a_delayed_menu() -> None:
 def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
+    from owned_sockets import owned_socket
+
     from remote_agents.adapters.agents.cursor import descriptor as cursor_descriptor
     from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
     from remote_agents.adapters.tmux.control_pane import PanelControlPane
@@ -720,9 +722,10 @@ def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path
     descriptor = cursor_descriptor()
     spec = replace(descriptor.remote_control, control=GrokRemoteControl())
     descriptor = replace(descriptor, remote_control=spec)
+    socket_name = owned_socket("bind")
     runtime = SimpleNamespace(
         terminal=object(),
-        gateway=SimpleNamespace(socket_name="remote-agents-test-bind"),
+        gateway=SimpleNamespace(socket_name=socket_name),
         executables={_PROFILE: Path("/tools/cursor-agent")},
         environment={
             "HOME": str(paths.home),
@@ -737,7 +740,7 @@ def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path
     assert isinstance(pane, PanelControlPane)
     temporary = pane._temporary
     suffix = hashlib.sha256(str(_PROFILE).encode()).hexdigest()[:8]
-    assert temporary.socket_name == f"remote-agents-test-bind-control-{suffix}"
+    assert temporary.socket_name == f"{socket_name}-control-{suffix}"
     assert temporary.working_directory == paths.state_directory / "remote-control" / str(_PROFILE)
     assert temporary.argv == ("/tools/cursor-agent",)
     assert temporary.environment["TERM"] == "xterm-256color"
