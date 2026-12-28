@@ -14,7 +14,12 @@ from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.profiles import (
+    LaunchPermissions,
+    ModelDefaults,
+    ModelDefaultWay,
+    PermissionPreset,
+)
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
@@ -98,6 +103,11 @@ def descriptor(
             PermissionPreset.ASK,
             PermissionPreset.APPROVE_FOR_ME,
             PermissionPreset.FULL_ACCESS,
+        ),
+        model_defaults=ModelDefaults(
+            ProfileId("claude"),
+            ModelDefaultWay.LAUNCH,
+            ("low", "medium", "high", "xhigh", "max"),
         ),
         # Measured on 2.1.358 (`docs/acceptance-claude-mode-steps.md`): Shift+Tab steps between
         # Ask (manual) and Approve for me (auto) on an idle pane. Full access is launch-only

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
@@ -56,6 +57,15 @@ def _live_mode(agent: ProviderDescriptor) -> str | None:
 
 def _preset(preset: PermissionPreset) -> Callable[[ProviderDescriptor], str | None]:
     return lambda agent: "yes" if preset in (agent.permission_presets or ()) else None
+
+
+def _model_defaults(agent: ProviderDescriptor) -> str | None:
+    declared = agent.model_defaults
+    if declared is None:
+        return None
+    if declared.way is ModelDefaultWay.LAUNCH:
+        return "yes, as a launch argument"
+    return "yes, told after launch"
 
 
 def _interrupt(agent: ProviderDescriptor) -> str | None:
@@ -153,7 +163,7 @@ ROWS = (
         ("live_permissions",),
         _live_mode,
     ),
-    Row("Set its model and effort", (), _nobody),
+    Row("Set its model and effort", ("model_defaults",), _model_defaults),
     Row("Send it a message", ("composer",), _has("composer")),
     Row("Send it a `/` command", ("composer",), _commands),
     Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
@@ -231,10 +241,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-174",
         "Its `/config` and `/permissions` pages save a change to its own settings, which this "
         "project never writes (DEC-196); change it in the pane.",
-    ),
-    ("Set its model and effort", _ALL): (
-        "BL-175",
-        "Each agent starts on its own setting.",
     ),
     ("Send it a `/` command", ("opencode",)): (
         "DEC-176",

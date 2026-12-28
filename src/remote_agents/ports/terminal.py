@@ -324,6 +324,8 @@ class TerminalPort(Protocol):
         *,
         remote_control: bool = False,
         permissions: PermissionPreset | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> TerminalObservation: ...
     async def resume(
         self,

@@ -40,6 +40,9 @@ qualification remains an independent final gate.
      the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
      `/resume` thread is given the preset once, even when the row already says applied for the old
      thread; a mark that cannot be trusted sets nothing.
+  6. A fresh launch also takes the stored default model and effort (WF-CTRL-004): launch agents
+     get their model and effort words after the permission words; Codex and OpenCode are told
+     after launch once; `the agent's own` adds nothing.
 - **Postconditions:** A new managed process of an agent with presets has one inspectable requested preset.
   Its default is unchanged by an override. Failed validation starts no pane; failed saves are
   visible. Existing sessions retain their launch metadata. Automatic work (rollover template,
@@ -80,6 +83,8 @@ qualification remains an independent final gate.
      conversation association column stays in place, unread; no migration drops it.
   3. Persist the successor session and its preset atomically before its pane is created.
      Restart and rollover pass the predecessor identity explicitly; they use the same resolver.
+     A resume takes no model or effort default: the conversation keeps its own model and
+     effort. A rollover successor starts on the current default model and effort (WF-CTRL-004).
   4. Reuse an already running conversation only after verifying a live or preserved pane
      with matching project and profile ownership. Unavailable or unreadable pane evidence
      produces a visible hold with the existing record and preset preserved. A replayed
@@ -236,7 +241,8 @@ qualification remains an independent final gate.
      revived through an outside-folder row; root moves and symlink retargets refuse.
   3. Resolve the preset using WF-CONT-002 (the current default).
      Save the new session, immutable registered
-     root, folder and preset atomically before its pane starts.
+     root, folder and preset atomically before its pane starts. A resume takes no default model
+     or effort: the conversation keeps its own model and effort.
   4. If the conversation already has a managed session, verify pane liveness/preservation
      and project/profile ownership. Otherwise remain on a named hold, preserve all existing
      metadata and launch nothing. An owner can inspect the session from Sessions.
@@ -425,6 +431,7 @@ qualification remains an independent final gate.
      note's path and then the folder the note was written for (the recorded note folder, never
      the successor's own launch folder), once; `first message typed` is recorded before the
      keys.
+     The successor starts on the current default model and effort (WF-CTRL-004).
   5. A finished turn the successor reports at or after that record is its adoption:
      SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session. For an agent
      whose hooks are filed by payload thread (Codex), only a turn of the successor's own

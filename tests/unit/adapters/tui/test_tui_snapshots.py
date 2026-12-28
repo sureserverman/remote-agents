@@ -208,6 +208,7 @@ _POSITIONS = (
     "SETTINGS",
     # An account's step in Settings, with a key half typed: the picture is of its mask.
     "ACCOUNT_KEY_STEP",
+    "MODEL_NAME",
     "PERMISSIONS",
     "PROJECT_SESSIONS",
     "PROFILES",
@@ -670,6 +671,17 @@ _OLLAMA = KeyedAccount(
 )
 
 
+class _ModelDefaultsPort:
+    async def read(self, profile_id):
+        return None, None
+
+    async def write_model(self, profile_id, value):
+        pass
+
+    async def write_effort(self, profile_id, value):
+        pass
+
+
 def _settings_context() -> TuiContext:
     """The host the SETTINGS capture is driven against: every host row wired.
 
@@ -699,6 +711,8 @@ def _settings_context() -> TuiContext:
     composition either way; new call sites should prefer the parameters.
     """
     context = _context()
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.model_defaults import ModelDefaultSettings
     from remote_agents.application.permission_presets import PermissionSettings
     from remote_agents.domain.profiles import PermissionPreset
 
@@ -743,6 +757,15 @@ def _settings_context() -> TuiContext:
                     ProfileId("cursor-agent"): "Grok",
                 },
             ),
+            model_defaults=ModelDefaultSettings(
+                _ModelDefaultsPort(),
+                declarations={
+                    d.profile_id: d.model_defaults
+                    for d in provider_descriptors()
+                    if d.model_defaults is not None
+                },
+                names={d.profile_id: d.name for d in provider_descriptors()},
+            ),
         ),
     )
 
@@ -786,6 +809,7 @@ _POSITION_CONTEXTS: dict[str, Callable[[], TuiContext]] = {
     "SETTINGS": _settings_context,
     "PERMISSIONS": _settings_context,
     "ACCOUNT_KEY_STEP": _settings_context,
+    "MODEL_NAME": _settings_context,
     "SESSION_FORM": _form_context,
     "QUEUE_REPLACE": _queue_context,
 }
@@ -869,7 +893,7 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
         await app.push_screen(panes[step]())
         await pilot.pause()
         return None
-    if step in {"SETTINGS", "PERMISSIONS", "ACCOUNT_KEY_STEP"}:
+    if step in {"SETTINGS", "PERMISSIONS", "ACCOUNT_KEY_STEP", "MODEL_NAME"}:
         # Through the app's own entry point rather than by pushing the class, because that is
         # what the one key on every position calls -- and `show_settings` refuses to stack a
         # second copy, so a driver that pushed would be capturing a screen the surface itself
@@ -883,6 +907,9 @@ async def _drive(app: RemoteAgentsTui, pilot, step: str) -> asyncio.Task[None] |
             await _to_account(app, pilot)
             await app.screen.choose("enter")
             await pilot.press(*"key-not-real")
+        if step == "MODEL_NAME":
+            await app.screen.choose("settings:claude-model")
+            await pilot.pause()
         return None
     if step in {"SCHEDULE", "SCHEDULES"}:
         # Through the project screen's own rows, as the launch flow is reached above.

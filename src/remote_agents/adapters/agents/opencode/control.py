@@ -35,6 +35,7 @@ from remote_agents.ports.agent_control import (
     QueuedItem,
 )
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers
+from remote_agents.ports.model_default import ModelDefaultOutcome
 from remote_agents.ports.session_identity import safe_session_id
 
 #: The decision tokens the route accepts, measured on 2.5.1.
@@ -178,6 +179,41 @@ class OpenCodeControl:
             return FileTurnMarkers(self.activity_directory).started_at(str(session_id))
         except Exception:
             return None
+
+    async def set_model_default(
+        self, session_id: SessionId, model: str, effort: str | None = None
+    ) -> ModelDefaultOutcome:
+        """Give this session its stored default model and variant once, or say why not.
+
+        `model` is the owner's `provider/model` spelling. The route is measured on 2.6.7:
+        a nested model envelope with the optional effort as `variant`. A missing server,
+        a session not loaded yet and a 5xx/429 refusal are retryable; a malformed name or
+        another 4xx is a permanent refusal.
+        """
+        provider_id, separator, model_id = model.partition("/")
+        if not separator or not provider_id or not model_id:
+            return ModelDefaultOutcome.refused(
+                "its default model name needs provider/model for OpenCode"
+            )
+        target = await self._target(session_id)
+        if target is None:
+            return ModelDefaultOutcome.refused(
+                "its session server is not available", retryable=True
+            )
+        api, conversation = target
+        status = await api.session_status(conversation)
+        if status != 200:
+            return ModelDefaultOutcome.refused(
+                "its session is not on the server yet",
+                retryable=status == 0 or status == 404 or status >= 500 or status in (408, 429),
+            )
+        status = await api.set_model(conversation, model_id, provider_id, variant=effort)
+        if status in (200, 204):
+            return ModelDefaultOutcome.done()
+        return ModelDefaultOutcome.refused(
+            f"the session model was refused (status {status})",
+            retryable=status == 0 or status >= 500 or status in (408, 429),
+        )
 
     async def interrupt(self, session_id: SessionId) -> bool:
         """Interrupt the turn that is running, on the conversation this session launched.

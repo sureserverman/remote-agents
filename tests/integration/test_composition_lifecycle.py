@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 
 import pytest
@@ -406,6 +407,9 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     paths.ensure_directories()
     (home / "dev").mkdir()
     config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    paths.config_path.write_text(
+        '[models]\ncodex = "second-model"\nopencode = "proof/second"\n', encoding="utf-8"
+    )
     connection = open_database(paths.database_path, migrations=MIGRATIONS)
     try:
         composition = _private_boundary(
@@ -421,6 +425,21 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert list(apply_pass._live_appliers) == ["claude", "opencode", "cursor-agent"], (
         "Claude, OpenCode and Grok live appliers; Codex keeps its thread-addressed path"
     )
+    from remote_agents.application.model_defaults import ModelDefault
+
+    assert await apply_pass._model_defaults(ProfileId("codex")) == ModelDefault(
+        "second-model", None
+    ), "the after-launch resolver reads Codex's stored default"
+    assert await apply_pass._model_defaults(ProfileId("opencode")) == ModelDefault(
+        "proof/second", None
+    ), "the after-launch resolver reads OpenCode's stored default"
+    if shutil.which("opencode") is not None:
+        assert "opencode" in apply_pass._session_model_appliers
+        assert callable(
+            getattr(apply_pass._session_model_appliers["opencode"], "set_model_default")
+        )
+    else:
+        assert apply_pass._session_model_appliers == {}
     assert isinstance(apply_pass._bindings, SQLitePermissionBindings)
     assert apply_pass._bound == composition.thread_binder.wait_bound
     assert apply_pass._unbound is not None
@@ -2328,10 +2347,11 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Fifteen: fourteen of those ARCH-09 typed and `permission_presets`, typed before it. The
-    # fifteenth of ARCH-09's is `host_remote_controls`, a mapping now that several may declare one.
+    # Sixteen: fifteen typed before this and `model_defaults`, which both surfaces draw their
+    # Model and effort rows from. `host_remote_controls` is a mapping now that several may
+    # declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 15
+    assert named == 16
     assert checked == {"serve": named, "console": named}
 
 

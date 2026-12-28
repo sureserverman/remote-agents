@@ -68,6 +68,7 @@ from remote_agents.domain.profiles import (
     LaunchPermissions,
     PermissionPreset,
     ProfileError,
+    model_launch_arguments,
 )
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
@@ -478,11 +479,14 @@ class TmuxTerminal:
         *,
         remote_control: bool = False,
         permissions: PermissionPreset | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> TerminalObservation:
         """Persist a resolved intent, launch it, then require observed pane liveness.
 
         `permissions` adds the arguments the agent's vertical declares for it (`LaunchPermissions`),
-        and nothing for an agent that is told after launch.
+        and `model` / `effort` add the stored default's curated arguments (`_MODEL_ARGUMENTS`),
+        each after the permission words. Both add nothing for an agent that is told after launch.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
         # other one, for remote control, nor the one that names an owned server. Skipped
@@ -498,7 +502,12 @@ class TmuxTerminal:
                 project_id,
                 profile_id,
                 None,
-                resolve=lambda _: self._permitted(prebuilt, profile_id, permissions),
+                resolve=lambda _: self._modeled(
+                    self._permitted(prebuilt, profile_id, permissions),
+                    profile_id,
+                    model,
+                    effort,
+                ),
             )
         if factory is None:
             return TerminalObservation(
@@ -509,8 +518,13 @@ class TmuxTerminal:
             project_id,
             profile_id,
             None,
-            resolve=lambda server: self._permitted(
-                factory(session_id, remote_control, server), profile_id, permissions
+            resolve=lambda server: self._modeled(
+                self._permitted(
+                    factory(session_id, remote_control, server), profile_id, permissions
+                ),
+                profile_id,
+                model,
+                effort,
             ),
             permissions=permissions,
         )
@@ -561,6 +575,17 @@ class TmuxTerminal:
         """`profile` with the arguments its agent takes for `permissions`, or as it is."""
         declared = self._launch_permissions.get(profile_id)
         arguments = () if declared is None else declared.arguments(permissions)
+        return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
+
+    def _modeled(
+        self,
+        profile: LaunchProfile,
+        profile_id: ProfileId,
+        model: str | None,
+        effort: str | None,
+    ) -> LaunchProfile:
+        """`profile` with its curated default model words after the permission words."""
+        arguments = model_launch_arguments(profile_id, model, effort)
         return replace(profile, argv=(*profile.argv, *arguments)) if arguments else profile
 
     async def _permitted_on_server(

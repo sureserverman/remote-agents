@@ -640,6 +640,19 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             CHECK (exact IS NULL OR exact IN (0, 1));
         """,
     ),
+    (
+        31,
+        # Whether the session's stored default model is decided: given, refused, or none owed
+        # (absent or `own`). Every row that predates the column is marked decided, so an older
+        # session does not start on a model chosen in Settings after it launched. A new row
+        # defaults to 0 until the permission pass decides it. An older build ignores the column;
+        # rolling back below 0.103.0 drops it.
+        """
+        ALTER TABLE session_permission_state ADD COLUMN model_decided INTEGER NOT NULL DEFAULT 0
+            CHECK (model_decided IN (0, 1));
+        UPDATE session_permission_state SET model_decided = 1;
+        """,
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

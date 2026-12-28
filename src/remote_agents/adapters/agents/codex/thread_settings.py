@@ -191,6 +191,13 @@ class CodexThreadPermissions:
             }
         await self._session(thread_id, (("thread/settings/update", update),))
 
+    async def apply_model(self, thread_id: str, model: str, effort: str | None = None) -> None:
+        """Give this thread its stored default model and effort in one update."""
+        update: dict[str, object] = {"threadId": thread_id, "model": model}
+        if effort is not None:
+            update["effort"] = effort
+        await self._session(thread_id, (("thread/settings/update", update),))
+
     async def server_identity(self) -> str | None:
         """Which daemon process serves this `CODEX_HOME`, or None when no record says.
 

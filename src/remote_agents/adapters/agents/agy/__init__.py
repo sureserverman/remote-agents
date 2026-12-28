@@ -20,7 +20,12 @@ from remote_agents.adapters.agents.agy.screens import (
 from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.profiles import (
+    LaunchPermissions,
+    ModelDefaults,
+    ModelDefaultWay,
+    PermissionPreset,
+)
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -73,6 +78,11 @@ def descriptor(
         ),
         launch_permissions=LaunchPermissions.reviewed(
             ProfileId("agy"), PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+        ),
+        model_defaults=ModelDefaults(
+            ProfileId("agy"),
+            ModelDefaultWay.LAUNCH,
+            ("none", "low", "medium", "high", "xhigh", "max"),
         ),
         sessions=sessions,
         usage=AgyLimitsSource(limits_switch, AgyUsageReader(home=home)),

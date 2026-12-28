@@ -67,6 +67,7 @@ _ALLOWED = frozenset(
     {
         ("agent_event.py", "HOOK_PROVIDERS"),
         ("config.py", "MARK_AT_PROFILES"),
+        ("config.py", "MODEL_DEFAULT_PROFILES"),
         ("config.py", "_TOP_LEVEL_KEYS"),
         ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
         ("config.py", "_MOVED_TO_ACCOUNT"),

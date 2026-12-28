@@ -147,6 +147,7 @@ from remote_agents.application.limit_accounts import (
     state_word,
     switched_accounts,
 )
+from remote_agents.application.model_defaults import ModelDefaultSettings, stored_choice
 from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
 from remote_agents.application.provider_settings import (
     RemoteControlDefaultSetting,
@@ -171,6 +172,7 @@ from remote_agents.application.rollover_setting import (
     ROLLOVER_TITLE,
 )
 from remote_agents.application.settings_sections import SettingKind, settings_sections
+from remote_agents.domain.model_defaults import OWN_DEFAULT
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import (
@@ -227,6 +229,16 @@ def permissions_row(profile_id: ProfileId) -> str:
     return f"settings:{profile_id}-permissions"
 
 
+def model_row(profile_id: ProfileId) -> str:
+    """The row id of one agent's default model: `settings:<profile id>-model`."""
+    return f"settings:{profile_id}-model"
+
+
+def effort_row(profile_id: ProfileId) -> str:
+    """The row id of one agent's default effort: `settings:<profile id>-effort`."""
+    return f"settings:{profile_id}-effort"
+
+
 #: The rows that do not come from a vertical's declaration, one for each kind.
 _SINGLE_ROWS = {
     SettingKind.HOST_PAIRING: _OPENCODE_ROW,
@@ -249,6 +261,14 @@ def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
         presets = backend.permission_presets
         agents = (*presets.profiles, *presets.unoffered) if presets is not None else ()
         return tuple(map(permissions_row, agents))
+    if kind is SettingKind.MODEL:
+        models = backend.model_defaults
+        if models is None:
+            return ()
+        return tuple(map(model_row, (*models.profiles, *models.unoffered)))
+    if kind is SettingKind.EFFORT:
+        models = backend.model_defaults
+        return () if models is None else tuple(map(effort_row, models.profiles))
     if kind is SettingKind.LIMITS_SOURCE:
         return tuple(map(limits_row, switched_accounts(backend.limit_accounts)))
     return (_SINGLE_ROWS[kind],)
@@ -400,6 +420,32 @@ def _permissions_said(
             settings.value_label(profile_id, value),
             (_OPENS_A_LIST, PERMISSION_EFFECT),
         )
+
+    return said
+
+
+def _model_said(
+    settings: ModelDefaultSettings, profile_id: ProfileId
+) -> Callable[[str | None], _Said]:
+    def said(value: str | None) -> _Said:
+        word = settings.model_word(value)
+        return _Said(word, word, ("Enter opens a model name to type.",))
+
+    return said
+
+
+def _effort_said(
+    settings: ModelDefaultSettings, profile_id: ProfileId
+) -> Callable[[str | None], _Said]:
+    def said(value: str | None) -> _Said:
+        word = settings.effort_word(value)
+        declaration = settings.profiles.get(profile_id)
+        hint = (
+            "Enter steps through the effort levels."
+            if declaration is not None and declaration.effort_levels
+            else "This agent declares no effort levels to choose here."
+        )
+        return _Said(word, word, (hint,))
 
     return said
 
@@ -599,6 +645,8 @@ class SettingsScreen(ChoiceScreen):
             OPENCODE_PAIRING_TITLE, OPENCODE_PAIRING_ROW, _pairing_said
         )
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
+        self._models: dict[ProfileId, _Reading[str | None]] = {}
+        self._efforts: dict[ProfileId, _Reading[str | None]] = {}
         self._resume = _Reading[bool](RESUME_TITLE, RESUME_ROW, _switch_said(RESUME_LABELS))
         self._early_reset = _Reading[str](EARLY_RESET_TITLE, EARLY_RESET_ROW, _early_reset_said)
         self._rollover = _Reading[bool](ROLLOVER_TITLE, ROLLOVER_ROW, _switch_said(ROLLOVER_LABELS))
@@ -704,6 +752,26 @@ class SettingsScreen(ChoiceScreen):
                 ),
             )
             await preset.refresh(partial(permissions.read, profile_id))
+        models = backend.model_defaults
+        for profile_id in models.profiles if models is not None else ():
+            model_reading = self._models.setdefault(
+                profile_id,
+                _Reading(
+                    models.model_row(profile_id),
+                    models.model_row(profile_id),
+                    _model_said(models, profile_id),
+                ),
+            )
+            await model_reading.refresh(partial(self._read_model_value, models, profile_id))
+            effort_reading = self._efforts.setdefault(
+                profile_id,
+                _Reading(
+                    models.effort_row(profile_id),
+                    models.effort_row(profile_id),
+                    _effort_said(models, profile_id),
+                ),
+            )
+            await effort_reading.refresh(partial(self._read_effort_value, models, profile_id))
         for setting in switched_accounts(backend.limit_accounts):
             if setting.keys is not None:
                 account = self._accounts.setdefault(
@@ -743,6 +811,7 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
+        models = backend.model_defaults
         for agent, row in self._remote_defaults.items():
             warned = bool(backend.remote_control_defaults[agent].spec.cautions)
             if warned and self._default_drawn.get(agent, row.value) is not row.value:
@@ -765,6 +834,22 @@ class SettingsScreen(ChoiceScreen):
                     (f"{presets.title(agent)}: {presets.word(agent, None)}", said),
                 )
                 for agent, said in (presets.unoffered if presets is not None else {}).items()
+            },
+            **{
+                model_row(profile_id): reading.draw()
+                for profile_id, reading in self._models.items()
+            },
+            **{
+                effort_row(profile_id): reading.draw()
+                for profile_id, reading in self._efforts.items()
+            },
+            **{
+                model_row(agent): _Row(
+                    models.title(agent),
+                    "none",
+                    (f"{models.title(agent)}: none", said),
+                )
+                for agent, said in (models.unoffered if models is not None else {}).items()
             },
             **{
                 limits_row(backend.limit_accounts[account]): reading.draw()
@@ -810,7 +895,7 @@ class SettingsScreen(ChoiceScreen):
                 if key in self._rows
             ]
             heading = section.title.upper()
-            if not keys:
+            if not keys and not section.wired:
                 heading = line(_cell(heading, _INDENT + title), UNAVAILABLE)
             entries.append((f"{HEADING}{section.key}", heading))
             entries += [
@@ -895,6 +980,18 @@ class SettingsScreen(ChoiceScreen):
             if key == permissions_row(profile_id):
                 self.announce(said)
                 return
+        models = backend.model_defaults
+        for profile_id in models.profiles if models is not None else ():
+            if key == model_row(profile_id):
+                await self.open_model_name(profile_id)
+                return
+            if key == effort_row(profile_id):
+                await self.advance_effort(profile_id)
+                return
+        for profile_id, said in models.unoffered.items() if models is not None else ():
+            if key == model_row(profile_id):
+                self.announce(said)
+                return
         for setting in switched_accounts(backend.limit_accounts):
             if key == limits_row(setting):
                 if setting.keys is not None:
@@ -926,6 +1023,73 @@ class SettingsScreen(ChoiceScreen):
             return
         if key == _ORDER_ROW:
             await self.advance_project_order()
+
+    async def _read_model_value(self, settings: ModelDefaultSettings, profile_id: ProfileId) -> str:
+        model = (await settings.read(profile_id)).model
+        return OWN_DEFAULT if model is None else model
+
+    async def _read_effort_value(
+        self, settings: ModelDefaultSettings, profile_id: ProfileId
+    ) -> str:
+        effort = (await settings.read(profile_id)).effort
+        return OWN_DEFAULT if effort is None else effort
+
+    async def open_model_name(self, profile_id: ProfileId) -> None:
+        from remote_agents.adapters.tui.screens.model_name import ModelNameScreen
+
+        settings = self.services.backend.model_defaults
+        reading = self._models.get(profile_id)
+        if settings is None or reading is None or self.tui.busy:
+            return
+        title = settings.model_row(profile_id)
+        try:
+            current = await reading.read(partial(self._read_model_value, settings, profile_id))
+        except Exception as error:
+            self._draw_settings_rows()
+            self.announce(f"{title} could not be read: {error}")
+            return
+        if self._out_of_date(reading, title):
+            return
+        await self.advance_to(ModelNameScreen(profile_id, current))
+
+    async def advance_effort(self, profile_id: ProfileId) -> None:
+        settings = self.services.backend.model_defaults
+        reading = self._efforts.get(profile_id)
+        if settings is None or reading is None or self.tui.busy:
+            return
+        title = settings.effort_row(profile_id)
+        if not settings.profiles[profile_id].effort_levels:
+            self.announce(f"{title}: {settings.row(profile_id)} declares no effort levels.")
+            return
+        async with self.holding_the_guard():
+            try:
+                async with self.awaiting(f"Changing {title}…"):
+                    held = await reading.read(
+                        partial(self._read_effort_value, settings, profile_id)
+                    )
+                    if self._out_of_date(reading, title):
+                        return
+                    intended = settings.next_effort(profile_id, held)
+                    await settings.set_effort(profile_id, intended, shown=held)
+                    landed = await reading.read(
+                        partial(self._read_effort_value, settings, profile_id)
+                    )
+            except Exception as error:
+                reading.stale = True
+                self._draw_settings_rows()
+                _LOG.exception("%s could not be changed", title)
+                self.announce(
+                    f"{title} could not be confirmed: {error} Reopen Settings to see what it says."
+                )
+                return
+            if not self.showing:
+                return
+            self._draw_settings_rows()
+            word = settings.effort_word(landed)
+            if stored_choice(landed) == stored_choice(intended):
+                self.set_status(f"{title} is now {word}.")
+            else:
+                self.announce(f"{title} could not be changed; it is still {word}.")
 
     async def choose_permissions(self, profile_id: ProfileId) -> None:
         from remote_agents.adapters.tui.screens.permissions import PermissionsScreen

@@ -33,6 +33,7 @@ from remote_agents.application.errors import (
     SessionNotFoundError,
     StopNotPermittedError,
 )
+from remote_agents.application.model_defaults import ModelDefault
 from remote_agents.application.permission_presets import PermissionChange, SessionPermissions
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.session_actions import (
@@ -329,6 +330,7 @@ class SessionService:
         locks: SessionLocks | None = None,
         hide_in_console: Callable[[SessionId], Awaitable[None]] | None = None,
         remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultPort] | None = None,
+        model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
         daemon_guards: Mapping[ProfileId, DaemonGuard] | None = None,
         worktrees: WorktreeStore | None = None,
         worktree_service: WorktreeService | None = None,
@@ -400,6 +402,10 @@ class SessionService:
         # never carry the flag -- which is the honest answer for an agent whose remote control
         # is a different mechanism entirely, as Codex's daemon enrollment is.
         self._remote_control_defaults = dict(remote_control_defaults or {})
+        # Read per launch, never held at construction: the Settings surfaces write the
+        # config file while this service lives. None is a composition with no stored model
+        # defaults, which launches every agent exactly as it did before this plan.
+        self._model_defaults = model_defaults
         # Which profiles share the daemon whose Remote Control can restart under them, and the
         # guard each takes (BL-037). Supplied by the root for `remote_control_defaults`'s
         # reason. A profile absent from it never waits on a Remote Control change.
@@ -822,6 +828,12 @@ class SessionService:
                 command.permissions,
                 command.inherit_permissions_of,
             )
+            model_default = None
+            if self._model_defaults is not None:
+                try:
+                    model_default = await self._model_defaults(command.profile_id)
+                except ValueError as error:
+                    raise ValueError(f"the stored default model is not valid: {error}") from error
             if fresh_origin is not None:
                 if fresh_origin.permissions != preset:
                     raise ValueError("The confirmed permissions changed.")
@@ -914,6 +926,16 @@ class SessionService:
                     command.profile_id,
                     remote_control=remote_control,
                     **({"permissions": preset} if preset is not None else {}),
+                    **(
+                        {"model": model_default.model}
+                        if model_default is not None and model_default.model is not None
+                        else {}
+                    ),
+                    **(
+                        {"effort": model_default.effort}
+                        if model_default is not None and model_default.effort is not None
+                        else {}
+                    ),
                 )
                 if observation.live and self._after_launch is not None:
                     try:

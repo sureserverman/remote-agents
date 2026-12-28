@@ -430,6 +430,79 @@ def test_cancelling_a_provider_item_uses_the_inbox_route() -> None:
     assert seen == [("DELETE", f"/api/session/{conversation}/inbox/msg_1", None)]
 
 
+def test_set_model_sends_the_nested_model_envelope_with_the_variant() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(seen=seen)
+
+    outcome = asyncio.run(control.set_model_default(session, "proof/second", "high"))
+
+    assert outcome.applied is True and outcome.reason is None
+    posts = [call for call in seen if call[0] == "POST"]
+    assert posts == [
+        (
+            "POST",
+            f"/api/session/{conversation}/model",
+            {"model": {"id": "second", "providerID": "proof", "variant": "high"}},
+        )
+    ]
+
+
+def test_set_model_omits_an_unset_variant() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(seen=seen)
+
+    assert asyncio.run(control.set_model_default(session, "proof/second")).applied is True
+
+    posts = [call for call in seen if call[0] == "POST"]
+    assert posts == [
+        (
+            "POST",
+            f"/api/session/{conversation}/model",
+            {"model": {"id": "second", "providerID": "proof"}},
+        )
+    ]
+
+
+def test_set_model_distinguishes_permanent_refusals_from_transient_ones() -> None:
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(seen=seen)
+    missing_provider = asyncio.run(control.set_model_default(session, "second", "high"))
+    assert not missing_provider.applied and not missing_provider.retryable
+    assert missing_provider.reason and "provider/model" in missing_provider.reason
+    assert not [call for call in seen if call[0] == "POST"]
+
+    refused = _control(
+        seen=seen,
+        responses={
+            ("POST", f"/api/session/{conversation}/model"): (400, {"error": "bad model"}),
+        },
+    )
+    outcome = asyncio.run(refused.set_model_default(session, "proof/second", "high"))
+    assert not outcome.applied and not outcome.retryable
+    assert outcome.reason and "400" in outcome.reason
+
+    transient = _control(
+        seen=seen,
+        responses={
+            ("POST", f"/api/session/{conversation}/model"): (503, {"error": "unavailable"}),
+        },
+    )
+    outcome = asyncio.run(transient.set_model_default(session, "proof/second", "high"))
+    assert not outcome.applied and outcome.retryable
+    assert outcome.reason and "503" in outcome.reason
+
+    no_server = _control(address=None)
+    outcome = asyncio.run(no_server.set_model_default(session, "proof/second", "high"))
+    assert not outcome.applied and outcome.retryable
+    assert outcome.reason and "server" in outcome.reason
+
+
 def test_a_resumed_sessions_controls_address_the_launch_conversation(tmp_path) -> None:
     """Before the first mark, the server record is what says which conversation this is.
 

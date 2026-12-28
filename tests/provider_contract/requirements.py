@@ -80,6 +80,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (UNSUPPORTED, "keeps its own login and no provider's key"),
         "remote_control_default": (SUPPORTED, "remoteControlAtStartup in its settings.json"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
+        "model_defaults": (
+            SUPPORTED,
+            "launch: --model and --effort, measured 2026-12-28",
+        ),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -114,6 +118,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (UNSUPPORTED, "keeps its own login and no provider's key"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
+        "model_defaults": (
+            SUPPORTED,
+            "after launch: thread/settings/update, measured 2026-12-28",
+        ),
     },
     "opencode": {
         "runtime": (
@@ -163,6 +171,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (SUPPORTED, "auth.json, one key per provider; read for DEC-200"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
+        "model_defaults": (
+            SUPPORTED,
+            "after launch: session model route, measured 2026-12-28",
+        ),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -215,6 +227,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (UNSUPPORTED, "keeps its own login and no provider's key"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "program": (SUPPORTED, "Grok Build, read off each pane's process (DEC-177)"),
+        "model_defaults": (
+            SUPPORTED,
+            "launch: --model and --reasoning-effort, measured 2026-12-28",
+        ),
     },
     "pi": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -246,6 +262,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (SUPPORTED, "auth.json, one entry per provider; 1.11.0, 2026-12-26"),
         "remote_control_default": (UNSUPPORTED, "no stored default; the registry declares None"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
+        "model_defaults": (
+            SUPPORTED,
+            "launch: --model and --thinking, measured 2026-12-28",
+        ),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
@@ -277,5 +297,9 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "key_store": (UNSUPPORTED, "keeps its own login and no provider's key"),
         "remote_control_default": (SUPPORTED, "agy_start_connected in config.toml"),
         "program": (UNSUPPORTED, "read by its id alone; the registry declares None"),
+        "model_defaults": (
+            SUPPORTED,
+            "launch: --model and --effort beside --settings, measured 2026-12-28",
+        ),
     },
 }

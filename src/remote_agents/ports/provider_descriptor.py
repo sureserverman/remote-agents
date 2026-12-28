@@ -37,7 +37,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.profiles import LaunchPermissions, ModelDefaults, PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
@@ -1046,6 +1046,15 @@ class ProviderDescriptor:
     `cursor-agent` declares Grok Build, since the vendor has repointed that alias before. Shared
     code reads the declaration only through the registry's `program_table`, never by profile
     name.
+    """
+
+    model_defaults: ModelDefaults | None = None
+    """How this agent takes a default model and effort, and the levels it accepts, or None when
+    its record says `not offered` (`docs/acceptance-model-defaults.md`).
+
+    The declaration is the vertical's fact (DEC-070): a launch agent carries curated launch
+    words from `domain.profiles`, and an after-launch agent says so here for its own settings
+    pass. A provider that offers none declares None, never an empty default.
     """
 
     reserved_keys: frozenset[str] = frozenset()

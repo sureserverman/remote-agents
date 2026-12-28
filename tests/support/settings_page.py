@@ -89,6 +89,13 @@ def _ids(app) -> dict[str, str]:  # noqa: ANN001
     if presets is not None:
         agents = (*presets.profiles, *presets.unoffered)
         ids |= {presets.title(agent): screen.permissions_row(agent) for agent in agents}
+    models = backend.model_defaults
+    if models is not None:
+        for profile_id in models.profiles:
+            ids[models.model_row(profile_id)] = screen.model_row(profile_id)
+            ids[models.effort_row(profile_id)] = screen.effort_row(profile_id)
+        for profile_id in models.unoffered:
+            ids[models.title(profile_id)] = screen.model_row(profile_id)
     return ids
 
 

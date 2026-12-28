@@ -110,7 +110,7 @@ def test_the_migration_count_is_pinned_by_hand() -> None:
     """`len(MIGRATIONS)` comparisons elsewhere are conveniences; this literal is the one
     assertion an accidentally dropped migration cannot pass. Bump this — and only this —
     when adding a migration."""
-    assert len(MIGRATIONS) == 30  # 30: whether a thread-filed hook record's thread is its own
+    assert len(MIGRATIONS) == 31  # 31: whether a session was given its stored default model
 
 
 async def test_a_retired_kind_among_the_newest_rows_does_not_shorten_the_glance(store) -> None:

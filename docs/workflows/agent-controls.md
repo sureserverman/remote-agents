@@ -1,7 +1,8 @@
 # Agent controls
 
-Contracts for three controls: an agent's permissions at launch, which Pi does not have; Interrupt,
-which every agent has; and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+Contracts for four controls: an agent's permissions at launch, which Pi does not have; an agent's
+default model and effort, which every agent has; Interrupt, which every agent has; and a `/`
+command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
@@ -155,3 +156,64 @@ still required before these become canonical.
   private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
   `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
   `agy-agent`, `docs/acceptance-agy-screens.md` § Command menu, and by the relay tests.
+
+
+## WF-CTRL-004 — Set an agent's default model and effort
+
+- **Entry:** Settings → Model and effort on both surfaces: the bot's `Model and effort` page
+  and the console's Settings screen. A fresh launch, a rollover successor, or an agent's
+  after-launch settings pass reads the stored values when it runs.
+- **Preconditions:** The agent's descriptor declares `model_defaults`; an agent with none has
+  no row, and the section names it. A model name is typed under the one rule
+  `MODEL_NAME_RULE`; an effort is picked from the levels the agent declares.
+- **Steps:**
+  1. The section lists one model row and one effort row per agent that declares a default.
+     Each row shows what is stored or `the agent's own` for `own` (absent means the same).
+  2. On the console, Enter on an effort row steps through the agent's declared levels and then
+     `the agent's own`; on the bot, one press stores the next level and redraws the row. An
+     agent that declares no effort levels (Codex and OpenCode today) has only `the agent's own`
+     in that row, and a press stores nothing and says so.
+  3. A model row opens a typed entry: the bot's step takes the next message as the name with no
+     input box, and the console opens a one-field screen. Both offer `the agent's own` to clear
+     the stored name in one press; Back leaves the stored value unchanged.
+  4. A typed name is checked by the one rule before any write: at most 100 letters, digits and
+     `. _ : / -`, not starting with `-`. A refused name answers with that rule, stores nothing,
+     and keeps the entry open. A stored value that breaks the rule is refused at config load
+     with its key named.
+  5. Settings writes `[models]` and `[efforts]` in `config.toml` as one profile id mapped to the
+     stored name or level, or `own`, through `write_config_key`; every other byte is kept.
+  6. A fresh launch of an agent that declares launch words adds its model and effort arguments
+     after the permission words, each as its own argument. Codex and OpenCode are told after
+     launch once by their own settings route (Codex's thread settings; OpenCode's session model
+     route). A rollover successor starts on the current default. A resume and a reopen add
+     nothing: the conversation keeps its model and effort.
+- **Postconditions:** The row shows what was read back from the stored value. The next fresh
+  launch or successor uses it; an existing conversation's model and effort are unchanged.
+- **Side effects:** One write to `config.toml` per change. A launch passes the stored words, or
+  the after-launch pass sends the default once.
+- **Refusals:**
+  - A typed name that breaks the rule, an effort level the agent does not declare, or an agent
+    that declares no default: nothing is stored and the owner is told why.
+  - The row's shown value is no longer the stored one: the change is refused, nothing is
+    written, and the row is read again.
+  - A stored model the program refuses at start: the launch fails with the program's own words
+    on the session's page, and the default is kept for the owner to correct.
+- **Invariants:**
+  - A typed name is checked by one rule shared by both surfaces and config load before it can
+    reach a launch line; no value outside the rule is sent.
+  - A typed model never adds an argument joined into one string; each word is its own argument.
+  - Codex's launch line stays plain (DEC-139): its default is told after launch through its
+    daemon.
+  - A resume takes no model or effort default; only a fresh launch or successor does.
+  - An agent that declares no default has no row, and the section names it.
+  - Codex and OpenCode declare no effort levels from their record, so only a model default can
+    be stored for them; an effort write is refused without touching config.
+- **See also:** [WF-SET-001](settings.md), [WF-CONT-001](session-continuation.md),
+  [WF-CONT-002](session-continuation.md), [WF-CONT-004](session-continuation.md),
+  [WF-CONT-007](session-continuation.md); DEC-085, DEC-088, DEC-091, DEC-122, DEC-133, DEC-139,
+  DEC-166, DEC-167, DEC-183, DEC-199, DEC-200, DEC-205; `docs/acceptance-model-defaults.md`.
+- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 5, Task 3.4):
+  `tests/frontend_contract/test_model_settings_surfaces.py`,
+  `tests/unit/application/test_model_defaults.py`, `tests/unit/test_config.py`,
+  `tests/integration/test_launch_model_arguments.py`,
+  `tests/live/test_model_default_launch.py` and `docs/acceptance-model-defaults.md`.

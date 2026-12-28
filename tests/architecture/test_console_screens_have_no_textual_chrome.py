@@ -65,6 +65,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     _Dialog,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
+from remote_agents.adapters.tui.screens.model_name import ModelNameScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
 from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 from remote_agents.adapters.tui.screens.schedule import (
@@ -214,6 +215,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     NavigationPalette: NavigationPalette,
     PermissionsScreen: lambda: PermissionsScreen(PermissionPreset.APPROVE_FOR_ME, _save_permission),
+    ModelNameScreen: lambda: ModelNameScreen(ProfileId("claude"), None),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(

@@ -19,7 +19,7 @@ from remote_agents.adapters.agents.codex.sessions import (
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay, PermissionPreset
 from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
 from remote_agents.ports.provider_descriptor import (
     HORIZONTAL_RULE,
@@ -86,6 +86,9 @@ def descriptor() -> ProviderDescriptor:
         ProfileId("codex"),
         glyph="🔷",
         name="Codex",
+        # Told after launch on the shared daemon; the effort word is open in the schema and
+        # so its levels are not curated here (docs/acceptance-model-defaults.md).
+        model_defaults=ModelDefaults(ProfileId("codex"), ModelDefaultWay.AFTER_LAUNCH),
         permission_presets=tuple(PermissionPreset),
         sessions=_sessions,
         # The account reader asks the app server for the plan's windows and keeps the rollout

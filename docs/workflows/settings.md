@@ -9,10 +9,10 @@ does is in the contract that owns it. Human review is still required before this
 - **Preconditions:** none. A control this host lacks reads `unavailable`. One that exists here and does not
   answer says so in the words of its own contract, such as `unknown`.
 - **Steps:**
-  1. Settings is in five sections, in this order: Remote Control, Launch permissions, Usage limits,
-     Recovery, This terminal. The bot draws a button for each of the first four, and a section opens on a
-     page of its own. The console draws all five on one screen, each under a heading. This terminal holds
-     the theme and the project order of one console, so the bot has none of it.
+  1. Settings is in six sections, in this order: Remote Control, Launch permissions, Model and effort,
+     Usage limits, Recovery, This terminal. The bot draws a button for each of the first five, and a
+     section opens on a page of its own. The console draws all six on one screen, each under a heading.
+     This terminal holds the theme and the project order of one console, so the bot has none of it.
   2. On the console every setting is one line: a short title and a short value, the values in one column.
      The cursor steps over the headings, and a click on one does nothing.
   3. Under the console's list a strip speaks of the row the cursor is on: the setting's full title and the
@@ -26,8 +26,9 @@ does is in the contract that owns it. Human review is still required before this
      cursor is on. A click on another row only moves the cursor there, so that the strip is read first.
      Four kinds of row open a list to pick from instead: launch permissions, OpenCode's pairing, a switch
      of this computer where more than one direction is open, and an account that takes a key
-     ([WF-LIM-003](account-limits.md)). A bot button for a switch of this
-     computer opens a page of its own.
+     ([WF-LIM-003](account-limits.md)). A model row opens a one-field screen for a typed name, and the
+     effort row steps through the agent's levels and its own; [WF-CTRL-004](agent-controls.md) holds
+     those rows. A bot button for a switch of this computer opens a page of its own.
   5. A press that steps on from the value held reads the stored value again and writes only where that is
      the value the row showed. That is every row of the console but the four kinds above, the theme and the
      project order. A bot button carries either the value it showed, under the same rule, or the value that
@@ -62,10 +63,14 @@ does is in the contract that owns it. Human review is still required before this
 - **The rows other contracts own:** Antigravity's two, [WF-AGY-001 and
   WF-AGY-002](antigravity-remote-control.md). OpenCode's pairing and its limits,
   [WF-OC-004 and WF-OC-005](opencode-control.md). Launch permissions,
-  [WF-CTRL-001](agent-controls.md).
-- **See also:** DEC-007, DEC-043, DEC-169, DEC-199.
-- **Last verified:** 2026-12-26 on branch `settings-sections`, by
+  [WF-CTRL-001](agent-controls.md). Model and effort, [WF-CTRL-004](agent-controls.md).
+- **See also:** DEC-007, DEC-043, DEC-169, DEC-199, DEC-205.
+- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 5, Task 3.4):
+  six sections with Model and effort after Launch permissions, by
   `tests/frontend_contract/test_settings_sections.py`,
+  `tests/frontend_contract/test_model_settings_surfaces.py` and
+  `tests/unit/adapters/tui/test_settings_screen.py`. Before that: 2026-12-26 on branch
+  `settings-sections`, by `tests/frontend_contract/test_settings_sections.py`,
   `tests/frontend_contract/test_one_press_acts.py`,
   `tests/unit/adapters/tui/test_settings_screen.py`, `tests/unit/adapters/tui/test_settings_strip.py`
   and `tests/live/test_provider_settings_live.py`.

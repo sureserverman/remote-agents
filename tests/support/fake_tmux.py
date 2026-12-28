@@ -45,6 +45,9 @@ class FakeTerminal:
         #: The pair rather than the flag alone: what needs asserting is that the *right*
         #: agent got it, and a list of bare booleans cannot say which launch each came from.
         self.launched_remote_control: list[tuple[ProfileId, bool]] = []
+        #: Every launch's model default, as (profile, model, effort) in order, recorded only
+        #: for launches (not resumes) as `launched_remote_control` is.
+        self.launched_model_defaults: list[tuple[ProfileId, str | None, str | None]] = []
         #: Every relayed message, as (session, text), and the deliveries to answer them with.
         self.prompts: list[tuple[SessionId, str]] = []
         #: What `server_started_at` answers: None models a host that lost its tmux server, and a
@@ -68,6 +71,8 @@ class FakeTerminal:
         remote_control: bool = False,
         record_launch: bool = True,
         permissions: PermissionPreset | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> TerminalObservation:
         """Create a live fake session without running a process.
 
@@ -90,6 +95,7 @@ class FakeTerminal:
         """
         if record_launch:
             self.launched_remote_control.append((profile_id, remote_control))
+            self.launched_model_defaults.append((profile_id, model, effort))
         observation = TerminalObservation(
             session_id,
             live=True,

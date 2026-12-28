@@ -269,6 +269,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "permission_failures",
         # Sub-plan1 adds the shared launch permission Settings capability.
         "permission_presets",
+        # Model and effort Settings: the declarations and stored defaults both surfaces draw.
+        "model_defaults",
         # The read both surfaces draw their limits rows from, beside `limits` (DEC-200).
         "account_limits",
         # Each account's declared limits switch with its port (pluggable-frontends Sub-plan 2,

@@ -30,6 +30,7 @@ from remote_agents.adapters.agents.registry import (
     ask_cards,
     hooks_missing,
     opencode_server_containment,
+    profile_controls,
     profile_limit_screens,
     profile_reported_kinds,
     profile_resume_checks,
@@ -102,6 +103,10 @@ from remote_agents.application.limit_stops import (
     LimitStopClassifier,
     limit_reset_reader,
 )
+from remote_agents.application.model_defaults import (
+    ModelDefault,
+    model_default,
+)
 from remote_agents.application.owner_channel import (
     BindingNotice,
     ChannelWatch,
@@ -151,10 +156,12 @@ from remote_agents.composition.tui import (
 from remote_agents.config import (
     AppConfig,
     read_auto_rollover,
+    read_model_default,
     read_resume_after_limit,
     read_resume_interrupted,
 )
 from remote_agents.domain.conversations import ProfileResumeCapability, ProviderConversationId
+from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -178,6 +185,7 @@ from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
 from remote_agents.ports.limit_stop_outcomes import LimitStopOutcomes
 from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
+from remote_agents.ports.model_default import SessionModelDefaultApplier
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
 from remote_agents.ports.session_store import SessionStore
@@ -1270,6 +1278,8 @@ def build_permission_apply_pass(
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
     folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
     live_appliers: Mapping[str, LivePermissions] | None = None,
+    model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
+    session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1328,6 +1338,8 @@ def build_permission_apply_pass(
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
         resolve_conversation=resolve_conversation,
+        model_defaults=model_defaults,
+        session_model_appliers=session_model_appliers,
     )
 
 
@@ -2251,6 +2263,38 @@ def compose_service(
     )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
+    defaults_config = config.path or paths.config_path
+    after_launch = {
+        descriptor.profile_id: descriptor.model_defaults
+        for descriptor in descriptors
+        if descriptor.model_defaults is not None
+        and descriptor.model_defaults.way is ModelDefaultWay.AFTER_LAUNCH
+    }
+
+    async def stored_model_default(profile_id: ProfileId) -> ModelDefault | None:
+        declaration = after_launch.get(profile_id)
+        if declaration is None:
+            return None
+        model, effort = await asyncio.to_thread(
+            read_model_default, defaults_config, str(profile_id)
+        )
+        return model_default(declaration, model, effort)
+
+    control_map = profile_controls(
+        runtime.servers,
+        runtime.executables,
+        runtime.versions,
+        paths.state_directory,
+        runtime.environment,
+        paths.home,
+        paths.activity_directory,
+        descriptors=descriptors,
+    )
+    session_model_appliers = {
+        str(profile_id): control
+        for profile_id, control in control_map.items()
+        if hasattr(control, "set_model_default")
+    }
     permission_apply = build_permission_apply_pass(
         connection=connection,
         store=store,
@@ -2269,6 +2313,8 @@ def compose_service(
                 )
             }
         ),
+        model_defaults=stored_model_default,
+        session_model_appliers=session_model_appliers,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the

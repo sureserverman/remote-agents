@@ -20,6 +20,8 @@ class PermissionState:
     """The identity of the daemon that confirmed `applied`."""
     failure: str | None
     """Why the last apply failed; cleared by a success or a new request."""
+    model_decided: bool = False
+    """Whether the session's stored default model was decided -- sent, refused, or none owed."""
 
 
 class PermissionBindings(Protocol):
@@ -55,6 +57,29 @@ class PermissionBindings(Protocol):
         """Record why applying `requested` failed, and under which server (`daemon`, None when
         unknown). False, and nothing written, when the session asks for another preset by now:
         that failure is not about what it asks for."""
+        ...
+
+    async def mark_model_failed(
+        self, session_id: SessionId, reason: str, *, requested: PermissionPreset
+    ) -> bool:
+        """Record why giving the session its default model failed, keeping what was applied.
+
+        False, and nothing written, for a session with no permission state row or when the
+        session asks for another preset by now: a late refusal must not land on a newer request.
+        """
+        ...
+
+    async def mark_model_applied(
+        self, session_id: SessionId, *, requested: PermissionPreset
+    ) -> bool:
+        """Record that the session's stored default model was given, once after launch."""
+        ...
+
+    async def mark_model_decided(
+        self, session_id: SessionId, *, requested: PermissionPreset
+    ) -> bool:
+        """Record that no default model was owed at launch (absent or `own`), so a later
+        Settings change cannot alter an already-running session."""
         ...
 
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:

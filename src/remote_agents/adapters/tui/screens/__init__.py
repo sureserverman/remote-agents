@@ -31,6 +31,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
 from remote_agents.adapters.tui.screens.feed import FeedScreen
 from remote_agents.adapters.tui.screens.form import SessionFormScreen
 from remote_agents.adapters.tui.screens.launch import LaunchModeScreen, ProfilesScreen
+from remote_agents.adapters.tui.screens.model_name import ModelNameScreen
 from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 from remote_agents.adapters.tui.screens.project import (
     AreasScreen,
@@ -70,6 +71,7 @@ ALL_SCREENS = (
     # not a step on the way anywhere.
     SettingsScreen,
     AccountKeyScreen,
+    ModelNameScreen,
     PermissionsScreen,
     ProjectSessionsScreen,
     ProfilesScreen,
@@ -100,6 +102,7 @@ __all__ = [
     "ForceConfirmModal",
     "InspectScreen",
     "LimitsPaneScreen",
+    "ModelNameScreen",
     "NameScreen",
     "OpeningAction",
     "LaunchModeScreen",
