@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve()
 REPO = next(d for d in HERE.parents if (d / "build" / "build.py").is_file())
 OUT = REPO / "plugins" / "antigravity" / "planning"
+VERSION = (REPO / "VERSION").read_text(encoding="utf-8").strip()
 PROBE = REPO / "scripts" / "probes" / "antigravity-probe.py"
 FAILS = []
 
@@ -36,8 +37,8 @@ def load_probe():
 def valid_trace(sha):
     return {
         "schema": "antigravity-live-trace.v1",
-        "artifact": {"version": "6.0.0", "sha256": sha},
-        "origin": {"host": "antigravity-cli", "version": "6.0.0",
+        "artifact": {"version": VERSION, "sha256": sha},
+        "origin": {"host": "antigravity-cli", "version": VERSION,
                    "workspace": "<disposable>/project"},
         "events": [
             {"event": "planning", "source": "plan written"},
@@ -84,7 +85,7 @@ def drop(trace, kind):
 def main():
     probe = load_probe()
     sha = probe.tree_digest(OUT)
-    expected = {"version": "6.0.0", "sha256": sha}
+    expected = {"version": VERSION, "sha256": sha}
     good = valid_trace(sha)
     ok, problems, missing = probe.validate_trace(good, expected)
     check("a complete two-stage trace with an automatic compaction is accepted",

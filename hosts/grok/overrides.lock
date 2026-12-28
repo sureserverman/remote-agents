@@ -1,5 +1,5 @@
 README.md:
-  base_sha256: 7c71e7d7ba9fe8760ef519edb7eba27334116f421792648f3d4ad4bff3a0c713
+  base_sha256: 79a8d5f8fd7ad100b2197b84492af17cf821f1aafed1e1b57a0ea06ca9608a57
 agents/code-reviewer.md:
   base_sha256: d04d373307bd3802261fdad18695cae486686d7a428e41b2762cd61f29e8b927
 hooks/plan-continue.sh:

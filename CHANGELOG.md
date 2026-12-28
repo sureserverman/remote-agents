@@ -1,5 +1,26 @@
 # Changelog
 
+## 6.1.0 — 2026-12-28
+
+- **The whole plan opens beside the chat on OpenCode, Pi and Codex.** Until now only Claude
+  Code had it. Each view lists every plan in flight, a master's sub-plans, each stage with
+  its gate count and each task with its mark, and shows a ticked task within a few seconds.
+  It opens only when you ask. Grok and Antigravity keep the progress bar.
+- **OpenCode: `/plan-view`** opens and closes a panel in a session. The prompt keeps the
+  keyboard; `Ctrl+X`, then `→` moves it to the panel to scroll. In a terminal narrower than
+  108 columns the panel fills the screen and `q` closes it. Measured on OpenCode
+  2.6.7; a build with no session panels gets the bar and no command.
+- **Pi: `/plan-view` now stays open while you type.** `/plan-view focus` gives the pane the
+  keyboard to scroll and to pick a plan, Esc gives it back, and `q` or `/plan-view` again
+  closes it. In a terminal narrower than 100 columns it is the centred overlay it was, and
+  that now follows the run too.
+- **Codex: the plan is a file, `plan-view.md`, in Codex's own sidebar.** A run's first report
+  links it; press `Ctrl+X`, then `t`, move down to the file and press Enter. Or ask Codex to
+  show the plan. The file follows the run while **Plan progress** is picked in `/statusline`.
+  A new tool of the plugin's server, `plan_view`, writes the file on request.
+- **Codex's status line needs no feature flag** from 0.178.0: the README no longer asks for
+  `codex features enable`.
+
 ## 6.0.0 — 2026-12-26
 
 - **Two more hosts: Antigravity and Pi.** Both are additive builds from the shared core,
