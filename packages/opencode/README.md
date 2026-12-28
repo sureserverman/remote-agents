@@ -7,13 +7,23 @@ backlog and decisions. This is the OpenCode build of the planning plugin, one np
 
 ## Installation
 
-This package needs OpenCode 2. Clone the repository and name this package's folder in the
-`plugins` array of your `opencode.json`, by its absolute path. That file is
-`~/.config/opencode/opencode.json` for every project, or `opencode.json` at a project's
-root for that project alone:
-```json
-{ "plugins": ["/absolute/path/to/staged-planning/packages/opencode"] }
+This package needs OpenCode 2. Install a release from Git; `<version>` is the one this
+README's first line names, or a newer one:
+```bash
+opencode plugin add 'github:sureserverman/staged-planning#v<version>::path:packages/opencode'
 ```
+
+OpenCode keeps its own copy of that release and adds the specifier to the `plugins` array of
+`~/.config/opencode/opencode.json`. For one project alone, write the same specifier into the
+`plugins` array of an `opencode.json` at the project's root. To upgrade, remove the old one
+first, because adding a newer tag leaves both:
+```bash
+opencode plugin remove 'github:sureserverman/staged-planning#v<old>::path:packages/opencode'
+opencode plugin add 'github:sureserverman/staged-planning#v<version>::path:packages/opencode'
+```
+
+Naming the folder of a clone instead also loads, but then every session runs whatever that
+folder holds at the time: keep that for trying a change.
 
 That is the whole install: the one entry loads the skills, agents, commands and the
 progress bar. On OpenCode 1, stay on staged-planning 3.1.1 (commit `d94b800`).

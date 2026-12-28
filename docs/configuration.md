@@ -66,12 +66,13 @@ core scripts from one built package:
 | Claude Code | `claude plugin marketplace add sureserverman/staged-planning`, then `claude plugin install planning@staged-planning` | None beyond the plugin manager's install | Through Claude Code's plugin manager |
 | Codex | `codex plugin marketplace add sureserverman/staged-planning`, then `codex plugin add planning@staged-planning` | Trust each hook in `/hooks`; trust again after an update that changes a hook | Through Codex's plugin manager |
 | Grok | `grok plugin marketplace add sureserverman/staged-planning`, then `grok plugin install planning --trust` | `/hooks-trust` in each project, or start with `--trust`; project folders already need trust for hooks | `grok plugin uninstall planning` |
-| OpenCode | Add the `packages/opencode` path to the `plugins` array in `opencode.json` | Allow an external records home with `permission.external_directory` in `opencode.json` | Remove the entry from `plugins` |
+| OpenCode | `opencode plugin add 'github:sureserverman/staged-planning#v<version>::path:packages/opencode'` | Allow an external records home with `permission.external_directory` in `opencode.json` | `opencode plugin remove` with the same specifier |
 | Antigravity | `agy plugin install <clone>/plugins/antigravity/planning` | Approve pending hook review only for the installed `planning` package | `agy plugin disable planning`, `agy plugin enable planning`; to remove, `scripts/statusline-install.py --remove` if you installed the status line, then `agy plugin uninstall planning` |
 | Pi | `pi install git:github.com/sureserverman/staged-planning@v<version>` (6.1.0 or later); for one project add `--local --approve` | Global installs need no project trust; project-local packages and resources load only after `--approve` or the host trust prompt | `pi remove git:github.com/sureserverman/staged-planning`, or remove the entry from `.pi/settings.json` for project scope |
 
 **Upgrading and pinning.** On Pi, repeat the install command with the newer tag; Pi stays on
-the tag it was given. Elsewhere, update the clone, then repeat the host's install command (or
+the tag it was given. On OpenCode, remove the old specifier, then add the newer one.
+Elsewhere, update the clone, then repeat the host's install command (or
 use the host's plugin update route, such as `claude plugin update
 planning@staged-planning`). Check the loaded version with `agy plugin list --json`,
 `/planning-diagnose` on Pi, or the host's list command. Grok's documented upgrade is to

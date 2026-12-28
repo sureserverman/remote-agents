@@ -23,6 +23,9 @@
   git:github.com/sureserverman/staged-planning@v6.1.0` gives Pi its own clone, which stays at that
   tag until you install a newer one. The old instruction named a folder of your own clone, so
   Pi ran whatever that folder held. To move over, `pi remove <clone>/packages/pi` first.
+- **OpenCode's instructions install a release too:** `opencode plugin add
+  'github:sureserverman/staged-planning#v6.1.0::path:packages/opencode'`, in place of a folder
+  of your own clone.
 - **Codex's status line needs no feature flag** from 0.178.0: the README no longer asks for
   `codex features enable`.
 

@@ -34,8 +34,10 @@ def manifest():
     want = {k: ["./packages/pi/" + p.removeprefix("./") for p in v] for k, v in built["pi"].items()}
     check("the top package.json names every resource of the built package", top.get("pi") == want, top.get("pi"))
     check("the top package.json carries VERSION", top.get("version") == version, top.get("version"))
-    check("the README's install command names VERSION",
-          f"pi install git:{URL}@v{version}\n" in (REPO / "README.md").read_text(encoding="utf-8"))
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    check("the README's Pi and OpenCode install commands name VERSION",
+          f"pi install git:{URL}@v{version}\n" in readme
+          and f"staged-planning#v{version}::path:packages/opencode'\n" in readme)
     check("the top package.json cannot be published to npm", top.get("private") is True)
 
 

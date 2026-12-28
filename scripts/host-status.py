@@ -141,6 +141,20 @@ def _package_root(path):
     return None
 
 
+def _opencode_git_package(spec):
+    """The folder OpenCode 2 installed the Git specifier `spec` into, the newest when it has several."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or _home() / ".cache") / "opencode" / "npm"
+    for manifest in sorted(cache.glob("git-*/*/package.json"), key=lambda p: p.parent.name, reverse=True):
+        try:
+            deps = json.loads(manifest.read_text(encoding="utf-8")).get("dependencies") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        for name, wanted in deps.items():
+            if wanted == spec:
+                return manifest.parent / "node_modules" / name
+    return None
+
+
 def opencode():
     base = Path(os.environ.get("XDG_CONFIG_HOME") or _home() / ".config") / "opencode"
     cfg_file = base / "opencode.json"
@@ -158,6 +172,8 @@ def opencode():
             roots.append(_package_root(unquote(urlparse(entry).path)))
         elif isinstance(entry, str) and entry.startswith(("/", "~")):
             roots.append(_package_root(Path(os.path.expanduser(entry))))
+        elif isinstance(entry, str) and entry.startswith(("github:", "git+", "git:")):
+            roots.append(_opencode_git_package(entry))
         elif isinstance(entry, str) and not entry.startswith(("http:", "https:")):
             roots.append(_package_root(base / "node_modules" / entry))
     for entry in cfg.get("plugin") or []:

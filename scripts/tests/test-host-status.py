@@ -299,6 +299,16 @@ with tempfile.TemporaryDirectory() as root:
     rc, out = run(root, "--host", "pi", "--expect", OURS)
     check(rc == 2 and "Traceback" not in out and "unreadable" in out,
           "pi: an unreadable package path is exit 2, never a pass", out)
+    # an OpenCode Git specifier: read from the copy OpenCode keeps in its cache
+    spec = "github:o/r#v1.0.0::path:packages/opencode"
+    write(os.path.join(root, "home", ".config", "opencode", "opencode.json"), json.dumps({"plugins": [spec]}))
+    rc, out = run(root, "--host", "opencode", "--expect", OURS)
+    check(rc == 1 and "missing" in out, "opencode: a Git specifier with no copy yet is not loaded", out)
+    copy = os.path.join(root, "home", ".cache", "opencode", "npm", "git-r-0a1b", "17000")
+    write(os.path.join(copy, "package.json"), json.dumps({"dependencies": {"planning-package": spec}}))
+    write(os.path.join(copy, "node_modules", "planning-package", "agent-plugin.json"), json.dumps({"id": OURS}))
+    rc, out = run(root, "--host", "opencode", "--expect", OURS)
+    check(rc == 0, "opencode: a Git specifier is read from its installed copy", out)
     # a Git source: the clone Pi keeps, whose top manifest points into the repo
     clone = os.path.join(root, "home", ".pi", "agent", "git", "github.com", "o", "r")
     write(os.path.join(clone, "package.json"),

@@ -57,13 +57,13 @@ bare names (`/executing-plans`, `/backlog`). Agents run on the session's model.
 
 ### OpenCode
 
-Name the `packages/opencode` folder of a clone in the `plugins` array of `opencode.json`:
-
-```json
-{ "plugins": ["/absolute/path/to/staged-planning/packages/opencode"] }
+```bash
+opencode plugin add 'github:sureserverman/staged-planning#v6.1.0::path:packages/opencode'
 ```
 
-That one entry loads the skills, agents, commands and the TUI's progress bar. It needs
+OpenCode keeps its own copy of that release and adds one entry to the `plugins` array of
+`~/.config/opencode/opencode.json`. To upgrade, run `opencode plugin remove` with the old
+specifier, then add the newer tag: adding alone leaves both. That one entry loads the skills, agents, commands and the TUI's progress bar. It needs
 OpenCode 2; on OpenCode 1, stay on 3.1.1 (commit `d94b800`). OpenCode does not trigger
 a skill reliably from prose, so name the one you want ("use the planning-projects
 skill"). If your records live outside the repo, `opencode run` refuses to write there,
