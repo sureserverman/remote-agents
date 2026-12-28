@@ -325,6 +325,30 @@ async def test_a_refused_second_press_in_always_approve_is_retryable_and_names_i
     assert read_mode(pane.screens[0]) is GrokMode.ALWAYS_APPROVE
 
 
+async def test_unknown_label_after_always_approve_with_failed_restore_is_retryable() -> None:
+    class FailsRestore(FakePane):
+        async def press_when(self, _session_id, key, allowed) -> bool:
+            if " turbo " in (self.screens[0] or ""):
+                return False
+            return await super().press_when(_session_id, key, allowed)
+
+    pane = FailsRestore([_mode("auto_review"), _mode("always_approve"), _unknown_mode_screen()])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and outcome.retryable
+    assert "always-approve" in (outcome.reason or "")
+    assert "saved" in (outcome.reason or "")
+    assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
+
+
+async def test_unknown_label_after_auto_review_restored_is_non_retryable() -> None:
+    pane = FakePane([_mode("auto_review"), _unknown_mode_screen(), _mode("auto_review")])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and not outcome.retryable
+    assert "turbo mode" in (outcome.reason or "")
+    assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
+    assert read_mode(pane.screens[0]) is GrokMode.AUTO_REVIEW
+
+
 async def test_stepper_refuses_an_unknown_starting_label_without_pressing() -> None:
     pane = FakePane([_unknown_mode_screen()])
     outcome = await _step(pane, APPROVE)
