@@ -15,6 +15,7 @@ from backends import (
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.application.backend import Backend
+from remote_agents.application.model_defaults import ModelDefaultSettings
 from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
@@ -59,6 +60,23 @@ class _Switch:
         return self.reading
 
 
+class _StoredModelDefaults:
+    """Stored model and effort defaults in memory, for the Settings screens."""
+
+    def __init__(self) -> None:
+        self.models: dict[str, str] = {}
+        self.efforts: dict[str, str] = {}
+
+    async def read(self, profile_id: ProfileId) -> tuple[str | None, str | None]:
+        return self.models.get(str(profile_id)), self.efforts.get(str(profile_id))
+
+    async def write_model(self, profile_id: ProfileId, value: str) -> None:
+        self.models[str(profile_id)] = value
+
+    async def write_effort(self, profile_id: ProfileId, value: str) -> None:
+        self.efforts[str(profile_id)] = value
+
+
 def whole_backend(
     *, hosts: Mapping[str, HostConnection] | None = None, **fields: object
 ) -> Backend:
@@ -100,6 +118,15 @@ def whole_backend(
                 Stored(PermissionPreset.ASK),
                 profiles={ProfileId("codex"): tuple(PermissionPreset)},
                 names={ProfileId("codex"): "Codex", ProfileId("pi"): "Pi"},
+            ),
+            "model_defaults": ModelDefaultSettings(
+                _StoredModelDefaults(),
+                declarations={
+                    d.profile_id: d.model_defaults
+                    for d in provider_descriptors()
+                    if d.model_defaults is not None
+                },
+                names={d.profile_id: d.name for d in provider_descriptors()},
             ),
             **fields,
         },

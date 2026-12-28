@@ -17,6 +17,7 @@ from types import MappingProxyType
 
 from remote_agents.application.backend import Backend
 from remote_agents.application.limit_accounts import switched_accounts
+from remote_agents.application.model_defaults import MODEL_EFFORT_TITLE
 from remote_agents.application.permission_presets import PERMISSION_TITLE
 
 
@@ -25,6 +26,7 @@ class SectionKey(StrEnum):
 
     REMOTE = "remote"
     PERMISSIONS = "permissions"
+    MODEL = "model"
     LIMITS = "limits"
     RECOVERY = "recovery"
     TERMINAL = "terminal"
@@ -37,6 +39,8 @@ class SettingKind(StrEnum):
     HOST_SWITCH = "host-switch"
     HOST_PAIRING = "host-pairing"
     LAUNCH_PERMISSIONS = "launch-permissions"
+    MODEL = "model"
+    EFFORT = "effort"
     LIMITS_SOURCE = "limits-source"
     EARLY_RESET = "early-reset"
     RESUME_AFTER_LIMIT = "resume-after-limit"
@@ -50,6 +54,7 @@ SECTION_TITLES = MappingProxyType(
     {
         SectionKey.REMOTE: "Remote Control",
         SectionKey.PERMISSIONS: PERMISSION_TITLE,
+        SectionKey.MODEL: MODEL_EFFORT_TITLE,
         SectionKey.LIMITS: "Usage limits",
         SectionKey.RECOVERY: "Recovery",
         SectionKey.TERMINAL: "This terminal",
@@ -89,6 +94,11 @@ def settings_sections(backend: Backend) -> tuple[SettingsSection, ...]:
             SectionKey.PERMISSIONS,
             (SettingKind.LAUNCH_PERMISSIONS,),
             wired=backend.permission_presets is not None,
+        ),
+        SettingsSection(
+            SectionKey.MODEL,
+            (SettingKind.MODEL, SettingKind.EFFORT),
+            wired=backend.model_defaults is not None,
         ),
         SettingsSection(
             SectionKey.LIMITS,

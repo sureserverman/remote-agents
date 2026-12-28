@@ -64,6 +64,7 @@ if TYPE_CHECKING:
         HostRemoteControlService,
     )
     from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.application.model_defaults import ModelDefaultSettings
     from remote_agents.application.pane_reconnect import PaneReconnect
     from remote_agents.application.permission_apply import PermissionFailureWatch
     from remote_agents.application.project_admin import ProjectCreationService
@@ -131,6 +132,9 @@ class Backend:
 
     permission_presets: PermissionSettings | None = None
     """The persisted launch default shared by both control surfaces."""
+
+    model_defaults: ModelDefaultSettings | None = None
+    """Each agent's stored default model and effort, and the changes both surfaces make."""
 
     projects: ProjectCreationService | None = None
     """Project creation (`application.project_admin.ProjectCreationService`).

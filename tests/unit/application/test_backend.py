@@ -59,6 +59,15 @@ def test_the_optional_capabilities_default_to_absent() -> None:
     assert bare.catalogue == ()
     assert bare.profiles == ()
     assert bare.limits is None
+    assert bare.model_defaults is None
+
+
+def test_a_backend_carries_the_model_defaults_settings() -> None:
+    settings = object()
+    assert (
+        Backend(sessions=object(), projects=object(), model_defaults=settings).model_defaults
+        is settings
+    )
 
 
 def test_the_backend_module_imports_no_adapter() -> None:

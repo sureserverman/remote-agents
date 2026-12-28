@@ -17,6 +17,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_ROW,
     opencode_pairing_word,
 )
+from remote_agents.application.model_defaults import ModelDefaultSettings
 from remote_agents.application.permission_presets import PermissionSettings, permission_word
 from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_LABELS
 from remote_agents.application.restart_resume_setting import (
@@ -26,8 +27,9 @@ from remote_agents.application.restart_resume_setting import (
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_ROW
 from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_ROW
 from remote_agents.application.settings_sections import SettingKind, settings_sections
+from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import ModelDefaults, PermissionPreset
 from remote_agents.ports.host_pairing import PairingReading, PairingState, RemoteRouteState
 
 OWNER, CHAT = 7, 11
@@ -36,6 +38,7 @@ OWNER, CHAT = 7, 11
 _ONE_EACH = {
     "Remote Control": {"host_pairing": object()},
     "Launch permissions": {"permission_presets": object()},
+    "Model and effort": {"model_defaults": object()},
     "Usage limits": {"early_reset_notice": object()},
     "Recovery": {"auto_rollover": object()},
 }
@@ -50,14 +53,55 @@ def _section(title: str, **fields: object):
     return next(s for s in settings_sections(_backend(**fields)) if s.title == title)
 
 
-def test_the_five_sections_are_in_one_order() -> None:
+def test_the_six_sections_are_in_one_order() -> None:
     assert [section.title for section in settings_sections(_backend())] == [
         "Remote Control",
         "Launch permissions",
+        "Model and effort",
         "Usage limits",
         "Recovery",
         "This terminal",
     ]
+
+
+def test_the_model_section_holds_a_model_row_and_an_effort_row() -> None:
+    rows = _section("Model and effort").rows
+    assert rows == (SettingKind.MODEL, SettingKind.EFFORT)
+    assert SettingKind.MODEL not in _section("Launch permissions").rows
+    assert SettingKind.EFFORT not in _section("Launch permissions").rows
+
+
+def test_each_declaring_agent_has_a_model_and_effort_row_and_no_other_does() -> None:
+    declarations = {
+        ProfileId("claude"): ModelDefaults(
+            ProfileId("claude"), ModelDefaultWay.LAUNCH, ("low", "high")
+        ),
+        ProfileId("codex"): ModelDefaults(ProfileId("codex"), ModelDefaultWay.AFTER_LAUNCH),
+    }
+
+    class _Store:
+        async def read(self, profile_id: ProfileId) -> tuple[str | None, str | None]:
+            return None, None
+
+        async def write_model(self, profile_id: ProfileId, value: str) -> None:
+            raise AssertionError("not written")
+
+        async def write_effort(self, profile_id: ProfileId, value: str) -> None:
+            raise AssertionError("not written")
+
+    settings = ModelDefaultSettings(
+        _Store(),
+        declarations=declarations,
+        names={ProfileId("claude"): "Claude", ProfileId("codex"): "Codex", ProfileId("pi"): "Pi"},
+    )
+    rows = [
+        row
+        for profile_id in settings.profiles
+        for row in (settings.model_row(profile_id), settings.effort_row(profile_id))
+    ]
+    assert rows == ["Claude model", "Claude effort", "Codex model", "Codex effort"]
+    assert ProfileId("pi") in settings.unoffered
+    assert "Pi" not in " ".join(rows)
 
 
 def test_every_kind_of_row_is_in_exactly_one_section() -> None:
@@ -102,12 +146,13 @@ def _root(**fields: object):
     return screen.text, drawn
 
 
-def test_the_bot_draws_the_four_shared_sections_with_the_strings_it_minted_before() -> None:
+def test_the_bot_draws_the_five_shared_sections_with_the_strings_it_minted_before() -> None:
     """A Settings message already on the phone answers by these strings, so none may change."""
     _text, drawn = _root(**_WIRED)
     assert drawn == [
         ("Remote Control", "settings.section", "remote"),
         ("Launch permissions", "settings.permissions.open", "default"),
+        ("Model and effort", "settings.section", "model"),
         ("Usage limits", "settings.section", "limits"),
         ("Recovery", "settings.section", "recovery"),
     ]
@@ -146,6 +191,17 @@ def test_each_declared_remote_control_row_says_what_it_is_about() -> None:
 
 
 def test_every_row_title_fits_and_none_is_used_twice() -> None:
+    declarations = {
+        d.profile_id: d.model_defaults
+        for d in provider_descriptors()
+        if d.model_defaults is not None
+    }
+    names = {d.profile_id: d.name for d in provider_descriptors()}
+    model_settings = ModelDefaultSettings(
+        object(),  # type: ignore[arg-type]
+        declarations=declarations,
+        names=names,
+    )
     titles = [
         *_declared_remote_rows(),
         OPENCODE_PAIRING_ROW,
@@ -153,7 +209,16 @@ def test_every_row_title_fits_and_none_is_used_twice() -> None:
         RESTART_RESUME_ROW,
         ROLLOVER_ROW,
         EARLY_RESET_ROW,
+        *(
+            row
+            for profile_id in model_settings.profiles
+            for row in (
+                model_settings.model_row(profile_id),
+                model_settings.effort_row(profile_id),
+            )
+        ),
     ]
+    assert set(declarations) == set(model_settings.profiles)
     assert OPENCODE_PAIRING_ROW == "OpenCode · this computer"
     assert len(set(titles)) == len(titles)
     for title in titles:

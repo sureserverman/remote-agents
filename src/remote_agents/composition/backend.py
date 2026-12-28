@@ -69,7 +69,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     SharedServiceUse,
 )
-from remote_agents.application.model_defaults import model_default
+from remote_agents.application.model_defaults import ModelDefaultSettings, model_default
 from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
@@ -99,7 +99,7 @@ from remote_agents.composition.limits_source import (
     ConfigRolloverSetting,
     limits_switch_from_config,
 )
-from remote_agents.config import read_model_default
+from remote_agents.config import read_model_default, write_config_key
 from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.models import (
     ProfileId,
@@ -626,6 +626,22 @@ def build_conversation_resolution(
     return resolve
 
 
+class _ConfigModelDefaults:
+    """One agent's stored model and effort defaults in the operator's `config.toml`."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    async def read(self, profile_id: ProfileId) -> tuple[str | None, str | None]:
+        return await asyncio.to_thread(read_model_default, self._path, str(profile_id))
+
+    async def write_model(self, profile_id: ProfileId, value: str) -> None:
+        await asyncio.to_thread(write_config_key, self._path, "models", str(profile_id), value)
+
+    async def write_effort(self, profile_id: ProfileId, value: str) -> None:
+        await asyncio.to_thread(write_config_key, self._path, "efforts", str(profile_id), value)
+
+
 def compose_backend(
     config,
     connection,
@@ -891,6 +907,15 @@ def compose_backend(
         and descriptor.model_defaults.way is ModelDefaultWay.LAUNCH
     }
     defaults_config = config.path or paths.config_path
+    model_settings = ModelDefaultSettings(
+        _ConfigModelDefaults(defaults_config),
+        declarations={
+            descriptor.profile_id: descriptor.model_defaults
+            for descriptor in descriptors
+            if descriptor.model_defaults is not None
+        },
+        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
+    )
 
     async def stored_model_default(profile_id: ProfileId):
         declaration = model_declarations.get(profile_id)
@@ -903,6 +928,7 @@ def compose_backend(
 
     return Backend(
         permission_presets=permission_settings,
+        model_defaults=model_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
         sessions=SessionService(
             backend_store,
