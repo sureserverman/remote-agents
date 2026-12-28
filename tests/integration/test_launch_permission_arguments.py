@@ -273,7 +273,7 @@ async def test_a_default_the_agent_does_not_take_refuses_the_launch(rig) -> None
 
 @pytest.mark.parametrize("profile_id", AT_LAUNCH, ids=str)
 async def test_a_running_session_says_whether_its_mode_changes_live(rig, profile_id) -> None:
-    assert rig.settings.changes_live(profile_id) is (profile_id == CLAUDE)
+    assert rig.settings.changes_live(profile_id) is (profile_id in (CLAUDE, GROK))
     assert rig.settings.changes_live(ProfileId("codex"))
 
 
