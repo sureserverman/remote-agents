@@ -8,6 +8,7 @@ and offer pairing for the one that pairs. Nobody declaring one leaves no row and
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from html import unescape
 
 import pytest
@@ -23,6 +24,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
     HOST_PAIR_KEY,
     HOST_REMOTE_CONTROL_KEY,
     SETTINGS_KEY,
+    host_settings_row,
     remote_control_marks,
 )
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
@@ -70,6 +72,19 @@ def _switches(declared: str, connection: HostConnection = HostConnection.DISABLE
         profile: FakeHostRemoteControl(connection, spec=specs[profile])
         for profile in DECLARED[declared]
     }
+
+
+class _AgedAndNoted(FakeHostRemoteControl):
+    """A switch whose cached reading has an age and a note, like a panel-read one."""
+
+    def __init__(self, spec: HostRemoteControlSpec) -> None:
+        super().__init__(HostConnection.CONNECTED, spec=spec)
+        self.age_seconds = 125.0
+        self.note = "A temporary pane was opened and closed for it."
+
+    async def status(self):
+        status = await super().status()
+        return replace(status, age_seconds=self.age_seconds, note=self.note)
 
 
 class _Sessions(SessionUseCaseDouble):
@@ -293,3 +308,26 @@ def test_a_declared_title_is_never_repeated() -> None:
     titles = [spec.title for spec in declared]
     assert titles and len(set(titles)) == len(titles)
     assert sum(spec.pairs for spec in declared) <= 1
+
+
+@pytest.mark.parametrize("surface", [name for name, _ in ROWS])
+async def test_a_cached_reading_shows_its_age_and_note(surface) -> None:
+    switch = _AgedAndNoted(PLAIN_SPEC)
+    switches = {PLAIN: switch}
+    if surface == "telegram":
+        bot = build_private_bot(OWNER, CHAT, backend=_backend(switches))
+        listing = _buttons(await bot.settings.remote())
+        assert "read 2m ago" in next(k for k in listing if k.startswith(PLAIN_SPEC.title))
+        detail = unescape((await bot.settings.host_reply(str(PLAIN))).text)
+        assert switch.note in detail
+        assert "read 2m ago" in detail
+    else:
+        app = _app(switches)
+        async with app.run_test(size=(120, 60)) as pilot:
+            await pilot.pause()
+            await app.show_settings(at_row=host_settings_row(PLAIN))
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            told = settings_page.told(app, PLAIN_SPEC.title)
+            assert "read 2m ago" in told, (surface, told)
+            assert switch.note in told, (surface, told)

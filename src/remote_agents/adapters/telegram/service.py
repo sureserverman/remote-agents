@@ -1318,11 +1318,8 @@ class PrivateBotBoundary:
             lines.append("<b>Add Project</b>, under Projects, registers a new one.")
         opened = first_profile(self.backend.host_remote_controls)
         if opened is not None:
-            title = self.backend.host_remote_controls[opened].spec.title
-            lines.append(
-                f"<b>{escape(title)}</b> (/remote) shows enrollment status "
-                "and turns the relay connection on or off for the whole machine."
-            )
+            spec = self.backend.host_remote_controls[opened].spec
+            lines.append(f"<b>{escape(spec.title)}</b> (/remote): {escape(spec.summary)}")
         sections = [title for _, title, available in available_sections(self.backend) if available]
         choices = ", ".join(sections) if sections else "No editable settings on this machine"
         lines.append(f"<b>Settings</b> (/settings): {choices}.")

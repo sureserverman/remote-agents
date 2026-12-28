@@ -70,6 +70,9 @@ _SWITCH_WORDS = {
     PanelSwitch.OTHER_WINDOW: "in another Grok window",
 }
 
+_OTHER_WINDOW_NOTE = "Grok's Remote Control is on in another Grok window."
+_TEMPORARY_PANE_NOTE = "A Grok pane was opened and closed for it."
+
 
 class _Busy(Exception):
     """Another change held the lock, or the lock file could not be opened."""
@@ -88,7 +91,11 @@ def _unknown(reason: str) -> HostRemoteControlStatus:
 def _status_from_panel(panel: RemotePanel) -> HostRemoteControlStatus:
     if panel.switch is PanelSwitch.OFF:
         return HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None)
-    if panel.switch in {PanelSwitch.CONNECTED, PanelSwitch.PAUSED, PanelSwitch.OTHER_WINDOW}:
+    if panel.switch is PanelSwitch.OTHER_WINDOW:
+        return HostRemoteControlStatus.observed(
+            HostConnection.CONNECTED, server_name=None, note=_OTHER_WINDOW_NOTE
+        )
+    if panel.switch in {PanelSwitch.CONNECTED, PanelSwitch.PAUSED}:
         return HostRemoteControlStatus.observed(HostConnection.CONNECTED, server_name=None)
     return _unknown("Grok's Remote Control panel did not show a switch state.")
 
@@ -239,7 +246,7 @@ class GrokRemoteControl:
 
     def _remember(self, status: HostRemoteControlStatus) -> HostRemoteControlStatus:
         self._last = (status, self._clock())
-        return status
+        return replace(status, age_seconds=0.0)
 
     async def _change(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         pane = self._pane
@@ -253,7 +260,13 @@ class GrokRemoteControl:
                 return _unknown(
                     "No idle Grok session is open and a temporary Grok pane could not be started."
                 )
-            return await self._change_in(pane, opened, desired, temporary=True)
+            status = await self._change_in(pane, opened, desired, temporary=True)
+            if status.reason is not None:
+                return status
+            note = _TEMPORARY_PANE_NOTE
+            if status.note is not None:
+                note = f"{status.note} {note}"
+            return replace(status, note=note)
 
     async def _change_in(
         self,
@@ -327,9 +340,7 @@ class GrokRemoteControl:
         }:
             return await self._press_enter_for(pane, session, panel, PanelSwitch.CONNECTED)
         if panel.switch is PanelSwitch.OTHER_WINDOW:
-            return _unknown(
-                "Grok's Remote Control is on in another Grok window; nothing was changed here."
-            )
+            return _status_from_panel(panel)
         return _unknown("Grok's panel did not offer the action that turns Remote Control on.")
 
     async def _turn_off(

@@ -81,8 +81,8 @@ def descriptor(
     """This provider's declared capability set (ARCH-04).
 
     `hooks` names Grok's native hook file (`grok_hooks.py`), which is what lets the prompt relay
-    queue for it (DEC-099). `remote_control` stays a declared None: Grok has a panel for it,
-    measured and not built on (`docs/acceptance-2026-12-21-grok-remote.md`, BL-173).
+    queue for it (DEC-099). `remote_control` is Grok's panel switch: its control reads the
+    panel on demand and presses only what it read (`docs/acceptance-grok-remote-control.md`).
     `usage` is deliberately NOT None:
     its session read answers "nothing on disk", which renders as "not reported by this agent";
     a None here
@@ -131,6 +131,7 @@ def descriptor(
         confirm_resume=conversations.holds,
         usage=_usage(limits_switch, home),
         hooks="grok",
+        remote_control=host_remote_control(),
         activity=HOOK_LICENCE,
         trust_dialog=GROK_TRUST_DIALOG,
         composer=GROK_COMPOSER,

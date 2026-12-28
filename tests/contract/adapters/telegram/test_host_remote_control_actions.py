@@ -52,7 +52,11 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.domain.remote_control import (
+    HostConnection,
+    HostRemoteControlStatus,
+    RemoteControlState,
+)
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 
 OWNER = 7
@@ -124,6 +128,25 @@ async def test_the_screen_reads_the_daemon_and_offers_the_one_open_direction() -
     assert "off" in screen.text
     assert "Paisleys-Blender" in screen.text, "the daemon's name for this machine"
     assert control.calls == ["status"], "reading is a read: nothing is claimed and nothing acts"
+
+
+async def test_the_screen_shows_how_old_a_cached_reading_is_and_its_note() -> None:
+    control = FakeHostRemoteControl(HostConnection.CONNECTED)
+    note = "A temporary pane was opened and closed for it."
+
+    async def status():
+        control.calls.append("status")
+        reading = HostRemoteControlStatus.observed(
+            control.connection, server_name=control.server_name
+        )
+        return replace(reading, age_seconds=125.5, note=note)
+
+    control.status = status  # type: ignore[method-assign]
+
+    screen = await _bot(control).settings.host_reply()
+
+    assert "read 2m ago" in screen.text, screen.text
+    assert note in screen.text, screen.text
 
 
 async def test_the_daemons_name_for_this_machine_passes_the_boundary_encoder() -> None:

@@ -230,8 +230,9 @@ async def test_on_in_another_window_presses_no_action_key_and_closes_the_panel()
 
     status = await control.set_state(RemoteControlState.ACTIVE)
 
-    assert status.connection is HostConnection.UNREACHABLE
-    assert "another Grok window" in (status.reason or "")
+    assert status.connection is HostConnection.CONNECTED
+    assert status.state is RemoteControlState.ACTIVE
+    assert "another Grok window" in (status.note or "")
     assert pane.keys == ["/remote", "Enter", "Escape"]
 
 
@@ -389,6 +390,8 @@ async def test_no_idle_session_uses_a_temporary_pane_and_closes_it() -> None:
     status = await control.set_state(RemoteControlState.ACTIVE)
 
     assert status.connection is HostConnection.CONNECTED
+    assert status.age_seconds == 0.0
+    assert "pane was opened and closed" in (status.note or "")
     assert pane.temporary_opened == 1 and pane.temporary_closed == 1
     assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
 
