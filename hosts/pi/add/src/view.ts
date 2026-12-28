@@ -341,7 +341,7 @@ export type CommandInstall = {
 /** Register plan-view and the utility routes without shadowing existing commands. */
 export function installViewCommands(
   pi: any,
-  options: { warn?: (message: string) => void; root?: string } = {},
+  options: { warn?: (message: string) => void; root?: string; view?: Pick<ViewRuntime, "setPane"> } = {},
 ): CommandInstall {
   let existing: any[] = [];
   try {
@@ -390,20 +390,71 @@ export function installViewCommands(
     return actual;
   };
   const planViewName = choose(VIEW_COMMAND);
+  let pane: PlanViewOverlay | null = null;
+  let opening = false;
+  const openPane = (ctx: any, doc: any, focus: boolean): void => {
+    let placement: Record<string, any> = {};
+    let mine: PlanViewOverlay | null = null;
+    const release = () => {
+      if (mine === null || pane !== mine) return;
+      pane = null;
+      options.view?.setPane(null);
+    };
+    const failed = () => {
+      release();
+      emitText(ctx, fullTextView(doc) || "no plan in flight");
+    };
+    try {
+      // Never awaited by the command: it ends when the person closes the view.
+      Promise.resolve(ctx.ui.custom(
+        (tui: any, theme: any, keybindings: any, done: (value: any) => void) => {
+          placement = paneOptions(Number(tui?.terminal?.columns) || 0);
+          mine = new PlanViewOverlay({
+            doc, tui, theme, keybindings, done, side: placement.nonCapturing === true, command: planViewName,
+          });
+          mine.dispose = release;
+          pane = mine;
+          options.view?.setPane(mine);
+          return mine;
+        },
+        {
+          overlay: true,
+          overlayOptions: () => placement,
+          onHandle: (handle: any) => {
+            if (mine) mine.handle = handle;
+            if (focus) handle?.focus?.();
+          },
+        },
+      )).then(release, failed);
+    } catch {
+      failed();
+    }
+  };
   pi.registerCommand(planViewName, {
     description: planViewName === VIEW_COMMAND
-      ? "Open the plan-view overlay for plans in flight (use --text for plain output)"
-      : `Open the plan-view overlay (fallback for /${VIEW_COMMAND})`,
+      ? "Open or close the plan beside the editor (focus: scroll it, --text: plain output)"
+      : `Open or close the plan beside the editor (fallback for /${VIEW_COMMAND})`,
     handler: async (args: string, ctx: any) => {
       const folder = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
-      const doc = await readProgressDoc(folder, options.root || "", VIEW_RENDER_TIMEOUT_MS);
       const argText = typeof args === "string" ? args.trim() : "";
+      const asText = argText.includes("--json") || argText.includes("--text") || ctx?.mode !== "tui"
+        || !ctx?.ui || typeof ctx.ui.custom !== "function";
+      if (!asText) {
+        if (pane) {
+          if (argText === "focus") pane.handle?.focus?.();
+          else pane.done(undefined);
+          return;
+        }
+        if (opening) return;
+        opening = true;
+      }
+      const doc = await readProgressDoc(folder, options.root || "", VIEW_RENDER_TIMEOUT_MS);
+      if (!asText) opening = false;
       if (argText.includes("--json")) {
         emitText(ctx, JSON.stringify(doc || { groups: [] }));
         return;
       }
-      if (argText.includes("--text") || ctx?.mode !== "tui" || !ctx?.ui
-          || typeof ctx.ui.custom !== "function") {
+      if (asText) {
         emitText(ctx, fullTextView(doc) || "no plan in flight");
         return;
       }
@@ -412,15 +463,7 @@ export function installViewCommands(
         emitText(ctx, "no plan in flight");
         return;
       }
-      try {
-        await ctx.ui.custom(
-          (tui: any, theme: any, keybindings: any, done: (value: any) => void) =>
-            new PlanViewOverlay({ doc: parsed, tui, theme, keybindings, done }),
-          { overlay: true, overlayOptions: { anchor: "center", width: "80%", maxHeight: 24 } },
-        );
-      } catch {
-        emitText(ctx, fullTextView(parsed) || "no plan in flight");
-      }
+      openPane(ctx, parsed, argText === "focus");
     },
   });
   for (const [base, skill] of Object.entries(VIEW_SKILL_ROUTES)) {
@@ -490,6 +533,8 @@ export class PlanViewOverlay {
   side: boolean;
   command: string;
   handle: any = null;
+  /** Pi calls this when the overlay goes away, also on a reload that never calls `done`. */
+  dispose: () => void = () => {};
   scroll = 0;
   private cachedFocus = false;
   private cachedWidth = 0;
@@ -753,6 +798,8 @@ export type ViewRuntime = {
   start(ctx: any): Promise<void>;
   refreshNow(): Promise<boolean>;
   requestRefresh(): void;
+  /** The open plan view, which gets every newer document, or null when none is open. */
+  setPane(pane: Pick<PlanViewOverlay, "setDoc" | "done"> | null): void;
   stop(): void;
   isRunning(): boolean;
 };
@@ -781,6 +828,13 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
   let rpcLast = "";
   let component: ProgressWidget | null = null;
   let lastKey = "";
+  let pane: Pick<PlanViewOverlay, "setDoc" | "done"> | null = null;
+  let paneKey = "";
+
+  const setPane: ViewRuntime["setPane"] = (next) => {
+    pane = next;
+    paneKey = "";
+  };
 
   const clearWidget = () => {
     if (!ctxRef?.ui || typeof ctxRef.ui.setWidget !== "function") return;
@@ -797,6 +851,14 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
   const applyDoc = (doc: any): boolean => {
     const valid = parseProgressDoc(doc);
     if (!valid) return false;
+    if (pane) {
+      // The view shows every stage and task, so it follows changes the bar's rows do not carry.
+      const whole = JSON.stringify(valid);
+      if (whole !== paneKey) {
+        paneKey = whole;
+        pane.setDoc(valid);
+      }
+    }
     const serialized = JSON.stringify(valid.groups) + "|" + JSON.stringify(valid.palette || {});
     if (serialized === lastKey) return false;
     lastKey = serialized;
@@ -919,7 +981,10 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
     }
     pending = false;
     clearWidget();
+    const open = pane;
+    setPane(null);
     try {
+      open?.done(undefined);
       component?.dispose?.();
     } catch {
       /* ignore */
@@ -935,6 +1000,7 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
     start,
     refreshNow,
     requestRefresh,
+    setPane,
     stop,
     isRunning: () => timer !== null,
   };

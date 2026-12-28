@@ -214,6 +214,14 @@ def main():
         bad_live = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "live",
                                    "--source", str(bad_built)], capture_output=True, text=True,
                                   timeout=30)
+        no_pi = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "pane",
+                                "--bin", str(Path(t) / "no-pi")], capture_output=True, text=True, timeout=30)
+        check("--case pane without Pi says NOT CHECKED and exits 3",
+              no_pi.returncode == 3 and "NOT CHECKED" in no_pi.stdout, (no_pi.returncode, no_pi.stderr))
+        unknown = subprocess.run([sys.executable, "-B", str(PROBE), "--case", "other"],
+                                 capture_output=True, text=True, timeout=30)
+        check("an unknown case is refused with the three cases named",
+              unknown.returncode == 2 and "loader, live or pane" in unknown.stderr, unknown.stderr)
         check("--case live with a malformed package.json fails cleanly without a traceback",
               bad_live.returncode == 1 and "pi-probe:" in bad_live.stderr
               and "Traceback" not in bad_live.stderr,

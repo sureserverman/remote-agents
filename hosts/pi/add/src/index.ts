@@ -180,6 +180,7 @@ export default function (pi: ExtensionAPI): void {
       if (!viewCommandInfo && !viewCommandError) {
         viewCommandInfo = installViewCommands(pi, {
           root,
+          view,
           warn: (message: string) => {
             try {
               process.stderr.write(`${message}\n`);

@@ -687,6 +687,52 @@ async function emitSession(pi, event, ctx) {
   await pending;
   record("plan-view overlay closes with escape and resolves",
          doneValue === undefined || doneValue === null, String(doneValue));
+  // Beside the editor: the handler returns at once, the view follows the run, and the
+  // command, a shutdown and focus act on the open view.
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const openSide = async (args) => {
+    const at = ui.customCalls.length;
+    await pi.commands["plan-view"].handler(args, ctx);
+    const side = ui.customCalls[at];
+    const seen = { focus: 0, unfocus: 0, closed: false };
+    const wideTui = fakeTui();
+    wideTui.terminal.columns = 140;
+    const shown = side?.componentFactory(wideTui, fakeTheme(), keybindings,
+      (value) => { seen.closed = true; side.resolve(value); });
+    side?.options.onHandle({ focus: () => { seen.focus++; }, unfocus: () => { seen.unfocus++; },
+      isFocused: () => false });
+    return { side, seen, shown };
+  };
+  const first = await openSide("");
+  record("plan-view beside the editor returns at once and does not take the keyboard",
+         first.side && first.side.options.overlayOptions().nonCapturing === true && first.seen.focus === 0
+         && !first.seen.closed, JSON.stringify(first.seen));
+  const planFile = fixtures.master + "/docs/plans/2026-08-02-alpha-sub-01-foundation-plan.md";
+  const planText = fs.readFileSync(planFile, "utf8");
+  fs.writeFileSync(planFile, planText.replace("task2", "renamed thing"));
+  for (const fn of pi.handlers.get("tool_result") || []) await fn({ toolName: "edit" }, ctx);
+  let followed = "";
+  for (let i = 0; i < 150 && !followed.includes("renamed thing"); i++) {
+    await settle();
+    followed = strip(first.shown.render(90).join("\n"));
+  }
+  fs.writeFileSync(planFile, planText);
+  record("an open view gets a change that leaves the bar's rows alone",
+         followed.includes("renamed thing"), followed);
+  await pi.commands["plan-view"].handler("focus", ctx);
+  record("plan-view focus gives the open view the keyboard", first.seen.focus === 1 && !first.seen.closed,
+         JSON.stringify(first.seen));
+  const calls = ui.customCalls.length;
+  await pi.commands["plan-view"].handler("", ctx);
+  await settle();
+  record("plan-view again closes the open view", first.seen.closed && ui.customCalls.length === calls,
+         JSON.stringify(first.seen));
+  const second = await openSide("focus");
+  record("plan-view focus with no view open opens it with the keyboard", second.seen.focus === 1,
+         JSON.stringify(second.seen));
+  second.shown.dispose();
+  const third = await openSide("");
+  record("a view the host took away does not block the next one", Boolean(third.side), String(ui.customCalls.length));
   // Utility routes hand off to the bundled skills with the argument line.
   for (const [name, skill] of [["backlog", "backlog"], ["decisions", "decisions"],
                                 ["project-maturity", "project-maturity"]]) {
@@ -708,6 +754,7 @@ async function emitSession(pi, event, ctx) {
          ui.lastNotify?.message);
   // Shutdown clears the widget/timers.
   await emitSession(pi, "session_shutdown", ctx);
+  record("session shutdown closes the open view", third.seen.closed, JSON.stringify(third.seen));
   record("session shutdown releases the widget and its timer",
          !ui.widgets.has(view.VIEW_WIDGET_KEY)
          && ui.widgets.get("other-ext") === "other-widget");

@@ -4,9 +4,14 @@
   python3 scripts/probes/pi-probe.py --case loader [--json]
   python3 scripts/probes/pi-probe.py --case live [--source packages/pi] [--json]
   python3 scripts/probes/pi-probe.py --case live --trace <trace.json> [--source packages/pi]
+  python3 scripts/probes/pi-probe.py --case pane [--source packages/pi]
 
 And the live case validates a recorded two-stage qualification trace before any paid
 call, and reports a bounded preflight for the signed-in live exercise.
+
+The pane case drives /plan-view of the built package in Pi's default screen, in tmux at
+140 and at 90 columns, with a plan in flight. It exits 0 when every check held, 1 when one
+failed, and 3 with NOT CHECKED when pi or tmux is not installed.
 
 The loader case builds miniature Pi packages in a throwaway HOME and records what
 `pi 1.11.0` actually resolves:
@@ -42,6 +47,7 @@ import sys
 import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -993,9 +999,106 @@ def probe_live(bin_path, timeout, source, redact_home, project=None):
     return finish(out, str(Path.home()), redact_home)
 
 
+PANE_STAGE = "Stage 1: Draw the pane"
+
+
+def pane_screen(bed, bin_path, root, name, package, cols):
+    """Pi's default screen on a fresh repo with a plan in flight, once its commands are in."""
+    ws, home, agent = bed.repo(root / name), root / f"home-{name}", root / f"agent-{name}"
+    write_agent(agent, {"defaultProjectTrust": "never", "packages": [str(package)]})
+    env = base_env(home, agent, {"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+    return ws, bed.Screen(f"pi-{name}", [bin_path, "--offline", "--no-mcp"], ws, env, cols)
+
+
+def pane_beside(bed, bin_path, root, package, check):
+    ws, s = pane_screen(bed, bin_path, root, "wide", package, 140)
+    opened = lambda t: PANE_STAGE in t
+    closed = lambda t: PANE_STAGE not in t
+    try:
+        if not check(s.until("Second thing", 20), "at 140 columns the widget is above the editor", s.text()):
+            return
+        s.slash("plan-view")
+        got = s.until(opened, 8)
+        if not check(got and bed.column(got, PANE_STAGE) > 70 and bed.column(got, "Task 1.1: First thing [done]") > 70,
+                     "/plan-view draws the stage and its tasks at the right of the screen", s.text()):
+            return
+        s.type("typed while open")
+        got = s.text()
+        check(0 <= bed.column(got, "typed while open") < 60 and opened(got),
+              "typed text is in the editor while the pane is open", got)
+        bed.tick(ws)
+        check(s.until("Second thing [done]", 6), "the tick shows within 6 s", s.text())
+        s.erase(len("typed while open"))
+        s.slash("plan-view focus")
+        check(s.until("q close", 5), "/plan-view focus gives the pane the keyboard", s.text())
+        s.type("j")
+        s.keys("Escape")
+        s.until(lambda t: "q close" not in t, 5)
+        s.type("back in the editor")
+        got = s.text()
+        check("jback" not in got and 0 <= bed.column(got, "back in the editor") < 60 and opened(got),
+              "after Esc typed text is in the editor again, with the pane still shown", got)
+        s.erase(len("back in the editor"))
+        s.slash("plan-view")
+        check(s.until(closed, 5), "a second /plan-view closes the pane", s.text())
+        s.slash("plan-view focus")
+        s.until("q close", 8)
+        s.keys("q")
+        check(s.until(closed, 5), "q in the pane closes it", s.text())
+        s.slash("plan-view")
+        s.until(opened, 8)
+        s.slash("reload")
+        check(s.until(closed, 10), "a reload closes the pane", s.text())
+        time.sleep(1)
+        s.slash("plan-view")
+        check(s.until(opened, 8), "after a reload one /plan-view opens it again", s.text())
+    finally:
+        s.close()
+
+
+def pane_centred(bed, bin_path, root, package, check):
+    ws, s = pane_screen(bed, bin_path, root, "narrow", package, 90)
+    try:
+        s.until("Second thing", 20)
+        s.slash("plan-view")
+        got = s.until(PANE_STAGE, 8)
+        if not check(got and "Esc close" in got and bed.column(got, PANE_STAGE) < 30,
+                     "at 90 columns the centred overlay opens", s.text()):
+            return
+        bed.tick(ws)
+        check(s.until("Second thing [done]", 6), "the centred overlay shows the tick within 6 s", s.text())
+        s.keys("Escape")
+        check(s.until(lambda t: PANE_STAGE not in t, 5), "Esc closes the centred overlay", s.text())
+        s.type("typed after")
+        check("typed after" in s.text(), "the editor has the keyboard back", s.text())
+    finally:
+        s.close()
+
+
+def probe_pane(bin_path, source):
+    missing = [name for name, path in (("pi", shutil.which(bin_path)), ("tmux", shutil.which("tmux"))) if not path]
+    if missing:
+        print(f"NOT CHECKED: {' and '.join(missing)} not installed")
+        return 3
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import pane_bed as bed
+    package = Path(source or BUILT_DEFAULT).resolve()
+    check = bed.Checks()
+    with tempfile.TemporaryDirectory(prefix="pi-pane.", ignore_cleanup_errors=True) as t:
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                for f in [pool.submit(case, bed, shutil.which(bin_path), Path(t), package, check)
+                          for case in (pane_beside, pane_centred)]:
+                    f.result()
+        except bed.BedError as e:
+            raise ProbeError(str(e)) from None
+    print("pi-probe: pane — " + (f"{check.failed} failed" if check.failed else "every check held"))
+    return 1 if check.failed else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--case", required=True, help="loader or live")
+    ap.add_argument("--case", required=True, help="loader, live or pane")
     ap.add_argument("--bin", default=shutil.which("pi") or "pi")
     ap.add_argument("--timeout", type=float, default=60)
     ap.add_argument("--source", help="measure this package directory instead of fixtures")
@@ -1003,8 +1106,14 @@ def main(argv=None):
     ap.add_argument("--project", help="disposable project directory scoping the package for a live run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    if args.case not in ("loader", "live"):
-        ap.error(f"unknown case {args.case!r}; choose loader or live")
+    if args.case not in ("loader", "live", "pane"):
+        ap.error(f"unknown case {args.case!r}; choose loader, live or pane")
+    if args.case == "pane":
+        try:
+            return probe_pane(args.bin, args.source)
+        except ProbeError as e:
+            print(f"pi-probe: {e}", file=sys.stderr)
+            return 1
     if args.case == "live":
         if args.trace:
             try:
