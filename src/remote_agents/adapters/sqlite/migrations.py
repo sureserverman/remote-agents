@@ -640,6 +640,17 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             CHECK (exact IS NULL OR exact IN (0, 1));
         """,
     ),
+    (
+        31,
+        # Whether the session has already been given its stored default model after launch.
+        # Additive and never backfilled: an older session that predates the feature does not
+        # get a new model sent now. An older build inserts without naming the column and
+        # still works; rolling back below 0.103.0 drops it.
+        """
+        ALTER TABLE session_permission_state ADD COLUMN model_sent INTEGER NOT NULL DEFAULT 0
+            CHECK (model_sent IN (0, 1));
+        """,
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

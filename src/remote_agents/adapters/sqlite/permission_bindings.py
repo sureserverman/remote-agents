@@ -32,8 +32,8 @@ class SQLitePermissionBindings:
 
     async def state(self, session_id: SessionId) -> PermissionState | None:
         row = self._connection.execute(
-            """SELECT requested, applied, daemon, failure FROM session_permission_state
-               WHERE session_id = ?""",
+            """SELECT requested, applied, daemon, failure, model_sent
+               FROM session_permission_state WHERE session_id = ?""",
             (str(session_id),),
         ).fetchone()
         if row is None:
@@ -43,6 +43,7 @@ class SQLitePermissionBindings:
             applied=None if row[1] is None else PermissionPreset(row[1]),
             daemon=row[2],
             failure=row[3],
+            model_sent=bool(row[4]),
         )
 
     async def applied_at(self, session_id: SessionId) -> datetime | None:
@@ -100,13 +101,27 @@ class SQLitePermissionBindings:
             ).rowcount
         return bool(changed)
 
-    async def mark_model_failed(self, session_id: SessionId, reason: str) -> bool:
+    async def mark_model_failed(
+        self, session_id: SessionId, reason: str, *, requested: PermissionPreset
+    ) -> bool:
         with self._connection:
             changed = self._connection.execute(
                 """UPDATE session_permission_state
                    SET failure = ?, updated_at = ?
-                   WHERE session_id = ?""",
-                (reason, self._stamp(), str(session_id)),
+                   WHERE session_id = ? AND requested = ?""",
+                (reason, self._stamp(), str(session_id), PermissionPreset(requested).value),
+            ).rowcount
+        return bool(changed)
+
+    async def mark_model_applied(
+        self, session_id: SessionId, *, requested: PermissionPreset
+    ) -> bool:
+        with self._connection:
+            changed = self._connection.execute(
+                """UPDATE session_permission_state
+                   SET model_sent = 1, failure = NULL, updated_at = ?
+                   WHERE session_id = ? AND requested = ?""",
+                (self._stamp(), str(session_id), PermissionPreset(requested).value),
             ).rowcount
         return bool(changed)
 

@@ -828,6 +828,12 @@ class SessionService:
                 command.permissions,
                 command.inherit_permissions_of,
             )
+            model_default = None
+            if self._model_defaults is not None:
+                try:
+                    model_default = await self._model_defaults(command.profile_id)
+                except ValueError as error:
+                    raise ValueError(f"the stored default model is not valid: {error}") from error
             if fresh_origin is not None:
                 if fresh_origin.permissions != preset:
                     raise ValueError("The confirmed permissions changed.")
@@ -905,11 +911,6 @@ class SessionService:
                         refusal=refusal,
                     )
                 remote_control = await self._remote_control_at_launch(command.profile_id)
-                model_default = (
-                    None
-                    if self._model_defaults is None
-                    else await self._model_defaults(command.profile_id)
-                )
                 await self.announce_sessions()
                 if self._request_binding is not None:
                     try:

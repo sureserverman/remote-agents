@@ -2266,6 +2266,36 @@ def test_model_default_writer_refuses_what_the_loader_would(
     assert path.read_bytes() == before
 
 
+def test_reading_one_model_default_ignores_a_bad_value_for_another_profile(
+    tmp_path: Path,
+) -> None:
+    from remote_agents.config import read_model_default
+
+    path = write_config(
+        tmp_path,
+        _model_tables_body(tmp_path, models={"claude": "has space", "codex": "codex-model"}),
+    )
+
+    assert read_model_default(path, "codex") == ("codex-model", None)
+    with pytest.raises(ConfigError, match=r"models\.claude"):
+        read_model_default(path, "claude")
+
+
+def test_the_model_name_rule_is_the_same_in_config_and_domain() -> None:
+    from remote_agents.config import _MODEL_NAME
+    from remote_agents.domain.model_defaults import (
+        MODEL_NAME_RULE,
+        ModelDefaultError,
+        validate_model_name,
+    )
+
+    assert _MODEL_NAME.pattern == r"[A-Za-z0-9._:/-]{1,100}"
+    for value in ("-leading", "has space", 'quote"', "line\nbreak", "x" * 101, ""):
+        with pytest.raises(ModelDefaultError) as raised:
+            validate_model_name(value)
+        assert str(raised.value) == MODEL_NAME_RULE
+
+
 def test_model_default_profiles_and_levels_match_the_vertical_declarations() -> None:
     from remote_agents.adapters.agents.registry import provider_descriptors
     from remote_agents.config import (

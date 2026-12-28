@@ -406,6 +406,9 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     paths.ensure_directories()
     (home / "dev").mkdir()
     config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    paths.config_path.write_text(
+        '[models]\ncodex = "second-model"\nopencode = "proof/second"\n', encoding="utf-8"
+    )
     connection = open_database(paths.database_path, migrations=MIGRATIONS)
     try:
         composition = _private_boundary(
@@ -421,6 +424,16 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert list(apply_pass._live_appliers) == ["claude", "opencode", "cursor-agent"], (
         "Claude, OpenCode and Grok live appliers; Codex keeps its thread-addressed path"
     )
+    from remote_agents.application.model_defaults import ModelDefault
+
+    assert await apply_pass._model_defaults(ProfileId("codex")) == ModelDefault(
+        "second-model", None
+    ), "the after-launch resolver reads Codex's stored default"
+    assert await apply_pass._model_defaults(ProfileId("opencode")) == ModelDefault(
+        "proof/second", None
+    ), "the after-launch resolver reads OpenCode's stored default"
+    assert "opencode" in apply_pass._session_model_appliers
+    assert callable(getattr(apply_pass._session_model_appliers["opencode"], "set_model_default"))
     assert isinstance(apply_pass._bindings, SQLitePermissionBindings)
     assert apply_pass._bound == composition.thread_binder.wait_bound
     assert apply_pass._unbound is not None

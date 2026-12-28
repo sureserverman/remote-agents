@@ -45,6 +45,15 @@ class ThreadPermissions(Protocol):
         them."""
         ...
 
+    async def apply_model(
+        self,
+        thread_id: str,
+        model: str,
+        effort: str | None = None,
+    ) -> None:
+        """Give this thread its default model and optional effort, once after launch."""
+        ...
+
     async def server_identity(self) -> str | None:
         """Which server instance is running, or None when that cannot be read.
 

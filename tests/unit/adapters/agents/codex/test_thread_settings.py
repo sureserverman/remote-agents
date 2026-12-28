@@ -128,35 +128,23 @@ async def test_the_provider_default_makes_no_call_and_no_connection() -> None:
     assert runner.calls == [] and daemon.connections == 0
 
 
-async def test_a_model_default_rides_in_the_same_update_as_the_permission_preset() -> None:
+async def test_apply_model_sends_model_and_effort_once() -> None:
     async with FakeDaemon(_cooperative) as daemon:
         client, _ = _client(daemon.path)
-        await client.apply(THREAD, PermissionPreset.ASK, model="second-model", effort="high")
+        await client.apply_model(THREAD, "second-model", "high")
     assert daemon.received[-1]["method"] == "thread/settings/update"
     assert daemon.received[-1]["params"] == {
         "threadId": THREAD,
-        **EXPECTED[PermissionPreset.ASK],
         "model": "second-model",
         "effort": "high",
     }
 
 
-async def test_provider_default_with_a_model_default_sends_only_model_and_effort() -> None:
+async def test_apply_model_without_an_effort_sends_only_the_model() -> None:
     async with FakeDaemon(_cooperative) as daemon:
         client, _ = _client(daemon.path)
-        await client.apply(THREAD, PermissionPreset.PROVIDER_DEFAULT, model="second-model")
+        await client.apply_model(THREAD, "second-model")
     assert daemon.received[-1]["params"] == {"threadId": THREAD, "model": "second-model"}
-
-    async with FakeDaemon(_cooperative) as daemon:
-        client, _ = _client(daemon.path)
-        await client.apply(
-            THREAD, PermissionPreset.PROVIDER_DEFAULT, model="second-model", effort="high"
-        )
-    assert daemon.received[-1]["params"] == {
-        "threadId": THREAD,
-        "model": "second-model",
-        "effort": "high",
-    }
 
 
 async def test_no_daemon_running_is_named_and_starts_nothing() -> None:

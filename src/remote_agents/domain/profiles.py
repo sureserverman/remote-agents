@@ -143,6 +143,11 @@ class ModelDefaults:
             for level in self.effort_levels
         ) or len(set(self.effort_levels)) != len(self.effort_levels):
             raise ProfileError("effort levels must be distinct non-empty words")
+        for level in self.effort_levels:
+            try:
+                validate_model_name(level)
+            except ValueError:
+                raise ProfileError("effort levels must be launch-safe words") from None
 
     @property
     def model_flag(self) -> str | None:

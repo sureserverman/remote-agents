@@ -1117,8 +1117,9 @@ def read_model_default(path: Path, profile: str) -> tuple[str | None, str | None
     """Read one profile's stored default model and effort from `config.toml`.
 
     Returns `(None, None)` for an absent table or key; a stored `own` is returned as written.
-    A file that cannot be read, or a table value outside the schema, refuses with `ConfigError`
-    naming the offending key, so a launch never sends an unchecked value.
+    Only this profile's values are validated here -- a bad value beside it belongs to the
+    whole-file load, not to every other agent's launch. A bad value for this profile refuses
+    with `ConfigError` naming its key, so a launch never sends an unchecked value.
     """
     if profile not in MODEL_DEFAULT_PROFILES:
         raise ConfigError(f"{profile!r} is not a profile this schema knows")
@@ -1126,9 +1127,15 @@ def read_model_default(path: Path, profile: str) -> tuple[str | None, str | None
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except _UNREADABLE as error:
         raise ConfigError("cannot read model defaults") from error
-    models = _model_defaults(_mapping(raw.get("models", {}), "models"), "models")
-    efforts = _effort_defaults(_mapping(raw.get("efforts", {}), "efforts"), "efforts")
-    return models.get(profile), efforts.get(profile)
+    models = _mapping(raw.get("models", {}), "models")
+    efforts = _mapping(raw.get("efforts", {}), "efforts")
+    model = models.get(profile)
+    effort = efforts.get(profile)
+    if model is not None:
+        _model_default_value(model, f"models.{profile}")
+    if effort is not None:
+        _effort_default_value(profile, effort, f"efforts.{profile}")
+    return model, effort
 
 
 def _limits_source(value: object) -> str:

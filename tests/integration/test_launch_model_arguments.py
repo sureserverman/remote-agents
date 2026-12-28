@@ -322,6 +322,26 @@ async def test_a_changed_default_is_read_at_the_next_launch_not_cached(rig) -> N
     assert rig.argv(second)[-4:] == ["--model", "second-model", "--effort", "high"]
 
 
+async def test_a_bad_stored_default_refuses_the_launch_before_any_record(rig) -> None:
+    rig.config.write_text('[limits]\n\n[models]\nclaude = "has space"\n', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="stored default model"):
+        await rig.service.launch(LaunchCommand(PROJECT, CLAUDE, "launch"))
+
+    assert await rig.store.list() == ()
+
+
+async def test_a_bad_value_for_another_profile_does_not_block_this_launch(rig) -> None:
+    rig.config.write_text(
+        '[limits]\n\n[models]\nclaude = "has space"\ncursor-agent = "grok-model"\n',
+        encoding="utf-8",
+    )
+
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, ProfileId("cursor-agent"), "launch"))
+
+    assert rig.argv(fresh)[-2:] == ["--model", "grok-model"]
+
+
 async def test_the_model_defaults_mapping_is_not_required_for_old_launches(rig) -> None:
     rig.service._model_defaults = None
     rig.set_config({str(CLAUDE): "standin-model"}, {str(CLAUDE): "high"})
