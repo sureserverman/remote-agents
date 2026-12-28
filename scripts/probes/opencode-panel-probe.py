@@ -5,12 +5,14 @@
 
 Runs the built packages/opencode in the real OpenCode, in tmux at 170 columns, under a
 throwaway HOME with no sign-in and no model call. A helper plugin made here adds
-/probe-session, which opens an empty session: the panel exists in a session only.
+/probe-session, which opens an empty session, and another one the second time: the panel
+exists in a session only.
 
   in a project with a run   /plan-view on the home screen shows a toast; in a session it
                             opens the panel beside the chat with the stage and both task
                             marks; typed text lands in the prompt while it is open; a tick
-                            in the plan shows within 6 s; a second /plan-view closes it
+                            in the plan shows within 6 s; a second /plan-view closes it;
+                            left open in one session, /plan-view opens it in the next
   in a project with none    the panel reads "No plan in flight"
   at 100 columns            the panel, opened from the command palette, fills the screen,
                             scrolls to the plan's end, and q returns to the chat
@@ -24,6 +26,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,15 +39,21 @@ import { Plugin } from "@opencode/plugin/tui"
 export default Plugin.define({
   id: "probe.session",
   setup(context) {
+    const made = []
+    let next = 0
     context.keymap.layer(() => ({
       mode: "global",
       commands: [{
         id: "probe.session.open", title: "Open an empty session (probe)", group: "Probe",
         palette: true, slash: { name: "probe-session" },
         run: async () => {
-          const made = context.data.session.create({ location: context.location ?? context.data.location.default() })
-          await made.request
-          context.ui.router.navigate({ type: "session", sessionID: made.id })
+          // Two at once: OpenCode 2.6.7 refuses a second create after the first session opened.
+          if (made.length === 0) {
+            const location = context.location ?? context.data.location.default()
+            made.push(context.data.session.create({ location }), context.data.session.create({ location }))
+            await Promise.all(made.map((m) => m.request))
+          }
+          context.ui.router.navigate({ type: "session", sessionID: made[next++ % 2].id })
         },
       }],
     }))
@@ -117,6 +126,12 @@ def with_run(root, package, check):
         check(s.until(lambda t: bed.mark(t, "Second thing") == "✔", 6), "the tick shows within 6 s", s.text())
         s.slash("plan-view")
         check(s.until(lambda t: STAGE not in t, 5), "a second /plan-view closes the panel", s.text())
+        s.slash("plan-view")
+        s.until(STAGE, 5)
+        session(s)
+        s.until(lambda t: STAGE not in t, 8)
+        s.slash("plan-view")
+        check(s.until(STAGE, 5), "with the panel left open in another session, /plan-view opens it here", s.text())
     finally:
         s.close()
 
@@ -149,9 +164,14 @@ def narrow(root, package, check):
         if not check(got and bed.column(got, STAGE) < 20, "at 100 columns the panel fills the screen", s.text()):
             return
         s.keys("End")
-        check(s.until("Far thing 60", 3), "the panel scrolls to the plan's last task", s.text())
+        got = s.until("Far thing 60", 3)
+        time.sleep(5)  # two redraws, one of them with a changed plan
+        bed.tick(root / "narrow")
+        time.sleep(3)
+        check(got and "Far thing 60" in s.text(), "the panel scrolls to the plan's last task, and a redraw leaves it there",
+              s.text())
         s.keys("q")
-        check(s.until(lambda t: "Far thing" not in t, 5), "q in the panel returns to the chat", s.text())
+        check(s.until(lambda t: "Far thing 60" not in t, 5), "q in the panel returns to the chat", s.text())
     finally:
         s.close()
 

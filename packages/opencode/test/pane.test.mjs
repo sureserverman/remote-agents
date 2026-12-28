@@ -117,6 +117,9 @@ test("pane rows: a master draws one row per register entry", () => {
   // Pinned on the sub-plan, the register above it is its master's; the stages are its own.
   const running = check(docOf(files, "2026-12-28-all-sub-02-running-plan.md"));
   assert.ok(running.includes("▶ ○ 1.4 Fourth"), running.join("\n"));
+  // With no run, the master's row is the first: its sub-plan in flight still draws its tasks.
+  const between = check(docOf(files));
+  assert.ok(between.includes("  ○ 1.4 Fourth"), between.join("\n"));
 });
 
 test("pane rows: nothing in flight, and a document that is no document", () => {

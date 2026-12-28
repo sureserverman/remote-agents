@@ -1,7 +1,7 @@
 // The plan panel as rows of coloured spans, for the session panel in tui.tsx.
 //
 // The rows of every plan in flight come first, as the bar draws them. Below them is one
-// plan, the one being executed or else the first: its master's register, then each stage
+// plan, the one being executed or else the first with tasks: its master's register, then each stage
 // with its gate count and each task with its mark. Everything is read from the document
 // plan-progress.py --json prints; no plan file is parsed here. Like progress-lines.ts it
 // needs no screen, so Node's test runner covers it.
@@ -59,7 +59,9 @@ export function paneRows(doc: any, width?: number): Span[][] {
   const groups = list(doc.groups);
   if (groups.length === 0) return fit([[{ text: NO_PLAN, dim: true }]]);
 
-  const shown = groups.find((g) => g.role === "pinned") ?? groups[0];
+  // A master has no tasks of its own, so between runs the first sub-plan in flight is shown.
+  const shown = groups.find((g) => g.role === "pinned")
+    ?? groups.find((g) => list(doc.details?.[g.id]?.stages).length > 0) ?? groups[0];
   // A sub-plan's master is the nearest top-level row above it.
   const owner = groups.slice(0, groups.indexOf(shown) + 1).reverse().find((g) => !g.depth) ?? shown;
   const detail = doc.details?.[shown.id];
