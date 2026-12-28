@@ -35,7 +35,7 @@ qualification remains an independent final gate.
      the pane opens (`ServerPermissions`); a mismatch holds the launch. For Codex it adds
      none: any Codex config override runs the TUI on an embedded app server, off the shared
      daemon and out of Remote Control's reach. The `serve` pass (`PermissionApplyPass`) then
-     confirms the preset through the agent's live applier (or `thread/settings/update` on the
+     applies the preset through the agent's live applier (or `thread/settings/update` on the
      daemon for Codex once the thread is bound); `provider_default` sends nothing. For Codex
      the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
      `/resume` thread is given the preset once, even when the row already says applied for the old
