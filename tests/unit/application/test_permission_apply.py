@@ -1868,7 +1868,8 @@ async def test_a_refused_session_addressed_default_is_kept_and_not_retried() -> 
     await rig.tick()
     state = rig.bindings.states[SESSION]
     assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}bad model"
-    assert state.applied is None
+    assert state.applied is PermissionPreset.ASK
+    assert await rig.apply_pass.wait_ready(SESSION, LIVE_PROVIDER) == READY
     for _ in range(4):
         await rig.tick()
     assert default.calls == [(SESSION, "second-model", "high")]

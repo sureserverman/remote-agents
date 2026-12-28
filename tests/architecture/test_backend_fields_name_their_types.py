@@ -132,6 +132,7 @@ _LOADED_BEFORE = frozenset(
         "remote_agents.domain",
         "remote_agents.domain.cli_generation",
         "remote_agents.domain.conversations",
+        "remote_agents.domain.model_defaults",
         "remote_agents.domain.models",
         "remote_agents.domain.profiles",
         "remote_agents.domain.projects",

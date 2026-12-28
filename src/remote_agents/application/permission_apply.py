@@ -532,6 +532,16 @@ class PermissionApplyPass:
             if step is not ApplyStep.WAITING or not bound or waited >= APPLY_PATIENCE_SECONDS:
                 state = await self._bindings.state(session_id)
                 failure = None if state is None else state.failure
+                if is_model_default_failure(failure) and (
+                    state is not None
+                    and (
+                        state.requested is PermissionPreset.PROVIDER_DEFAULT
+                        or state.applied is state.requested
+                    )
+                ):
+                    failure = None
+                if step is ApplyStep.OVER and failure is None:
+                    return Readiness(bound=bound)
                 return Readiness(bound=bound, unapplied=failure or NOT_IN_TIME_REASON)
             await self._sleep(_WAIT_SECONDS)
             waited += _WAIT_SECONDS
@@ -894,10 +904,10 @@ class PermissionApplyPass:
             if changed:
                 self._attempts.pop(key, None)
                 self._live_standing.pop(key, None)
-                if model_owed:
-                    return await self._apply_session_model(record, state, model_applier, resolved)
                 if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
                     return ApplyStep.WAITING
+                if model_owed:
+                    return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
             reason = reason or _UNEXPECTED_REASON
             if not retryable:
