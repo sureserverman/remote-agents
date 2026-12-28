@@ -197,7 +197,9 @@ class FakeBindings:
         if session_id not in self.states or self.states[session_id].requested is not requested:
             return False
         self.model_failures.append((session_id, reason))
-        self.states[session_id] = replace(self.states[session_id], failure=reason)
+        self.states[session_id] = replace(
+            self.states[session_id], model_decided=True, failure=reason
+        )
         return True
 
     async def mark_model_applied(
@@ -205,7 +207,15 @@ class FakeBindings:
     ) -> bool:
         if session_id not in self.states or self.states[session_id].requested is not requested:
             return False
-        self.states[session_id] = replace(self.states[session_id], model_sent=True, failure=None)
+        self.states[session_id] = replace(self.states[session_id], model_decided=True, failure=None)
+        return True
+
+    async def mark_model_decided(
+        self, session_id: SessionId, *, requested: PermissionPreset
+    ) -> bool:
+        if session_id not in self.states or self.states[session_id].requested is not requested:
+            return False
+        self.states[session_id] = replace(self.states[session_id], model_decided=True)
         return True
 
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
@@ -1803,7 +1813,7 @@ async def test_a_provider_default_with_a_default_model_sends_the_model_and_marks
     await rig.tick()
 
     assert rig.server.model_calls == [(THREAD, "second-model", "high")]
-    assert rig.bindings.states[SESSION].model_sent is True
+    assert rig.bindings.states[SESSION].model_decided is True
     assert rig.bindings.states[SESSION].applied is None
 
 
@@ -1927,7 +1937,7 @@ async def test_a_transient_session_default_refusal_is_retried_then_applied() -> 
     assert rig.bindings.states[SESSION].failure is None
     await rig.tick()
     state = rig.bindings.states[SESSION]
-    assert (state.model_sent, state.failure) == (True, None)
+    assert (state.model_decided, state.failure) == (True, None)
     assert default.calls == [(SESSION, "second-model", "high")] * 2
 
 
@@ -1986,3 +1996,43 @@ async def test_a_sent_default_model_is_not_sent_again_after_a_pass_restart() -> 
     )
     await live.tick()
     assert len(live_default.calls) == 1
+
+
+async def test_a_session_with_no_default_is_decided_and_never_takes_a_later_setting() -> None:
+    current = {"default": None}
+
+    async def changing(_profile):
+        return current["default"]
+
+    rig = Rig(_record(), model_defaults=changing)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.threads[str(SESSION)] = THREAD
+    await rig.tick()
+    assert rig.bindings.states[SESSION].model_decided is True
+    assert rig.server.model_calls == []
+
+    current["default"] = ModelDefault("second-model", "high")
+    await rig.tick()
+    await rig.tick()
+    assert rig.server.model_calls == [], "a later Settings default does not alter a running session"
+    assert rig.bindings.states[SESSION].model_decided is True
+
+
+async def test_a_session_addressed_agent_with_no_default_is_decided_too() -> None:
+    current = {"default": None}
+
+    async def changing(_profile):
+        return current["default"]
+
+    default = FakeSessionDefault()
+    rig = _live_rig(
+        _record(profile=LIVE_PROVIDER), session_default=default, model_defaults=changing
+    )
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    await rig.tick()
+    assert rig.bindings.states[SESSION].model_decided is True
+
+    current["default"] = ModelDefault("second-model", "high")
+    await rig.tick()
+    await rig.tick()
+    assert default.calls == []

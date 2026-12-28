@@ -753,23 +753,35 @@ class PermissionApplyPass:
         """The stored default model and effort this fresh session is still owed, or None.
 
         A resumed conversation keeps the model it had, and a session already given its default
-        (persisted as `model_sent`) is never given it again, even across a service restart.
+        (persisted as `model_decided`) is never given it again, even across a service restart.
         """
         if self._model_defaults is None or record.resume_source_id is not None:
             return None
         if (
-            state.model_sent
+            state.model_decided
             or key in self._model_given
             or key in self._model_failed
             or is_model_default_failure(state.failure)
         ):
             return None
+        attempt = self._model_attempts.get(key)
+        if attempt is not None and attempt.requested is state.requested:
+            if attempt.failed_at is not None:
+                since = (self._now() - attempt.failed_at).total_seconds()
+                if 0 <= since < RETRY_SECONDS:
+                    return None
         try:
             resolved = await self._model_defaults(record.profile_id)
         except Exception:
             _LOG.exception("reading the default model for %s failed", record.profile_id)
             return None
-        return None if resolved is None or resolved.adds_nothing else resolved
+        if resolved is None or resolved.adds_nothing:
+            if await self._bindings.mark_model_decided(
+                record.session_id, requested=state.requested
+            ):
+                self._model_given.add(key)
+            return None
+        return resolved
 
     async def _apply_thread_model(
         self,

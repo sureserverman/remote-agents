@@ -320,7 +320,7 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
         applied=PermissionPreset.ASK,
         daemon="boot-1:1",
         failure="default model: unknown model",
-        model_sent=False,
+        model_decided=True,
     )
     assert await bindings.mark_model_applied(SESSION, requested=PermissionPreset.ASK)
     assert await bindings.state(SESSION) == PermissionState(
@@ -328,12 +328,33 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
         applied=PermissionPreset.ASK,
         daemon="boot-1:1",
         failure=None,
-        model_sent=True,
+        model_decided=True,
     )
+    assert await bindings.mark_model_decided(SESSION, requested=PermissionPreset.ASK)
     assert not await bindings.mark_model_failed(
         OLD, "default model: unknown model", requested=PermissionPreset.ASK
     )
     assert await bindings.state(OLD) is None
+
+
+async def test_migration_31_marks_existing_sessions_decided_and_new_rows_undecided(
+    tmp_path,
+) -> None:
+    path = tmp_path / "state.sqlite3"
+    older = tuple(m for m in MIGRATIONS if m[0] <= 30)
+    before = open_database(path, migrations=older)
+    await SQLiteSessionStore(before).save(_record(), permissions=PermissionPreset.ASK)
+    before.close()
+
+    after = open_database(path, migrations=MIGRATIONS)
+    bindings = SQLitePermissionBindings(after)
+    state = await bindings.state(SESSION)
+    assert state is not None and state.model_decided is True
+
+    fresh = SessionId.new()
+    await SQLiteSessionStore(after).save(_record(fresh), permissions=PermissionPreset.ASK)
+    state = await bindings.state(fresh)
+    assert state is not None and state.model_decided is False
 
 
 async def test_a_default_model_outcome_does_not_land_on_a_newer_permission_request(
@@ -349,7 +370,7 @@ async def test_a_default_model_outcome_does_not_land_on_a_newer_permission_reque
     assert not await bindings.mark_model_applied(SESSION, requested=PermissionPreset.ASK)
     state = await bindings.state(SESSION)
     assert state.requested is PermissionPreset.FULL_ACCESS
-    assert state.failure is None and state.model_sent is False
+    assert state.failure is None and state.model_decided is False
 
 
 async def test_applied_at_is_the_time_of_the_last_confirmed_apply(connection) -> None:
