@@ -78,6 +78,9 @@ def test_every_measured_panel_reads_its_state_row_and_enter_action(name, switch,
         enter,
         (),
     )
+    assert panel.remove_offered is (
+        switch in {PanelSwitch.CONNECTED, PanelSwitch.PAUSED, PanelSwitch.OTHER_WINDOW}
+    )
 
 
 @pytest.mark.parametrize(

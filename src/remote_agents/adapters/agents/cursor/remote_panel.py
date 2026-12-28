@@ -64,6 +64,7 @@ class RemotePanel:
     selected: PanelRow
     enter: PanelAction
     waiting: tuple[str, ...] = ()
+    remove_offered: bool = False
 
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
@@ -181,4 +182,7 @@ def remote_panel(screen: str) -> RemotePanel | None:
         if device:
             waiting.append(device)
 
-    return RemotePanel(switch, selected, enter, tuple(waiting))
+    remove_offered = re.search(r"\bx remove\b", footer) is not None
+    if enter is PanelAction.REMOVE:
+        remove_offered = False
+    return RemotePanel(switch, selected, enter, tuple(waiting), remove_offered)

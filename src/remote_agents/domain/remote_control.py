@@ -127,6 +127,9 @@ class HostRemoteControlStatus:
     connection: HostConnection
     server_name: str | None
     reason: str | None = None
+    age_seconds: float | None = None
+    """How long before the answer was taken this reading was last observed, where a provider
+    reads a panel only on demand and serves that last reading between presses."""
 
     def __post_init__(self) -> None:
         derived = _DERIVED_STATE.get(self.connection)

@@ -1,0 +1,395 @@
+"""Grok's Remote Control driven through its panel, measured on Grok Build 2.0.25.
+
+The control never opens the panel to answer `status()`. A change opens it on an idle, empty,
+verified Grok pane, presses only what the panel's footer names, reads the new state and closes
+the panel. A fake pane advances only on an accepted guarded key, so a blind key fails as it
+would against the real program.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+from remote_agents.domain.models import SessionId
+from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.ports.provider_errors import ProviderUnavailable
+
+_FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "grok_migration"
+SESSION = SessionId.new()
+
+
+def _capture(name: str) -> str:
+    return (_FIXTURES / name).read_text(encoding="utf-8")
+
+
+IDLE = _capture("signed_in_idle_100.txt")
+MENU = _capture("remote_menu_120.txt")
+OFF = _capture("remote_off_120.txt")
+CONNECTED = _capture("remote_connected_120.txt")
+PAUSED = _capture("remote_paused_120.txt")
+OTHER_WINDOW = _capture("remote_other_window_120.txt")
+REMOVE_CONFIRM = _capture("remote_remove_confirm_120.txt")
+TRUST = _capture("remote_trust_120.txt")
+SIGNED_OUT = _capture("throwaway_home/signed_out_idle.txt")
+
+
+async def _no_wait(_seconds: float) -> None:
+    return None
+
+
+class FakePane:
+    """A pane whose screen changes only when an allowed key is pressed."""
+
+    def __init__(
+        self,
+        screen: str = IDLE,
+        *,
+        after_open: str = OFF,
+        idle: bool = True,
+        session: SessionId | None = SESSION,
+        transitions: dict[str, str] | None = None,
+        slow: bool = False,
+    ) -> None:
+        self.screen_text = screen
+        self.after_open = after_open
+        self.idle = idle
+        self.session = session
+        self.transitions = dict(transitions or {})
+        self.slow = slow
+        self.keys: list[str] = []
+        self.refused: list[str] = []
+        self.reads = 0
+        self._active = 0
+        self.max_active = 0
+
+    async def idle_session(self) -> SessionId | None:
+        return self.session
+
+    async def screen(self, session_id: SessionId) -> str | None:
+        assert session_id == SESSION
+        self.reads += 1
+        return self.screen_text
+
+    async def pane_idle(self, session_id: SessionId) -> bool:
+        assert session_id == SESSION
+        return self.idle
+
+    async def _enter(self) -> None:
+        self._active += 1
+        self.max_active = max(self.max_active, self._active)
+        try:
+            if self.slow:
+                await asyncio.sleep(0.01)
+        finally:
+            self._active -= 1
+
+    async def open_command_menu(self, session_id: SessionId, command, allowed, between) -> bool:
+        assert session_id == SESSION
+        await self._enter()
+        if not allowed(self.screen_text):
+            self.refused.append("open")
+            return False
+        self.keys.append(command)
+        self.screen_text = MENU
+        if not between(self.screen_text):
+            self.refused.append("between")
+            return False
+        self.keys.append("Enter")
+        self.screen_text = self.after_open
+        return True
+
+    async def press_when(self, session_id: SessionId, key: str, allowed) -> bool:
+        assert session_id == SESSION
+        await self._enter()
+        if not allowed(self.screen_text):
+            self.refused.append(key)
+            return False
+        self.keys.append(key)
+        if key == "Escape" and self.screen_text != IDLE:
+            self.screen_text = IDLE
+        elif key in self.transitions:
+            self.screen_text = self.transitions[key]
+        return True
+
+
+def _control(pane: FakePane, **kwargs) -> GrokRemoteControl:
+    kwargs.setdefault("sleep", _no_wait)
+    return GrokRemoteControl(pane, **kwargs)
+
+
+# --- status ---------------------------------------------------------------------------------
+
+
+async def test_status_before_any_reading_sends_no_key_and_says_not_read_yet() -> None:
+    pane = FakePane()
+    control = _control(pane)
+
+    status = await control.status()
+
+    assert pane.keys == [] and pane.reads == 0
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "not read yet" in (status.reason or "").lower()
+
+
+async def test_status_returns_the_last_reading_with_its_age_and_sends_no_key() -> None:
+    clock = [100.0]
+    pane = FakePane(transitions={"Enter": CONNECTED})
+    control = _control(pane, clock=lambda: clock[0])
+
+    await control.set_state(RemoteControlState.ACTIVE)
+    keys_after_change = list(pane.keys)
+    reads_after_change = pane.reads
+    clock[0] = 112.5
+
+    status = await control.status()
+
+    assert status.connection is HostConnection.CONNECTED
+    assert status.state is RemoteControlState.ACTIVE
+    assert status.age_seconds == pytest.approx(12.5)
+    assert pane.keys == keys_after_change and pane.reads == reads_after_change
+
+
+# --- switching on ---------------------------------------------------------------------------
+
+
+async def test_on_opens_the_panel_presses_enter_only_on_the_switch_and_closes_it() -> None:
+    pane = FakePane(after_open=OFF, transitions={"Enter": CONNECTED})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+    assert pane.refused == []
+    assert "F2" not in pane.keys
+
+
+async def test_on_from_connected_changes_nothing_and_still_closes_the_panel() -> None:
+    pane = FakePane(after_open=CONNECTED)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Escape"]
+
+
+async def test_on_resumes_a_paused_panel() -> None:
+    pane = FakePane(after_open=PAUSED, transitions={"Enter": CONNECTED})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+
+
+async def test_on_in_another_window_presses_no_action_key_and_closes_the_panel() -> None:
+    pane = FakePane(after_open=OTHER_WINDOW)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "another Grok window" in (status.reason or "")
+    assert pane.keys == ["/remote", "Enter", "Escape"]
+
+
+# --- switching off --------------------------------------------------------------------------
+
+
+async def test_off_removes_the_computer_with_x_then_enter_and_closes_the_panel() -> None:
+    pane = FakePane(
+        after_open=CONNECTED,
+        transitions={"x": REMOVE_CONFIRM, "Enter": OFF},
+    )
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.INACTIVE)
+
+    assert status.connection is HostConnection.DISABLED
+    assert status.state is RemoteControlState.INACTIVE
+    assert pane.keys == ["/remote", "Enter", "x", "Enter", "Escape"]
+
+
+async def test_off_when_already_off_presses_no_action_key_and_closes_the_panel() -> None:
+    pane = FakePane(after_open=OFF)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.INACTIVE)
+
+    assert status.connection is HostConnection.DISABLED
+    assert pane.keys == ["/remote", "Enter", "Escape"]
+
+
+# --- screens other than the expected panel -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("after_open", "words"),
+    [
+        (TRUST, ("trust", "folder")),
+        (SIGNED_OUT, ("signed out", "sign in")),
+    ],
+)
+async def test_a_trust_or_sign_in_screen_is_reported_and_answered_by_nothing(after_open, words):
+    pane = FakePane(after_open=after_open)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert all(word in (status.reason or "").lower() for word in words)
+    assert pane.keys == ["/remote", "Enter"], "only opening was typed; nothing on the dialog"
+
+
+async def test_a_changed_panel_is_reported_and_nothing_is_pressed_on_it() -> None:
+    changed = OFF.replace("Remote Control    Off", "Remote Control    Maybe")
+    pane = FakePane(after_open=changed)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "panel" in (status.reason or "").lower()
+    assert pane.keys == ["/remote", "Enter"]
+
+
+async def test_a_panel_that_does_not_read_the_wanted_action_closes_without_pressing_enter() -> None:
+    # The screen still reads Off with Enter turn on, but the footer disagrees with the switch:
+    # the reader refuses it, so no action is pressed and no Escape is sent to an unknown screen.
+    changed = OFF.replace("Enter turn on", "Enter pause")
+    pane = FakePane(after_open=changed)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == ["/remote", "Enter"]
+
+
+async def test_an_unexpected_state_after_enter_is_reported_and_the_panel_is_closed() -> None:
+    pane = FakePane(after_open=OFF, transitions={"Enter": PAUSED})
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "paused" in (status.reason or "").lower()
+    assert pane.keys == ["/remote", "Enter", "Enter", "Escape"]
+
+
+# --- the pane it may use --------------------------------------------------------------------
+
+
+async def test_no_idle_session_opens_nothing_and_says_so() -> None:
+    pane = FakePane(session=None)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "idle" in (status.reason or "").lower()
+    assert pane.keys == []
+
+
+async def test_a_non_idle_pane_gets_no_key() -> None:
+    pane = FakePane(idle=False)
+    control = _control(pane)
+
+    status = await control.set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert "idle" in (status.reason or "").lower()
+    assert pane.keys == []
+
+
+async def test_an_unknown_direction_is_refused_before_any_key() -> None:
+    pane = FakePane()
+    control = _control(pane)
+
+    with pytest.raises(ValueError):
+        await control.set_state(RemoteControlState.UNKNOWN)
+
+    assert pane.keys == []
+
+
+# --- locking and pairing --------------------------------------------------------------------
+
+
+async def test_two_callers_in_one_process_are_serialised(tmp_path: Path) -> None:
+    pane = FakePane(after_open=OFF, transitions={"Enter": CONNECTED}, slow=True)
+    control = _control(pane, lock=tmp_path / "grok-remote.lock")
+
+    first, second = await asyncio.gather(
+        control.set_state(RemoteControlState.ACTIVE),
+        control.set_state(RemoteControlState.ACTIVE),
+    )
+
+    assert first.connection is HostConnection.CONNECTED
+    assert second.connection is HostConnection.CONNECTED
+    assert pane.max_active == 1
+
+
+async def test_a_peer_process_holding_the_lock_serialises_the_change(tmp_path: Path) -> None:
+    lock = tmp_path / "grok-remote.lock"
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import fcntl, sys, time\n"
+                "f = open(sys.argv[1], 'w')\n"
+                "fcntl.flock(f, fcntl.LOCK_EX)\n"
+                "print('locked', flush=True)\n"
+                "time.sleep(0.35)\n"
+            ),
+            str(lock),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        pane = FakePane(after_open=OFF, transitions={"Enter": CONNECTED})
+        control = _control(pane, lock=lock)
+        started = time.monotonic()
+
+        status = await control.set_state(RemoteControlState.ACTIVE)
+
+        assert status.connection is HostConnection.CONNECTED
+        assert time.monotonic() - started >= 0.25
+    finally:
+        holder.wait(timeout=5)
+
+
+async def test_a_lock_held_past_the_wait_refuses_before_any_key(tmp_path: Path) -> None:
+    lock = tmp_path / "grok-remote.lock"
+    handle = lock.open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        pane = FakePane(after_open=OFF, transitions={"Enter": CONNECTED})
+        control = _control(pane, lock=lock, lock_wait=0.05)
+
+        status = await control.set_state(RemoteControlState.ACTIVE)
+
+        assert status.connection is HostConnection.UNREACHABLE
+        assert "another change" in (status.reason or "").lower()
+        assert pane.keys == []
+    finally:
+        handle.close()
+
+
+async def test_grok_has_no_pairing_code_to_mint() -> None:
+    control = _control(FakePane())
+    with pytest.raises(ProviderUnavailable):
+        await control.pair()

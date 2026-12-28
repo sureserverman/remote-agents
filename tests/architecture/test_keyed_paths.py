@@ -145,9 +145,17 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
     ("press_when", "(key,)"): (
         "still_shown",
         "still_shown",
-        "anything but the permission card the owner was shown (an ask card), or the same idle "
-        "mode screen the mode stepper just read (Shift+Tab), whole and unchanged, as the agent's "
-        "own vertical reads it (one key, so nothing is ever sent after the first)",
+        "anything but the permission card the owner was shown (an ask card), the same idle "
+        "mode screen the mode stepper just read (Shift+Tab), or the same Remote Control panel "
+        "row the switch just read, whole and unchanged, as the agent's own vertical reads it "
+        "(one key, so nothing is ever sent after the first)",
+    ),
+    ("open_command_menu", "(command, 'Enter')"): (
+        "accepts",
+        "still",
+        "anything but the idle, empty composer the command is opened from, and the command "
+        "menu showing that command before Enter; read under the pane's key lock and the "
+        "agent's own vertical (Grok's `/remote` opens its Remote Control panel)",
     ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",

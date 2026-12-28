@@ -24,11 +24,12 @@ whole run.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
@@ -67,6 +68,49 @@ class HostRemoteControl(Protocol):
 
         A provider that has none refuses with `ProviderUnavailable`.
         """
+        ...
+
+
+class RemoteControlPane(Protocol):
+    """The narrow pane port beside `AskPane` that a panel-driven host switch needs.
+
+    A provider whose switch lives inside one of its panes cannot answer `status()` by looking
+    at the pane: a redraw asks for status many times, and opening a panel each time would send
+    keys in the middle of the owner's work. A change instead gets one idle, empty, verified
+    pane (an existing one, or one the port starts and closes for the purpose), sends only the
+    keys a screen it just read allows, and reads the result.
+    """
+
+    async def idle_session(self) -> SessionId | None:
+        """An idle, empty, verified pane of this agent, or None when none is open."""
+        ...
+
+    def temporary_session(self) -> AbstractAsyncContextManager[SessionId | None]:
+        """Start a pane kept outside managed sessions for one read-and-press, and end it."""
+        ...
+
+    async def screen(self, session_id: SessionId) -> str | None:
+        """This pane's styled capture, verified to run the agent, or None when unreadable."""
+        ...
+
+    async def pane_idle(self, session_id: SessionId) -> bool:
+        """Whether this pane shows the agent's empty composer, with no turn or dialog."""
+        ...
+
+    async def press_when(
+        self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
+    ) -> bool:
+        """Send one key only onto a screen `allowed` accepts under the pane's key lock."""
+        ...
+
+    async def open_command_menu(
+        self,
+        session_id: SessionId,
+        command: str,
+        allowed: Callable[[str], bool],
+        between: Callable[[str], bool],
+    ) -> bool:
+        """Type `command` and press Enter, each only onto a screen its predicate accepts."""
         ...
 
 

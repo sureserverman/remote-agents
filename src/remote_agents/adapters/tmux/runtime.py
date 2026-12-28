@@ -1821,6 +1821,40 @@ class TmuxTerminal:
             return False
         return refused is None
 
+    async def open_command_menu(
+        self,
+        session_id: SessionId,
+        command: str,
+        allowed: Callable[[str], bool],
+        between: Callable[[str], bool],
+    ) -> bool:
+        """`RemoteControlPane.open_command_menu`: type one `/` command and Enter, each guarded.
+
+        Both the first screen and the menu after the command are read under the pane's key lock,
+        so an `Enter` never lands on a dialog raised meanwhile. False means no Enter was sent
+        (or the pane is unverified or unreadable).
+        """
+        observation = await self.inspect(session_id)
+        if observation is None or not observation.live:
+            return False
+        descriptor = await self._screens(session_id, observation.profile_id)
+        if descriptor is None or descriptor.composer is None:
+            return False
+
+        def accepts(capture: str) -> bool:
+            return allowed(main_area(capture, descriptor))
+
+        def still(capture: str) -> bool:
+            return between(main_area(capture, descriptor))
+
+        try:
+            refused = await self._gateway.send_keys_when(
+                session_id, (command, "Enter"), accepts, between=still
+            )
+        except (KeysBusy, KeysInterrupted, TerminalTargetMissing):
+            return False
+        return refused is None
+
     async def settle_turn(self, session_id: SessionId) -> None:
         """`AskPane.settle_turn`: looked at once the screen has had time to settle."""
         started = self._turn_started(session_id)
