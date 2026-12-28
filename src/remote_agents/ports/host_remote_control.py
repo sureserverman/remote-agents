@@ -114,6 +114,29 @@ class RemoteControlPane(Protocol):
         ...
 
 
+class HostRemoteControlRequests(Protocol):
+    """An optional second capability: approving a device that asks to pair with this computer.
+
+    No provider declares one yet: Grok's pairing screen was not measured because no device
+    asked, and a provider whose Remote Control pairs another way (minting a code with `pair`)
+    keeps that path untouched. The operations are declared so a measured provider can add
+    them without widening `HostRemoteControl`; an unmeasured provider declares `requests=None`
+    and exposes no approve or refuse call.
+    """
+
+    async def waiting(self) -> tuple[str, ...]:
+        """Rows of devices asking to pair, as the agent's own screen drew them (never a code)."""
+        ...
+
+    async def approve(self, device: str) -> PairingCode:
+        """Approve one named waiting device, re-reading the screen before acting."""
+        ...
+
+    async def refuse(self, device: str) -> None:
+        """Refuse one named waiting device, re-reading the screen before acting."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class HostRemoteControlSpec:
     """A provider's per-computer Remote Control, as its vertical declares it (DEC-167).
@@ -137,6 +160,7 @@ class HostRemoteControlSpec:
     explanations: Mapping[HostConnection, str] = field(default_factory=dict)
     pairs: bool = False
     launches_share_daemon: bool = False
+    requests: HostRemoteControlRequests | None = None
 
 
 class CodexRemoteControlBusy(RuntimeError):

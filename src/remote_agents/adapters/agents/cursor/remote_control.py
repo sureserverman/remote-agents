@@ -31,6 +31,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 
 from remote_agents.adapters.agents.cursor.grok_screens import GROK_COMPOSER, GROK_TRUST_DIALOG
 from remote_agents.adapters.agents.cursor.mode_steps import _screen_refusal
@@ -48,7 +49,7 @@ from remote_agents.domain.remote_control import (
     PairingCode,
     RemoteControlState,
 )
-from remote_agents.ports.host_remote_control import RemoteControlPane
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec, RemoteControlPane
 from remote_agents.ports.provider_errors import ProviderUnavailable
 
 #: How long to let the panel redraw after `/remote`, a key or a confirmation.
@@ -371,3 +372,42 @@ def _switch_word(switch: PanelSwitch | None) -> str:
         return "a confirmation screen"
     return _SWITCH_WORDS[switch]
 
+
+def host_remote_control() -> HostRemoteControlSpec:
+    """Grok's switch for this computer, in the words both surfaces draw (DEC-167).
+
+    The pairing screen was not measured, so no `requests` protocol is declared and the
+    control has no approve or refuse operation (Task 2.4). The switch opens its panel in an
+    idle Grok session, or in a short-lived one the composition opens and closes.
+    """
+    return HostRemoteControlSpec(
+        control=GrokRemoteControl(),
+        title="Grok Remote Control",
+        row="Grok · this computer",
+        summary="Grok's Remote Control is switched in its own panel for this whole computer.",
+        cautions=MappingProxyType(
+            {
+                RemoteControlState.ACTIVE: (
+                    "Turning it on lets a phone signed in to your Grok account ask to control "
+                    "this computer through Grok. It stays on until you turn it off in Grok's "
+                    "panel."
+                ),
+                RemoteControlState.INACTIVE: (
+                    "Turning it off removes this computer from Grok's Remote Control and resets "
+                    "its pairing, so a paired Grok phone stops reaching it."
+                ),
+            }
+        ),
+        explanations=MappingProxyType(
+            {
+                HostConnection.CONNECTED: (
+                    "Grok's Remote Control is on for this computer. The reading comes from "
+                    "Grok's own panel."
+                ),
+                HostConnection.DISABLED: "Grok's Remote Control is off for this computer.",
+                HostConnection.UNREACHABLE: (
+                    "Grok's Remote Control could not be read; pressing opens its panel to check."
+                ),
+            }
+        ),
+    )

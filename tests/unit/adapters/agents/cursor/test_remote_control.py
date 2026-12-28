@@ -18,7 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+from remote_agents.adapters.agents.cursor.remote_control import (
+    GrokRemoteControl,
+    host_remote_control,
+)
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
 from remote_agents.ports.provider_errors import ProviderUnavailable
@@ -461,3 +464,14 @@ async def test_grok_has_no_pairing_code_to_mint() -> None:
     with pytest.raises(ProviderUnavailable):
         await control.pair()
 
+
+def test_the_unmeasured_pairing_screen_declares_no_requests_or_approval() -> None:
+    record = Path(__file__).resolve().parents[5] / "docs" / "acceptance-grok-remote-control.md"
+    assert "Verdict (pairing): not measured: no device asked" in record.read_text(encoding="utf-8")
+    spec = host_remote_control()
+    assert spec.title == "Grok Remote Control"
+    assert spec.row == "Grok · this computer"
+    assert spec.pairs is False
+    assert spec.requests is None
+    assert not hasattr(spec.control, "approve")
+    assert not hasattr(spec.control, "refuse")
