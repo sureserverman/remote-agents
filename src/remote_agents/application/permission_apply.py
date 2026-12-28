@@ -599,6 +599,7 @@ class PermissionApplyPass:
                 resolved = await self._resolved_model_default(record)
                 if (
                     resolved is not None
+                    and state.applied is not state.requested
                     and key not in self._model_given
                     and key not in self._model_failed
                 ):
@@ -880,7 +881,7 @@ class PermissionApplyPass:
             if state.requested is PermissionPreset.PROVIDER_DEFAULT:
                 if is_model_default_failure(state.failure):
                     return ApplyStep.OVER
-                if model_owed:
+                if model_owed and state.applied is not state.requested:
                     return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
             if state.failure is None and state.applied is state.requested:
