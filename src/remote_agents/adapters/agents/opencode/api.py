@@ -183,6 +183,26 @@ class OpenCodeApi:
         )
         return status
 
+    async def set_model(
+        self,
+        conversation: str,
+        model_id: str,
+        provider_id: str,
+        variant: str | None = None,
+    ) -> int:
+        """Set this session's model and optional variant (`POST /api/session/<id>/model`).
+
+        Measured on 2.6.7: the route takes the nested `model` envelope and answers 204; the
+        flat triple is refused with 400. The next model call carries both model and variant.
+        """
+        model: dict[str, object] = {"id": model_id, "providerID": provider_id}
+        if variant is not None:
+            model["variant"] = variant
+        status, _ = await self._request(
+            "POST", f"/api/session/{conversation}/model", {"model": model}
+        )
+        return status
+
     async def pending_permissions(self, conversation: str) -> list[dict[str, Any]]:
         status, document = await self._request("GET", f"/api/session/{conversation}/permission")
         return _rows(status, document)

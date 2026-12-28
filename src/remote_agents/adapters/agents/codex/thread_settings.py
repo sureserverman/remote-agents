@@ -163,26 +163,39 @@ class CodexThreadPermissions:
         preset: PermissionPreset,
         *,
         writable_roots: tuple[Path, ...] = (),
+        model: str | None = None,
+        effort: str | None = None,
     ) -> None:
-        """Set `thread_id`'s settings to `preset`'s. `thread_id` is the service's own binding.
+        """Set `thread_id`'s settings to `preset`'s, and its default model/effort when given.
 
-        `writable_roots` go only into a `workspaceWrite` sandbox, as its `writableRoots`, and
-        only as one handoff folder (`_grantable`): the owner granted a cross-project successor its
-        source's `.claude/handoffs` and nothing else (BL-144, DEC-139: on the thread, never as a
-        launch flag). Full access has no sandbox to widen and ignores them.
+        `thread_id` is the service's own binding. `writable_roots` go only into a
+        `workspaceWrite` sandbox, as its `writableRoots`, and only as one handoff folder
+        (`_grantable`): the owner granted a cross-project successor its source's
+        `.claude/handoffs` and nothing else (BL-144, DEC-139: on the thread, never as a launch
+        flag). Full access has no sandbox to widen and ignores them.
+
+        `model` and `effort` are the stored default for a new session, sent in the same
+        `thread/settings/update` once. A provider-default preset with a default model is a
+        valid update carrying only those fields; with none of the three, nothing is sent.
         """
         try:
             params = CODEX_THREAD_SETTINGS.get(PermissionPreset(preset))
         except ValueError:
             raise ThreadPermissionsError("unknown permission preset") from None
-        if params is None:
+        if params is None and model is None and effort is None:
             return
         if len(writable_roots) > 1:
             raise ThreadPermissionsError("more than one writable root")
         for root in writable_roots:
             if not _grantable(root):
                 raise ThreadPermissionsError("a writable root that is not a handoff folder")
-        update = {"threadId": thread_id, **_plain(params)}
+        update: dict[str, object] = {"threadId": thread_id}
+        if params is not None:
+            update.update(_plain(params))
+        if model is not None:
+            update["model"] = model
+        if effort is not None:
+            update["effort"] = effort
         sandbox = update.get("sandboxPolicy")
         if writable_roots and isinstance(sandbox, dict) and sandbox.get("type") == "workspaceWrite":
             update["sandboxPolicy"] = {

@@ -14,10 +14,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from remote_agents.application.model_defaults import ModelDefault
 from remote_agents.application.permission_apply import (
     APPLY_PATIENCE_SECONDS,
     ENDED_REASON,
     LOAD_GRACE_SECONDS,
+    MODEL_DEFAULT_FAILURE_PREFIX,
     NOT_IN_TIME_REASON,
     PERMISSIONS_HELD,
     READY,
@@ -83,6 +85,7 @@ class FakeServer:
         self.identity: str | None = "daemon-A"
         self.loaded: dict[str, str] = {THREAD: "/srv/project", DECOY: "/srv/project"}
         self.calls: list[tuple[str, PermissionPreset]] = []
+        self.model_calls: list[tuple[str, PermissionPreset, str | None, str | None]] = []
         self.roots: list[tuple] = []
         """The writable roots each apply was given (BL-144)."""
         self.failures: list[str] = []
@@ -91,9 +94,17 @@ class FakeServer:
         """Awaited one per apply, while it is in flight: what else happens meanwhile."""
 
     async def apply(
-        self, thread_id: str, preset: PermissionPreset, *, writable_roots: tuple = ()
+        self,
+        thread_id: str,
+        preset: PermissionPreset,
+        *,
+        writable_roots: tuple = (),
+        model: str | None = None,
+        effort: str | None = None,
     ) -> None:
         self.calls.append((thread_id, preset))
+        if model is not None or effort is not None:
+            self.model_calls.append((thread_id, preset, model, effort))
         self.roots.append(writable_roots)
         if self.during_apply:
             await self.during_apply.pop(0)()
@@ -133,6 +144,7 @@ class FakeBindings:
     def __init__(self) -> None:
         self.states: dict[SessionId, PermissionState] = {}
         self.writes: list[tuple[str, SessionId]] = []
+        self.model_failures: list[tuple[SessionId, str]] = []
         self.applied_times: dict[SessionId, datetime] = {}
 
     async def applied_at(self, session_id: SessionId) -> datetime | None:
@@ -171,6 +183,13 @@ class FakeBindings:
         )
         return True
 
+    async def mark_model_failed(self, session_id: SessionId, reason: str) -> bool:
+        if session_id not in self.states:
+            return False
+        self.model_failures.append((session_id, reason))
+        self.states[session_id] = replace(self.states[session_id], failure=reason)
+        return True
+
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         self.states[session_id] = replace(self.states[session_id], requested=preset, failure=None)
 
@@ -183,8 +202,25 @@ class FakeBindings:
         return True
 
 
+class FakeSessionDefault:
+    def __init__(self) -> None:
+        self.calls: list[tuple[SessionId, str, str | None]] = []
+        self.failures: list[str] = []
+
+    async def set_model_default(
+        self, session_id: SessionId, model: str, effort: str | None = None
+    ) -> str | None:
+        self.calls.append((session_id, model, effort))
+        return self.failures.pop(0) if self.failures else None
+
+
 class Rig:
-    def __init__(self, *records: SessionRecord) -> None:
+    def __init__(
+        self,
+        *records: SessionRecord,
+        model_defaults=None,
+        session_model_appliers=None,
+    ) -> None:
         self.records = list(records)
         self.server = FakeServer()
         self.live = FakeLive()
@@ -212,6 +248,8 @@ class Rig:
             now=lambda: self.now,
             sleep=self._sleep,
             resolve_conversation=self._resolve,
+            model_defaults=model_defaults,
+            session_model_appliers=session_model_appliers,
         )
 
     async def _resolve(self, session_id: SessionId) -> ConversationResolution:
@@ -1690,3 +1728,163 @@ async def test_a_default_preset_with_an_untrusted_mark_says_on_the_page_to_act_i
     state = rig.bindings.states[SESSION]
     assert state.failure is None
     assert permission_state_line(PermissionPreset.PROVIDER_DEFAULT, state) == "nothing to apply"
+
+
+# --- A default model and effort for a fresh session on a `told after launch` agent ----------
+
+
+def _default(model: str = "second-model", effort: str | None = "high"):
+    async def resolved(_profile):
+        return ModelDefault(model, effort)
+
+    return resolved
+
+
+async def test_a_fresh_threaded_session_gets_its_default_model_once_after_binding() -> None:
+    rig = Rig(_record(), model_defaults=_default())
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    assert rig.server.model_calls == [], "nothing names the thread yet"
+
+    rig.threads[str(SESSION)] = THREAD
+    await rig.tick()
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.model_calls == [(THREAD, PermissionPreset.ASK, "second-model", "high")]
+    assert len(rig.server.calls) == 1, "the default rode the one permission update"
+
+
+async def test_a_resumed_threaded_session_is_not_given_the_default_model() -> None:
+    rig = Rig(_record(resumed_from=THREAD), model_defaults=_default())
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert rig.server.model_calls == []
+
+
+async def test_a_provider_default_with_a_default_model_sends_the_model_and_marks_applied() -> None:
+    rig = Rig(_record(), model_defaults=_default())
+    rig.bindings.pending(SESSION, PermissionPreset.PROVIDER_DEFAULT)
+
+    await rig.tick()
+    assert rig.server.model_calls == []
+
+    rig.threads[str(SESSION)] = THREAD
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.model_calls == [
+        (THREAD, PermissionPreset.PROVIDER_DEFAULT, "second-model", "high")
+    ]
+    assert rig.bindings.states[SESSION].applied is PermissionPreset.PROVIDER_DEFAULT
+
+
+async def test_a_refused_default_model_is_kept_on_the_page_and_never_retried_in_a_loop() -> None:
+    rig = Rig(_record(), model_defaults=_default())
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.threads[str(SESSION)] = THREAD
+    rig.server.failures = ["unknown model", "unknown model", "unknown model"]
+
+    await rig.tick()
+    assert rig.bindings.states[SESSION].failure is None
+    await rig.tick()
+
+    state = rig.bindings.states[SESSION]
+    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}unknown model"
+    assert rig.server.model_calls == [(THREAD, PermissionPreset.ASK, "second-model", "high")] * 2
+    for _ in range(4):
+        await rig.tick()
+    assert len(rig.server.model_calls) == 2, "the refusal stands"
+    assert rig.told == [], "a refused default model is not a permissions failure notice"
+    assert permission_state_line(PermissionPreset.ASK, state) == (
+        "default model refused: unknown model"
+    )
+    assert "could not be given its default model: unknown model" in permissions_notice(
+        _record(), "orchard", state.failure or ""
+    )
+
+
+def _live_rig(*records: SessionRecord, session_default=None, model_defaults=_default()):
+    rig = Rig(
+        *records,
+        model_defaults=model_defaults,
+        session_model_appliers={str(LIVE_PROVIDER): session_default},
+    )
+    return rig
+
+
+async def test_a_fresh_session_addressed_agent_gets_its_default_model_once_after_permissions() -> (
+    None
+):
+    default = FakeSessionDefault()
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+    assert default.calls == [(SESSION, "second-model", "high")]
+    state = rig.bindings.states[SESSION]
+    assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
+
+
+async def test_a_resumed_session_addressed_agent_is_not_given_the_default_model() -> None:
+    default = FakeSessionDefault()
+    rig = _live_rig(_record(profile=LIVE_PROVIDER, resumed_from=THREAD), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+    assert default.calls == []
+
+
+async def test_a_session_addressed_agents_default_model_is_sent_for_its_own_configuration() -> None:
+    default = FakeSessionDefault()
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.PROVIDER_DEFAULT)
+
+    await rig.tick()
+    await rig.tick()
+
+    assert default.calls == [(SESSION, "second-model", "high")]
+    assert rig.live.calls == []
+
+
+async def test_a_refused_session_addressed_default_is_kept_and_not_retried() -> None:
+    default = FakeSessionDefault()
+    default.failures = ["bad model"]
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    state = rig.bindings.states[SESSION]
+    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}bad model"
+    assert state.applied is None
+    for _ in range(4):
+        await rig.tick()
+    assert default.calls == [(SESSION, "second-model", "high")]
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+
+
+async def test_an_agent_with_no_default_model_declared_sends_nothing() -> None:
+    async def no_default(_profile):
+        return None
+
+    rig = Rig(_record(), model_defaults=no_default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.threads[str(SESSION)] = THREAD
+
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.model_calls == []
+    assert rig.bindings.states[SESSION].applied is PermissionPreset.ASK

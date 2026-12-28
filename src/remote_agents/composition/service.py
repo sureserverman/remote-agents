@@ -102,6 +102,9 @@ from remote_agents.application.limit_stops import (
     LimitStopClassifier,
     limit_reset_reader,
 )
+from remote_agents.application.model_defaults import (
+    ModelDefault,
+)
 from remote_agents.application.owner_channel import (
     BindingNotice,
     ChannelWatch,
@@ -116,6 +119,7 @@ from remote_agents.application.permission_apply import (
     RETRY_SECONDS,
     PermissionApplyPass,
     Readiness,
+    SessionModelDefaultApplier,
     handoff_grants,
     preset_owed,
 )
@@ -1270,6 +1274,8 @@ def build_permission_apply_pass(
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
     folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
     live_appliers: Mapping[str, LivePermissions] | None = None,
+    model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
+    session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1328,6 +1334,8 @@ def build_permission_apply_pass(
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
         resolve_conversation=resolve_conversation,
+        model_defaults=model_defaults,
+        session_model_appliers=session_model_appliers,
     )
 
 

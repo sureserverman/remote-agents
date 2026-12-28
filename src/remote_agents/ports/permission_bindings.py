@@ -57,6 +57,14 @@ class PermissionBindings(Protocol):
         that failure is not about what it asks for."""
         ...
 
+    async def mark_model_failed(self, session_id: SessionId, reason: str) -> bool:
+        """Record why giving the session its default model failed, keeping what was applied.
+
+        False, and nothing written, for a session with no permission state row: an old session
+        launched before presets were applied on its server is never touched by the pass.
+        """
+        ...
+
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         """Raises `LookupError` for a session with no state: its request cannot be kept."""
         ...

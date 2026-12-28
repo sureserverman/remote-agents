@@ -305,6 +305,24 @@ async def test_a_restore_asks_for_the_earlier_preset_afresh_only_over_its_own_ch
     )
 
 
+async def test_a_default_model_failure_is_kept_without_clearing_the_applied_preset(
+    connection,
+) -> None:
+    await SQLiteSessionStore(connection).save(_record(), permissions=PermissionPreset.ASK)
+    bindings = SQLitePermissionBindings(connection)
+    await bindings.mark_applied(SESSION, PermissionPreset.ASK, "boot-1:1")
+
+    assert await bindings.mark_model_failed(SESSION, "default model: unknown model")
+    assert await bindings.state(SESSION) == PermissionState(
+        requested=PermissionPreset.ASK,
+        applied=PermissionPreset.ASK,
+        daemon="boot-1:1",
+        failure="default model: unknown model",
+    )
+    assert not await bindings.mark_model_failed(OLD, "default model: unknown model")
+    assert await bindings.state(OLD) is None
+
+
 async def test_applied_at_is_the_time_of_the_last_confirmed_apply(connection) -> None:
     stamp = datetime(2026, 11, 12, 9, 5, tzinfo=UTC)
     await SQLiteSessionStore(connection).save(_record(), permissions=PermissionPreset.ASK)

@@ -179,6 +179,29 @@ class OpenCodeControl:
         except Exception:
             return None
 
+    async def set_model_default(
+        self, session_id: SessionId, model: str, effort: str | None = None
+    ) -> str | None:
+        """Give this session its stored default model and variant once, or say why not.
+
+        `model` is the owner's `provider/model` spelling. The route is measured on 2.6.7:
+        a nested model envelope with the optional effort as `variant`. Returns None when
+        the server answered 200/204, or a short owner-readable reason on a refusal.
+        """
+        provider_id, separator, model_id = model.partition("/")
+        if not separator or not provider_id or not model_id:
+            return "its default model name needs provider/model for OpenCode"
+        target = await self._target(session_id)
+        if target is None:
+            return "its session server is not available"
+        api, conversation = target
+        if await api.session_status(conversation) != 200:
+            return "its session is not on the server yet"
+        status = await api.set_model(conversation, model_id, provider_id, variant=effort)
+        if status in (200, 204):
+            return None
+        return f"the session model was refused (status {status})"
+
     async def interrupt(self, session_id: SessionId) -> bool:
         """Interrupt the turn that is running, on the conversation this session launched.
 

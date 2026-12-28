@@ -100,6 +100,16 @@ class SQLitePermissionBindings:
             ).rowcount
         return bool(changed)
 
+    async def mark_model_failed(self, session_id: SessionId, reason: str) -> bool:
+        with self._connection:
+            changed = self._connection.execute(
+                """UPDATE session_permission_state
+                   SET failure = ?, updated_at = ?
+                   WHERE session_id = ?""",
+                (reason, self._stamp(), str(session_id)),
+            ).rowcount
+        return bool(changed)
+
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         with self._connection:
             changed = self._connection.execute(

@@ -69,6 +69,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     SharedServiceUse,
 )
+from remote_agents.application.model_defaults import model_default
 from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
@@ -98,6 +99,8 @@ from remote_agents.composition.limits_source import (
     ConfigRolloverSetting,
     limits_switch_from_config,
 )
+from remote_agents.config import read_model_default
+from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -881,6 +884,23 @@ def compose_backend(
         rollable=profiles_that_roll_over(descriptors),
         note_rollable=profiles_that_roll_over_with_a_note(descriptors),
     )
+    model_declarations = {
+        descriptor.profile_id: descriptor.model_defaults
+        for descriptor in descriptors
+        if descriptor.model_defaults is not None
+        and descriptor.model_defaults.way is ModelDefaultWay.LAUNCH
+    }
+    defaults_config = config.path or paths.config_path
+
+    async def stored_model_default(profile_id: ProfileId):
+        declaration = model_declarations.get(profile_id)
+        if declaration is None:
+            return None
+        model, effort = await asyncio.to_thread(
+            read_model_default, defaults_config, str(profile_id)
+        )
+        return model_default(declaration, model, effort)
+
     return Backend(
         permission_presets=permission_settings,
         state_events=StoreWatch(watched_paths(paths.database_path)),
@@ -899,6 +919,7 @@ def compose_backend(
             # not a name here: a profile id outside its own provider package is what
             # `test_a_provider_lives_in_one_package` refuses.
             remote_control_defaults=dict(stored_defaults),
+            model_defaults=stored_model_default,
             daemon_guards=dict.fromkeys(daemon_profiles, daemon_guard),
             before_pane=hook_roster.publish,
             after_launch=generation_binder(
