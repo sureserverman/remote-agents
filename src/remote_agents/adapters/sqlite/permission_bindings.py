@@ -151,8 +151,10 @@ class SQLitePermissionBindings:
     async def seed_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         with self._connection:
             self._connection.execute(
-                """INSERT INTO session_permission_state(session_id, requested, updated_at)
-                   VALUES (?, ?, ?)
+                """INSERT INTO session_permission_state(
+                       session_id, requested, updated_at, model_decided
+                   )
+                   VALUES (?, ?, ?, 1)
                    ON CONFLICT(session_id) DO UPDATE SET
                        requested = excluded.requested, failure = NULL,
                        updated_at = excluded.updated_at""",

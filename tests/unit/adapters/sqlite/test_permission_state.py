@@ -244,7 +244,11 @@ async def test_only_an_explicit_seed_starts_a_state_row_for_an_older_session(con
     await bindings.seed_requested(OLD, PermissionPreset.ASK)
 
     assert await bindings.state(OLD) == PermissionState(
-        requested=PermissionPreset.ASK, applied=None, daemon=None, failure=None
+        requested=PermissionPreset.ASK,
+        applied=None,
+        daemon=None,
+        failure=None,
+        model_decided=True,
     )
     assert await bindings.mark_applied(OLD, PermissionPreset.ASK, "")
     await bindings.seed_requested(OLD, PermissionPreset.FULL_ACCESS)
@@ -253,6 +257,7 @@ async def test_only_an_explicit_seed_starts_a_state_row_for_an_older_session(con
         applied=PermissionPreset.ASK,
         daemon="",
         failure=None,
+        model_decided=True,
     )
 
 

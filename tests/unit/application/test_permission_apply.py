@@ -218,6 +218,9 @@ class FakeBindings:
         self.states[session_id] = replace(self.states[session_id], model_decided=True)
         return True
 
+    async def seed_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
+        self.states[session_id] = PermissionState(preset, None, None, None, model_decided=True)
+
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         self.states[session_id] = replace(self.states[session_id], requested=preset, failure=None)
 
@@ -2036,3 +2039,18 @@ async def test_a_session_addressed_agent_with_no_default_is_decided_too() -> Non
     await rig.tick()
     await rig.tick()
     assert default.calls == []
+
+
+async def test_a_seeded_legacy_session_is_not_given_the_default_model() -> None:
+    """A pre-0.102.0 session gets a seeded row on its first live permission change; that row is
+    already model-decided, so Settings must not change the running conversation's model."""
+    default = FakeSessionDefault()
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    await rig.bindings.seed_requested(SESSION, PermissionPreset.ASK)
+
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)]
+    assert default.calls == []
+    assert rig.bindings.states[SESSION].model_decided is True
