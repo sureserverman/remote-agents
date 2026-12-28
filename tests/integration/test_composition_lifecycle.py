@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 
 import pytest
@@ -432,8 +433,13 @@ async def test_the_permission_pass_is_wired_beside_the_binder(tmp_path, monkeypa
     assert await apply_pass._model_defaults(ProfileId("opencode")) == ModelDefault(
         "proof/second", None
     ), "the after-launch resolver reads OpenCode's stored default"
-    assert "opencode" in apply_pass._session_model_appliers
-    assert callable(getattr(apply_pass._session_model_appliers["opencode"], "set_model_default"))
+    if shutil.which("opencode") is not None:
+        assert "opencode" in apply_pass._session_model_appliers
+        assert callable(
+            getattr(apply_pass._session_model_appliers["opencode"], "set_model_default")
+        )
+    else:
+        assert apply_pass._session_model_appliers == {}
     assert isinstance(apply_pass._bindings, SQLitePermissionBindings)
     assert apply_pass._bound == composition.thread_binder.wait_bound
     assert apply_pass._unbound is not None
