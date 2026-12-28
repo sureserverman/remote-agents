@@ -1,0 +1,50 @@
+
+  /t/opencode/grok-remote-measure-final                                                         0 / 256k │ [Dashboard]
+
+
+                        ┌─ Remote Control ─────────────────────────────────────────────── [✗] ─┐
+                        │                                                                      │
+                        │   This computer ──────────────────────────────────────────────────   │
+                        │   Remote Control    Paused                                           │
+                        │   Computer name     <this host's name>                               │
+                        │   Target            xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx             │
+                        │                                                                      │
+                        │   Controlling this computer ──────────────────────────────────────   │
+                        │   No device is paired or asking to pair                              │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+                        │                                                                      │
+  ╭─────────────────────│  ↑↓ move  |  Enter resume  |  x remove  |  r refresh  |  Esc close   │─────────────────────╮
+  │ ❯                   └──────────────────────────────────────────────────────────────────────┘                     │
+  ╰────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                                        [unified]
+

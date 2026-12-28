@@ -1,0 +1,69 @@
+# Acceptance: Grok's Remote Control panel (2026-12-28)
+
+Backlog-sweep Sub-plan 6, Task 1.1. Real Grok Build 2.0.25 on the owner's login, in a throwaway
+folder on a private tmux server. The switch was turned on only for the captures and is off at the
+end.
+
+Verdict (switch): the panel is a switch on the Remote Control row; Enter turns it on from Off, and while it is on the row reads Connected with a Target id and the footer `↑↓ move | Enter pause | x remove | r refresh | Esc close`; Enter pauses it (Paused, `Enter resume`), and x then Enter remove returns it to Off (`Enter turn on`)
+Verdict (across windows): while the first Grok still has it on, a second Grok reads `On in another Grok window` with `t take over`; after the first has ended, a new Grok reads Connected; after the remove, a new Grok reads Off
+Verdict (first start in a new folder): Grok asks `Do you trust the contents of this directory?` (`Yes, proceed  y`, `No, quit  n`); there is no separate workspace question, and the composer names the folder
+Verdict (menu): `/remote` is a one-entry command menu, drawn one column left, showing `Control this computer from your phone`
+Switch after the measurement: Off
+Not measured: a device asking to pair (Task 1.2); what pause or remove does to a paired device; whether a first start in a folder trusted by the owner asks the trust question; any version other than Grok Build 2.0.25
+
+## What was done
+
+- **Grok Build 2.0.25** (`cursor-agent --version`: `grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]`),
+  with the owner's own `HOME` and login, in `/tmp/opencode/grok-remote-measure-final`, on the
+  private tmux server made by `scripts/dev/drill_tmux.sh`. The window was 120×50 columns.
+- `GROK_CLAUDE_HOOKS_ENABLED=0`, `GROK_DISABLE_AUTOUPDATER=1` and `NO_OPEN_BROWSER=1` were set;
+  no prompt was sent and no turn was run. Grok's `session.sqlite` was not opened by this project.
+- `/remote` was typed character by character into the empty composer, Enter was pressed on the
+  one-entry menu, and the panel was read at each step. Only the keys the panel's own footer named
+  were pressed.
+- The fresh folder asked the trust question; it was answered `y` for the measurement and the
+  entry was taken out of `~/.grok/trusted_folders.toml` afterwards. The throwaway folder remains
+  in Grok's own recent Remote Control workspaces list, as older drills' folders do.
+- `~/.grok/config.toml` held `permission_mode = "auto"` before the measurement and the same after
+  it. No `[ui] permission_mode` was written.
+
+The saved screens are under `tests/fixtures/grok_migration/remote_*_120.txt`. The computer's name
+is replaced by `<this host's name>` and the Target id by `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+
+## The panel and its footer
+
+| State | Remote Control row | Footer | Notes |
+|---|---|---|---|
+| Off | `Off` | `↑↓ move  \|  Enter turn on  \|  r refresh  \|  Esc close` | `No device is paired or asking to pair` |
+| Connected | `Connected` | `↑↓ move  \|  Enter pause  \|  x remove  \|  r refresh  \|  Esc close` | adds `Target` and `Pair from Grok Build on your phone` |
+| Paused | `Paused` | `↑↓ move  \|  Enter resume  \|  x remove  \|  r refresh  \|  Esc close` | Enter resumes |
+| On in another Grok window | `On in another Grok window` | `↑↓ move  \|  Enter pause  \|  t take over  \|  x remove  \|  r refresh  \|  Esc close` | while the first Grok has it on; the footer wraps onto two rows |
+
+The second row is `Computer name` followed by the host's name; Enter renames it. With the switch
+on the panel shows a `Target` line with an id and, under `Controlling this computer`, either
+`No device is paired or asking to pair` and `Pair from Grok Build on your phone`, or
+`Reading the devices…` while the second Grok is still loading the list.
+
+Turning it off is `x` then Enter on the confirmation:
+
+```text
+   Are you sure?     Remove this computer
+   Computer name     <this host's name>
+   Target            xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+   Resets pairing    It returns as a new computer
+```
+
+with the footer `Enter remove  |  Esc cancel`. Enter remove returns the panel to Off immediately,
+with `Enter turn on` back in the footer. A Grok started afterwards also reads Off.
+
+## Files
+
+- `tests/fixtures/grok_migration/remote_trust_120.txt` — the fresh-folder trust question.
+- `tests/fixtures/grok_migration/remote_menu_120.txt` — the one-entry `/remote` menu.
+- `tests/fixtures/grok_migration/remote_off_120.txt` — the panel before turning it on.
+- `tests/fixtures/grok_migration/remote_connected_120.txt` — after Enter turned it on.
+- `tests/fixtures/grok_migration/remote_other_window_120.txt` — a second Grok while the first is on.
+- `tests/fixtures/grok_migration/remote_after_first_ended_120.txt` — a new Grok after the first ended.
+- `tests/fixtures/grok_migration/remote_paused_120.txt` — after Enter paused it.
+- `tests/fixtures/grok_migration/remote_remove_confirm_120.txt` — after x asked to remove it.
+- `tests/fixtures/grok_migration/remote_off_after_remove_120.txt` — after Enter remove turned it off.
