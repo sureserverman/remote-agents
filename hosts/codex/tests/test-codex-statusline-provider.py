@@ -23,6 +23,10 @@ from pathlib import Path
 # goes in one folder that is removed at exit.
 os.environ["TMPDIR"] = tempfile.tempdir = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, tempfile.tempdir, ignore_errors=True)
+# The provider keeps each project's plan view in the cache folder: a scratch one here.
+CACHE = Path(tempfile.tempdir) / "cache"
+os.environ["XDG_CACHE_HOME"] = str(CACHE)
+sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve()
 REPO = next(d for d in HERE.parents if (d / "core").is_dir() and (d / "hosts").is_dir())
@@ -109,7 +113,17 @@ def texts(node):
     return ""
 
 
+def call(name, args, rid=2):
+    return {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": name, "arguments": args}}
+
+
+def views():
+    """Every plan view in the scratch cache folder."""
+    return sorted(CACHE.glob("staged-planning/plan-view/*/plan-view.md"))
+
+
 def load_provider():
+    sys.path.insert(0, str(PROVIDER.parent))
     spec = importlib.util.spec_from_file_location("statusline_provider", PROVIDER)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -128,9 +142,10 @@ def main():
                                    {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
         tools = replies.get(1, {}).get("result", {}).get("tools", [])
         eps = [e for t in tools for e in ((t.get("_meta") or {}).get("openai/ui") or {}).get("entrypoints", [])]
-        check("tools/list advertises one statusline entrypoint",
-              len(tools) == 1 and tools[0].get("title") == "Plan progress"
-              and eps == [{"type": "statusline", "resourceUri": URI}]
+        check("tools/list holds one statusline entrypoint, Plan progress, and the plan_view tool",
+              [t.get("name") for t in tools] == ["plan_progress", "plan_view"]
+              and tools[0].get("title") == "Plan progress" and "_meta" not in tools[1]
+              and tools[1].get("inputSchema", {}).get("required") == ["cwd"] and eps == [{"type": "statusline", "resourceUri": URI}]
               and len(lines) == 2,
               f"tools {tools!r}, {len(lines)} lines on stdout for 2 requests")
 
@@ -157,6 +172,29 @@ def main():
               isinstance(t, dict) and "1/2 (50%)" in shown and "T1.2" in shown and "█" in shown,
               f"tree {t!r}")
         check("a read answers inside Codex's 5-second deadline", took < 5, f"took {took:.1f} s")
+
+        # The plan view file follows the run through the same reads.
+        first = views()
+        body = first[0].read_text() if first else ""
+        check("a read for a project with a run leaves its plan view, holding the run's tasks",
+              len(first) == 1 and "- ✔ 1.1 First" in body and "- **▶ ○ 1.2 Second**" in body, f"{first}: {body}")
+        plan_file = repo / "docs" / "plans" / "2026-12-11-provider-plan.md"
+        # One server, two reads, the tick between them, as a session sees it.
+        server = subprocess.Popen([sys.executable, "-u", str(PROVIDER)], stdin=subprocess.PIPE, cwd=PLUGIN,
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            for rid, body in ((2, PLAN), (3, PLAN.replace("[ ]", "[x]", 1))):
+                plan_file.write_text(body)
+                server.stdin.write(json.dumps(read(repo, rid=rid)) + "\n")
+                server.stdin.flush()
+                server.stdout.readline()
+        finally:
+            server.stdin.close()
+            server.wait(timeout=10)
+            server.stdout.close()
+        body = first[0].read_text() if first else ""
+        check("a later read of the same server shows a tick", "✔ 1.2 Second" in body, body)
+        plan_file.write_text(PLAN)
 
         # A row is the renderer's own text line: same characters, same colours.
         # HOME is the scratch folder, as in converse(home=tmp): the owner's own records
@@ -221,6 +259,33 @@ def main():
               2 in replies and replies[2].get("result") is not None and tree(replies[2]) is None,
               f"reply {replies.get(2)!r}")
 
+        views_before = views()
+        converse([init, read(empty)])
+        check("a read for a project with no plan and no view writes none", views() == views_before,
+              f"{views()} after {views_before}")
+        replies, _ = converse([init, call("plan_view", {"cwd": str(empty)})])
+        new = [v for v in views() if v not in views_before]
+        said = "".join(c.get("text", "") for c in (replies[2].get("result") or {}).get("content", []))
+        check("plan_view writes the project's view and returns its path and a Markdown link to it",
+              len(new) == 1 and said.splitlines()[:1] == [str(new[0])] and f"[plan-view.md]({new[0]})" in said
+              and new[0].read_text().startswith("No plan in flight.") and not replies[2]["result"].get("isError"),
+              f"new {new}, reply {replies.get(2)!r}")
+        if new:
+            new[0].write_text("old")
+            converse([init, read(empty)])
+            check("once a project has a view, a read with no plan keeps it current",
+                  new[0].read_text().startswith("No plan in flight."), new[0].read_text())
+        bad = [converse([init, call("plan_view", a)])[0].get(2, {}) for a in
+               ({"cwd": str(tmp / "gone")}, {"cwd": "relative"}, {}, {"cwd": 3})]
+        check("plan_view on a folder that is not there says so as a tool error",
+              all((r.get("result") or {}).get("isError") is True for r in bad), f"{bad!r}")
+        spaced = tmp / "a cache (1)"
+        os.environ["XDG_CACHE_HOME"] = str(spaced)
+        replies, _ = converse([init, call("plan_view", {"cwd": str(empty)})])
+        os.environ["XDG_CACHE_HOME"] = str(CACHE)
+        said = "".join(c.get("text", "") for c in (replies[2].get("result") or {}).get("content", []))
+        check("a path with spaces makes a link that still parses", f"[plan-view.md](<{spaced}/" in said, said)
+
         # Codex's own line comes first, as Codex drew it; the bar follows.
         replies, _ = converse([init, read(repo, snapshot=SNAPSHOT)], home=tmp)
         t = tree(replies[2]) if 2 in replies and "result" in replies[2] else None
@@ -277,8 +342,8 @@ def main():
               modes == ["Approve for me", "never"], f"drew {modes!r}")
 
         mod = load_provider()
-        mod.groups_for = lambda cwd: [{"name": f"plan {i}", "done": 1, "total": 2,
-                                       "tail": "· S1 · T1.2 Second"} for i in range(40)]
+        mod.document_for = lambda cwd: {"groups": [{"name": f"plan {i}", "done": 1, "total": 2,
+                                                    "tail": "· S1 · T1.2 Second"} for i in range(40)]}
         many = dict(SNAPSHOT, config={"statusline_items": [i for i in ITEMS] * 3})
         many["thread"] = dict(SNAPSHOT["thread"], workspace={"cwd": str(repo)})
         many["app"] = {"cli_version": "0.178.0"}

@@ -2,8 +2,8 @@
 """statusline-provider — the plan progress bar as a Codex status-line provider.
 
 Codex's footer ("Custom status line", experimental) takes its content from a stdio MCP
-server the user picks in /statusline. This is that server: one tool, `Plan progress`,
-whose `statusline` entrypoint Codex reads with `resources/read`, sending the displayed
+server the user picks in /statusline. This is that server. Its tool `Plan progress` is the
+one whose `statusline` entrypoint Codex reads with `resources/read`, sending the displayed
 thread's snapshot. A provider replaces Codex's own status line, so the provider draws
 that line first: the items in the user's `tui.status_line`, which the snapshot lists in
 config.statusline_items, in the words and colours Codex uses (measured on codex-cli
@@ -13,6 +13,10 @@ stage and task, in the same colours), from plan-progress.py, the renderer every 
 ships. An item the snapshot and git cannot supply is left out; task-progress is
 one, since Codex does not send its task list. No items and no plan returns a null tree,
 which clears the footer.
+
+Each read also keeps the plan view current: the whole plan as a Markdown file the user can
+open in Codex's sidebar (plan_view_file.py). The tool `plan_view` writes that file and
+returns its path, for a session where Plan progress is not the status line.
 
 Protocol: one JSON-RPC message per line on stdin and stdout, standard library only.
 Nothing but replies goes to stdout.
@@ -32,17 +36,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RENDERER = ROOT / "skills" / "executing-plans" / "scripts" / "plan-progress.py"
+from plan_view_file import document_for, view_path, write_view
+
 URI = "ui://planning/plan-progress"
 STATE_KEY = "com.openai/codex-statusline-state"
 # The oldest Codex whose tree is known to take what a row uses (`#RRGGBB` colours and
 # text.preserveWhitespace, read from the 0.178.0 and 0.179.0 binaries' own reference);
 # an older or unnamed one gets a string.
 MIN_VERSION = (0, 178, 0)
-# plan-progress.py waits up to 3 s for a slow records home before drawing without it
-# (CHILD_DEADLINE_S); 4 s leaves it that and start-up, inside Codex's 5 s per read.
-RENDER_TIMEOUT = 4.0
 # Codex refuses a tree over 256 nodes. node_count() counts strings too, so the plan
 # rows are cut to what fits under the item line.
 MAX_NODES = 256
@@ -62,6 +63,16 @@ TOOL = {
     "inputSchema": {"type": "object", "properties": {}},
     "_meta": {"openai/ui": {"entrypoints": [{"type": "statusline", "resourceUri": URI}]}},
 }
+VIEW_TOOL = {
+    "name": "plan_view",
+    "title": "Plan view",
+    "description": "Write the whole plan in flight in a project (stages, tasks, sub-plans) to a Markdown file "
+                   "and return its path and a link, for the user to open in Codex's sidebar.",
+    "inputSchema": {"type": "object", "required": ["cwd"], "properties": {
+        "cwd": {"type": "string", "description": "The project's folder, as an absolute path."}}},
+    # It replaces one file of its own in the cache folder, so Codex need not ask first.
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+}
 LAST = {}
 
 
@@ -76,20 +87,29 @@ def version_tuple(v):
         return None
 
 
-def groups_for(cwd):
-    """plan-progress.py --json's groups for `cwd`, or None when the call fails."""
+def keep_view(cwd, doc):
+    """Rewrite the project's plan view from `doc`; with no plan in flight, only one already there."""
     try:
-        r = subprocess.run([sys.executable, str(RENDERER), "--json"],
-                           input=json.dumps({"cwd": cwd}), capture_output=True, text=True,
-                           timeout=RENDER_TIMEOUT, cwd=cwd)
+        if doc.get("groups") or view_path(cwd).is_file():
+            write_view(cwd, doc)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    if r.returncode != 0:
-        return None
-    try:
-        return json.loads(r.stdout or "{}").get("groups") or []
-    except ValueError:
-        return None
+        pass
+
+
+def plan_view(cwd):
+    """The plan_view tool's result: the view file's path and a link to it."""
+    problem = path = None
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+        problem = "cwd must be the absolute path of the project's folder"
+    else:
+        doc = document_for(cwd)
+        path = write_view(cwd, doc) if doc is not None else None
+        if path is None:
+            problem = "the plan could not be read" if doc is None else "the view file could not be written"
+    if problem:
+        return {"content": [{"type": "text", "text": f"No plan view: {problem}."}], "isError": True}
+    target = f"<{path}>" if re.search(r"[\s()]", str(path)) else path
+    return {"content": [{"type": "text", "text": f"{path}\n\n[{path.name}]({target})"}]}
 
 
 def node_count(node):
@@ -281,10 +301,12 @@ def render(state):
     line = items_line(state, cwd)
     if cwd is None:
         return line
-    groups = groups_for(cwd)
-    if groups is None:
+    doc = document_for(cwd)
+    if doc is None:
         rows = LAST.get(cwd, [])
     else:
+        keep_view(cwd, doc)
+        groups = doc.get("groups") or []
         rows = [row(g) for g in groups[:MAX_ROWS]]
         # Room for the column, the item line and a "+N more plans" row.
         budget = MAX_NODES - 1 - node_count(line) - 3
@@ -308,8 +330,10 @@ def respond(method, params):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [TOOL]}
+        return {"tools": [TOOL, VIEW_TOOL]}
     if method == "tools/call":
+        if params.get("name") == VIEW_TOOL["name"]:
+            return plan_view((params.get("arguments") or {}).get("cwd"))
         if params.get("name") != TOOL["name"]:
             raise ValueError("unknown tool")
         return {"content": [{"type": "text", "text": "Pick Plan progress in /statusline."}]}
