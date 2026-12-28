@@ -9,7 +9,8 @@ out: plugins/codex/planning
 # evidence/2026-12-10-statusline-surfaces.txt.
 install_shape:
   statusline_provider:
-    # "Custom status line": `codex features enable tui_extensions_statusline`; off by default.
+    # "Custom status line": on by default from 0.178.0 (stable there, an experiment that had to
+    # be turned on in 0.177.3: codex-rs/features at both tags; measured on 0.180.0).
     feature: tui_extensions_statusline
     # Written by /statusline's picker, and selecting the provider when written by hand.
     config_key: tui.status_line_provider = { server, tool }
@@ -160,10 +161,10 @@ features:
     note: 'the run state is kept in the git folder (plan-state-runs), which the workspace-write sandbox keeps read-only, so each change asks for approval; a linked worktree has two such folders and writable_roots must list both; a records home outside the project is read-only until writable_roots lists it, and is skipped when it does not exist (codex-cli 0.179.0, folders measured with `codex sandbox`). Codex''s docs say a hook runs only once trusted, and again after it changes. scripts/host-check.py says at Preflight what holds in the session'
   - id: statusline
     status: equivalent
-    note: 'experimental: the plugin''s MCP server scripts/statusline-provider.py draws the bar in Codex''s footer once the user runs `codex features enable tui_extensions_statusline` ("Custom status line") and picks the provider Plan progress in /statusline; the footer keeps the user''s status-line items above the bar, all but task-progress; each plan row is the status line''s own text and colours (the tree glyph under a master, the names on one column, the 20-cell bar), kept by text.preserveWhitespace and `#RRGGBB` colours; it needs codex-cli 0.178.0 or later'
+    note: 'the plugin''s MCP server scripts/statusline-provider.py draws the bar in Codex''s footer once the user picks the provider Plan progress in /statusline (Codex''s custom status line is on by default from 0.178.0, measured on 0.180.0); the footer keeps the user''s status-line items above the bar, all but task-progress; each plan row is the status line''s own text and colours (the tree glyph under a master, the names on one column, the 20-cell bar), kept by text.preserveWhitespace and `#RRGGBB` colours; it needs codex-cli 0.178.0 or later'
   - id: band-pane-mod
-    status: absent
-    note: 'no band or plan pane: they are a Claude Code mod, and Codex has no such surface'
+    status: equivalent
+    note: 'probe: codex-sidebar-probe.py,test-codex-plan-view.py — the whole plan is a Markdown file, plan-view.md in the user''s cache folder, shown in Codex''s own sidebar: the row of every plan in flight, a master''s register, each stage with its gate count and each task with its mark. The run''s first report links it and the user opens it with Ctrl+X then t; asked to show the plan, a model opens it with open_in_codex, as a snapshot until the user presses Enter on the tab (one signed-in run on 0.180.0). It follows the run only while Plan progress is the status line, whose reads rewrite the file; otherwise it is written when the plan_view tool is called. The sidebar sits beside the chat from 100 columns. The footer bar is the band; the list of dispatched agents is not drawn'
   - id: design-sync
     status: equivalent
     note: 'a local handoff pack only; Codex has no design tool to read from'

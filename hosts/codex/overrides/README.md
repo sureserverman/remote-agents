@@ -111,14 +111,22 @@ unreachable records home stops the skill and creates nothing. Plans go to
 
 ## What differs from the Claude Code build
 
-The progress bar is an experimental footer provider: run
-`codex features enable tui_extensions_statusline`, then pick **Plan progress** in
-`/statusline` (codex-cli 0.178.0 or later). A provider replaces Codex's own status line,
+The progress bar is a footer provider: pick **Plan progress** in `/statusline` (codex-cli
+0.178.0 or later). A provider replaces Codex's own status line,
 so this one draws your `tui.status_line` items first, in Codex's words, and puts one bar
 per plan under them, the same rows as in Claude Code's status line. `task-progress` is the one item it cannot draw: Codex does not send
-its task list. There is no band or plan pane and no slash
-command: Codex has no surface for a plugin's panes. A design handoff
-is read from a local export only. Context use is read from Codex's session rollout. The
+its task list.
+
+The whole plan opens in Codex's sidebar, as the file `plan-view.md`: every plan in flight, a
+master's sub-plans, each stage with its gate count and each task with its mark. A run's first
+report links the file. To open it, press `Ctrl+X`, then `t`, move down to `plan-view.md` and
+press Enter. Or ask Codex to show the plan; the tab it opens is a snapshot until you focus it
+(`Ctrl+X`, then `s`) and press Enter. The sidebar sits beside the chat in a terminal of 100
+columns or more. The file follows the run only while **Plan progress** is your status line;
+otherwise it shows the plan as it was when you last asked for it. It is kept in
+`~/.cache/staged-planning/plan-view/`, one folder per project, and is safe to delete.
+
+There is no slash command. A design handoff is read from a local export only. Context use is read from Codex's session rollout. The
 repository's `docs/host-matrix.md` lists every feature's status on each host.
 
 ## License
