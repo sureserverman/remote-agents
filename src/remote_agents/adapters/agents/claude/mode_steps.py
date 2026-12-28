@@ -1,0 +1,295 @@
+"""Claude's permission modes read from the pane and changed by guarded Shift+Tab steps.
+
+Measured on Claude Code 2.1.358 (`docs/acceptance-claude-mode-steps.md`, screens in
+`tests/fixtures/claude_modes/`):
+
+- Ask (`--permission-mode default`) draws `manual mode on`; Approve for me
+  (`--permission-mode auto`) draws `auto mode on`; Full access
+  (`--permission-mode bypassPermissions`) draws `bypass permissions on`, after its startup
+  warning dialog.
+- Shift+Tab cycles manual -> accept edits -> plan -> auto -> manual. Bypass permissions is in
+  the cycle only on a session started with Full access, between plan and auto; it is not in an
+  Ask or Approve for me session's cycle. The live choices are Ask and Approve for me (OD-2);
+  Full access stays launch-only.
+- Shift+Tab changes the mode over a running turn and over a draft, and does nothing over a
+  permission dialog (which draws no mode line).
+
+The stepper reads the mode before the first press and after each press, presses one key through
+`AskPane.press_when` only on an idle pane whose mode line it just read, passes modes that edit
+without asking, and never ends on one. An unknown mode label is stepped back to the starting
+mode and reported as a failure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from typing import Protocol
+
+from remote_agents.domain.models import SessionId
+from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
+
+LIVE_CHOICES = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
+#: How long to let the mode line redraw after one Shift+Tab before reading it again.
+STEP_SETTLE_SECONDS = 0.4
+#: One full cycle is at most five modes; one more press detects a cycle that does not hold.
+MAX_PRESSES = 6
+#: Bound on stepping back to the starting mode after an unknown label.
+MAX_RESTORE_PRESSES = 6
+
+
+class ClaudeMode(StrEnum):
+    """Every mode line Claude 2.1.358 was measured to draw."""
+
+    MANUAL = "manual mode on"
+    ACCEPT_EDITS = "accept edits on"
+    PLAN = "plan mode on"
+    AUTO = "auto mode on"
+    BYPASS = "bypass permissions on"
+
+
+_MODE_BY_LABEL = {mode.value: mode for mode in ClaudeMode}
+_TARGET = {
+    PermissionPreset.ASK: ClaudeMode.MANUAL,
+    PermissionPreset.APPROVE_FOR_ME: ClaudeMode.AUTO,
+}
+
+_ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+#: The mode line is the last drawn line: `⏸ manual mode on · ...` or
+#: `⏵⏵ accept edits on (shift+tab to cycle) · ...`. The label of an unknown mode still has this
+#: shape, so it can be told from a screen with no mode line at all.
+_MODE_LINE = re.compile(r"^\s*(?:⏸|⏵⏵)\s+(?P<label>[A-Za-z][A-Za-z ]*? on)(?:\s|$)")
+_RULE = re.compile(r"^\s*─{10,}")
+_BUSY = re.compile(r"^[✻✽✶✳✢·*] \S.*…")
+
+
+class ModePane(Protocol):
+    """What the stepper needs of a session's pane."""
+
+    async def shows_dialog(self, session_id: SessionId) -> bool | None: ...
+
+    async def screen(self, session_id: SessionId) -> str | None: ...
+
+    async def press_when(
+        self, session_id: SessionId, key: str, allowed: Callable[[str], bool]
+    ) -> bool: ...
+
+
+def _plain(screen: str) -> str:
+    return _ESCAPE.sub("", screen)
+
+
+def _mode_line(screen: str) -> tuple[str | None, str]:
+    """The label of the last drawn mode line and that line, or `(None, last line)`."""
+    lines = [line.rstrip() for line in _plain(screen).splitlines() if line.strip()]
+    if not lines:
+        return None, ""
+    last = lines[-1]
+    found = _MODE_LINE.match(last)
+    return (found["label"], last) if found is not None else (None, last)
+
+
+def read_mode(screen: str) -> ClaudeMode | None:
+    """The mode this screen's bottom mode line names, or None when it has none we know."""
+    label, _ = _mode_line(screen)
+    return None if label is None else _MODE_BY_LABEL.get(label)
+
+
+def _screen_refusal(screen: str) -> str | None:
+    """Why this screen may not take a mode-step key, or None for an idle empty composer."""
+    label, mode_line = _mode_line(screen)
+    if label is None:
+        return "its mode line could not be read"
+    if "esc to interrupt" in mode_line:
+        return "a turn is running"
+    lines = [line.rstrip() for line in _plain(screen).splitlines()]
+    rules = [at for at, line in enumerate(lines) if _RULE.match(line)]
+    if len(rules) < 2:
+        return "the pane is not on Claude's composer"
+    top, bottom = rules[-2], rules[-1]
+    for line in lines[max(0, top - 8) : top]:
+        if _BUSY.match(line):
+            return "a turn is running"
+    between = [line for line in lines[top + 1 : bottom] if line.strip()]
+    if not between:
+        return "the pane is not on Claude's composer"
+    composer = between[0].strip()
+    if not composer.startswith("❯"):
+        return (
+            "the composer holds a draft"
+            if composer.startswith("!")
+            else "the pane is not on Claude's composer"
+        )
+    draft = composer[1:].strip()
+    rest = "\n".join(line.strip() for line in between[1:] if line.strip()).strip()
+    if draft or rest:
+        return "the composer holds a draft"
+    return None
+
+
+async def _pane_idle(pane: ModePane, session_id: SessionId) -> bool | None:
+    """The runtime's own idle judgement when the pane offers one, else None for the screen parse."""
+    reading = getattr(pane, "pane_idle", None)
+    if not callable(reading):
+        return None
+    try:
+        return bool(await reading(session_id))
+    except Exception:
+        return False
+
+
+async def _read_idle(pane: ModePane, session_id: SessionId) -> tuple[ClaudeMode | None, str | None]:
+    if await pane.shows_dialog(session_id) is True:
+        return None, "a dialog is showing"
+    screen = await pane.screen(session_id)
+    if screen is None:
+        return None, "its pane could not be read"
+    label, _line = _mode_line(screen)
+    if label is None:
+        return None, "its mode line could not be read"
+    mode = _MODE_BY_LABEL.get(label)
+    if mode is None:
+        return None, f"the mode line showed a mode this service does not know: {label}"
+    idle = await _pane_idle(pane, session_id)
+    if idle is False:
+        return None, _screen_refusal(screen) or "the pane is not idle"
+    if idle is None:
+        refusal = _screen_refusal(screen)
+        if refusal is not None:
+            return None, refusal
+    return mode, None
+
+
+def _allowed(expected: str) -> Callable[[str], bool]:
+    """One key may land only on the same mode line, with no turn running."""
+
+    def accepted(capture: str) -> bool:
+        label, line = _mode_line(capture)
+        return label == expected and "esc to interrupt" not in line
+
+    return accepted
+
+
+async def _restore(
+    pane: ModePane,
+    session_id: SessionId,
+    start: ClaudeMode,
+    current_label: str,
+    sleep: Callable[[float], Awaitable[None]],
+) -> bool:
+    """Step Shift+Tab until the starting mode line is drawn again."""
+    for _ in range(MAX_RESTORE_PRESSES):
+        screen = await pane.screen(session_id)
+        if screen is None:
+            return False
+        label, _line = _mode_line(screen)
+        if label is None:
+            return False
+        if _MODE_BY_LABEL.get(label) is start:
+            return True
+        expected = label
+        if not await pane.press_when(session_id, "BTab", _allowed(expected)):
+            return False
+        await sleep(STEP_SETTLE_SECONDS)
+        screen = await pane.screen(session_id)
+        if screen is None:
+            return False
+        label, _line = _mode_line(screen)
+        if label is None:
+            return False
+        if _MODE_BY_LABEL.get(label) is start:
+            return True
+    return False
+
+
+async def step_to_mode(
+    pane: ModePane,
+    session_id: SessionId,
+    preset: PermissionPreset,
+    *,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> LivePermissionOutcome:
+    """Change `session_id`'s Claude mode to `preset` by guarded Shift+Tab steps."""
+    preset = PermissionPreset(preset)
+    target = _TARGET.get(preset)
+    if target is None:
+        return LivePermissionOutcome.refused(
+            "that choice is not a live Claude choice", retryable=False
+        )
+    mode, problem = await _read_idle(pane, session_id)
+    if mode is None:
+        return LivePermissionOutcome.refused(problem or "its pane could not be read")
+    if mode is target:
+        return LivePermissionOutcome.done()
+    start = mode
+    current = mode
+    for _ in range(MAX_PRESSES):
+        screen = await pane.screen(session_id)
+        if screen is None:
+            return LivePermissionOutcome.refused("its pane could not be read")
+        label, line = _mode_line(screen)
+        if label is None:
+            return LivePermissionOutcome.refused("its mode line could not be read")
+        if "esc to interrupt" in line:
+            return LivePermissionOutcome.refused("a turn is running")
+        idle = await _pane_idle(pane, session_id)
+        if idle is False:
+            return LivePermissionOutcome.refused(_screen_refusal(screen) or "the pane is not idle")
+        if idle is None:
+            refusal = _screen_refusal(screen)
+            if refusal is not None:
+                return LivePermissionOutcome.refused(refusal)
+        if not await pane.press_when(session_id, "BTab", _allowed(label)):
+            return LivePermissionOutcome.refused("the pane changed before the key could be sent")
+        await sleep(STEP_SETTLE_SECONDS)
+        screen = await pane.screen(session_id)
+        if screen is None:
+            return LivePermissionOutcome.refused("its pane could not be read")
+        label, line = _mode_line(screen)
+        if label is None:
+            return LivePermissionOutcome.refused("its mode line could not be read")
+        new_mode = _MODE_BY_LABEL.get(label)
+        if new_mode is None:
+            restored = await _restore(pane, session_id, start, label, sleep)
+            reason = f"the mode line showed a mode this service does not know: {label}"
+            if not restored:
+                reason += "; it could not be stepped back"
+            return LivePermissionOutcome.refused(reason, retryable=False)
+        if new_mode is target:
+            return LivePermissionOutcome.done()
+        if new_mode is start:
+            return LivePermissionOutcome.refused(
+                f"the mode did not reach {target.value}", retryable=False
+            )
+        if new_mode is current:
+            return LivePermissionOutcome.refused("the mode did not change after Shift+Tab")
+        current = new_mode
+    return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
+
+
+class ClaudeLivePermissions:
+    """Claude's live choices and their guarded Shift+Tab applier."""
+
+    choices = LIVE_CHOICES
+
+    def __init__(
+        self,
+        context: LivePermissionsContext,
+        *,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._context = context
+        self._sleep = sleep
+
+    async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
+        if PermissionPreset(preset) not in self.choices:
+            return LivePermissionOutcome.refused(
+                "that choice is not a live Claude choice", retryable=False
+            )
+        pane = self._context.pane
+        if pane is None:
+            return LivePermissionOutcome.refused("its pane is not available", retryable=False)
+        return await step_to_mode(pane, session_id, preset, sleep=self._sleep)

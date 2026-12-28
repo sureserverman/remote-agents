@@ -145,7 +145,8 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
     ("press_when", "(key,)"): (
         "still_shown",
         "still_shown",
-        "anything but the permission card the owner was shown, whole and unchanged, as the agent's "
+        "anything but the permission card the owner was shown (an ask card), or the same idle "
+        "mode screen the mode stepper just read (Shift+Tab), whole and unchanged, as the agent's "
         "own vertical reads it (one key, so nothing is ever sent after the first)",
     ),
     ("_interrupt_running_turn", "interrupt"): (
