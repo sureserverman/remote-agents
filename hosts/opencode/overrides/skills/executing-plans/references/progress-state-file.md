@@ -123,6 +123,13 @@ ensure `.claude/plan-progress.json` is gitignored (append it if the repo doesn't
 ignore it). For a master plan, the
 state file always points at the **sub-plan** currently executing.
 
-**Not shipped here:** the status-line installer and chain script, the Claude Code band and
-`/plan-view`, and the live-window sidecar `.claude/plan-context.json` that only the Claude
+**The plan view.** In a session the person types `/plan-view` (or picks "Plan view" in the
+command palette) to open the whole plan in a panel beside the chat: every plan in flight, a
+master's sub-plans, each stage with its gate count, each task with its mark and `▶` on the one
+the run is on. It redraws with the bar, from the same file and the plan. `/plan-view` again, or
+`q` in the panel, closes it; the host's `<leader>right` puts the keyboard in it to scroll. Only
+the person opens it: no tool call does.
+
+**Not shipped here:** the status-line installer and chain script, the Claude Code band, and
+the live-window sidecar `.claude/plan-context.json` that only the Claude
 Code planning mod writes. The bar needs only the `plugins` entry above.
