@@ -3,9 +3,10 @@
 ## 6.1.0 — 2026-12-28
 
 - **The whole plan opens beside the chat on OpenCode, Pi and Codex.** Until now only Claude
-  Code had it. Each view lists every plan in flight, a master's sub-plans, each stage with
-  its gate count and each task with its mark, and shows a ticked task within a few seconds.
-  It opens only when you ask. Grok and Antigravity keep the progress bar.
+  Code had it. Each view lists every plan in flight, then one plan's stages with their gate
+  counts and its tasks with their marks, and shows a ticked task within a few seconds. A
+  master's sub-plans are listed too; in Pi, pick the master's row to see them. A view opens
+  only when you ask. Grok and Antigravity keep the progress bar.
 - **OpenCode: `/plan-view`** opens and closes a panel in a session. The prompt keeps the
   keyboard; `Ctrl+X`, then `→` moves it to the panel to scroll. In a terminal narrower than
   108 columns the panel fills the screen and `q` closes it. Measured on OpenCode

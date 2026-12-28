@@ -38,9 +38,10 @@ function stageRows(stages: any[], current: string | null, colour: string | undef
   const out: Span[][] = [];
   for (const stage of stages) {
     const name = str(stage.name) ? ` — ${stage.name}` : "";
-    const head = typeof stage.number === "number" ? `Stage ${stage.number}${name}` : "Tasks";
-    const gate = Number(stage.gate_total) > 0 ? `  gate ${Number(stage.gate_checked) || 0}/${stage.gate_total}` : "";
-    out.push([{ text: " " }], [{ text: head + gate }]);
+    const head = typeof stage.number === "number" ? `Stage ${stage.number}` : "Tasks";
+    // The count comes before the name: a long name is cut at the panel's edge.
+    const gate = Number(stage.gate_total) > 0 ? ` · gate ${Number(stage.gate_checked) || 0}/${stage.gate_total}` : "";
+    out.push([{ text: " " }], [{ text: head + gate + (typeof stage.number === "number" ? name : "") }]);
     for (const t of list(stage.tasks)) {
       const on = current !== null && t.id === current;
       const text = `${on ? "▶" : " "} ${markOf(t.status)} ${str(t.id)} ${str(t.title)}`;

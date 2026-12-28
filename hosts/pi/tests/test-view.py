@@ -478,8 +478,11 @@ for (const tick of [0, 1, 2]) {
   const long = planDoc(1);
   long.details.bb.stages[0].tasks[0].title = "a title longer than the pane ".repeat(8);
   a.pane.setDoc(long);
-  record("a title longer than the pane leaves the task's mark in view",
-         /\[done\] Task 1\.1: a title longer/.test(a.text()), a.text());
+  long.details.bb.stages[0].name = "a name longer than the pane ".repeat(8);
+  a.pane.setDoc(structuredClone(long));
+  record("a name or title longer than the pane leaves the gate count and the mark in view",
+         /Stage 1 \(gate \d+\/\d+\): a name longer/.test(a.text())
+         && /\[done\] Task 1\.1: a title longer/.test(a.text()), a.text());
   record("setDoc keeps the selected plan by its id",
          /▶ second/.test(before) && /▶ second/.test(after)
          && (a.pane.setDoc({ ...planDoc(1), groups: [{ id: "new", name: "newer", role: "other",

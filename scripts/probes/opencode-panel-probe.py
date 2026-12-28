@@ -60,7 +60,7 @@ export default Plugin.define({
   },
 })
 """
-STAGE = "Stage 1 — Draw the pane"
+STAGE = "Stage 1 · gate 0/1 — Draw the pane"
 TOAST = "Open a session to see the plan view"
 
 

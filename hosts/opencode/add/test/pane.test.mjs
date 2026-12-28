@@ -69,10 +69,10 @@ const single = docOf({ "2026-12-28-pane-plan.md": PLAN("Pane") }, "2026-12-28-pa
 test("pane rows: every stage with its gate count, every task with its mark", () => {
   const got = text(pane.paneRows(single));
   assert.match(got[0], /^⚙ \S*pane ▐/);
-  const at = got.indexOf("Stage 1 — Draw  gate 1/2");
+  const at = got.indexOf("Stage 1 · gate 1/2 — Draw");
   assert.ok(at > 0, got.join("\n"));
   assert.deepEqual(got.slice(at + 1, at + 5), ["  ✔ 1.1 First", "  ◐ 1.2 Second", "  ○ 1.3 Third", "▶ ○ 1.4 Fourth"]);
-  assert.ok(got.includes("Stage 2 — Ship  gate 0/1"), got.join("\n"));
+  assert.ok(got.includes("Stage 2 · gate 0/1 — Ship"), got.join("\n"));
   assert.ok(got.includes("  ○ 2.1 Last"), got.join("\n"));
   // The run is on 1.4 while 1.3 is the first open task: only 1.4 is marked.
   assert.deepEqual(got.filter((l) => l.startsWith("▶")), ["▶ ○ 1.4 Fourth"]);
@@ -141,7 +141,7 @@ test("pane rows: a long row is cut, and no control character is drawn", () => {
     const got = text(pane.paneRows(single, w));
     assert.ok(got.every((l) => cells(l) <= w), got.join("\n"));
     const head = got.find((l) => l.startsWith("Stage 1"));
-    assert.equal(head.endsWith("…"), w === 12 || cells("Stage 1 — Draw  gate 1/2") > w, head);
+    assert.equal(head.endsWith("…"), w === 12 || cells("Stage 1 · gate 1/2 — Draw") > w, head);
   }
   const odd = { groups: [{ id: "a", name: "a", role: "pinned", phase: "task", task: "1.1" }],
     details: { a: { stages: [{ number: 1, name: "S\u001b[2J", gate_checked: 0, gate_total: 0,
@@ -154,4 +154,11 @@ test("pane rows: a long row is cut, and no control character is drawn", () => {
 test("panelSupported: only a host that can open a panel", () => {
   assert.equal(pane.panelSupported({ ui: { panel: { open: () => true } } }), true);
   for (const old of [undefined, {}, { ui: {} }, { ui: { panel: {} } }]) assert.equal(pane.panelSupported(old), false);
+});
+
+test("a stage name longer than the panel leaves its gate count in view", () => {
+  const doc = { groups: [{ id: "a", role: "pinned", line_spans: [{ text: "a" }] }],
+    details: { a: { stages: [{ number: 1, name: "long ".repeat(40), gate_checked: 0, gate_total: 3, tasks: [] }] } } };
+  const got = text(pane.paneRows(doc, 60));
+  assert.ok(got.some((l) => l.startsWith("Stage 1 · gate 0/3 — long")), got.join("\n"));
 });

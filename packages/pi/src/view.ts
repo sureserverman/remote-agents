@@ -282,10 +282,10 @@ export function detailLines(input: unknown, id?: string, width?: number): string
       if (!stage || typeof stage !== "object") continue;
       const number = stage.number === null || stage.number === undefined ? "?" : stage.number;
       const name = stage.name ? ` ${plainText(stage.name)}` : "";
-      add(`Stage ${number}:${name} (gate ${Number(stage.gate_checked) || 0}/${Number(stage.gate_total) || 0})`);
+      // What matters leads on every row: a long name or title is cut at the pane's edge.
+      add(`Stage ${number} (gate ${Number(stage.gate_checked) || 0}/${Number(stage.gate_total) || 0}):${name}`);
       for (const task of Array.isArray(stage.tasks) ? stage.tasks : []) {
         if (!task || typeof task !== "object") continue;
-        // The mark leads: a long title is cut at the pane's edge.
         add(`  [${statusWord(task.status)}] Task ${plainText(task.id) || "?"}: ${plainText(task.title)}`);
       }
     }

@@ -999,7 +999,7 @@ def probe_live(bin_path, timeout, source, redact_home, project=None):
     return finish(out, str(Path.home()), redact_home)
 
 
-PANE_STAGE = "Stage 1: Draw the pane"
+PANE_STAGE = "Stage 1 (gate 0/1): Draw the pane"
 
 
 def pane_screen(bed, bin_path, root, name, package, cols, rows=45, more=""):
