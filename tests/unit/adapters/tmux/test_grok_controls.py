@@ -566,6 +566,22 @@ def test_with_no_lookup_a_cursor_agent_pane_gets_no_key(name) -> None:
     assert trust.pressed is False
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "remote_off_120.txt",
+        "remote_connected_120.txt",
+        "remote_after_first_ended_120.txt",
+        "remote_paused_120.txt",
+        "remote_other_window_120.txt",
+        "remote_remove_confirm_120.txt",
+        "remote_off_after_remove_120.txt",
+    ],
+)
+def test_the_remote_control_panel_is_a_dialog_that_no_keyed_path_types_into(name) -> None:
+    assert classify(_capture(name), profile_composers()[_GROK]) is PaneState.DIALOG
+
+
 # --- The adopt line, a `/` command with arguments (backlog-sweep Task 3.2). Measured on Grok
 # 2.0.25: a bracketed paste, as the guarded send types, opens no command menu and leaves the
 # draft as pasted; typed key by key, Grok's fuzzy menu replaces the draft with its highlighted
@@ -591,6 +607,7 @@ def test_the_pasted_adopt_line_is_submitted_as_typed(name) -> None:
     [
         ("command_menu_open_120.txt", "/", "/memory"),
         ("command_menu_fuzzy_120.txt", "/personas", "/personas"),
+        ("remote_menu_120.txt", "/remote", "/remote"),
     ],
 )
 def test_an_open_command_menu_is_read_as_the_entry_enter_would_run(name, draft, first) -> None:
@@ -625,7 +642,11 @@ def test_no_grok_screen_without_a_menu_reads_as_one() -> None:
     descriptor = profile_composers()[_GROK]
     folder = Path(__file__).resolve().parents[3] / "fixtures" / "grok_migration"
     names = sorted(p.name for p in folder.glob("*.txt") if not p.name.startswith(_BEFORE_GROK))
-    menus = {"command_menu_open_120.txt", "command_menu_fuzzy_120.txt"}
+    menus = {
+        "command_menu_open_120.txt",
+        "command_menu_fuzzy_120.txt",
+        "remote_menu_120.txt",
+    }
     menus |= {f"suggestion_pasted_over_{columns}.txt" for columns in (100, 50)}
     for name in names:
         capture = (folder / name).read_text(encoding="utf-8")
