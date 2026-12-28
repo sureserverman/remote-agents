@@ -122,7 +122,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # skip became a driven contract test.
     # 70 -> 69 the same day: Claude declared its live applier (Sub-plan 4 Task 3.3), so its
     # skip became a driven contract test.
-    assert expected_skips() == 69, (
+    # 69 -> 68 the same day: Grok declared its live applier (Sub-plan 4 Task 4.2), so its skip
+    # became a driven contract test.
+    assert expected_skips() == 68, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )
