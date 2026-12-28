@@ -465,7 +465,20 @@ function emitText(ctx: any, text: string): void {
   }
 }
 
-/** The interactive keyboard-navigable plan-view overlay. */
+const SIDE_MIN_COLUMNS = 100;
+const VIEW_ROWS = 20;
+
+/** Where the plan view goes: beside the editor when there is room, else centred with the keyboard. */
+export function paneOptions(columns: number): Record<string, any> {
+  return columns >= SIDE_MIN_COLUMNS
+    ? { anchor: "top-right", width: "45%", nonCapturing: true, margin: 1 }
+    : { anchor: "center", width: "80%", maxHeight: 24 };
+}
+
+/**
+ * The plan-view overlay. Beside the editor (`side`) it stays open while the person types:
+ * `handle` is Pi's overlay handle, and Esc gives the keyboard back through it.
+ */
 export class PlanViewOverlay {
   doc: any;
   groups: ViewGroup[];
@@ -474,7 +487,11 @@ export class PlanViewOverlay {
   theme: any;
   keybindings: any;
   done: (value: any) => void;
+  side: boolean;
+  command: string;
+  handle: any = null;
   scroll = 0;
+  private cachedFocus = false;
   private cachedWidth = 0;
   private cachedLines: string[] | null = null;
 
@@ -484,15 +501,32 @@ export class PlanViewOverlay {
     theme?: any;
     keybindings?: any;
     done?: (value: any) => void;
+    side?: boolean;
+    command?: string;
   }) {
     this.doc = input.doc;
     this.groups = Array.isArray(input.doc?.groups) ? input.doc.groups : [];
-    const pinned = this.groups.findIndex((g) => g && g.role === "pinned");
-    this.selected = pinned >= 0 ? pinned : 0;
+    this.selected = this.pinnedIndex();
+    this.side = input.side === true;
+    this.command = input.command || VIEW_COMMAND;
     this.tui = input.tui;
     this.theme = input.theme;
     this.keybindings = input.keybindings;
     this.done = input.done || (() => {});
+  }
+
+  private pinnedIndex(): number {
+    return Math.max(0, this.groups.findIndex((g) => g && g.role === "pinned"));
+  }
+
+  /** Shows a newer document, on the plan that was selected while it is still in flight. */
+  setDoc(doc: any): void {
+    const id = this.groups[this.selected]?.id;
+    this.doc = doc;
+    this.groups = Array.isArray(doc?.groups) ? doc.groups : [];
+    const same = this.groups.findIndex((g) => g && g.id === id);
+    this.selected = same >= 0 ? same : this.pinnedIndex();
+    this.redraw();
   }
 
   invalidate(): void {
@@ -500,10 +534,38 @@ export class PlanViewOverlay {
     this.cachedLines = null;
   }
 
+  private redraw(): void {
+    this.invalidate();
+    try {
+      this.tui?.requestRender?.();
+    } catch {
+      /* render request is best-effort */
+    }
+  }
+
+  // Beside the editor, a short terminal's last rows stay free for the editor and footer.
+  private viewHeight(): number {
+    const rows = Number(this.tui?.terminal?.rows);
+    return this.side && rows > 0 ? Math.max(5, Math.min(VIEW_ROWS, rows - 10)) : VIEW_ROWS;
+  }
+
+  private headAndFoot(range: string): [string, string] {
+    const plans = this.groups.length > 1 ? "↑/↓ plan · " : "";
+    if (!this.side) {
+      return ["Plan view — ↑/↓ select, PgUp/PgDn scroll, Enter close, Esc close",
+        `${plans}PgUp/PgDn scroll · Enter/Esc close${range}`];
+    }
+    return [`Plan view${range}`, this.cachedFocus
+      ? `${plans}PgUp/PgDn scroll · Esc editor · q close`
+      : `/${this.command} focus: scroll · /${this.command}: close`];
+  }
+
   render(width: number): string[] {
     const w = typeof width === "number" && Number.isFinite(width) && width > 0
       ? Math.floor(width) : 80;
-    if (this.cachedLines && this.cachedWidth === w) return this.cachedLines;
+    const focused = this.side && this.handle?.isFocused?.() === true;
+    if (this.cachedLines && this.cachedWidth === w && this.cachedFocus === focused) return this.cachedLines;
+    this.cachedFocus = focused;
     const accent = (text: string) =>
       (this.theme?.fg ? this.theme.fg("accent", text) : text);
     const dim = (text: string) =>
@@ -523,10 +585,12 @@ export class PlanViewOverlay {
       content.push(truncateAnsi(dim("─".repeat(Math.max(1, Math.min(w, 40)))), w));
       const detail = detailLines(doc, selectedGroup.id, Math.max(0, w - 2));
       for (const line of detail) content.push(truncateAnsi(`  ${line}`, w));
+    } else {
+      content.push(truncateAnsi("  no plan in flight", w));
     }
     // The overlay is a scrollable viewport, not the widget's fixed 10-line cap:
     // long details and master sub-plan registers stay reachable with PgUp/PgDn.
-    const viewHeight = 20;
+    const viewHeight = this.viewHeight();
     const maxScroll = Math.max(0, content.length - viewHeight);
     if (this.scroll > maxScroll) this.scroll = maxScroll;
     if (this.scroll < 0) this.scroll = 0;
@@ -534,9 +598,9 @@ export class PlanViewOverlay {
     const range = content.length > viewHeight
       ? ` lines ${this.scroll + 1}-${Math.min(content.length, this.scroll + viewHeight)}/${content.length}`
       : "";
-    const footer = `${this.groups.length > 1 ? "↑/↓ plan · " : ""}PgUp/PgDn scroll · Enter/Esc close${range}`;
+    const [head, footer] = this.headAndFoot(range);
     const out = [
-      truncateAnsi(accent("Plan view — ↑/↓ select, PgUp/PgDn scroll, Enter close, Esc close"), w),
+      truncateAnsi(accent(head), w),
       ...visible,
       truncateAnsi(dim(footer), w),
     ];
@@ -546,7 +610,7 @@ export class PlanViewOverlay {
   }
 
   private ensureSelectedVisible(): void {
-    const viewHeight = 20;
+    const viewHeight = this.viewHeight();
     if (this.selected < this.scroll) this.scroll = this.selected;
     else if (this.selected >= this.scroll + viewHeight) {
       this.scroll = this.selected - viewHeight + 1;
@@ -575,13 +639,16 @@ export class PlanViewOverlay {
       if (this.groups.length) this.selected = (this.selected + 1) % this.groups.length;
       this.ensureSelectedVisible();
     } else if (matches("tui.select.pageUp", "\u001b[5~") || data === "u") {
-      this.scroll = Math.max(0, this.scroll - 19);
+      this.scroll = Math.max(0, this.scroll - (this.viewHeight() - 1));
     } else if (matches("tui.select.pageDown", "\u001b[6~") || data === "d" || data === " ") {
-      this.scroll += 19;
+      this.scroll += this.viewHeight() - 1;
     } else if (data === "g") {
       this.scroll = 0;
     } else if (data === "G") {
       this.scroll = Number.MAX_SAFE_INTEGER;
+    } else if (this.side && (matches("tui.select.cancel", "\u001b")
+        || matches("tui.select.confirm", "\r") || data === "\n")) {
+      this.handle?.unfocus?.();
     } else if (matches("tui.select.confirm", "\r") || data === "\n") {
       this.done(this.groups[this.selected]?.id ?? null);
       return;
@@ -591,13 +658,7 @@ export class PlanViewOverlay {
     } else {
       changed = false;
     }
-    if (!changed) return;
-    this.invalidate();
-    try {
-      this.tui?.requestRender?.();
-    } catch {
-      /* render request is best-effort */
-    }
+    if (changed) this.redraw();
   }
 }
 

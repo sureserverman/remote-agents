@@ -439,6 +439,87 @@ for (const tick of [0, 1, 2]) {
                                        scrollSecond: scrollSecond.slice(-180) }));
 }
 
+// 3b. An open view follows the run, and its two modes: beside the editor, or centred.
+{
+  const planDoc = (ticked, extra = []) => ({
+    groups: [
+      { id: "aa", role: "pinned", name: "first", done: 0, total: 1, phase: "task", task: "1.1",
+        line_spans: [{ text: "⚙ first" }] },
+      { id: "bb", role: "other", name: "second", done: ticked, total: 30, line_spans: [{ text: "second" }] },
+      ...extra,
+    ],
+    details: {
+      aa: { stages: [{ number: 1, name: "One", gate_checked: 0, gate_total: 1,
+        tasks: [{ id: "1.1", title: "alpha", status: "open" }] }], subplans: [] },
+      bb: { stages: [{ number: 1, name: "Two", gate_checked: 0, gate_total: 1,
+        tasks: Array.from({ length: 30 }, (_, i) => ({ id: `1.${i + 1}`, title: `beta ${i + 1}`,
+          status: i < ticked ? "done" : "open" })) }], subplans: [] },
+    },
+  });
+  const open = (side, rows = 45) => {
+    const seen = { done: 0, unfocus: [] };
+    const tui = fakeTui();
+    tui.terminal = { columns: 140, rows };
+    const pane = new view.PlanViewOverlay({ doc: planDoc(0), tui, theme: fakeTheme(), side,
+      keybindings: { matches: () => false }, done: () => { seen.done++; } });
+    pane.handle = { unfocus: (...args) => { seen.unfocus.push(args); }, isFocused: () => true };
+    const text = () => strip(pane.render(60).join("\n"));
+    return { pane, seen, tui, text };
+  };
+  const a = open(true);
+  a.pane.handleInput("\x1b[B");
+  const before = a.text();
+  const asked = a.tui.requested;
+  a.pane.setDoc(planDoc(1));
+  const after = a.text();
+  record("setDoc shows a ticked task and asks for a redraw",
+         /beta 1 \[open\]/.test(before) && /beta 1 \[done\]/.test(after) && a.tui.requested > asked,
+         JSON.stringify({ before, after, asked, now: a.tui.requested }));
+  record("setDoc keeps the selected plan by its id",
+         /▶ second/.test(before) && /▶ second/.test(after)
+         && (a.pane.setDoc({ ...planDoc(1), groups: [{ id: "new", name: "newer", role: "other",
+              line_spans: [{ text: "newer" }] }, ...planDoc(1).groups] }), /▶ second/.test(a.text())), a.text());
+  a.pane.handleInput("G");
+  const bottom = a.text();
+  const short = planDoc(1);
+  short.details.bb.stages[0].tasks.length = 1;
+  a.pane.setDoc(short);
+  const shortened = a.text();
+  record("setDoc keeps the scroll in range",
+         /beta 30/.test(bottom) && a.pane.scroll === 0 && /beta 1 \[done\]/.test(shortened),
+         JSON.stringify({ scroll: a.pane.scroll, shortened }));
+  a.pane.setDoc({ ...planDoc(1), groups: planDoc(1).groups.slice(0, 1) });
+  record("a selected plan that is gone gives way to the one being executed", /▶ ⚙ first/.test(a.text()), a.text());
+  a.pane.setDoc({ groups: [] });
+  record("an open view with nothing left in flight says so", /no plan in flight/i.test(a.text()), a.text());
+
+  const wide = view.paneOptions?.(140);
+  const least = view.paneOptions?.(100);
+  const narrow = view.paneOptions?.(90);
+  record("paneOptions: beside the editor from 100 columns, centred below",
+         wide?.anchor === "top-right" && wide.nonCapturing === true && wide.width === "45%" && wide.margin === 1
+         && least?.nonCapturing === true
+         && narrow?.anchor === "center" && !narrow.nonCapturing && narrow.width === "80%" && narrow.maxHeight === 24,
+         JSON.stringify({ wide, least, narrow }));
+
+  const b = open(true);
+  b.pane.handleInput("\x1b");
+  record("beside the editor, Esc gives the keyboard back and leaves the view open",
+         b.seen.unfocus.length === 1 && b.seen.unfocus[0].length === 0 && b.seen.done === 0, JSON.stringify(b.seen));
+  b.pane.handleInput("\r");
+  record("beside the editor, Enter does the same", b.seen.unfocus.length === 2 && b.seen.done === 0, JSON.stringify(b.seen));
+  b.pane.handleInput("q");
+  record("beside the editor, q closes the view", b.seen.done === 1, JSON.stringify(b.seen));
+  const c = open(false);
+  c.pane.handleInput("\x1b");
+  c.pane.handleInput("\r");
+  record("centred, Esc and Enter close the view as before",
+         c.seen.done === 2 && c.seen.unfocus.length === 0, JSON.stringify(c.seen));
+  record("beside the editor in a 24-row terminal, the view leaves the editor's rows free",
+         open(true, 24).pane.render(60).length <= 16 && open(true).pane.render(60).length <= 22,
+         String(open(true, 24).pane.render(60).length));
+}
+
 // 4. Widget runtime: TUI, RPC/print, poll, lifecycle, existing UI retention.
 {
   const ui = fakeUi("tui");
