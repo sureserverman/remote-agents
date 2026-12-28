@@ -729,6 +729,7 @@ order. The contract is [WF-SET-001](workflows/settings.md).
 |---|---|
 | **Remote Control** | Whether new sessions of an agent start connected, whether this computer can be reached from an agent's app, and OpenCode's pairing. |
 | **Launch permissions** | What each agent may do without asking, for the sessions started from now on. |
+| **Model and effort** | Each agent's default model and effort for new sessions, and `the agent's own` to clear it. |
 | **Usage limits** | Where each agent's limits are read from, and how long an early reset notice stays. |
 | **Recovery** | Whether a session resumes after a limit lifts and after a restart, and whether one rolls over on a handoff. |
 | **This terminal** | The console's theme and project order. The bot does not have this section. |
@@ -737,8 +738,9 @@ order. The contract is [WF-SET-001](workflows/settings.md).
 under the list. It names the setting in full, says what its value means, and says after `Enter sets:` what a
 press will do, with what that reads, calls or costs. Enter then acts at once. Four kinds of row open a list
 instead: launch permissions, OpenCode's pairing, a switch of this computer that can go either way, and an account
-that takes a key, whose strip says while it is off what turning it on reads and calls. A click on
-another row only moves the cursor there; click again to press.
+that takes a key, whose strip says while it is off what turning it on reads and calls. A model
+row opens a one-field screen for a typed name; the effort row steps through the agent's levels
+and `the agent's own`. A click on another row only moves the cursor there; click again to press.
 
 **A press that changes nothing** and says that the row was read again means that the setting was no longer what
 the row showed, mostly because it was changed elsewhere. Read the row and press again.
@@ -747,6 +749,14 @@ the row showed, mostly because it was changed elsewhere. Read the row and press 
 Cloud, whichever agent spends it. An account whose switch is off has no row there; its row in Settings, under
 Usage limits, stays. What each switch reads and calls is in
 [WF-LIM-001](workflows/account-limits.md).
+
+**The `[models]` and `[efforts]` tables in `config.toml`** hold each agent's default model and
+effort by profile id: a valid model name or `"own"`, and a level the agent declares or `"own"`.
+Settings writes them through the one config writer; `the agent's own` clears a row in one press.
+A fresh launch takes them and a resume keeps its own model and effort ([WF-CTRL-004](workflows/agent-controls.md)).
+**Rolling back below 0.103.0: delete the `[models]` and `[efforts]` tables from `config.toml`
+first**, if it has either; an older version refuses the file while they are there, even empty,
+and then neither the service nor the console starts.
 
 **The `[limit_accounts]` table in `config.toml`** holds the switches of the provider accounts, `"off"` or
 `"on"`. Settings writes it on the first press, and an account it does not name is off. The agents' own switches
@@ -3472,6 +3482,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.103.0: delete the `[models]` and `[efforts]` tables from `config.toml` first**, if it
+has either. 0.103.0 writes them on the first press on a model or effort row; an older version refuses the
+file while they are there, and then neither the service nor the console starts.
 
 **Rolling back below 0.99.0 stops the OpenCode Go and OpenRouter readings**, and Ollama Cloud's key is then
 read from OpenCode's store alone: not from Pi's, and not one you entered yourself. Nothing has to be undone

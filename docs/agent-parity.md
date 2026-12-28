@@ -14,7 +14,7 @@ reasons are below the table.
 | The "Approve for me" choice | yes | yes | **no** (BL-176) | yes | **no** (DEC-193) | **no** (DEC-191) |
 | An "edits without asking" choice | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-193) | **no** (DEC-201) |
 | Change its permission mode mid-session | yes, by guarded Shift+Tab steps | yes, through its daemon | yes, through its server | yes, by guarded Shift+Tab steps | **no** (DEC-193) | **no** (BL-174) |
-| Set its model and effort | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) | **no** (BL-175) |
+| Set its model and effort | yes, as a launch argument | yes, told after launch | yes, told after launch | yes, as a launch argument | yes, as a launch argument | yes, as a launch argument |
 | Send it a message | yes | yes | yes | yes | yes | yes |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes | yes |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
@@ -44,7 +44,6 @@ reasons are below the table.
 - **An "edits without asking" choice** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
 - **Change its permission mode mid-session** (Antigravity): Its `/config` and `/permissions` pages save a change to its own settings, which this project never writes (DEC-196); change it in the pane. BL-174.
 - **Change its permission mode mid-session** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
-- **Set its model and effort** (every agent): Each agent starts on its own setting. BL-175.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
 - **Interrupt a running turn together with its subagents** (Claude, Codex, Grok, Pi, Antigravity): Only OpenCode declares a control that can end a session with its subagents; the others have no family to interrupt. DEC-203.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
