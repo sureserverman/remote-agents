@@ -64,11 +64,20 @@ class _Live:
         return LivePermissionOutcome.done()
 
 
-def _settings(choices=_LIVE):
+_CLAUDE_LIVE = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
+
+
+def _settings(choices=_LIVE, claude_choices=_CLAUDE_LIVE):
     return PermissionSettings(
         _Setting(),
-        profiles={ProfileId("codex"): tuple(PermissionPreset)},
-        live_permissions={ProfileId("codex"): _Live(choices)},
+        profiles={
+            ProfileId("codex"): tuple(PermissionPreset),
+            ProfileId("claude"): tuple(PermissionPreset),
+        },
+        live_permissions={
+            ProfileId("codex"): _Live(choices),
+            ProfileId("claude"): _Live(claude_choices),
+        },
         thread_addressed={ProfileId("codex")},
     )
 
@@ -158,11 +167,15 @@ async def test_a_running_codex_session_offers_permissions() -> None:
     assert "Permissions" in [label.split(" ", 1)[-1] for label in _labels(chat.messages[anchor])]
 
 
-async def test_a_claude_session_has_no_permissions_button() -> None:
+async def test_a_running_claude_session_offers_permissions_with_only_its_live_choices() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record("claude")))
     anchor = await _detail(chat, boundary)
-    assert not any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
+    assert any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
+    anchor = await _picker(chat, boundary)
+    labels = [label.removesuffix(" ✓") for label in _labels(chat.messages[anchor])]
+    assert "Ask me" in labels and "Approve for me" in labels
+    assert "Full access" not in labels
 
 
 async def test_a_codex_session_that_is_not_running_has_no_permissions_button() -> None:

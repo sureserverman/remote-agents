@@ -54,11 +54,20 @@ class _Live:
         return LivePermissionOutcome.done()
 
 
-def _settings(choices=_LIVE):
+_CLAUDE_LIVE = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
+
+
+def _settings(choices=_LIVE, claude_choices=_CLAUDE_LIVE):
     return PermissionSettings(
         _Setting(),
-        profiles={ProfileId("codex"): tuple(PermissionPreset)},
-        live_permissions={ProfileId("codex"): _Live(choices)},
+        profiles={
+            ProfileId("codex"): tuple(PermissionPreset),
+            ProfileId("claude"): tuple(PermissionPreset),
+        },
+        live_permissions={
+            ProfileId("codex"): _Live(choices),
+            ProfileId("claude"): _Live(claude_choices),
+        },
         thread_addressed={ProfileId("codex")},
     )
 
@@ -160,14 +169,31 @@ async def test_a_running_codex_session_lists_permissions() -> None:
     assert "Permissions" in rows
 
 
-async def test_a_claude_or_not_running_session_lists_no_permissions() -> None:
-    for record in (_record("claude"), _record(state=SessionState.STARTING)):
-        app = _app(_Sessions((record,)))
-        async with app.run_test() as pilot:
-            await app.show_detail(str(record.session_id))
-            await pilot.pause()
-            rows = _rows(app)
-        assert "Permissions" not in rows, record
+async def test_a_running_claude_session_lists_only_its_live_choices() -> None:
+    record = _record("claude")
+    app = _app(_Sessions((record,)))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        assert "Permissions" in _rows(app)
+        await _open_picker(app, pilot, record)
+        keys = [key for key in _keys(app) if key in {p.value for p in PermissionPreset}]
+        rows = _rows(app)
+    assert keys == [
+        PermissionPreset.APPROVE_FOR_ME.value,
+        PermissionPreset.ASK.value,
+    ]
+    assert not any("Full access" in row for row in rows)
+
+
+async def test_a_not_running_session_lists_no_permissions() -> None:
+    record = _record(state=SessionState.STARTING)
+    app = _app(_Sessions((record,)))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = _rows(app)
+    assert "Permissions" not in rows, record
 
 
 async def test_the_screens_choices_are_exactly_the_live_choices() -> None:

@@ -8,6 +8,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.claude.limit_screen import LIMIT_SCREEN
 from remote_agents.adapters.agents.claude.limits_source import LIMITS_SOURCE, ClaudeLimitsSource
+from remote_agents.adapters.agents.claude.mode_steps import ClaudeLivePermissions
 from remote_agents.adapters.agents.claude.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
@@ -98,6 +99,11 @@ def descriptor(
             PermissionPreset.APPROVE_FOR_ME,
             PermissionPreset.FULL_ACCESS,
         ),
+        # Measured on 2.1.358 (`docs/acceptance-claude-mode-steps.md`): Shift+Tab steps between
+        # Ask (manual) and Approve for me (auto) on an idle pane. Full access is launch-only
+        # (OD-2): its mode is not in an Ask or Approve session's cycle; only a session started
+        # with it has bypass permissions in the cycle.
+        live_permissions=ClaudeLivePermissions,
         # One `Esc` ended an answer and a running command, and a typed draft stayed (2.1.356,
         # 2026-12-22, `docs/acceptance-2026-12-21-claude-interrupt.md`). `Ctrl+C` did too, but
         # Claude exits on a second one.

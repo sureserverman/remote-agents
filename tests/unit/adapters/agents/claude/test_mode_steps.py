@@ -264,6 +264,14 @@ async def test_claude_live_applier_refuses_full_access_without_pressing() -> Non
     assert pane.presses == []
 
 
+async def test_claude_live_applier_confirms_a_session_launched_on_full_access() -> None:
+    pane = FakePane([_mode("bypass_permissions")])
+    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    outcome = await live.apply(SESSION, FULL)
+    assert outcome.changed and outcome.reason is None
+    assert pane.presses == []
+
+
 async def _no_sleep(_seconds: float) -> None:
     return None
 

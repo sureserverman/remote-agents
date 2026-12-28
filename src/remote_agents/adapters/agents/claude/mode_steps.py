@@ -285,11 +285,21 @@ class ClaudeLivePermissions:
         self._sleep = sleep
 
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
-        if PermissionPreset(preset) not in self.choices:
-            return LivePermissionOutcome.refused(
-                "that choice is not a live Claude choice", retryable=False
-            )
+        preset = PermissionPreset(preset)
         pane = self._context.pane
         if pane is None:
             return LivePermissionOutcome.refused("its pane is not available", retryable=False)
+        if preset is PermissionPreset.FULL_ACCESS:
+            # Launch-only (OD-2): the pass confirms a session launched on Full access is already
+            # in bypass permissions; it never steps any session into it.
+            screen = await pane.screen(session_id)
+            if screen is not None and read_mode(screen) is ClaudeMode.BYPASS:
+                return LivePermissionOutcome.done()
+            return LivePermissionOutcome.refused(
+                "that choice is not a live Claude choice", retryable=False
+            )
+        if preset not in self.choices:
+            return LivePermissionOutcome.refused(
+                "that choice is not a live Claude choice", retryable=False
+            )
         return await step_to_mode(pane, session_id, preset, sleep=self._sleep)
