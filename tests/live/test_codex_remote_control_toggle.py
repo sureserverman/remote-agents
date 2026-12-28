@@ -40,6 +40,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.codex.remote_control import (
     REMOTE_CONTROL_ARGV,
@@ -118,7 +119,7 @@ async def test_codex_remote_control_enables_launches_visibly_and_disables_withou
                 if key in os.environ
             },
         )
-        socket = f"remote-agents-test-{session_id.value.hex}"
+        socket = owned_socket()
         tmux = AsyncTmuxRunner()
         base = ("tmux", "-L", socket)
         gateway = TmuxGateway(socket, tmux, intent_directory=tmp_path / "intents")

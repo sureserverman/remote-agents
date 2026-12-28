@@ -45,6 +45,19 @@ class SQLitePermissionBindings:
             failure=row[3],
         )
 
+    async def applied_at(self, session_id: SessionId) -> datetime | None:
+        row = self._connection.execute(
+            """SELECT updated_at FROM session_permission_state
+               WHERE session_id = ? AND applied IS NOT NULL""",
+            (str(session_id),),
+        ).fetchone()
+        if row is None or not isinstance(row[0], str):
+            return None
+        try:
+            return datetime.fromisoformat(row[0]).astimezone(UTC)
+        except ValueError:
+            return None
+
     async def mark_applied(
         self, session_id: SessionId, preset: PermissionPreset, daemon: str
     ) -> bool:

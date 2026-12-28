@@ -22,6 +22,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from remote_agents.adapters.agents import turn_markers
 from remote_agents.adapters.agents.activity_spool import (
     MAXIMUM_PAYLOAD_BYTES,
@@ -30,7 +32,11 @@ from remote_agents.adapters.agents.activity_spool import (
 )
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.hook_licences import hook_licence
-from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.adapters.agents.turn_markers import (
+    FileConversationMarks,
+    FileTurnMarkers,
+    UntrustedMark,
+)
 
 _SESSION = "ra-claude_1"
 _PARENT = "f4020001-e712-4832-9fc8-dd28d38d5b8a"
@@ -187,6 +193,13 @@ def test_the_turn_marker_reports_its_owner(tmp_path: Path) -> None:
     assert markers.owner(_SESSION) == _PARENT
 
 
+def test_the_turn_marker_reports_the_terminal_session_it_ran_in(tmp_path: Path) -> None:
+    markers = FileTurnMarkers(_spool(tmp_path))
+    assert markers.ran_in(_SESSION) is None
+    markers.start(_SESSION, owner=_PARENT, terminal=7)
+    assert markers.ran_in(_SESSION) == 7
+
+
 def test_an_abandoned_temporary_is_collected_and_a_fresh_one_is_left(tmp_path: Path) -> None:
     """A hook killed between its create and its rename leaves a `.pending-*` file behind."""
     directory = _spool(tmp_path)
@@ -320,3 +333,19 @@ def test_adoption_returns_false_when_the_new_mark_cannot_be_verified(
     monkeypatch.setattr(FileConversationMarks, "latest", lying_latest)
     assert marks.adopt(_SESSION, "ra-successor") is False
     assert marks.latest(_SESSION) == _PARENT
+
+
+def test_the_strict_entry_carries_the_marks_own_write_time(tmp_path: Path) -> None:
+    directory = _spool(tmp_path)
+    marks = FileConversationMarks(directory)
+    assert marks.record(_SESSION, _PARENT)
+    target = directory / "conversations" / _SESSION
+    os.utime(target, (1_700_000_000, 1_700_000_000))
+    entry = marks.latest_strict_entry(_SESSION)
+    assert entry is not None
+    assert entry[0] == _PARENT
+    assert entry[1].tzinfo is UTC
+    assert int(entry[1].timestamp()) == 1_700_000_000
+    target.chmod(0o644)
+    with pytest.raises(UntrustedMark):
+        marks.latest_strict_entry(_SESSION)

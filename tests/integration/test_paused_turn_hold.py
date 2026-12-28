@@ -22,9 +22,11 @@ from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.composition.service import (
     _PAUSED_QUIET_SECONDS,
     ServiceComposition,
+    _check_waiting_turns_once,
     _hold_paused_turns,
     _watch_activity_once,
 )
+from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 
 _SESSION = "0b6f2c1e-5d7a-4c3b-9e8f-1a2b3c4d5e6f"
@@ -132,6 +134,20 @@ def test_one_sessions_hold_leaves_the_others_activity_alone() -> None:
     assert list(composition.paused_turns) == [_SESSION]
 
 
+def test_a_waiting_session_is_not_quiet() -> None:
+    """A subagent's question outlives the main turn. "Finished" beside it would retire the line
+    that asks, and the two minutes start again when it is answered."""
+    composition = _composition()
+    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
+    late = _PAUSED_QUIET_SECONDS * 3
+
+    assert _hold_paused_turns(composition, [], now=late, waiting={_SESSION}) == []
+    assert _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS - 1) == []
+    (released,) = _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS)
+
+    assert released.kind is ActivityKind.COMPLETED
+
+
 class _Notifier:
     def __init__(self) -> None:
         self.delivered: list[AgentActivity] = []
@@ -205,3 +221,135 @@ async def test_a_session_closed_while_its_finish_is_held_gets_no_feed_row(tmp_pa
     assert composition.paused_turns == {}
     assert await SQLiteActivityStore(connection).recent(limit=5) == ()
     connection.close()
+
+
+async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) -> None:
+    """The title is read before the hold is judged, so the pass that first sees the question does
+    not also say "finished"."""
+    ask = _activity(ActivityKind.NEEDS_ANSWER)
+
+    class Watcher:
+        def mark_needs_answer_reported(self, _sessions) -> None: ...
+
+        async def poll(self) -> tuple[AgentActivity, ...]:
+            return (ask,)
+
+        def waiting(self) -> frozenset[str]:
+            return frozenset({_SESSION})
+
+    notifier = _Notifier()
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=notifier)), None, None, approval_watcher=Watcher()
+    )
+    composition.paused_turns[_SESSION] = (
+        _activity(paused=True),
+        time.monotonic() - _PAUSED_QUIET_SECONDS,
+    )
+
+    await _watch_activity_once(composition)
+
+    assert notifier.delivered == [ask]
+    assert _SESSION in composition.paused_turns
+
+
+async def test_a_paused_record_wakes_the_activity_pass_and_nothing_is_typed(tmp_path) -> None:
+    """BL-185: a paused Stop is a record of its own, so the fast check asks for the pass to
+    drain it; the hold keeps the "finished" back and no message is typed on this tick."""
+    spool = tmp_path / "activity"
+    spool.mkdir()
+    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
+        json.dumps(
+            {
+                "session_id": _SESSION,
+                "event": "Stop",
+                "reason": None,
+                "detail": "The shell is running.",
+                "observed_at": _PAUSED_AT.isoformat(),
+                "ask": None,
+                "paused": True,
+                "kind": "completed",
+                "confidence": "reported",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class Relay:
+        def __init__(self) -> None:
+            self.retried: list[str] = []
+
+        def waiting_sessions(self):
+            return (SessionId.parse(_SESSION),)
+
+        async def retry(self, session_id):
+            self.retried.append(str(session_id))
+
+        async def sweep(self) -> None:
+            return None
+
+    relay = Relay()
+    notifier = _Notifier()
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=notifier)),
+        None,
+        None,
+        activity_directory=spool,
+        prompt_relay=relay,
+    )
+
+    await _check_waiting_turns_once(composition)
+
+    assert composition.activity_wake.is_set()
+    assert relay.retried == []
+
+    await _watch_activity_once(composition)
+
+    assert notifier.delivered == []
+    assert _SESSION in composition.paused_turns
+    assert relay.retried == []
+
+
+def test_a_model_change_does_not_wake_a_paused_session() -> None:
+    composition = _composition()
+    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
+    change = _activity(ActivityKind.MODEL_CHANGED)
+
+    assert _hold_paused_turns(composition, [change], now=1.0) == [change]
+    assert _SESSION in composition.paused_turns
+
+
+async def test_a_model_change_is_stored_for_the_feed_and_not_sent_to_the_owner(tmp_path) -> None:
+    """It is one line in the Feed (BL-200). The phone is for what waits on the owner."""
+    spool = tmp_path / "activity"
+    spool.mkdir()
+    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
+        json.dumps(
+            {
+                "session_id": _SESSION,
+                "event": "session.model.selected",
+                "kind": "model_changed",
+                "confidence": "reported",
+                "detail": "deepseek \u2192 kimi",
+                "observed_at": _PAUSED_AT.isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
+    notifier = _Notifier()
+    try:
+        store = SQLiteActivityStore(connection)
+        composition = ServiceComposition(
+            channels_over(SimpleNamespace(notifier=notifier)),
+            None,
+            None,
+            activity_directory=spool,
+            activity_store=store,
+        )
+        await _watch_activity_once(composition)
+        (row,) = await store.recent(limit=5)
+    finally:
+        connection.close()
+
+    assert (row.kind, row.detail) == (ActivityKind.MODEL_CHANGED, "deepseek \u2192 kimi")
+    assert notifier.delivered == []

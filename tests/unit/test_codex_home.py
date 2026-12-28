@@ -21,6 +21,11 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture(autouse=True)
+def _alone(codex_home_scans_alone):
+    """Every test here scans the host's processes, or hides one from such a scan."""
+
+
+@pytest.fixture(autouse=True)
 def release_removed_home_handles():
     import codex_home
 

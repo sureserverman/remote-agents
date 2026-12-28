@@ -44,6 +44,7 @@ def test_every_codex_drill_that_counts_daemons_runs_without_its_own_namespace() 
 
 
 @_NEEDS_PROCFS
+@pytest.mark.usefixtures("codex_home_scans_alone")
 def test_counting_daemons_reads_the_processes_every_time() -> None:
     """Each drill adds every reading up, so a remembered first one would hide a replaced daemon."""
     home = codex_home.short_codex_home()
@@ -67,6 +68,7 @@ def test_counting_daemons_reads_the_processes_every_time() -> None:
 
 
 @_NEEDS_PROCFS
+@pytest.mark.usefixtures("codex_home_scans_alone")
 def test_a_process_nobody_can_read_does_not_stop_a_count() -> None:
     """A drill polls this, so one unreadable app must not fail a run the way cleanup refuses."""
     home = codex_home.short_codex_home()

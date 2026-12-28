@@ -1,0 +1,40 @@
+
+
+──────────────────────────────────────────────────
+ $ sleep 3
+──────────────────────────────────────────────────
+
+
+ hello
+
+
+ The stand-in model answered.
+
+
+ please run a command
+
+
+
+ $ echo begun; sleep 6
+
+ begun
+
+
+ Command aborted
+
+ Took 1.3s
+
+
+ Error: This operation was aborted
+
+
+ please take your time
+
+
+ word0
+
+── ⠸ Working ─────────────────────────────────────
+
+──────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)         stand-in-model

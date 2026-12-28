@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from backends import backend_for
+from owned_sockets import owned_socket
 from stop_results import a_reader_for
 from test_terminal_launch import STARTUP_BUDGET
 
@@ -125,7 +125,7 @@ def _terminal(tmp_path: Path, project_id: ProjectId) -> tuple[TmuxTerminal, Tmux
     agent = tmp_path / "fake_agent.py"
     agent.write_text("import time\nprint('READY', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -218,7 +218,7 @@ async def test_instant_launch_reaches_ready_over_real_sqlite_and_tmux(tmp_path: 
     try:
         # The agent button's own token, minted by the screen that draws it and claimed by the
         # press — the mutation that used to sit on the review screen.
-        profiles = await boundary._reply_for("launch.project", project.opaque_id)
+        profiles = await boundary._reply_for("launch.agents", project.opaque_id)
         token = next(
             button.callback_data
             for row in profiles["reply_markup"].inline_keyboard

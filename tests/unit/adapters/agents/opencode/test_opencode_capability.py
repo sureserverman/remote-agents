@@ -29,9 +29,9 @@ HOOK_SOURCED_PROFILES = frozenset(
 )
 
 
-def test_the_profiles_that_report_alone_are_these_three() -> None:
+def test_the_profiles_that_report_alone_are_these_four() -> None:
     """Pinned as values once, so the derived set above cannot shrink without failing here."""
-    assert HOOK_SOURCED_PROFILES == {"claude", "opencode", "cursor-agent"}
+    assert HOOK_SOURCED_PROFILES == {"claude", "opencode", "cursor-agent", "pi"}
 
 
 #: Which activity kind each measured event becomes. The plugin's whole vocabulary.
@@ -47,6 +47,7 @@ _KIND_BY_EVENT = {
     "session.execution.interrupted": ActivityKind.INTERRUPTED,
     "permission.asked": ActivityKind.NEEDS_ANSWER,
     "form.created": ActivityKind.NEEDS_ANSWER,
+    "session.model.selected": ActivityKind.MODEL_CHANGED,
 }
 
 

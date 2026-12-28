@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import inspect
 
+from owned_sockets import owned_socket
+
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.ports.console import ConsolePort
 
@@ -24,7 +26,7 @@ def _gateway() -> TmuxGateway:
         async def run(self, *argv: str) -> str:
             return ""
 
-    return TmuxGateway("remote-agents-test-contract", _Runner())
+    return TmuxGateway(owned_socket(), _Runner())
 
 
 def test_the_gateway_is_a_console_port() -> None:

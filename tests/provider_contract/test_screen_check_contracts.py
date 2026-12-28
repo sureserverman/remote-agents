@@ -1,7 +1,7 @@
 """What a descriptor declares about starting its agent with no login, for the screen check.
 
 A `screen_check` is a capability like any other (DEC-061): `None` says the agent cannot reach
-its composer without the owner's login, so its screens are never checked (Cursor, OD-1). A
+its composer without the owner's login, so its screens are never checked. A
 declared recipe is run by `adapters/tmux/screen_check.py` in a throwaway home; these
 contracts hold the recipe to that home, so nothing it writes or names can reach the owner's
 own login or configuration.
@@ -82,18 +82,22 @@ def test_the_environment_points_only_into_the_throwaway_home(descriptor) -> None
             assert value.startswith(("{home}", "{project}")), f"{name}={value}"
 
 
-def test_the_declared_checks_are_the_three_measured_agents() -> None:
+def test_the_declared_checks_are_the_measured_agents() -> None:
     declared = {
         str(descriptor.profile_id): descriptor.screen_check for descriptor in provider_descriptors()
     }
-    assert declared["cursor-agent"] is None, "Cursor needs a login (OD-1)"
     assert {name for name, recipe in declared.items() if recipe is not None} == {
         "codex",
         "claude",
         "opencode",
+        "cursor-agent",
+        "pi",
     }
     assert declared["codex"].shell_mode and declared["claude"].shell_mode
-    assert not declared["opencode"].shell_mode
+    for profile in ("opencode", "cursor-agent", "pi"):
+        assert not declared[profile].shell_mode, profile
+    # A new home stops at terms that only the owner can accept, so it needs a login.
+    assert declared["agy"] is None
 
 
 @pytest.mark.parametrize("profile", ["codex", "claude"])
@@ -107,16 +111,7 @@ def test_a_shell_check_is_declared_only_where_a_shell_pattern_is(profile) -> Non
 
 
 def _every_screen_check() -> list[tuple[str, object]]:
-    """Each profile's own descriptor and each other program its vertical declares (BL-154)."""
-    screens = []
-    for descriptor in provider_descriptors():
-        screens.append((str(descriptor.profile_id), descriptor))
-        if descriptor.programs is not None:
-            screens.extend(
-                (f"{descriptor.profile_id}@{program.name}", program.screens)
-                for program in descriptor.programs.others
-            )
-    return [(key, screens) for key, screens in screens if screens.screen_check is not None]
+    return [(str(d.profile_id), d) for d in provider_descriptors() if d.screen_check is not None]
 
 
 #: The tmux keys an opening may press: none submits a line (`Enter`, `C-m`, `C-j` and their
@@ -138,15 +133,15 @@ def test_a_dialog_standing_in_for_idle_is_one_the_screens_leave_to_the_owner(key
     assert recipe.idle_dialog in screens.composer.owner_dialogs, key
 
 
-def test_the_three_measured_agents_open_on_their_composer_as_before() -> None:
+def test_the_agents_with_no_sign_in_screen_open_on_their_composer() -> None:
     declared = {str(d.profile_id): d.screen_check for d in provider_descriptors()}
-    for profile in ("codex", "claude", "opencode"):
+    for profile in ("codex", "claude", "opencode", "pi"):
         assert declared[profile].opening_keys == (), profile
         assert declared[profile].idle_dialog is None, profile
 
 
 def test_grok_presses_esc_past_its_sign_in_screen_to_the_signed_out_composer() -> None:
-    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent"]
     recipe = grok.screen_check
     assert recipe.opening_keys == ("Escape",)
     assert recipe.idle_dialog is not None and recipe.idle_dialog.names == "a signed-out Grok Build"
@@ -158,7 +153,7 @@ def test_grok_s_recipe_reads_its_recorded_throwaway_home_screens() -> None:
     from remote_agents.adapters.tmux.composer import owner_dialog
     from remote_agents.adapters.tmux.screen_check import reads_idle
 
-    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent"]
     recipe = grok.screen_check
     folder = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration" / "throwaway_home"
     sign_in = (folder / "sign_in.txt").read_text(encoding="utf-8")
@@ -184,9 +179,25 @@ def test_the_signed_out_notice_stands_in_for_idle_only_when_nothing_else_is_draw
     """The notice may stand in for idle; any other dialog or a running turn still refuses."""
     from remote_agents.adapters.tmux.screen_check import reads_idle
 
-    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent@grok"]
+    (grok,) = [screens for key, screens in _every_screen_check() if key == "cursor-agent"]
     folder = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migration" / "throwaway_home"
     lines = (folder / "signed_out_idle.txt").read_text(encoding="utf-8").split("\n")
     at = next(i for i, line in enumerate(lines) if "Signed out:" in line) + 1
     capture = "\n".join([*lines[:at], extra, *lines[at:]])
     assert not reads_idle(capture, "", grok, grok.screen_check)
+
+
+def test_pi_s_recipe_stays_offline_and_reads_its_signed_out_screen() -> None:
+    from remote_agents.adapters.tmux.screen_check import reads_idle
+
+    (pi,) = [screens for key, screens in _every_screen_check() if key == "pi"]
+    recipe = pi.screen_check
+    # With no login and no such word Pi would ask the network for its newest version.
+    assert recipe.environment == {"PI_OFFLINE": "1"}
+    # The check runs under the owner's home, whose `.agents/skills` Pi would ask to trust.
+    assert recipe.arguments == ("--no-approve",)
+    folder = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "pi"
+    signed_out = (folder / "idle_signed_out.txt").read_text(encoding="utf-8")
+    assert reads_idle(signed_out, "", pi, recipe)
+    for other in ("draft.txt", "busy.txt", "menu.txt"):
+        assert not reads_idle((folder / other).read_text(encoding="utf-8"), "", pi, recipe), other

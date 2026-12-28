@@ -110,7 +110,7 @@ def test_the_migration_count_is_pinned_by_hand() -> None:
     """`len(MIGRATIONS)` comparisons elsewhere are conveniences; this literal is the one
     assertion an accidentally dropped migration cannot pass. Bump this — and only this —
     when adding a migration."""
-    assert len(MIGRATIONS) == 29  # 29: each cursor-agent session's verified CLI generation
+    assert len(MIGRATIONS) == 30  # 30: whether a thread-filed hook record's thread is its own
 
 
 async def test_a_retired_kind_among_the_newest_rows_does_not_shorten_the_glance(store) -> None:
@@ -311,6 +311,77 @@ async def test_a_finished_turn_since_counts_only_reported_completions_at_or_afte
     whole_second = datetime(2026, 11, 20, 9, 1, tzinfo=UTC)  # stored with no fraction
     await store.append(AgentActivity("s1", ActivityKind.COMPLETED, "after", whole_second))
     assert await store.finished_turn_since("s1", typed)
+
+
+async def test_a_store_at_29_opens_with_every_old_row_not_exact(tmp_path: Path) -> None:
+    """Migration 30 adds one nullable column; a row written before it carries no flag."""
+    path = tmp_path / "state.sqlite3"
+    old = open_database(path, migrations=tuple(m for m in MIGRATIONS if m[0] < 30))
+    old.execute(
+        "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+        " VALUES ('s1', 'completed', 'old row', 'reported', '2026-12-26T09:00:00+00:00')"
+    )
+    old.commit()
+    old.close()
+
+    connection = open_database(path, migrations=MIGRATIONS)
+    try:
+        store = SQLiteActivityStore(connection)
+        (activity,) = await store.recent(limit=10)
+        assert activity.exact is None
+        assert not activity.exact
+    finally:
+        connection.close()
+
+
+async def test_a_finished_turn_since_of_a_thread_filed_agent_counts_only_an_exact_turn(
+    store,
+) -> None:
+    """BL-169: a predecessor's late turn filed under its Codex successor by the folder
+    fallback is not exact, so it cannot adopt the note rollover."""
+    typed = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    await store.append(
+        AgentActivity(
+            "successor",
+            ActivityKind.COMPLETED,
+            "the predecessor's late turn",
+            typed + timedelta(seconds=1),
+            exact=False,
+        )
+    )
+    assert not await store.finished_turn_since("successor", typed)
+
+    await store.append(
+        AgentActivity(
+            "successor",
+            ActivityKind.COMPLETED,
+            "its own turn",
+            typed + timedelta(seconds=2),
+            exact=True,
+        )
+    )
+    assert await store.finished_turn_since("successor", typed)
+
+
+async def test_for_an_agent_not_filed_by_thread_finished_turn_since_counts_as_before(
+    store,
+) -> None:
+    typed = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    await store.append(
+        AgentActivity("s1", ActivityKind.COMPLETED, "its own turn", typed + timedelta(seconds=1))
+    )
+
+    assert await store.finished_turn_since("s1", typed)
+
+
+async def test_the_round_trip_keeps_the_exact_flag(store) -> None:
+    at = datetime.now(UTC)
+    for exact in (True, False, None):
+        await store.append(AgentActivity("s1", ActivityKind.COMPLETED, None, at, exact=exact))
+
+    recent = await store.recent(limit=10)
+
+    assert [activity.exact for activity in recent] == [None, False, True]
 
 
 async def test_R8_the_newest_finished_turn_is_the_agent_s_own_and_newest_by_insertion(

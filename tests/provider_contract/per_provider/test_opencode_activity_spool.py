@@ -121,12 +121,14 @@ def test_the_opencode_field_allow_lists_are_exactly_what_the_measurement_license
         "session.idle",
         "permission.asked",
         "form.created",
+        "session.model.selected",
     }
     assert all(not f.detail_from_tool_input for f in events.values())
     assert {event: f.detail_fields for event, f in events.items() if f.detail_fields} == {
         "permission.asked": ("detail",),
         "form.created": ("detail",),
         "session.execution.succeeded": ("detail",),
+        "session.model.selected": ("detail",),
     }
     assert all(f.discriminating_fields == () for f in events.values())
     assert {event: f.ask_fields for event, f in events.items() if f.ask_fields} == {
@@ -224,6 +226,7 @@ def test_the_admitted_events_are_exactly_the_ones_the_provider_declares() -> Non
         "session.execution.failed",
         "permission.asked",
         "form.created",
+        "session.model.selected",
     }
 
 

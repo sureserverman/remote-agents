@@ -2,8 +2,8 @@
 
 A limit never ends a session: the agent sits idle in its pane, and nothing it does afterwards
 says the stop is over. So once the service has decided a stop lifted, and acted on it, that
-decision is written down against the stop itself. Without it, Cursor -- which reports nothing
-after a nudge -- would read "limit stop" as its newest news on every pass, and be acted on again
+decision is written down against the stop itself. Without it, an agent that reports nothing
+after a nudge would read "limit stop" as its newest news on every pass, and be acted on again
 every thirty seconds.
 """
 

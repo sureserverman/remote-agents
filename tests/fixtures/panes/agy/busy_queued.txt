@@ -1,0 +1,40 @@
+  fifty-nine
+  sixty
+  sixty-one
+  sixty-two
+  sixty-three
+  sixty-four
+  sixty-five
+  sixty-six
+  sixty-seven
+  sixty-eight
+  sixty-nine
+  seventy
+  seventy-one
+  seventy-two
+  seventy-three
+  seventy-four
+  seventy-five
+  seventy-six
+  seventy-seven
+  seventy-eight
+  seventy-nine
+  eighty
+  eighty-one
+  eighty-two
+  eighty-three
+  eighty-four
+  eighty-five
+  eighty-six
+  eighty-seven
+  eighty-eight
+  eighty-nine
+  ninety
+  nin
+⢿ Generating...
+└ Tip: You can switch conversations with /resume.
+▸ a draft while busy (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 5% ──
+  Press up to edit queued messages                                              Gemini Helium · high

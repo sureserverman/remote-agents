@@ -13,14 +13,15 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
 
 def _socket() -> str:
-    return f"remote-agents-test-{uuid4().hex}"
+    return owned_socket()
 
 
 async def _kill(socket: str) -> None:
@@ -88,7 +89,7 @@ async def test_a_socket_that_never_existed_has_no_server(tmp_path: Path) -> None
 
 
 async def test_the_fake_terminal_answers_what_it_is_told() -> None:
-    from remote_agents.adapters.tmux.fake import FakeTerminal
+    from fake_tmux import FakeTerminal
 
     terminal = FakeTerminal()
     assert await terminal.server_started_at() is not None

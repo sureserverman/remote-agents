@@ -32,8 +32,10 @@ bounded, with the rollout file as the fallback; and, only when the owner has swi
 the owner's own token, five seconds bounded, with the status-line hop's recording as the
 fallback. A third is opt-in the same way: when the owner has switched
 `limits.cursor_limits_source` to `usage-api`, Cursor's month is asked of Cursor's server with
-the Cursor CLI's own login (`cursor.usage_api`). With the default switches nothing here touches
-the network.
+the Cursor CLI's own login (`cursor.usage_api`). OpenCode's and Antigravity's are opt-in too
+(`limits.opencode_limits_source`, `limits.agy_limits_source`); Antigravity's own `agy usage` is
+run, which asks Google. With the default switches nothing here but Codex's own server touches the
+network.
 
 **The providers publish very different amounts, and the asymmetry is the whole shape of this
 module.** Measured on this host on 2026-08-27 rather than taken from documentation, because
@@ -44,7 +46,9 @@ none of these formats is documented and all of them are free to change:
 | claude        | transcript `message.usage` per turn | the status-line hop's recording |
 | codex         | rollout `token_count.info`          | app server; rollout as fallback |
 | opencode      | `opencode.db` `message.data.tokens` | none written down               |
-| cursor-agent  | nothing — see `CursorUsageReader`   | nothing; opt-in, Cursor's API   |
+| cursor-agent  | the pane's header, `grok_context`    | nothing; opt-in, Cursor's API   |
+| pi            | the last row it draws               | none                            |
+| agy           | the `ctx` mark under its input box  | nothing; opt-in, `agy usage`    |
 
 **Claude's limits are the one number that is not the session's own.** Claude Code receives
 `rate_limits` from the API and hands them to a *status line* command; it never persists them.
@@ -72,6 +76,7 @@ because the workspace is matched exactly.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shlex
 import shutil
@@ -84,7 +89,10 @@ from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
 
-from remote_agents.adapters.agents import claude, codex, cursor, opencode
+from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
+from remote_agents.adapters.agents.agy.hooks import PROVIDER as _AGY
+from remote_agents.adapters.agents.agy.limits_source import AgyLimitsSource
+from remote_agents.adapters.agents.agy.usage import AgyUsageReader
 from remote_agents.adapters.agents.claude.hooks import PROVIDER as _CLAUDE
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
@@ -92,27 +100,41 @@ from remote_agents.adapters.agents.codex.hooks import PROVIDER as _CODEX
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
 from remote_agents.adapters.agents.cursor.hooks import GROK_PROVIDER
-from remote_agents.adapters.agents.cursor.hooks import PROVIDER as _CURSOR
 from remote_agents.adapters.agents.cursor.usage import CursorUsageReader
 from remote_agents.adapters.agents.hook_settings import (
+    ISOLATED,
     HookInstallError,
     _foreign_status_line_note,
     _foreign_variant_note,
+    _holds_our_groups,
     _holds_our_status_line,
     _HookProvider,
     _is_our_group,
+    _is_our_plugin_entry,
     _mentions_our_subcommand,
+    _OwnedFile,
     _read_settings,
+    _refuse_a_path_we_may_not_look_at,
     _refuse_a_planted_plugin_path,
     _refuse_a_spool_others_can_reach,
     _refuse_if_changed_since_it_was_read,
     _refuse_when_removal_would_not_restore,
+    _remove_owned_file,
     _remove_plugin,
     _with_ours,
     _without_ours,
     _write_atomically,
+    _write_owned_file,
     _write_plugin,
+    embedded_command,
+    read_hook_document,
     read_settings_document,
+)
+from remote_agents.adapters.agents.named_hook_entry import (
+    install_named_entry,
+    named_entry_state,
+    remove_named_entry,
+    runs_nothing_of_ours,
 )
 from remote_agents.adapters.agents.opencode.containment import SharedServerContainment
 from remote_agents.adapters.agents.opencode.downgrade import (
@@ -125,9 +147,11 @@ from remote_agents.adapters.agents.opencode.plugin import (
     rendered_by_this_build,
 )
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
+from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import closed_profiles
+from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
@@ -137,6 +161,9 @@ from remote_agents.ports.agent_usage import (
     LimitsAbsence,
     UsageQuery,
 )
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
+from remote_agents.ports.ask_notes import AskCard
+from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.provider_descriptor import (
@@ -150,6 +177,8 @@ from remote_agents.ports.provider_descriptor import (
 )
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
+from remote_agents.ports.server_permissions import ServerPermissions
+from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 ProjectPaths = Mapping[ProjectId, Path]
 
@@ -195,6 +224,8 @@ class ProfileUsageReaders:
                 CodexAccountLimitsReader(),
                 OpenCodeUsageReader(),
                 CursorUsageReader(),
+                PiUsageReader(),
+                AgyLimitsSource(None, AgyUsageReader()),
             )
         )
         self._readers = resolved
@@ -250,17 +281,15 @@ class ProfileUsageReaders:
         the read is a request on a connection rather than a sweep of a directory -- is awaited
         in place; every other reader is the file-backed kind and its `limits()` goes to a
         worker thread, because a filesystem sweep on the loop is what `_limits_reader` was
-        written to keep off it. Awaited one at a time rather than gathered, so the order the
-        readers were composed in is the order they answer in, with no sort afterwards.
+        written to keep off it. All are asked at once, since several ask a program or a server and
+        the lift pass gives the whole read 8 s; the answers keep the order the readers were
+        composed in.
 
         Dispatches to the readers it was given and composes none of its own (DEC-046): the set
         is built once by `compose_backend`, and this is only the second way of asking it.
         """
-        answers = []
-        for reader in self._readers:
-            profile = self._limits_profile_of(reader)
-            if profile is None:
-                continue
+
+        async def ask(reader: object, profile: ProfileId) -> AgentLimits:
             try:
                 limits_async = getattr(reader, "limits_async", None)
                 if limits_async is not None:
@@ -277,8 +306,12 @@ class ProfileUsageReaders:
                 # not `Exception` -- an `AttributeError` raised inside a reader is a bug, and it
                 # is meant to surface exactly as it does on the sync path.
                 answer = AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
-            answers.append(_publish_inventory_capability(reader, answer))
-        return tuple(answers)
+            return _publish_inventory_capability(reader, answer)
+
+        labelled = [(reader, self._limits_profile_of(reader)) for reader in self._readers]
+        return tuple(
+            await asyncio.gather(*(ask(reader, label) for reader, label in labelled if label))
+        )
 
     @staticmethod
     def _limits_profile_of(reader: object) -> ProfileId | None:
@@ -349,6 +382,9 @@ def provider_descriptors(
     claude_home: Path | None = None,
     cursor_home: Path | None = None,
     opencode_home: Path | None = None,
+    pi_home: Path | None = None,
+    agy_home: Path | None = None,
+    agy_remote_control_lock: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
     """One descriptor per provider, in stable UI order, each built by its own vertical.
 
@@ -360,7 +396,7 @@ def provider_descriptors(
 
     `limits_switch_for` builds each limits switch from the spec its vertical declares
     (ARCH-10, BL-164): composition hands one factory over its config file, and the registry
-    asks it for every declared spec. A fifth provider's switch costs its spec and its
+    asks it for every declared spec. Another provider's switch costs its spec and its
     `config.py` key, and no argument here.
     """
 
@@ -382,6 +418,12 @@ def provider_descriptors(
             home=opencode_home,
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
+        pi.descriptor(home=pi_home),
+        agy.descriptor(
+            limits_switch=switch(agy.LIMITS_SOURCE),
+            home=agy_home,
+            remote_control_lock=agy_remote_control_lock,
+        ),
     )
 
 
@@ -575,6 +617,90 @@ def profile_pairing(
     return found
 
 
+def launch_permissions(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, LaunchPermissions]:
+    """How each agent that takes a permission preset at launch is told it."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    for descriptor in built:
+        declared = descriptor.launch_permissions
+        if declared is not None and declared.profile_id != descriptor.profile_id:
+            raise ValueError(f"{descriptor.profile_id} declares another agent's launch permissions")
+    return {
+        descriptor.profile_id: descriptor.launch_permissions
+        for descriptor in built
+        if descriptor.launch_permissions is not None
+    }
+
+
+def connected_resumes(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, tuple[str, ...]]:
+    """What a resume adds after its conversation to start connected, for the agents it is said to.
+
+    They are the ones whose default is kept in `config.toml`: an agent with a setting of its own
+    reads that at every start, a resumed one too, and an argument would override it. The words are
+    what the curated connected launch adds to the ordinary one.
+    """
+    built = provider_descriptors() if descriptors is None else descriptors
+    curated = {definition.profile_id: definition for definition in closed_profiles()}
+    said = {}
+    for descriptor in built:
+        default = descriptor.remote_control_default
+        if default is None or default.config_key is None:
+            continue
+        definition = curated[descriptor.profile_id]
+        ordinary, connected = definition.launch_argv, definition.remote_control_argv
+        if connected is None or connected[: len(ordinary)] != ordinary:
+            raise ValueError(f"{descriptor.profile_id}'s connected launch is not its own and more")
+        said[descriptor.profile_id] = connected[len(ordinary) :]
+    return said
+
+
+def turn_interrupts(
+    keyed: TurnInterrupt,
+    activity_directory: Path,
+    present_conversation: PresentConversation,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, TurnInterrupt]:
+    """How each declaring profile's running turn is ended. `keyed` is the terminal, which sends an
+    `InterruptKey`; a profile with a server control is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: keyed
+        if isinstance(descriptor.turn_interrupt, InterruptKey)
+        else descriptor.turn_interrupt(activity_directory, present_conversation)
+        for descriptor in built
+        if descriptor.turn_interrupt is not None
+    }
+
+
+def ask_answers(
+    context: AskAnswerContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, AskAnswers]:
+    """How each declaring profile's permission asks are answered. A profile with a server control
+    is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.ask_answers(context)
+        for descriptor in built
+        if descriptor.ask_answers is not None
+    }
+
+
+def server_permissions(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, ServerPermissions]:
+    """How each agent that takes a permission preset on its server is told it."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.server_permissions
+        for descriptor in built
+        if descriptor.server_permissions is not None
+    }
+
+
 def profile_trust_dialogs(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[str, TrustDialog]:
@@ -605,11 +731,6 @@ def profile_trust_dialogs(
         dialog = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if dialog is not None:
             resolved[name] = dialog
-    resolved.update(
-        (key, descriptor.trust_dialog)
-        for key, descriptor in _generation_screens(built).items()
-        if descriptor.trust_dialog is not None
-    )
     return resolved
 
 
@@ -632,59 +753,20 @@ def profile_composers(
         descriptor = by_provider.get(name) or by_provider.get(executables.get(name, ""))
         if descriptor is not None and descriptor.composer is not None:
             resolved[name] = descriptor
-    resolved.update(_generation_screens(built))
     return resolved
 
 
-def _generation_screens(
-    built: tuple[ProviderDescriptor, ...],
-) -> dict[str, ProviderDescriptor]:
-    """Every other program a profile's alias may run, keyed like the terminal's controls
-    (`ProgramTable.controls_key`): `<profile>@<program>`, read off each vertical's `programs`
-    declaration (BL-154) -- Grok Build, today, under `cursor-agent@grok`."""
-    return {
-        f"{descriptor.profile_id}@{program.name}": program.screens
-        for descriptor in built
-        if descriptor.programs is not None
-        for program in descriptor.programs.others
-    }
-
-
 def program_table(descriptors: tuple[ProviderDescriptor, ...] | None = None) -> ProgramTable:
-    """Which programs each profile's alias may run, folded from the verticals' `programs`
-    declarations (BL-154), for the binder, the terminal and the views. A profile that declares
-    none runs one program and is absent."""
+    """Which program each profile's panes must be verified to run, folded from the verticals'
+    `program` declarations, for the binder, the terminal and the views. A profile that declares
+    none is absent."""
     built = provider_descriptors() if descriptors is None else descriptors
-    declared = [(str(d.profile_id), d.programs) for d in built if d.programs is not None]
+    declared = [(str(d.profile_id), d.program) for d in built if d.program is not None]
     return ProgramTable(
-        own={profile: programs.own for profile, programs in declared},
-        others={
-            profile: tuple(program.name for program in programs.others)
-            for profile, programs in declared
-        },
-        launches={profile: programs.launches for profile, programs in declared},
+        programs={profile: program.name for profile, program in declared},
         environments={
-            profile: programs.environment for profile, programs in declared if programs.environment
+            profile: program.environment for profile, program in declared if program.environment
         },
-        banners={
-            profile: tuple(banner for program in programs.others for banner in program.banners)
-            for profile, programs in declared
-        },
-    )
-
-
-def program_hook_names(
-    descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> tuple[str, ...]:
-    """The hook name of every declared other program that has one (`agent-event --provider`):
-    a program whose hook is no profile descriptor's, since the profile keeps its own program's."""
-    built = provider_descriptors() if descriptors is None else descriptors
-    return tuple(
-        program.hook
-        for descriptor in built
-        if descriptor.programs is not None
-        for program in descriptor.programs.others
-        if program.hook is not None
     )
 
 
@@ -715,6 +797,14 @@ def profile_limit_screens(
         if descriptor is not None and descriptor.limit_screen is not None:
             resolved[name] = descriptor.limit_screen
     return resolved
+
+
+def profiles_read_off_the_screen(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose context is read off their pane (`context_screen`)."""
+    composers = profile_composers(descriptors)
+    return frozenset(name for name, d in composers.items() if d.context_screen is not None)
 
 
 def profile_resume_checks(
@@ -766,6 +856,48 @@ def profiles_with_finished_events(
         if descriptor is not None and descriptor.hooks is not None:
             finishing.add(name)
     return frozenset(finishing)
+
+
+def profiles_busy_outside_a_turn(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose screen also reads busy over work that is no turn."""
+    return frozenset(
+        name
+        for name, descriptor in _profile_descriptors(descriptors).items()
+        if descriptor.composer is not None and descriptor.composer.busy_outside_a_turn
+    )
+
+
+def profiles_marked_unreported(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose rows say when nothing reports their activity."""
+    found = _profile_descriptors(descriptors)
+    return frozenset(name for name, descriptor in found.items() if descriptor.marks_unreported)
+
+
+def hooks_missing(
+    profile_id: str,
+    home: Path,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> bool:
+    """Whether this agent's settings hold none of our hooks, so nothing reports its activity.
+
+    Read each time it is asked: an install while the service runs counts at once. Only a plain
+    absence answers True. Hooks of another build still report, and settings that cannot be read
+    say nothing either way. A named entry that was emptied by hand is an absence too.
+    """
+    descriptor = _profile_descriptors(descriptors).get(profile_id)
+    if descriptor is None or descriptor.hooks is None:
+        return False
+    name = str(descriptor.hooks)
+    try:
+        if _provider(name).named_entry is not None:
+            return runs_nothing_of_ours(default_settings_path(home, provider=name), _provider(name))
+        return hook_state(name, default_settings_path(home, provider=name)) is HookState.MISSING
+    except (HookInstallError, OSError):
+        return False
 
 
 def _profile_descriptors(
@@ -898,6 +1030,20 @@ def profiles_watched_by_title(
     )
 
 
+def ask_cards(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> Mapping[str, Callable[[str], AskCard | None]]:
+    """The curated profiles whose hook notes the calls it may ask about, each with its vertical's
+    own reading of the question on its screen (`HookLicence.ask_card`)."""
+    return MappingProxyType(
+        {
+            name: licence.ask_card
+            for name, licence in _profile_licences(descriptors).items()
+            if licence.ask_card is not None
+        }
+    )
+
+
 def profile_reported_kinds(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> dict[str, frozenset[ActivityKind]]:
@@ -911,31 +1057,25 @@ def profile_reported_kinds(
 
 def adopt_templates(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> dict[ProfileId | str, str]:
-    """Each rollable program's adopt template (DEC-115, DEC-122): what the rollover pass types
-    into a successor running it. Keyed as a pane's controls are (`ProgramTable.controls_key`):
-    a profile's own program by the profile id, another program its alias may run by the string
-    `<profile>@<program>` (BL-154), which is no profile id. A reader compares keys as strings
-    (`str(ProfileId)` is its value). A program whose vertical declares none is absent."""
-    templates: dict[ProfileId | str, str] = {}
-    for descriptor in provider_descriptors() if descriptors is None else descriptors:
-        if descriptor.adopt_template is not None:
-            templates[descriptor.profile_id] = descriptor.adopt_template
-        for program in () if descriptor.programs is None else descriptor.programs.others:
-            if program.screens.adopt_template is not None:
-                key = f"{descriptor.profile_id}@{program.name}"
-                templates[key] = program.screens.adopt_template
-    return templates
+) -> dict[ProfileId, str]:
+    """Each rollable profile's adopt template (DEC-115, DEC-122): what the rollover pass types
+    into a successor running it. A reader looks one up by a pane's controls key
+    (`ProgramTable.controls_key`), so an unverified pane finds none. A profile whose vertical
+    declares none is absent."""
+    return {
+        descriptor.profile_id: descriptor.adopt_template
+        for descriptor in (provider_descriptors() if descriptors is None else descriptors)
+        if descriptor.adopt_template is not None
+    }
 
 
 def profiles_that_roll_over(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
-) -> frozenset[ProfileId | str]:
-    """The programs whose sessions may be rolled over (DEC-115), keyed as `adopt_templates`:
-    those whose vertical declares an adopt template, because the program runs a ported plan
-    executor that writes handoff envelopes. Derived from the templates, so the two can never
-    disagree. A session is in it by the program its pane was read to run, never by its profile
-    alone: an unverified pane of a profile with several programs has no key and is never in it.
+) -> frozenset[ProfileId]:
+    """The profiles whose sessions may be rolled over (DEC-115): those whose vertical declares an
+    adopt template, because its program runs a ported plan executor that writes handoff
+    envelopes. Derived from the templates, so the two can never disagree. An unverified pane has
+    no controls key, so its session is never in it.
     """
     return frozenset(adopt_templates(descriptors))
 
@@ -1082,7 +1222,7 @@ argued for here.
 *Our groups are found by what they run — not by what they say.* There is nowhere in the
 documented hook schema to put a marker key, and inventing one risks tripping a validator
 upstream, so a group is recognised as ours when every command in it, split into words, has
-``-m remote_agents agent-event`` immediately after the interpreter, followed by nothing or by
+``-m remote_agents agent-event`` after the interpreter and its ``-I``, followed by nothing or by
 the one option this installer knows how to add — and when the group carries no key but
 ``hooks``, since the groups written here are matcherless and carry nothing else. Ignoring the
 interpreter in front is what makes reinstalling after the virtualenv moves replace the stale
@@ -1108,7 +1248,7 @@ see the comment on Claude's licence (``claude/hooks.py`` ``_RECORD``) for what t
 
 
 _PROVIDERS = {
-    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, _CURSOR, GROK_PROVIDER)
+    provider.name: provider for provider in (_CLAUDE, _CODEX, _OPENCODE, GROK_PROVIDER, _PI, _AGY)
 }
 
 
@@ -1148,7 +1288,8 @@ def remote_control_defaults(
     module resolves the file it lives in, because a vertical asking the registry for its own
     path is a cycle -- the registry is the only module allowed to import the vertical
     (`test_a_provider_lives_in_one_package`). The composition root asks for the capability and
-    never learns which package implements it.
+    never learns which package implements it. A default kept in `config.toml` is not here: the
+    root builds it, for an adapter may not import `remote_agents.config`.
     """
     return {
         descriptor.profile_id: descriptor.remote_control_default.port(
@@ -1156,11 +1297,12 @@ def remote_control_defaults(
         )
         for descriptor in descriptors
         if descriptor.remote_control_default is not None
+        and descriptor.remote_control_default.port is not None
     }
 
 
-#: Which program a live `cursor-agent` pane runs, legacy Cursor or Grok Build, read off its
-#: process (Stage 2). Re-exported for the composition root for the same reason (ARCH-04).
+#: Whether a live `cursor-agent` pane runs Grok Build, read off its process. Re-exported for the
+#: composition root for the same reason (ARCH-04).
 read_cli_generation = read_process_generation
 
 
@@ -1197,17 +1339,28 @@ def opencode_plugin_state(settings_path: Path) -> str | None:
     without the marker, which the installer refuses to overwrite; None when nothing is there.
 
     Read as the turn markers are: without following a link, without blocking on a pipe, a
-    regular file only, and bounded, so no file at this path can hang or exhaust `doctor`.
+    regular file only, and bounded, so no file at this path can hang or exhaust `doctor`. A
+    folder this user may not search raises `HookInstallError`: what it holds is not known.
     """
+    _refuse_closed_folders(settings_path, _OPENCODE)
+    written = _agent_event_argv(Path(sys.executable), None, _OPENCODE)
+
+    def current(text: str) -> bool:
+        return rendered_by_this_build(text) and embedded_command(text) == written
+
     path = _plugin_path(settings_path, _OPENCODE)
-    state = _plugin_file_state(path)
+    state = _plugin_file_state(path, PLUGIN_MARKER, current)
     if state is None:
-        state = _plugin_file_state(settings_path.parent / LEGACY_PLUGIN_PATH)
+        state = _plugin_file_state(
+            settings_path.parent / LEGACY_PLUGIN_PATH, PLUGIN_MARKER, current
+        )
         return "out_of_date" if state == "current" else state
     return state
 
 
-def _plugin_file_state(path: Path) -> str | None:
+def _plugin_file_state(
+    path: Path, marker: str, rendered_by_this_build: Callable[[str], bool]
+) -> str | None:
     if path.parent.is_symlink():
         return "not_ours"
     try:
@@ -1229,7 +1382,7 @@ def _plugin_file_state(path: Path) -> str | None:
         return "not_ours"
     finally:
         os.close(descriptor)
-    if not data.startswith(PLUGIN_MARKER.encode("utf-8")):
+    if not data.startswith(marker.encode("utf-8")):
         return "not_ours"
     if len(data) > _PLUGIN_READ_LIMIT:
         return "out_of_date"
@@ -1261,7 +1414,8 @@ def default_settings_path(
     relative = selected.configuration_relative_path
     resolved = os.environ if environment is None else environment
     if selected.root_variable and (root := resolved.get(selected.root_variable)):
-        return Path(root).absolute().joinpath(*relative.parts[1:])
+        rooted = selected.read_root(root, home) if selected.read_root else Path(root).absolute()
+        return rooted.joinpath(*relative.parts[selected.root_parts :])
     if relative.parts and relative.parts[0] == ".config":
         # Resolved here rather than bound as a default at import: `os.environ` as a default
         # argument is a live mapping and so reads correctly for `monkeypatch.setenv`, but it
@@ -1284,7 +1438,7 @@ def _agent_event_argv(
     means the two spellings cannot drift into disagreeing about which command this project
     installed.
     """
-    argv = [str(executable), "-m", "remote_agents", "agent-event"]
+    argv = [str(executable), ISOLATED, "-m", "remote_agents", "agent-event"]
     if not provider.flagless:
         argv += ["--provider", provider.name]
     if activity_directory is not None:
@@ -1344,6 +1498,16 @@ def _plugin_path(settings_path: Path, provider: _HookProvider) -> Path:
     return settings_path.parent / provider.plugin.relative_path
 
 
+def _refuse_closed_folders(settings_path: Path, provider: _HookProvider) -> None:
+    """Ask of every file this provider's install may touch, before any is read or changed."""
+    paths = [settings_path]
+    if provider.plugin is not None:
+        paths.append(_plugin_path(settings_path, provider))
+        paths.append(settings_path.parent / provider.plugin.legacy_relative_path)
+    for path in paths:
+        _refuse_a_path_we_may_not_look_at(path)
+
+
 def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) -> None:
     # Only what this installer owns is checked: the file, its hook directory and the Grok
     # root above it. A link higher up (a symlinked `/tmp`, `/var` or home) is the host's.
@@ -1362,12 +1526,15 @@ def _check_dedicated_hook_path(path: Path, *, create_directory: bool = False) ->
 
 
 def grok_hook_state(path: Path) -> str:
-    """Whether the owned entry is there for every event the Grok licence reads, and runnable."""
+    """Whether the owned entry is there for every event the Grok licence reads, and runnable.
+
+    `out_of_date` is one that reports still, by another command than this build would write."""
     try:
+        _refuse_closed_folders(path, GROK_PROVIDER)
         _check_dedicated_hook_path(path)
         if not path.exists():
             return "missing"
-        doc = _read_settings(path, GROK_PROVIDER).document
+        doc = read_hook_document(path, GROK_PROVIDER)
         declared = doc.get("hooks", {})
         owned = []
         for event in GROK_PROVIDER.installed_events:
@@ -1389,9 +1556,111 @@ def grok_hook_state(path: Path) -> str:
                 return "unusable"
             if not os.access(binary, os.X_OK):
                 return "unusable"
-        return "installed"
+        written = agent_event_command(Path(sys.executable), provider=GROK_PROVIDER.name)
+        commands = {shlex.join(shlex.split(group["hooks"][0]["command"])) for group in owned}
+        return "installed" if commands == {written} else "out_of_date"
     except (OSError, ValueError, TypeError, AttributeError, KeyError, HookInstallError):
         return "unusable"
+
+
+def hook_state(provider: str, path: Path) -> HookState:
+    """What is installed for `provider` at its settings file, for `doctor`, whichever shape it
+    takes. Stale is ours, and not what this build would write: one that reports to a folder the
+    service does not read is that too. Installing again replaces it.
+    Edited runs our command in a group the installer does not claim: it would add a second."""
+    selected = _provider(provider)
+    try:
+        _refuse_closed_folders(path, selected)
+        if selected.named_entry is not None:
+            return named_entry_state(
+                path, selected, agent_event_command(Path(sys.executable), provider=provider)
+            )
+        if selected.owned_file is not None:
+            return _owned_file_state(
+                path, selected.owned_file, _agent_event_argv(Path(sys.executable), None, selected)
+            )
+        if selected.dedicated_file:
+            _check_dedicated_hook_path(path)
+        if not path.exists():
+            return HookState.MISSING
+        document = read_hook_document(path, selected)
+    except (HookInstallError, OSError):
+        return HookState.UNREADABLE
+    if selected.plugin is not None:
+        return _plugin_state(path, document, selected)
+    declared = {
+        event: groups
+        for event, groups in (document.get("hooks") or {}).items()
+        if isinstance(groups, list)
+    }
+    if any(
+        _runs_ours_unclaimed(group, selected) for groups in declared.values() for group in groups
+    ):
+        return HookState.EDITED
+    ours = {
+        event: [group for group in groups if _is_our_group(group, selected)]
+        for event, groups in declared.items()
+    }
+    if not any(ours.values()):
+        return HookState.MISSING
+    if any(len(ours.get(event, ())) != 1 for event in selected.installed_events) or any(
+        ours.get(event) for event in selected.retired_events
+    ):
+        return HookState.STALE
+    entries = [group["hooks"] for groups in ours.values() for group in groups]
+    if any(len(entry) != 1 for entry in entries):
+        return HookState.STALE
+    if any(ours[event][0]["hooks"][0].get("timeout") != s for event, s in selected.timeouts):
+        return HookState.STALE
+    written = agent_event_command(Path(sys.executable), provider=provider)
+    commands = {shlex.join(shlex.split(entry[0]["command"])) for entry in entries}
+    current = commands == {written} and os.access(sys.executable, os.X_OK)
+    return HookState.INSTALLED if current else HookState.STALE
+
+
+def _owned_file_state(path: Path, owned: _OwnedFile, written: list[str]) -> HookState:
+    def current(text: str) -> bool:
+        return os.access(sys.executable, os.X_OK) and owned.render(written) == text
+
+    _check_dedicated_hook_path(path)
+    state = _plugin_file_state(path, owned.marker, current)
+    if state is None:
+        return HookState.MISSING
+    return {"current": HookState.INSTALLED, "out_of_date": HookState.STALE}.get(
+        state, HookState.UNREADABLE
+    )
+
+
+def _plugin_state(path: Path, document: Mapping[str, object], provider: _HookProvider) -> HookState:
+    """The plugin file and the entry that names it: a file nothing points at is not loaded."""
+    file = opencode_plugin_state(path)
+    if file == "not_ours":
+        return HookState.UNREADABLE
+    assert provider.plugin is not None
+    target = _plugin_path(path, provider)
+    entries = [
+        entry
+        for key in (provider.plugin.key, provider.plugin.native_key)
+        for entry in document.get(key) or ()
+    ]
+    named = [e for e in entries if _is_our_plugin_entry(e, provider, target)]
+    if file is None or not named:
+        return HookState.MISSING
+    current = file == "current" and named == [target.parent.as_uri()]
+    return HookState.INSTALLED if current else HookState.STALE
+
+
+def _runs_ours_unclaimed(group: object, provider: _HookProvider) -> bool:
+    """A group that runs our command and is not ours as written: narrowed, shared or wrapped."""
+    if _is_our_group(group, provider) or not isinstance(group, dict):
+        return False
+    entries = group.get("hooks")
+    commands = [
+        entry.get("command")
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict)
+    ]
+    return any(isinstance(c, str) and "-m remote_agents agent-event" in c for c in commands)
 
 
 def install_agent_hooks(
@@ -1404,6 +1673,23 @@ def install_agent_hooks(
     """Add one group per event — or one plugin entry — replacing any left behind previously."""
     _refuse_a_spool_others_can_reach(activity_directory)
     selected = _provider(provider)
+    _refuse_closed_folders(settings_path, selected)
+    if selected.named_entry is not None:
+        interpreter = Path(sys.executable) if executable is None else executable
+        command = shlex.join(_agent_event_argv(interpreter, activity_directory, selected))
+        changed, summary = install_named_entry(settings_path, selected, command)
+        return HookInstallOutcome(settings_path, changed, summary)
+    if selected.owned_file is not None:
+        interpreter = Path(sys.executable) if executable is None else executable
+        source = selected.owned_file.render(
+            _agent_event_argv(interpreter, activity_directory, selected)
+        )
+        _check_dedicated_hook_path(settings_path)
+        changed = _write_owned_file(settings_path, source, selected.owned_file.marker)
+        said = "installed the" if changed else "already current: the"
+        return HookInstallOutcome(
+            settings_path, changed, f"{said} {selected.name} activity extension at {settings_path}"
+        )
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path, create_directory=True)
     if selected.plugin is not None:
@@ -1512,7 +1798,73 @@ def remove_agent_hooks(settings_path: Path, *, provider: str = "claude") -> Hook
     same. DEC-076 names "removal deletes by marker without requiring the entry to exist" as the
     invariant that makes install's ordering safe; it is implemented here rather than assumed.
     """
-    selected = _provider(provider)
+    return _remove_hooks(settings_path, _provider(provider))
+
+
+def hook_provider_that_replaced(name: str) -> str | None:
+    """The provider whose installer took over the retired `name`, or None for any other name."""
+    for provider in _PROVIDERS.values():
+        if any(name == file.name for file in provider.retired_files):
+            return provider.name
+    return None
+
+
+def remove_retired_hook_files(home: Path, *, provider: str) -> str:
+    """Take our entry out of each file `provider` no longer installs into, and say what changed.
+
+    Takes the home and not a settings path, because the files are the operator's real ones: a
+    caller pointed at some other settings file has no business in them. A file holding nothing
+    of ours is neither rewritten nor mentioned, whatever its shape. One that cannot be read, or
+    that holds our command and cannot be rewritten exactly, is named and left alone -- the hooks
+    the operator asked for do not depend on it.
+    """
+    notes = []
+    for file in _provider(provider).retired_files:
+        path = home / file.configuration_relative_path
+        try:
+            if _may_hold_our_command(path, file):
+                notes.append(_remove_hooks(path, file).summary)
+        except HookInstallError as error:
+            notes.append(f"a retired {file.name} hook may be left: {error}")
+    return "".join(f"\n{note}" for note in notes)
+
+
+def _may_hold_our_command(path: Path, file: _HookProvider) -> bool:
+    """Whether a retired file holds an entry of ours, or is broken and names our command.
+
+    Asked before `_read_settings`, whose refusals are for a file about to be rewritten.
+    """
+    try:
+        # `stat`, not `exists`: a folder this user may not search is not an absent file. And a
+        # regular file only, because reading a pipe would wait for a writer that never comes.
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise HookInstallError(f"{path} is not a regular file")
+        content = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path}: {error}") from error
+    try:
+        document = json.loads(content)
+    except (ValueError, RecursionError):
+        return b"-m remote_agents agent-event" in content
+    return isinstance(document, dict) and _holds_our_groups(document, file, None)
+
+
+def _remove_hooks(settings_path: Path, selected: _HookProvider) -> HookInstallOutcome:
+    """`remove_agent_hooks`, for a provider value: a retired file's is in no table of names."""
+    _refuse_closed_folders(settings_path, selected)
+    if selected.named_entry is not None:
+        changed, summary = remove_named_entry(settings_path, selected)
+        return HookInstallOutcome(settings_path, changed, summary)
+    if selected.owned_file is not None:
+        _check_dedicated_hook_path(settings_path)
+        removed = _remove_owned_file(settings_path, selected.owned_file.marker)
+        said = "removed the" if removed else "there is no"
+        summary = f"{said} {selected.name} activity extension at {settings_path}"
+        if not removed and settings_path.exists():
+            summary += "; the file there was not written by this project and was left alone"
+        return HookInstallOutcome(settings_path, removed, summary)
     if selected.dedicated_file:
         _check_dedicated_hook_path(settings_path)
     our_plugin = _plugin_path(settings_path, selected) if selected.plugin is not None else None
@@ -1600,7 +1952,9 @@ def _publish_inventory_capability(reader: object, answer: AgentLimits) -> AgentL
     return answer
 
 
-def opencode_server_containment(home: Path) -> SharedServerContainment | None:
+def opencode_server_containment(
+    home: Path, state_directory: Path | None = None
+) -> SharedServerContainment | None:
     """OpenCode's shared-server containment (DEC-182), or None off Linux or without `busctl`.
 
     Here rather than in the composition, because only this module may import a provider's
@@ -1608,4 +1962,11 @@ def opencode_server_containment(home: Path) -> SharedServerContainment | None:
     """
     if not sys.platform.startswith("linux") or shutil.which("busctl") is None:
         return None
-    return SharedServerContainment(home)
+    return SharedServerContainment(
+        home,
+        origin_file=(
+            None
+            if state_directory is None
+            else state_directory / "opencode-containment-origins.json"
+        ),
+    )

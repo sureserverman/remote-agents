@@ -1,0 +1,40 @@
+ Pi can explain its own features and look up its
+ docs. Ask it how to use or extend Pi.
+
+
+ hello 0 word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word
+
+
+ The stand-in model answered.
+
+
+ hello 1 word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word
+
+
+ The stand-in model answered.
+
+
+ hello 2 word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word word word word word
+ word word word word word
+
+
+ The stand-in model answered.
+
+ ⠼ Compacting context... (escape to cancel)
+
+──────────────────────────────────────────────────
+
+──────────────────────────────────────────────────
+~/project
+↑3.6k ↓240 1.0%/128k (auto)         stand-in-model

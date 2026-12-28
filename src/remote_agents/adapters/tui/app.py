@@ -35,8 +35,6 @@ from remote_agents.adapters.tui.model import (
     AttachRequest,
     LaunchFailure,
     LaunchSelection,
-    age,
-    conversation_row,
     label_or_error,
     selectable_area,
     session_row,
@@ -55,7 +53,6 @@ from remote_agents.adapters.tui.screens import (
     AreasScreen,
     DashboardScreen,
     OpeningAction,
-    ResumeProjectsScreen,
     SessionDetailScreen,
     SessionsScreen,
 )
@@ -85,7 +82,6 @@ from remote_agents.application.commands import (
     ResumeCommand,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
@@ -129,6 +125,7 @@ from remote_agents.application.session_views import (
     rollover_marks,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, dispatch_stop, resolve_stop
@@ -141,12 +138,11 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.console import StatusBarPalette
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
-from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
+from remote_agents.ports.host_remote_control import CodexRemoteControlBusy, HostRemoteControlSpec
 from remote_agents.ports.session_store import FreshOrigin
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 from remote_agents.ports.terminal import RemoteControlRefused
@@ -183,8 +179,6 @@ __all__ = [
     "ProfileAvailability",
     "RemoteAgentsTui",
     "TuiContext",
-    "age",
-    "conversation_row",
     "label_or_error",
     "run_local_terminal",
     "selectable_area",
@@ -201,6 +195,8 @@ _FAILURE_TIMEOUT = 20.0
 #: sessions cursor resting on nothing is one condition however the position reached it
 #: (DEC-052, DEC-062: a vanished row rests on nothing rather than falling back to row 0).
 _NOTHING_SELECTED = "No session is selected."
+#: A row of a session with nothing to hand the terminal to. Its detail offers what is left.
+NO_PANE_TO_OPEN = "This session has no pane on this host, so there is nothing to open."
 
 
 #: Every key that means quit. The warning `action_quit` arms is disarmed by *any other* key,
@@ -297,6 +293,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     ChoiceScreen #status {
         height: auto; max-height: 2; padding: 0 1; text-overflow: ellipsis; color: $foreground;
     }
+    /* Read whole before a press: what an agent's choices do, what Reconnect loses, and an
+       agent's own question. Each takes more rows than the two above. A share of the screen, so
+       the rows to press always keep theirs. */
+    PermissionsScreen #status, SessionDetailScreen #status, AccountKeyScreen #status {
+        max-height: 50%;
+    }
+    SessionFormScreen #status { max-height: 25%; }
     /* An empty status takes no rows (the console facelift): the region gives its rows back to
        the list rather than drawing a blank band. `set_status` and every compose site keep the
        class true. */
@@ -308,6 +311,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
        keeps the rows beneath it still, and the attach command it sometimes has to hold wraps
        across both of its rows at 80 columns. */
     ChoiceScreen #hint { height: 1; padding: 0 1; color: $text-muted; text-overflow: ellipsis; }
+    SessionFormScreen #hint { height: auto; max-height: 40%; }
     ChoiceScreen #hint.-empty { display: none; }
     /* Severity from the design system, so it resolves per theme rather than assuming a dark
        one — and always as the *second* signal: every caller that sets a severity has already
@@ -319,6 +323,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
        the design system, not a grey literal — and it is the *second* signal here too: the
        row is a disabled `Option`, so it is unselectable whatever the palette does. */
     ChoiceScreen OptionList > .option-list--option-disabled { color: $text-muted; }
+    /* A disabled row of Settings is a section's heading, which is to be read. Its rows are one
+       line each; what a line has no room for is in the strip under the list. */
+    SettingsScreen #choices { text-wrap: nowrap; text-overflow: ellipsis; }
+    SettingsScreen #choices > .option-list--option-disabled {
+        color: $foreground; text-style: bold;
+    }
+    SettingsScreen #strip { border-top: solid $secondary; padding: 0 1; }
     /* The highlighted row sits on `$selection`, a variable this surface's two themes define
        and `get_theme_variable_defaults` backstops for every other theme. The cursor is the
        band; the row's own colours stay, which is what lets a preserved row read muted under
@@ -408,8 +419,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # it is the only handle left on a pane that may still be live. Two rows hold it at 60.
     #
     # **It is no longer the longest, and the margin is narrower than the paragraph above
-    # implies.** The conversation list's status — which names the terminal handover as well as
-    # the page — is 109 characters, measured. Two rows hold 116 at 60 columns, so it still fits
+    # implies.** The longest was the old conversation list's, at 109 characters, measured.
+    # Two rows hold 116 at 60 columns, so it still fits
     # with about seven characters of slack and clips at roughly 50. The design point stands; what
     # changed is that the worked example is no longer the worst case, and a future line longer
     # than this one has less room than the 93-character figure suggests.
@@ -445,10 +456,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         Binding("ctrl+q", "quit", "quit", show=False, tooltip="Leave the terminal surface"),
         # **`ctrl+n`, `ctrl+s` and `ctrl+o` are gone**, and only one of the three is replaced by
         # a key. Add project is F7. Sessions and Resume have no F-key at all: the owner's key
-        # map spends the row on what acts on a *session*, and the two flows that start one are
-        # reached from the command palette (`:` or `ctrl+p`), where every navigation entry
-        # already lives. `ctrl+r`, `ctrl+q` and `ctrl+p` stay -- each is the key its act is
-        # called by everywhere else, and none of them was a flow jump.
+        # map spends the row on what acts on a *session*. Both are command palette entries (`:`
+        # or `ctrl+p`), where every navigation entry already lives. `ctrl+r`, `ctrl+q` and
+        # `ctrl+p` stay -- each is the key its act is called by everywhere else, and none of
+        # them was a flow jump.
         # Declared here rather than on `DashboardScreen`, which is where it lived until this
         # sub-plan. On a console the dashboard is one pane of four, so binding it there gave
         # three of the four panes no route to this screen at all (BL-057). An app binding is
@@ -606,6 +617,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         #: (`refresh_rollover_marks`) and drawn by every screen that draws session rows, so the
         #: rows themselves stay pure functions of what they are handed (DEC-091).
         self._rollover_marks: dict[str, RolloverMark] = {}
+        #: The listed sessions whose pane asks the owner something, as the last read saw them.
+        self._waiting: dict[str, str] = {}
         #: Each listed session's `agent said:` line, re-read with the rollover marks -- one
         #: feed read per listing (BL-122) -- and drawn where a row has room for a second line.
         self._agent_said: dict[str, str] = {}
@@ -779,7 +792,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return self.services.console_toggle_panes is not None
         if action in {"waiting_sessions", "fresh_session"}:
             available = (
-                self.services.waiting_reason is not None
+                self.services.backend.waiting_reason is not None
                 if action == "waiting_sessions"
                 else self.services.pane_idle is not None
             )
@@ -1114,6 +1127,31 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         self._leaving = True
         self.exit(request)
 
+    async def open_session(self, session_id: str) -> None:
+        """Open the session behind a row the owner chose, or say it has no pane and stay.
+
+        A row can be of a session with no pane: a launch refused before one existed is listed
+        as failed. The console refuses that itself. A bare terminal hands itself over, which
+        cannot be taken back, so the pane is asked for first, by the rule the detail's Attach
+        asks (`copy_attach`, DEC-021).
+        """
+        if self._services.open_in_console is None:
+            self._busy = True
+            try:
+                command = await self._services.backend.sessions.copy_attach(
+                    SessionId.parse(session_id)
+                )
+            except Exception as error:
+                _LOG.exception("a session's pane could not be read before opening it")
+                self.announce(f"That session could not be opened: {error}")
+                return
+            finally:
+                self._busy = False
+            if command is None:
+                self.announce(NO_PANE_TO_OPEN, severity="warning")
+                return
+        await self._open_or_leave(session_id)
+
     async def _open_or_leave(self, session_id: str) -> None:
         """Open one ready session by the route the composition wired, in one place.
 
@@ -1401,8 +1439,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                 await self.load_sessions()
                 message = "Refreshed the console session list."
             elif screen.can_refresh:
-                await screen.refresh_contents()
-                message = self._refresh_error or "Refresh finished."
+                said = await screen.refresh_contents()
+                message = self._refresh_error or said or "Refresh finished."
             else:
                 message = "This screen has no data to refresh."
         except Exception as error:
@@ -1763,7 +1801,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         if cycle is None or not await self._holds_console_slot():
             return
         try:
-            message = await cycle(await self.load_sessions(), step)
+            message = await cycle(await self.load_sessions(panes=False), step)
         except Exception as error:
             message = f"Could not switch session: {error}"
         if message:
@@ -2093,10 +2131,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
     # Resume ---------------------------------------------------------------------
 
     async def action_resume(self) -> None:
-        """Open the resume flow, if this host wired a conversation service at all."""
+        """Back to the projects, if this host wired a conversation service at all: an earlier
+        session is resumed from its project's own screen."""
         if self.busy or not self.offers("resume") or self._services.backend.conversations is None:
             return
-        await self.switch_flow(ResumeProjectsScreen())
+        self.return_to_projects()
+        # Said because on the projects themselves nothing else would change.
+        self.announce("Choose a project to see its earlier sessions.", severity="information")
 
     async def issue_resume(
         self,
@@ -2104,8 +2145,6 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         project: CatalogProject,
         profile: str,
         resolved: ResolvedConversation,
-        *,
-        permissions: PermissionPreset | None = None,
     ) -> None:
         """Start the resumed session, and hand back the attach command if it is ready.
 
@@ -2122,7 +2161,6 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         ProfileId(profile),
                         resolved,
                         _idempotency_key(),
-                        permissions=permissions,
                     )
                 )
             # `outcome.created` says whether this call started anything, which the record
@@ -2151,24 +2189,24 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except Exception as error:
             _LOG.exception("resume failed")
             await screen.redraw_after_failure()
-            screen.set_status("Nothing was started. Go back and try again.")
+            screen.set_status("Nothing was started.")
             screen.announce(f"The conversation was not resumed: {error}")
             return
         else:
             if record.state is SessionState.FAILED and folder_unavailable:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(FOLDER_UNAVAILABLE_SENTENCE)
                 return
             if record.state is SessionState.FAILED and worktree_removed:
                 # Refused before any pane existed: no attach command, nothing to reach (BL-116).
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(WORKTREE_REMOVED_SENTENCE)
                 return
             if record.state is SessionState.FAILED and server_hold is not None:
                 await screen.redraw_after_failure()
-                screen.set_status("Nothing was started. Go back and try again.")
+                screen.set_status("Nothing was started.")
                 screen.announce(SERVER_HOLD_SENTENCES[server_hold])
                 return
             if record.state is SessionState.FAILED:
@@ -2311,7 +2349,10 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             self._busy = False
 
     async def ask_for_host_direction(
-        self, directions: tuple[RemoteControlState, ...], explanation: str = ""
+        self,
+        spec: HostRemoteControlSpec,
+        directions: tuple[RemoteControlState, ...],
+        explanation: str = "",
     ) -> RemoteControlState | None:
         """Ask which direction, where the policy offered more than one.
 
@@ -2323,7 +2364,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         the owner chose acted on nothing. A cancelled worker is no choice.
         """
         try:
-            return await self._ask(HostRemoteControlDirectionModal(directions, explanation)).wait()
+            return await self._ask(
+                HostRemoteControlDirectionModal(spec, directions, explanation)
+            ).wait()
         except WorkerCancelled:
             return None
         except WorkerFailed as failure:
@@ -2349,7 +2392,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         except WorkerFailed as failure:
             raise failure.error from None
 
-    async def pair_host_remote_control(self, screen: DashboardScreen) -> None:
+    async def pair_host_remote_control(
+        self, profile_id: ProfileId, screen: DashboardScreen
+    ) -> None:
         """Mint one pairing code for one owner press and put it on screen once.
 
         **The code never leaves this method except onto the modal.** It is not announced (an
@@ -2366,12 +2411,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         message deliberately does not carry the provider's text -- a mint that failed after
         the relay produced a code would otherwise put it in a feedback line.
         """
-        control = self._services.backend.host_remote_control
+        control = self._services.backend.host_remote_controls.get(profile_id)
         if control is None or self.busy:
             return
+        title = control.spec.title
         self.set_busy(True)
         try:
-            async with screen.awaiting(f"Minting a {HOST_REMOTE_CONTROL_TITLE} pairing code…"):
+            async with screen.awaiting(f"Minting a {title} pairing code…"):
                 code = await control.pair(PairCommand(_idempotency_key()))
         except Exception as error:
             # The TYPE, never the exception. `_LOG.exception` attaches `exc_info`, and a
@@ -2386,7 +2432,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # live code, which this process then never rendered and cannot revoke. Telling
             # the owner nothing happened would be the one sentence they could act wrongly on.
             screen.announce(
-                f"No {HOST_REMOTE_CONTROL_TITLE} pairing code reached you. If one was minted "
+                f"No {title} pairing code reached you. If one was minted "
                 "before the failure it expires on its own; the machine's setting is unchanged."
             )
             return
@@ -2395,19 +2441,22 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # Through `_ask`, for the reason `ask_for_host_direction` gives: a bare
         # `push_screen_wait` drew the code and then raised out of the handler.
         try:
-            await self._ask(HostPairingCodeModal(code)).wait()
+            await self._ask(HostPairingCodeModal(code, title)).wait()
         except WorkerCancelled:
             return
         except WorkerFailed as failure:
             raise failure.error from None
 
     async def set_host_remote_control(
-        self, desired: RemoteControlState, screen: DashboardScreen | SettingsScreen
+        self,
+        profile_id: ProfileId,
+        desired: RemoteControlState,
+        screen: DashboardScreen | SettingsScreen,
     ) -> None:
-        """Flip **this machine's** host Remote Control once, for one owner press.
+        """Flip one agent's switch of **this machine** once, for one owner press.
 
         **Two positions are named and one reaches this**, and neither owns the command: the
-        Settings screen's Codex row presses it, and the dashboard's `h` key opens that row
+        Settings screen's row for that agent presses it, and the dashboard's `h` key opens that row
         rather than acting, since the row is where what each direction costs is drawn before
         the press (DEC-169). The annotation keeps naming both rather than being loosened to
         `ChoiceScreen`: what they have in common is not "being a screen" but declaring
@@ -2415,7 +2464,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         The sibling above re-reads a record and re-checks a policy against it. There is no
         record here — the subject is the host — so what stands in for that mitigation is the
-        re-read `confirm_codex_remote_control` makes immediately before acting, and the
+        re-read `press_host_remote_control` makes immediately before acting, and the
         service's own fail-closed contract underneath: a boundary that will not answer comes
         back as a *reading* rather than as a traceback, so a failed toggle still leaves the
         line saying something true.
@@ -2432,33 +2481,34 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         remember is a rule a later entry forgets, so it lives at the one place the command is
         issued.
         """
-        control = self._services.backend.host_remote_control
+        control = self._services.backend.host_remote_controls.get(profile_id)
         if control is None or self.busy:
             return
+        title = control.spec.title
         self.set_busy(True)
         try:
-            async with screen.awaiting(f"Setting {HOST_REMOTE_CONTROL_TITLE} to {desired.value}…"):
+            async with screen.awaiting(f"Setting {title} to {desired.value}…"):
                 status = await control.set_state(
                     HostRemoteControlCommand(desired, _idempotency_key())
                 )
         except CodexRemoteControlBusy:
             # A Codex session was still starting for the whole wait (BL-037). Nothing was run.
             screen.announce(
-                f"{HOST_REMOTE_CONTROL_TITLE} was not changed: a Codex session is still "
+                f"{title} was not changed: a Codex session is still "
                 "starting. Try again in a moment."
             )
             return
         except Exception as error:
             _LOG.exception("this host's Remote Control could not be changed")
             if isinstance(screen, SettingsScreen):
-                screen.mark_host_remote_control_unconfirmed()
-            screen.announce(f"{HOST_REMOTE_CONTROL_TITLE} could not be confirmed: {error}")
+                screen.mark_host_remote_control_unconfirmed(profile_id)
+            screen.announce(f"{title} could not be confirmed: {error}")
             return
         else:
             # Redrawn from the answer rather than from a re-read: `set_state` returns the
             # reading the daemon reports *after* the change, so asking again would be a second
             # round trip that could only disagree with the one just made.
-            screen.show_host_remote_control(status)
+            screen.show_host_remote_control(profile_id, status)
         finally:
             self.set_busy(False)
 
@@ -2839,8 +2889,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         Nothing, deliberately: an absent reading is not a zero one, and a row is not the place
         to explain the difference -- the session detail already words both absences. The row
-        renderer (`session_views.session_row_parts`) draws its dash for `None` and a bar only
-        for a running session whose ceiling is known.
+        renderer (`session_views.session_row_parts`) draws its dash for `None`, and for a
+        running session a bar where its ceiling is known and its count where it is not.
         """
         return self._context_windows.get(str(session_id))
 
@@ -2849,17 +2899,29 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         surface's cached context reading and rollover mark (DEC-091). One place, so a screen
         cannot draw the row with one of them and another screen without it."""
         read = self._git_reads.get(str(record.session_id))
+        unreported = self._services.backend.activity_unreported
         return session_row_parts(
             record,
             self.context_window_for(record.session_id),
             self._rollover_marks.get(str(record.session_id)),
             None if read is None else read.summary,
             mark_at=self._services.backend.mark_at.get(str(record.profile_id)),
+            waiting=str(record.session_id) in self._waiting,
+            unreported=unreported is not None and unreported(record.profile_id),
         )
 
     def agent_said_for(self, session_id: object) -> str | None:
         """The session's `agent said:` line, as the last listing read it, or None."""
         return self._agent_said.get(str(session_id))
+
+    async def refresh_waiting(self, records: Iterable[SessionRecord]) -> None:
+        """Read again what each running session's pane asks. A list's own read and no other: it
+        captures the panes, so the context tick's `read_sessions` leaves it alone."""
+        self._waiting = await waiting_sessions(self._services.backend.waiting_reason, records)
+
+    def waiting_reason_for(self, session_id: object) -> str | None:
+        """What a running session's pane asked at the last list read, or None."""
+        return self._waiting.get(str(session_id))
 
     async def refresh_rollover_marks(self, records: Iterable[SessionRecord]) -> None:
         """Re-read the listed sessions' rollovers through `Backend.rollovers` (DEC-046).
@@ -2897,7 +2959,9 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         read that failed shows no gauge rather than the previous one. A context window is not a
         rate-limit percentage -- it belongs to a conversation that is still there or is not --
         but the same rule applies for the same reason: what is drawn should be something that
-        was read, not something that was read once.
+        was read, not something that was read once. A figure read off an agent's screen is the
+        exception, made behind `Backend.usage`: it stands while its conversation does, and the
+        detail says how old it is.
         """
         records = tuple(records)
         # Side by side: a slow git read must not hold the gauges back, nor the reverse.
@@ -2945,8 +3009,11 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             if read is not None
         }
 
-    async def load_sessions(self) -> tuple[SessionRecord, ...]:
+    async def load_sessions(self, *, panes: bool = True) -> tuple[SessionRecord, ...]:
         """Refresh readiness, then return the sessions worth showing.
+
+        `panes` reads what each running session's pane asks, for the rows. A key that draws no
+        list leaves it out, so no slow pane holds it up.
 
         Order is whatever the store returns; nothing here sorts, and the row's age column
         is what tells the owner how old a session is.
@@ -2974,6 +3041,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         # and while naming touches only `display.project_slug` and no id, handing it the
         # exact tuple it saw before this task removes the question entirely.
         await self.refresh_rollover_marks(records)
+        if panes:
+            await self.refresh_waiting(records)
         return await self._with_names(records)
 
     async def raw_sessions(self) -> tuple[SessionRecord, ...]:
@@ -3048,7 +3117,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
                         None,
                         mode=mode,
                         permissions=(
-                            self.selection.permissions
+                            self.selection.shown_permission
                             if self._services.backend.permission_presets is not None
                             and ProfileId(profile.profile_id)
                             in self._services.backend.permission_presets.profiles

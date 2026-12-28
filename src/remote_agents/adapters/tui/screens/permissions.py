@@ -28,27 +28,30 @@ class PermissionsScreen(ChoiceScreen):
         choices: Sequence[PermissionChoice] = PERMISSION_CHOICES,
         status: str | None = None,
         title: str | None = None,
+        lacks: str | None = None,
     ) -> None:
         """`choices` narrows the set: a running session's live change offers `LIVE_CHOICES`.
-        `status` and `title` then say what this pick changes."""
+        `status` and `title` then say what this pick changes; `lacks` what is not offered."""
         super().__init__()
         self.current = current
         self.save = save
         self.allow_inherit = allow_inherit
         self.choices = tuple(choices)
         self._status = status
+        self._lacks = lacks
         if title is not None:
             self.crumb = title
 
     async def populate(self) -> None:
         self.hide_entry()
-        self.set_status(
+        said = (
             self._status
             if self._status is not None
             else "Choose for this session only; the Settings default stays unchanged."
             if self.allow_inherit
             else PERMISSION_EFFECT
         )
+        self.set_status(said if self._lacks is None else f"{said} {self._lacks}")
         entries = [
             (choice.value.value, f"{choice.label} · {choice.description}")
             for choice in self.choices

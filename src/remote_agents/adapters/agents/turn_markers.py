@@ -2,13 +2,17 @@
 
 Written by the agent hook (`activity_spool`), read and ended by the service under a pane's key
 lock. A marker is a file named after the session under `<activity directory>/turns/`, and its
-modification time is when the turn started. It holds at most one thing: the id the starting
+modification time is when the turn started. It holds little: the id the starting
 agent gave its own session, from its hook payload -- an identifier, never anything typed. That
 owner is what keeps an agent started inside a managed pane, which inherits the pane's session
 id, from ending its parent's turn with its own `Stop`: a hook's end removes the marker only
-when it comes from the owner, or when no owner is recorded. The service's end, on a screen that
+when it comes from the owner, or when no owner is recorded. For an agent whose licence says
+`keeps_its_terminal`, the number of the terminal session its hook ran in stands beside the id, and
+its next conversation takes the marker over. The service's end, on a screen that
 shows the turn over, is unconditional. The drain globs `*.json` at the top of the
-spool, so this subdirectory is never read as a record.
+spool, so this subdirectory is never read as a record. Antigravity and Grok are the two
+measured licenses that set it (docs/acceptance-agy-hooks.md,
+docs/acceptance-hook-terminal-sessions.md).
 
 The hook side inherits the spool's rules, for the spool's reasons (see `activity_spool`'s
 docstring): the name comes from the environment, so it is accepted only as a session id; the
@@ -24,7 +28,10 @@ owns the marker, and read by the resume after a restart. Its one known blind spo
 interrupted turn fires no `Stop`, so if the owner interrupts, `/clear`s and submits before the
 service has ended the stale marker on the screen's evidence, the new conversation's agent does
 not own the turn and the mark keeps the previous conversation. No hook payload tells that
-submit from a nested agent's, which must never win.
+submit from a nested agent's, which must never win. `keeps_its_terminal` closes it for an agent
+that was measured to allow it (Antigravity and Grok), Claude's `/clear` `SessionStart` with
+`source: clear` closes it with `fresh_conversation`, and Codex's shared daemon keeps the blind
+spot. See `docs/acceptance-hook-terminal-sessions.md` and `docs/acceptance-agy-hooks.md`.
 
 `FileFinishedTurns`, under `<activity directory>/finished/`, records which turns of a provider
 that names them (Grok's `promptId`) have already ended, so each completes once.
@@ -57,16 +64,20 @@ _CREATE = os.O_RDWR | os.O_CREAT | _FLAGS
 _READ = os.O_RDONLY | _FLAGS
 #: One byte past the longest id `safe_session_id` accepts, so an over-long file reads as no owner.
 _OWNER_BYTES = 129
+#: The same of a marker, which may hold a terminal session's number on a second line.
+_MARKER_BYTES = _OWNER_BYTES + 24
 
 
 class FileTurnMarkers:
     """`TurnMarkers` as one 0600 file per session in a private directory, holding at most the
-    id its starting agent gave itself."""
+    id its starting agent gave itself, and the number of the terminal session it ran in."""
 
     def __init__(self, activity_directory: Path) -> None:
         self._directory = activity_directory / TURNS_DIRECTORY
 
-    def start(self, session_id: str, owner: str | None = None) -> None:
+    def start(
+        self, session_id: str, owner: str | None = None, *, terminal: int | None = None
+    ) -> None:
         name = safe_session_id(session_id)
         if name is None:
             return
@@ -80,10 +91,16 @@ class FileTurnMarkers:
             return
         try:
             # A marker another agent owns keeps its owner: that is a nested agent's submit,
-            # landing on its parent's running turn.
-            if _owner_of(descriptor) in (None, recorded):
+            # landing on its parent's running turn. One in the owner's own terminal session is
+            # the owner's next conversation: a nested agent has a session of its own.
+            holder, ran_in = _marked(descriptor)
+            follows = recorded is not None and terminal is not None and terminal == ran_in
+            if holder in (None, recorded) or follows:
+                said = recorded or ""
+                if recorded is not None and terminal is not None:
+                    said = f"{recorded}\n{terminal}"
                 os.ftruncate(descriptor, 0)
-                os.pwrite(descriptor, (recorded or "").encode("ascii"), 0)
+                os.pwrite(descriptor, said.encode("ascii"), 0)
             # Refreshed, not merely created: the relay trusts a young marker over the screen,
             # and "young" is measured from the latest submit, not from the first one.
             os.utime(descriptor)
@@ -104,7 +121,7 @@ class FileTurnMarkers:
         except OSError:
             return
         try:
-            current = _owner_of(descriptor)
+            current = _marked(descriptor)[0]
         finally:
             os.close(descriptor)
         if current is None or current == safe_session_id(owner):
@@ -130,7 +147,21 @@ class FileTurnMarkers:
         except OSError:
             return None
         try:
-            return _owner_of(descriptor)
+            return _marked(descriptor)[0]
+        finally:
+            os.close(descriptor)
+
+    def ran_in(self, session_id: str) -> int | None:
+        """The terminal session recorded beside the marker's owner, or None."""
+        name = safe_session_id(session_id)
+        if name is None or not self._is_real_directory():
+            return None
+        try:
+            descriptor = os.open(self._directory / name, _READ)
+        except OSError:
+            return None
+        try:
+            return _marked(descriptor)[1]
         finally:
             os.close(descriptor)
 
@@ -187,16 +218,14 @@ class FileTurnMarkers:
         except OSError:
             return False
         try:
-            owner = _owner_of(descriptor)
+            owner = _marked(descriptor)[0]
             if owner is None and status.st_size:
                 return False
-            raw = os.pread(descriptor, _OWNER_BYTES, 0)
+            raw = os.pread(descriptor, _MARKER_BYTES, 0)
         except OSError:
             return False
         finally:
             os.close(descriptor)
-        if len(raw) > _OWNER_BYTES:
-            return False
         temporary = self._directory / f".pending-{os.urandom(6).hex()}"
         try:
             created = os.open(temporary, _CREATE | os.O_EXCL, 0o600)
@@ -223,8 +252,8 @@ class FileTurnMarkers:
             copied = os.lstat(self._directory / new)
             target_descriptor = os.open(self._directory / new, _READ)
             try:
-                copied_owner = _owner_of(target_descriptor)
-                copied_raw = os.pread(target_descriptor, _OWNER_BYTES, 0)
+                copied_owner = _marked(target_descriptor)[0]
+                copied_raw = os.pread(target_descriptor, _MARKER_BYTES, 0)
             finally:
                 os.close(target_descriptor)
         except OSError:
@@ -353,6 +382,14 @@ class FileConversationMarks:
         a directory, another owner or mode, other bytes -- raises `UntrustedMark`, as does a
         conversations directory that is not a real one. The hook path keeps `latest`.
         """
+        entry = self.latest_strict_entry(session_id)
+        return None if entry is None else entry[0]
+
+    def latest_strict_entry(self, session_id: str) -> tuple[str, datetime] | None:
+        """`latest_strict` with the time the mark was written, for the trust bounds.
+
+        The time is the private file's own modification time: a mark has no clock inside it.
+        """
         name = safe_session_id(session_id)
         if name is None:
             return None
@@ -375,13 +412,17 @@ class FileConversationMarks:
             if status.st_uid != os.geteuid() or stat.S_IMODE(status.st_mode) != 0o600:
                 raise UntrustedMark("mark is not this user's private file")
             owner = _owner_of(descriptor)
+            try:
+                written_at = datetime.fromtimestamp(status.st_mtime, UTC)
+            except (OverflowError, OSError, ValueError) as error:
+                raise UntrustedMark(f"mark has an unreadable write time: {error}") from error
         except OSError as error:
             raise UntrustedMark(str(error)) from error
         finally:
             os.close(descriptor)
         if owner is None:
             raise UntrustedMark("mark holds no id")
-        return owner
+        return owner, written_at
 
     def adopt(self, source: str, target: str, *, forget_source: bool = True) -> bool:
         """Give the successor the conversation mark, keeping the source until verified."""
@@ -542,6 +583,20 @@ def _listable(path: Path) -> bool:
             return True
     except OSError:
         return False
+
+
+def _marked(descriptor: int) -> tuple[str | None, int | None]:
+    """The agent id a turn's marker holds, and the terminal session beside it; never raises."""
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None, None
+        said = os.pread(descriptor, _MARKER_BYTES, 0).decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    owner, _, terminal = said.partition("\n")
+    if safe_session_id(owner) is None or (terminal and not terminal.isdecimal()):
+        return None, None
+    return owner, int(terminal) if terminal else None
 
 
 def _owner_of(descriptor: int) -> str | None:

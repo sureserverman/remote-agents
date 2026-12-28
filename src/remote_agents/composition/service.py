@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -22,14 +22,19 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents import __version__
+from remote_agents.adapters.agents.ask_notes import FileAskNotes
+from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
+    ask_cards,
+    hooks_missing,
     opencode_server_containment,
     profile_limit_screens,
     profile_reported_kinds,
     profile_resume_checks,
     profiles_bound_by_thread,
+    profiles_busy_outside_a_turn,
     profiles_keeping_a_draft,
     profiles_that_roll_over_with_a_note,
     profiles_watched_by_title,
@@ -74,13 +79,14 @@ from remote_agents.adapters.workflow.destinations import (
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
-from remote_agents.application.activity import CodexApprovalWatcher, drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
     Backend,
 )
 from remote_agents.application.commands import ResumeCommand
+from remote_agents.application.host_remote_control import HostRemoteControlService
 from remote_agents.application.interrupted_resume import (
     InterruptedResumePass,
     RestartSnapshot,
@@ -130,10 +136,12 @@ from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
+    build_conversation_resolution,
     compose_backend,
     generation_binder,
     worktree_parts,
 )
+from remote_agents.composition.limit_accounts import rollover_limits
 from remote_agents.composition.limits_source import limits_switch_from_config
 from remote_agents.composition.tui import (
     _console_composer,
@@ -142,6 +150,7 @@ from remote_agents.composition.tui import (
 )
 from remote_agents.config import (
     AppConfig,
+    read_auto_rollover,
     read_resume_after_limit,
     read_resume_interrupted,
 )
@@ -154,9 +163,15 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
-from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import (
+    FEED_ONLY,
+    ActivityConfidence,
+    ActivityKind,
+    AgentActivity,
+)
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
+from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
@@ -230,6 +245,9 @@ _CLASSIFY_TIMEOUT_SECONDS = 12.0
 #: just-finished session has a message waiting; its only reads are the marker listing and, for
 #: each such session, one lookup of its waiting message.
 _FAST_CHECK_SECONDS = 2.5
+#: How often a helper's waiting question is acknowledged, on its own clock so the 3 s ack window
+#: never depends on a slow relay retry or the 30 s activity pass.
+_HELPER_ACK_POLL_SECONDS = 1.0
 #: How long after a "finished" activity a waiting message whose retry still queued it (busy, or
 #: a dialog) is re-checked. Claude draws "(running Stop hooks...)" until every Stop hook has run,
 #: and ours is one of them, so a retry on its record can land while that is still on screen:
@@ -316,12 +334,31 @@ class ServiceComposition:
     being typed into by the retry's own capture, which reads that turn's fresh marker (its
     `UserPromptSubmit` fired before it started) and refuses as busy."""
 
+    activity_wake: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    """Set by the fast check for an unmarked session with a waiting message and a spool record
+    of its own, so the activity pass drains it now instead of at the next 30 s interval (BL-185).
+    The fast check itself types nothing for such a session, because its screen alone cannot say
+    a streaming answer is still running."""
+
+    activity_wakes: set[str] = field(default_factory=set, repr=False, compare=False)
+    """Spool file names whose wake was already set, so one unread file wakes the pass once
+    rather than on every fast tick (BL-185). Mutable on a frozen composition, like
+    `relay_rechecks`."""
+
+    helper_ask_wakes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    """A helper ask file's name -> the ask token whose wake was already set. A helper asking
+    again under the same asker name has a new token, so the pass wakes for the new question."""
+
     limit_screen_watcher: LimitScreenWatcher | None = None
     """The pass that reads a limit stop off the pane of an agent that reports none, or None.
 
-    None where nothing wires it -- every composition but the bot's -- and then Codex and Cursor
+    None where nothing wires it -- every composition but the bot's -- and then Codex
     stops go unobserved, exactly as they did before it existed.
     """
+
+    limit_evidence: Callable[[], Awaitable[None]] | None = None
+    """Puts the redacted screen beside what a hook kept of an unmeasured limit (BL-112), or None
+    where nothing wires it. It reports nothing: such a stop is not declared."""
 
     limit_lift_watcher: LimitLiftWatcher | None = None
     """The pass that notices a limit stop has lifted and retires its line, or None.
@@ -602,10 +639,8 @@ async def _serve_with_reconciliation(
     the pass is skipped, because a service that stops polling is worse than one whose
     records are briefly stale.
 
-    RuntimeCoordinator composes the same three parts, but it treats polling returning as a
-    failure; a channel's `run` returns normally on SIGTERM (the bot's long-poll does), so
-    adopting it would mean moving signal handling out of the channel. That is a larger change
-    to the shutdown path than this repair warrants.
+    A channel's `run` returning is a normal stop, not a failure: the bot's long-poll returns on
+    SIGTERM, and the drain and the cancels below follow from it.
 
     Refuses a composition with no owner channel, before any pass starts: `serve` ends when its
     channels' `run` does, and with none it would end at once, run nothing and exit cleanly -- a
@@ -648,6 +683,14 @@ async def _serve_with_reconciliation(
         # the whole pass on the watcher would have delivered none of it.
         periodic.append(
             asyncio.create_task(_watch_activity_periodically(composition, activity_interval))
+        )
+    if composition.activity_directory is not None:
+        # A helper hook waits only 3 s for the service's acknowledgement; on its own 1 s clock
+        # it never waits on the relay's retry work or the fast-check tick.
+        periodic.append(
+            asyncio.create_task(
+                _acknowledge_helper_asks_periodically(composition, _HELPER_ACK_POLL_SECONDS)
+            )
         )
     if composition.prompt_relay is not None:
         # Its own clock, a fast one, for what a 30 s pass cannot see soon enough: a turn the
@@ -746,7 +789,7 @@ async def _serve_with_reconciliation(
                 await asyncio.wait({resuming}, timeout=_RESTART_STOP_GRACE_SECONDS)
             resuming.cancel()
             await asyncio.gather(resuming, return_exceptions=True)
-            await _close_host_remote_control(composition)
+            await _close_host_remote_controls(composition)
             await _close_usage_readers(composition)
 
 
@@ -795,16 +838,16 @@ async def _drain_operations(composition: ServiceComposition) -> None:
         )
 
 
-async def _close_host_remote_control(composition: ServiceComposition) -> None:
-    """Reclaim the provider helper the host toggle may have started, and never raise here.
+async def _close_host_remote_controls(composition: ServiceComposition) -> None:
+    """Reclaim the provider helpers the host toggles may have started, and never raise here.
 
     Codex's Remote Control adapter keeps one `codex app-server proxy` child from the first
     status read onward. One per process, so this is orderly shutdown rather than a leak --
     but shutdown is exactly where an unreclaimed child becomes someone's stray process.
 
-    Guarded on `is None` because a host whose providers declare no host-level toggle wires
-    none (DEC-061), and swallowed because a failure to tidy up must not be the last thing a
-    clean shutdown does.
+    Swallowed because a failure to tidy up must not be the last thing a clean shutdown does. All
+    at once, so that one that hangs neither leaves the next unreclaimed nor adds its wait to the
+    unit's stop budget, which counts this step as one `CLOSE_TIMEOUT_SECONDS`.
     """
     backend = composition.backend
     if backend is None:
@@ -813,9 +856,10 @@ async def _close_host_remote_control(composition: ServiceComposition) -> None:
     # dataclass, so a renamed field is a loud AttributeError everywhere else in this
     # codebase. Swallowing it here would convert that into a silent `return` that leaves the
     # child unreclaimed with no signal at all -- the exact failure this function prevents.
-    control = backend.host_remote_control
-    if control is None:
-        return
+    await asyncio.gather(*map(_close_host_remote_control, backend.host_remote_controls.values()))
+
+
+async def _close_host_remote_control(control: HostRemoteControlService) -> None:
     try:
         # Bounded, because this runs in a `finally` on the way out. `aclose()` closes a
         # subprocess, and an unbounded await would make `systemctl stop` hang until
@@ -830,7 +874,7 @@ async def _close_host_remote_control(composition: ServiceComposition) -> None:
 async def _close_usage_readers(composition: ServiceComposition) -> None:
     """Reclaim the app-server child the account-limits read may have started; never raise.
 
-    The same shape as `_close_host_remote_control`, for the same reason: Codex's account
+    The same shape as `_close_host_remote_controls`, for the same reason: Codex's account
     reader keeps one `codex app-server` child from the first limits read onward (sub-plan 01),
     and shutdown is where an unreclaimed child becomes a stray process. Bounded and swallowed
     on the same grounds, and reached through the declared field rather than a probe.
@@ -959,7 +1003,10 @@ async def _contain_opencode_periodically(composition: ServiceComposition, interv
     """Keep OpenCode's shared server in its capped scope, on a clock of its own -- never raising."""
     while True:
         try:
-            await composition.opencode_containment.run_once()
+            roots = await composition.terminal.managed_process_roots(
+                composition.opencode_containment.profile_id
+            )
+            await composition.opencode_containment.run_once(managed_roots=roots)
         except Exception:
             _LOG.exception("the OpenCode containment pass failed; it will be retried")
         await asyncio.sleep(interval)
@@ -1220,6 +1267,7 @@ def build_permission_apply_pass(
     connection,
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1248,6 +1296,18 @@ def build_permission_apply_pass(
     def gave_up(session_id: str) -> bool:
         return bindings.state(session_id) in (PendingBinding.GAVE_UP, PendingBinding.UNTRUSTED)
 
+    resolve_conversation = None
+    if folder_for is not None:
+
+        async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
+            if record is None:
+                return None
+            return await asyncio.to_thread(bound_thread, str(session_id), str(record.profile_id))
+
+        resolve_conversation = build_conversation_resolution(
+            store, folder_for, activity_directory, binding=bound
+        )
+
     return PermissionApplyPass(
         SQLitePermissionBindings(connection),
         sessions=sessions_seen,
@@ -1264,6 +1324,7 @@ def build_permission_apply_pass(
         told_elsewhere=reported_by_its_rollover(SQLiteRolloverStore(connection)),
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
+        resolve_conversation=resolve_conversation,
     )
 
 
@@ -1499,7 +1560,11 @@ async def _watch_activity_periodically(composition: ServiceComposition, interval
     # since (DEC-126). Publishing is not polling, so the watcher's restart baseline is untouched.
     await _publish_hook_roster(composition)
     while True:
-        await asyncio.sleep(interval)
+        try:
+            await asyncio.wait_for(composition.activity_wake.wait(), timeout=interval)
+        except TimeoutError:
+            pass
+        composition.activity_wake.clear()
         await _watch_activity_once(composition)
 
 
@@ -1508,6 +1573,7 @@ def _hold_paused_turns(
     activities: Sequence[AgentActivity],
     now: float | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    waiting: Collection[str] = frozenset(),
 ) -> list[AgentActivity]:
     """Hold back each paused "finished", and release it once its session has stayed quiet.
 
@@ -1516,6 +1582,10 @@ def _hold_paused_turns(
     when the session does anything else -- any later activity, or a turn its hook marked after
     the pause -- and released as an ordinary `COMPLETED` after `_PAUSED_QUIET_SECONDS` of
     neither. Returns this pass's other activities, in order, with any released ones after them.
+
+    A session in `waiting` is not quiet: a subagent's question outlives the main turn, and a
+    "finished" said beside it would retire the owner's line about it. The two minutes start again
+    when it is answered.
 
     **A released one is stamped with its release.** The feed lists rows in the order they were
     stored and ages each by its stamp, so one stored two minutes late under its pause's stamp
@@ -1529,13 +1599,16 @@ def _hold_paused_turns(
         if activity.paused:
             held[activity.session_id] = (activity, moment)
         else:
-            held.pop(activity.session_id, None)
+            if activity.kind not in FEED_ONLY:
+                held.pop(activity.session_id, None)
             passing.append(activity)
     markers = composition.turn_markers
     for session_id, (paused, since) in list(held.items()):
         started = markers.started_at(session_id) if markers is not None else None
         if started is not None and started > paused.observed_at:
             del held[session_id]
+        elif session_id in waiting:
+            held[session_id] = (paused, moment)
         elif moment - since >= _PAUSED_QUIET_SECONDS:
             del held[session_id]
             passing.append(replace(paused, paused=False, observed_at=clock()))
@@ -1593,11 +1666,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
-    try:
-        activities = _hold_paused_turns(composition, activities)
-    except Exception:
-        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
-        activities = [replace(activity, paused=False) for activity in activities]
+    asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
             reported_needs_answer_session_ids = tuple(
@@ -1611,9 +1680,23 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             composition.approval_watcher.mark_needs_answer_reported(
                 reported_needs_answer_session_ids
             )
-            activities.extend(await composition.approval_watcher.poll())
+            asks = await composition.approval_watcher.poll()
         except Exception:
-            _LOG.exception("the Codex approval watch failed")
+            _LOG.exception("the approval watch failed")
+    try:
+        waiting = (
+            () if composition.approval_watcher is None else composition.approval_watcher.waiting()
+        )
+        activities = _hold_paused_turns(composition, activities, waiting=waiting)
+    except Exception:
+        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
+        activities = [replace(activity, paused=False) for activity in activities]
+    activities.extend(asks)
+    if composition.limit_evidence is not None:
+        try:
+            await composition.limit_evidence()
+        except Exception:
+            _LOG.exception("keeping the screen of a usage limit failed")
     if composition.limit_screen_watcher is not None:
         try:
             activities.extend(await composition.limit_screen_watcher.poll())
@@ -1640,7 +1723,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             except Exception:
                 _LOG.exception("recording an activity observation failed; delivery continues")
     try:
-        await composition.channels.deliver(activities)
+        await composition.channels.deliver([a for a in activities if a.kind not in FEED_ONLY])
     except Exception:
         _LOG.exception("delivering activity notifications failed")
     await _retry_waiting_messages(composition, activities)
@@ -1652,8 +1735,8 @@ async def _retry_waiting_messages(
     """Deliver each finished session's waiting message, then drop those of ended sessions.
 
     Only a COMPLETED activity retries -- the one "finished" event (Claude and Codex `Stop`,
-    OpenCode `session.idle`, Cursor `stop`); a session waiting on an answer is exactly the one not
-    to type into.
+    OpenCode `session.idle`, Grok `Stop`, Pi `agent_settled`); a session waiting on an answer is
+    exactly the one not to type into.
     The relay checks the pane again before typing (DEC-099), so a retry that finds it still busy
     leaves the message waiting for the next one. Guarded per session, like every step here: one
     failure costs that session one pass.
@@ -1743,7 +1826,16 @@ async def _check_waiting_turns_once(
     alone reads Claude's streaming answer as idle. A just-finished one is retried until its
     screen catches up with its Stop. A result that is still QUEUED is said to nobody: the owner
     was told it was queued, and a tick that changes nothing must not message them again.
+
+    A helper's waiting question is acknowledged here first and its activity pass woken once, so
+    it reaches the notice without waiting for the long activity interval (BL-181).
+
+    An unmarked session with a message waiting and a spool file of its own wakes the activity
+    pass instead of retrying here (BL-185): its "finished" event has arrived and is waiting to
+    be drained, and that pass is the one place it may be acted on. Its file name is remembered
+    so a record that stays unread wakes the pass once, not on every tick.
     """
+    await _acknowledge_helper_asks_once(composition)
     relay = composition.prompt_relay
     if relay is None:
         return
@@ -1772,6 +1864,90 @@ async def _check_waiting_turns_once(
             continue
         rechecks.pop(session_id, None)
         await _announce_relayed(composition, session_id, result)
+    await _wake_activity_for_waiting_sessions(composition, relay, set(marked))
+
+
+async def _acknowledge_helper_asks_periodically(
+    composition: ServiceComposition, interval: float
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await _acknowledge_helper_asks_once(composition)
+        except Exception:
+            _LOG.exception("acknowledging helper asks failed")
+
+
+async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
+    """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
+
+    A wake is remembered by the ask file's name and the ask's own token: a helper asking again
+    under the same asker name writes the same file name with a new token, and that new question
+    wakes the pass again.
+    """
+    spool = getattr(composition, "activity_directory", None)
+    if spool is None:
+        return
+    try:
+        asks = acknowledge_helper_asks(spool)
+    except Exception:
+        _LOG.exception("acknowledging helper asks failed")
+        return
+    wake = getattr(composition, "activity_wake", None)
+    woken = getattr(composition, "helper_ask_wakes", None)
+    if wake is None or woken is None:
+        return
+    live: dict[str, str] = {}
+    for path in asks:
+        asked = waiting_ask(path)
+        if asked is None:
+            continue
+        try:
+            live[str(path.relative_to(spool))] = asked[0]
+        except ValueError:
+            continue
+    for name in [name for name in woken if name not in live]:
+        del woken[name]
+    for name, token in live.items():
+        if woken.get(name) == token:
+            continue
+        woken[name] = token
+        wake.set()
+
+
+async def _wake_activity_for_waiting_sessions(
+    composition: ServiceComposition,
+    relay: MessageRelay,
+    marked: set[str],
+) -> None:
+    """Wake the activity pass for each unmarked session with a waiting message and a spool file.
+
+    Only a session's own file counts: another session's record cannot be its "finished" event.
+    """
+    spool = getattr(composition, "activity_directory", None)
+    wake = getattr(composition, "activity_wake", None)
+    woken = getattr(composition, "activity_wakes", None)
+    if spool is None or wake is None or woken is None:
+        return
+    try:
+        waiting = relay.waiting_sessions()
+    except Exception:
+        _LOG.exception("reading waiting sessions for the activity wake failed")
+        return
+    for name in [name for name in woken if not (spool / name).exists()]:
+        woken.discard(name)
+    for session in waiting:
+        key = str(session)
+        if key in marked:
+            continue
+        try:
+            files = sorted(spool.glob(f"{key}-*.json"))
+        except OSError:
+            continue
+        fresh = [path.name for path in files if path.name not in woken]
+        if fresh:
+            woken.update(fresh)
+            wake.set()
 
 
 async def _restart_snapshot(composition: ServiceComposition) -> RestartSnapshot | None:
@@ -1969,6 +2145,8 @@ def compose_service(
         # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
         opencode_home=paths.home,
+        pi_home=paths.home,
+        agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
     # `compose_backend` so every later reader in this process gets this pair, not its own.
@@ -2023,14 +2201,20 @@ def compose_service(
         worktrees=worktrees,
     )
     finishing = profiles_with_finished_events(descriptors)
+    busy_outside_a_turn = profiles_busy_outside_a_turn(descriptors)
     # The markers the agents' hooks write into the spool (BL-108, DEC-104): the relay's sweep
     # ends those of sessions that are gone, and the service's fast check reads which to re-check.
     turn_markers = FileTurnMarkers(paths.activity_directory)
+    ask_notes = FileAskNotes(paths.activity_directory)
     relay = PromptRelay(
         terminal,
         SQLiteQueuedPromptStore(ui_connection),
         store,
-        queues_for=lambda profile: str(profile) in finishing,
+        # Asked per message: with none of our hooks in its settings an agent reports no "finished".
+        queues_for=lambda profile: (
+            str(profile) in finishing and not hooks_missing(str(profile), paths.home, descriptors)
+        ),
+        busy_outside_a_turn=lambda profile: str(profile) in busy_outside_a_turn,
         turn_markers=turn_markers,
         stuck=backend.pane_reconnect.stale,
         turn_running=None if backend.sessions is None else backend.sessions.working,
@@ -2071,6 +2255,7 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
+        folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the
@@ -2116,7 +2301,16 @@ def compose_service(
         ),
         # The profiles whose licence declares a pane-title watch beside the hook (DEC-063).
         CodexApprovalWatcher(
-            store, terminal.pane_title, watched_profiles=profiles_watched_by_title(descriptors)
+            store,
+            terminal.pane_title,
+            watched_profiles=profiles_watched_by_title(descriptors),
+            # And those whose hook notes the calls it may ask about, read off the pane as well.
+            noted=NotedAsks(
+                ask_cards(descriptors),
+                ask_notes.latest,
+                terminal.styled_screen,
+                ask_notes.sweep,
+            ),
         ),
         paths.activity_directory,
         SQLiteActivityStore(connection),
@@ -2132,7 +2326,10 @@ def compose_service(
             if backend.limits is None
             else LimitStopClassifier(store, backend.limits, profile_limit_screens(descriptors))
         ),
-        # Codex and Cursor Agent report no limit event, so their stop is read off the pane.
+        limit_evidence=partial(
+            add_screens, FileEvidence(paths.activity_directory), terminal.limit_evidence_screen
+        ),
+        # Codex reports no limit event, so its stop is read off the pane.
         limit_screen_watcher=LimitScreenWatcher(
             store,
             terminal.capture,
@@ -2175,7 +2372,8 @@ def compose_service(
                     note=reason,
                 ),
             ),
-            # Cursor keeps the owner's draft at its stop, so its lift is retired, never nudged.
+            # A stop that keeps the owner's draft is retired at its lift, never nudged. No
+            # profile declares one now (BL-112).
             retire_only=profiles_keeping_a_draft(descriptors),
         ),
         schedule_pass=schedule_pass,
@@ -2188,7 +2386,7 @@ def compose_service(
         thread_binder=thread_binder,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
-        opencode_containment=opencode_server_containment(paths.home),
+        opencode_containment=opencode_server_containment(paths.home, paths.state_directory),
         screen_check_pass=ScreenCheckPass(
             descriptors=descriptors,
             installed=partial(
@@ -2213,7 +2411,7 @@ def compose_service(
                 terminal=terminal,
                 binder=thread_binder,
                 ready=permission_apply.wait_ready,
-                enabled=backend.auto_rollover.read,
+                enabled=_rollover_switch(config.path or paths.config_path),
                 project_paths=projects.paths,
                 adopt_templates=adopt_templates(descriptors),
                 note_rollable=profiles_that_roll_over_with_a_note(descriptors),
@@ -2228,7 +2426,9 @@ def compose_service(
                 store=store,
                 # A spent usage limit holds the launch and the adoption wait until it lifts
                 # (R7): the shared limits read, and each session's undecided limit stop.
-                limit_reset=limit_reset_reader(backend.limits, limit_stops),
+                limit_reset=limit_reset_reader(
+                    rollover_limits(descriptors, backend.account_limits), limit_stops
+                ),
             )
         ),
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,
@@ -2291,6 +2491,15 @@ def _restart_resume_switch(path: Path) -> Callable[[], Awaitable[bool]]:
 
     async def read() -> bool:
         return await asyncio.to_thread(read_resume_interrupted, path, when_unsure=False)
+
+    return read
+
+
+def _rollover_switch(path: Path) -> Callable[[], Awaitable[bool]]:
+    """The service's read of the rollover switch: fresh, and off on any doubt -- it launches."""
+
+    async def read() -> bool:
+        return await asyncio.to_thread(read_auto_rollover, path)
 
     return read
 

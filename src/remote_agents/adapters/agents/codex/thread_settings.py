@@ -25,7 +25,7 @@ import re
 import stat
 import struct
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
@@ -69,6 +69,9 @@ CODEX_THREAD_SETTINGS: Mapping[PermissionPreset, Mapping[str, object]] = Mapping
     }
 )
 
+
+#: One JSON-RPC request: its method and its parameters.
+type _Request = tuple[str, Mapping[str, object]]
 
 #: Bounds. One apply probes the daemon, opens one connection and makes two requests, all under
 #: one deadline; ten seconds covers a cold daemon. A reply larger than a megabyte is not a
@@ -122,7 +125,7 @@ class CodexThreadPermissions:
     a socket owned by this user: a policy is never sent to somebody else's listener.
 
     **Transport.** The socket speaks WebSocket (measured 2026-11-12: `HTTP/1.1 101`). The stdlib
-    has no client, and one connection sending two text frames does not justify a dependency, so
+    has no client, and short connections with a few text frames do not justify a dependency, so
     the handshake and the masked frames are written out below (RFC 6455 §4-5), strictly: a
     binary, reserved-bit or oversized control frame ends the connection.
 
@@ -221,6 +224,18 @@ class CodexThreadPermissions:
             return None
         return current_set(result, folder, count)
 
+    async def hooks_waiting(self, folder: Path) -> int | None:
+        """How many hooks a session in `folder` would ask the owner to review; None when the
+        daemon did not say. The same list while the question is open (0.179.0, 2026-12-22)."""
+        from remote_agents.adapters.agents.codex.hook_review import pending_hooks
+
+        try:
+            (result,) = await self._session(None, (("hooks/list", {"cwds": [str(folder)]}),))
+        except ThreadPermissionsError:
+            return None
+        pending = pending_hooks(result, folder)
+        return None if pending is None else len(pending)
+
     async def loaded_threads(self) -> frozenset[str]:
         """The ids of every thread loaded on the daemon (`thread/loaded/list`, all pages)."""
         threads: set[str] = set()
@@ -252,14 +267,68 @@ class CodexThreadPermissions:
             raise ThreadPermissionsError("unexpected reply from the Codex daemon")
         return Path(folder)
 
+    async def running_turn(self, thread_id: str) -> tuple[str, int] | None:
+        """The id and the start, in Unix seconds, of the turn `thread_id` is running, or None.
+
+        Its status is asked first: a thread nobody has written to yet refuses to list its turns.
+        Both questions go over one connection, under one deadline."""
+        about = {"threadId": thread_id, "includeTurns": False}
+        latest = {"threadId": thread_id, "limit": 1, "itemsView": "notLoaded"}
+
+        def when_active(result: object) -> _Request | None:
+            thread = result.get("thread") if isinstance(result, dict) else None
+            status = thread.get("status") if isinstance(thread, dict) else None
+            if not isinstance(status, dict):
+                raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+            return ("thread/turns/list", latest) if status.get("type") == "active" else None
+
+        _read, *listed = await self._session(thread_id, (("thread/read", about),), then=when_active)
+        if not listed:
+            return None
+        result = listed[0]
+        turns = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(turns, list) or not all(isinstance(turn, dict) for turn in turns):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        if not turns or turns[0].get("status") != "inProgress":
+            return None
+        turn, started = turns[0].get("id"), turns[0].get("startedAt")
+        if not isinstance(turn, str) or not isinstance(started, int) or isinstance(started, bool):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        return turn, started
+
+    async def interrupt_turn(self, thread_id: str, turn_id: str) -> None:
+        """End `turn_id`. Answered once it has ended; any other turn's id is refused."""
+        await self._session(
+            thread_id, (("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}),)
+        )
+
     async def _session(
-        self, thread_id: str | None, calls: tuple[tuple[str, Mapping[str, object]], ...]
+        self,
+        thread_id: str | None,
+        calls: tuple[_Request, ...],
+        *,
+        then: Callable[[object], _Request | None] | None = None,
     ) -> list[object]:
-        """Probe, connect, initialize and make `calls` under one deadline; their results."""
+        """Probe, connect, initialize and make `calls` under one deadline; their results.
+
+        `then` reads the last result and names one more call to make, or None for no more."""
+        async with self.connected(thread_id) as line:
+            results = [await line.call(method, params) for method, params in calls]
+            more = None if then is None else then(results[-1])
+            if more is not None:
+                results.append(await line.call(*more))
+            return results
+
+    @contextlib.asynccontextmanager
+    async def connected(self, thread_id: str | None) -> AsyncIterator[DaemonLine]:
+        """One initialized connection, probed, used and closed under one deadline.
+
+        Whatever goes wrong on it, in the caller's own block included, is this port's one error."""
         try:
             async with asyncio.timeout(self._timeout):
                 socket_path = await self._socket_path()
-                return await self._exchange(socket_path, thread_id, calls)
+                async with self._open(socket_path, thread_id) as line:
+                    yield line
         except TimeoutError:
             raise ThreadPermissionsError("timed out") from None
         except ThreadPermissionsError:
@@ -305,31 +374,21 @@ class CodexThreadPermissions:
             raise ThreadPermissionsError("no Codex daemon")
         return Path(path)
 
-    async def _exchange(
-        self,
-        socket_path: Path,
-        thread_id: str | None,
-        calls: tuple[tuple[str, Mapping[str, object]], ...],
-    ) -> list[object]:
+    @contextlib.asynccontextmanager
+    async def _open(self, socket_path: Path, thread_id: str | None) -> AsyncIterator[DaemonLine]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
         except OSError:
             raise ThreadPermissionsError("no Codex daemon") from None
         try:
             await _handshake(reader, writer)
-            await _call(
-                reader,
-                writer,
-                1,
+            line = DaemonLine(reader, writer, thread_id)
+            await line.call(
                 "initialize",
                 {"clientInfo": dict(_CLIENT_INFO), "capabilities": {"experimentalApi": True}},
-                thread_id,
             )
             await _send(writer, {"method": "initialized"})
-            return [
-                await _call(reader, writer, index, method, params, thread_id)
-                for index, (method, params) in enumerate(calls, start=2)
-            ]
+            yield line
         except _Unexpected:
             raise ThreadPermissionsError("unexpected reply from the Codex daemon") from None
         except _Refused:
@@ -343,6 +402,49 @@ class CodexThreadPermissions:
             with contextlib.suppress(Exception):
                 # Bounded on its own: this runs after the deadline has fired, too.
                 await asyncio.wait_for(writer.wait_closed(), 1.0)
+
+
+class DaemonLine:
+    """One open, initialized connection to the daemon, for one block of `connected`."""
+
+    def __init__(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, thread_id: str | None
+    ) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._thread_id = thread_id
+        self._last_id = 0
+        self._heard: list[dict] = []
+
+    async def call(self, method: str, params: Mapping[str, object]) -> object:
+        """One request and its result. What the daemon says meanwhile is kept for `next`."""
+        self._last_id += 1
+        return await _call(
+            self._reader,
+            self._writer,
+            self._last_id,
+            method,
+            params,
+            self._thread_id,
+            self._heard,
+        )
+
+    async def next(self) -> dict:
+        """The daemon's next own message, a notification or a request of its own."""
+        while not self._heard:
+            message = await _message(self._reader, self._writer)
+            if "method" in message:
+                self._heard.append(message)
+        return self._heard.pop(0)
+
+    @property
+    def kept(self) -> tuple[dict, ...]:
+        """What `next` would give now without waiting."""
+        return tuple(self._heard)
+
+    async def reply(self, request_id: object, result: Mapping[str, object]) -> None:
+        """Answer one request of the daemon's."""
+        await _send(self._writer, {"id": request_id, "result": result})
 
 
 def _daemon_record(home: Path | None) -> dict[str, object] | None:
@@ -555,14 +657,19 @@ async def _call(
     method: str,
     params: Mapping[str, object],
     thread_id: str | None,
+    heard: list[dict],
 ) -> object:
-    """Send one request and return its `result`; a refusal raises in this adapter's words."""
+    """Send one request and return its `result`; a refusal raises in this adapter's words.
+    A notification, or a request from the daemon, goes into `heard`."""
     await _send(writer, {"id": request_id, "method": method, "params": params})
     while True:
         message = await _message(reader, writer)
         reply_id = message.get("id")
-        if "method" in message or type(reply_id) is not int or reply_id != request_id:
-            continue  # a notification, a request from the daemon, or another request's reply
+        if "method" in message:
+            heard.append(message)
+            continue
+        if type(reply_id) is not int or reply_id != request_id:
+            continue  # another request's reply
         if ("result" in message) == ("error" in message):
             raise _Unexpected
         if "error" in message:
@@ -649,7 +756,8 @@ def _excerpt(text: object, method: str) -> str | None:
 def _thread_not_found(error: object, thread_id: str | None) -> bool:
     """Whether the daemon refused because it does not have the caller's thread loaded."""
     text = error.get("message") if isinstance(error, dict) else None
-    return isinstance(text, str) and text.startswith("thread not found") and thread_id is not None
+    missing = ("thread not found", "thread not loaded")
+    return isinstance(text, str) and text.startswith(missing) and thread_id is not None
 
 
 def _refusal(error: object, method: str, thread_id: str | None) -> str:

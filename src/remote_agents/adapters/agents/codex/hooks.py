@@ -26,7 +26,11 @@ from remote_agents.ports.provider_descriptor import (
 #: If a Codex build renamed it, the marker would simply never start and the relay would read the
 #: screen alone, as before.
 PROVIDER = _HookProvider(
-    "codex", Path(".codex/hooks.json"), ("Stop", "PermissionRequest", "UserPromptSubmit")
+    "codex",
+    Path(".codex/hooks.json"),
+    ("Stop", "PermissionRequest", "UserPromptSubmit"),
+    # Codex reads `hooks.json` there when it is set (0.179.0, 2026-12-22).
+    root_variable="CODEX_HOME",
 )
 
 #: The rollout key naming who answers a Codex escalation. Measured 2026-10-01 on codex-cli
@@ -198,9 +202,9 @@ def _reviewer_of(line: bytes) -> str | None:
 #: reader is what keeps an unverified space from becoming a rendering surface: a value carrying
 #: a space, a slash or a quote is not a tool class this project recognises, and it is dropped
 #: rather than drawn under the owner's session name.
-#: The pane title Codex draws while a native local approval is open, which its hooks never see
-#: (BL-034, DEC-063). This is terminal metadata, not an upstream hook contract: a later Codex
-#: release may drop it, and then the title watcher safely infers nothing.
+#: The pane title Codex draws while a local approval is open. Before codex-cli 0.154.0 its hook
+#: missed some approvals (BL-034, DEC-063). This is terminal metadata, not an upstream hook
+#: contract: a later Codex release may drop it, and then the title watcher safely infers nothing.
 ACTION_REQUIRED_TITLE = re.compile(r"^\[ \S \] Action Required \| ")
 
 HOOK_LICENCE = HookLicence(
@@ -225,7 +229,8 @@ HOOK_LICENCE = HookLicence(
             "UserPromptSubmit": EventLicence(turn=TurnEdge.STARTS),
         }
     ),
-    # Hooks plus a pane-title watch: Codex escalates natively past its hook (DEC-063).
+    # Hooks plus a pane-title watch, for a Codex older than 0.154, whose hook misses some
+    # approvals (DEC-063).
     source=ActivitySource.HYBRID,
     # Stop and PermissionRequest only. Codex has no StopFailure equivalent, so neither limit kind
     # is *reported*: a limit stop is read off its pane by `application.limit_stops`'s

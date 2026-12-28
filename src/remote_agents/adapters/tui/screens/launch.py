@@ -1,6 +1,7 @@
-"""The launch wizard: pick a project, pick an agent, go.
+"""The launch wizard's ends: the project list, and the agent choice that launches.
 
-Two screens for two wizard positions. Each owns the rows it renders and what a row means when
+Between them stands the project's own screen (`project_sessions.py`), whose `New session` row
+opens the agent choice. Each owns the rows it renders and what a row means when
 it is chosen, so the position an event belongs to is decided by which screen is on top of the
 stack rather than by an `if` chain re-reading a field.
 
@@ -14,8 +15,8 @@ belong to that entry now.
 
 **Then the review step went, and losing the label is why it could.** That position existed to
 protect a typed label from an escape that would clear it. Without one it held two list
-selections, re-pickable in two keystrokes, and guarded nothing at all — while the resume flow,
-which commits to the same kind of act, had no equivalent position. DEC-033 says a step the
+selections, re-pickable in two keystrokes, and guarded nothing at all — while a resume, which
+commits to the same kind of act, had no equivalent position. DEC-033 says a step the
 other surface does not have is a step to remove. `ProfilesScreen` inherited what actually
 belonged to the *act* rather than to the position: the sentence naming the consequence, the
 resting cursor that stops a repeated keypress committing, and the failure handling.
@@ -27,7 +28,7 @@ remaining subclass of `GatheredSelectionScreen` — the class stays because the 
 it needs it, not because two screens once shared it.
 
 **One back-path shortcut is deliberately gone**, and this is where the pair that `project.py`
-and `resume.py` both refer back to was removed. Back at the review used to jump straight to the
+refers back to was removed. Back at the review used to jump straight to the
 agent list; on a real stack it is one level. Its sibling — Escape at the label jumping past the
 agent choice to the project list — left with the label screen itself rather than being fixed.
 Both subjects have now outlived the positions they were about, which is why this paragraph
@@ -47,7 +48,7 @@ from textual.timer import Timer
 from textual.widgets import Input, OptionList
 from textual.widgets.option_list import OptionDoesNotExist
 
-from remote_agents.adapters.tui.model import _BACK, LaunchSelection
+from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.preferences import (
     ALPHABETICAL,
     PROJECT_ORDER_LABELS,
@@ -60,14 +61,12 @@ from remote_agents.adapters.tui.screens.base import (
     ChoiceScreen,
     row_width,
 )
-from remote_agents.application.permission_presets import PERMISSION_TITLE, permission_label
 from remote_agents.application.project_catalog import (
     REGISTERED_GROUP,
     CatalogProject,
     search_catalogue,
 )
 from remote_agents.application.relative_time import age
-from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import PermissionPreset
 
@@ -98,6 +97,10 @@ PROJECTS_PLACEHOLDER = "filter projects"
 #: 120ms is under the ~200ms at which a pause starts to read as lag, and above a fast typist's
 #: inter-key interval, so an ordinary word searches once.
 _FILTER_DEBOUNCE = 0.12
+
+
+#: A permissions row's key, before the id of the agent it is for.
+_PERMISSIONS = "permissions:"
 
 
 class ProjectsScreen(ChoiceScreen):
@@ -461,18 +464,6 @@ class ProjectsScreen(ChoiceScreen):
             choices.highlighted = 0
             choices.focus()
 
-    async def choose(self, key: str) -> None:
-        project = next((item for item in self.tui.catalogue if item.opaque_id == key), None)
-        if project is None:
-            self.announce(
-                "That project is no longer available. Refresh and try again.", severity="warning"
-            )
-            return
-        # A fresh selection rather than a patched one: choosing a project restarts the
-        # wizard, so an agent left over from an abandoned pass must not survive it.
-        self.tui.selection = replace(LaunchSelection(), project=project)
-        await self.advance_to(ProfilesScreen())
-
 
 class ProfilesScreen(ChoiceScreen):
     """The curated agents, each named with the reason it cannot be launched here.
@@ -480,8 +471,8 @@ class ProfilesScreen(ChoiceScreen):
     **This is the launch flow's commit position**, and it became one when the review step
     between it and the launch was removed. That step guarded nothing: DEC-033 removed the
     label that gave it a reason to exist, and what was left was two list selections that
-    escape gives back in two keystrokes. The resume flow has no equivalent position — the
-    conversation list *is* its commit — which is the asymmetry DEC-033 says to resolve by
+    escape gives back in two keystrokes. A resume has no equivalent position — choosing
+    the conversation *is* its commit — which is the asymmetry DEC-033 says to resolve by
     removing the step the other surface does not have.
 
     Two things followed the act onto this screen rather than dying with the position that
@@ -522,31 +513,30 @@ class ProfilesScreen(ChoiceScreen):
     def crumb(self) -> str:
         """The project this wizard is launching into — unless the trail already names it.
 
-        The chooser now stands between the project list and this screen, and its crumb is
-        the project; repeating it here would make the trail say the same thing twice in a
+        The project's sessions stand between the project list and this screen, and their crumb
+        is the project; repeating it here would make the trail say the same thing twice in a
         row, which is the exact defect the label step's crumb was once removed for. So this
         yields the project only when nothing beneath it already did — which today means the
-        legacy path where this screen is pushed without a chooser (tests, and any future
-        direct entry).
+        path where this screen is pushed without them (tests, and any future direct entry).
         """
-        from remote_agents.adapters.tui.screens.dashboard import ProjectChooserScreen
+        from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 
         stack = self.app.screen_stack
         index = stack.index(self) if self in stack else -1
-        if index >= 1 and isinstance(stack[index - 1], ProjectChooserScreen):
+        if index >= 1 and isinstance(stack[index - 1], ProjectSessionsScreen):
             return ""
         project = self.tui.selection.project
         return f"{project.area}/{project.name}" if project is not None else "Agent"
 
     async def populate(self) -> None:
         self.hide_entry()
-        self._permission_default = None
+        self._permission_defaults: dict[ProfileId, PermissionPreset] = {}
         settings = self.services.backend.permission_presets
-        if settings is not None:
+        for profile_id in settings.profiles if settings is not None else ():
             try:
-                self._permission_default = await settings.read()
+                self._permission_defaults[profile_id] = await settings.read(profile_id)
             except Exception as error:
-                self.announce(f"Launch permissions could not be read: {error}")
+                self.announce(f"{settings.title(profile_id)} could not be read: {error}")
         self.render_profiles()
 
     async def on_reveal(self) -> None:
@@ -556,7 +546,7 @@ class ProfilesScreen(ChoiceScreen):
         """Draw the agents, resting the cursor on the row that commits nothing.
 
         **The resting row is the whole of DEC-007's mitigation at this position**, and it
-        arrived with the act. `ResumeConversationsScreen` went through the identical
+        arrived with the act. The old resume list went through the identical
         transformation when its own confirmation was removed, and its comment names the
         hazard in the words that apply here unchanged: two enters from the list before this
         one — one to arrive, one still queued — would otherwise start a session and exec this
@@ -576,29 +566,37 @@ class ProfilesScreen(ChoiceScreen):
         entries = tuple(
             (
                 profile.profile_id,
-                launch_token(profile.profile_id)
+                self.services.offered_as(profile.profile_id)
                 if profile.available
-                else f"{launch_token(profile.profile_id)}  (unavailable: {profile.blocked_reason})",
+                else f"{self.services.offered_as(profile.profile_id)}"
+                f"  (unavailable: {profile.blocked_reason})",
             )
             for profile in self.services.profiles
         )
         settings = self.services.backend.permission_presets
-        if settings is not None and any(
-            profile.available and ProfileId(profile.profile_id) in settings.profiles
-            for profile in self.services.profiles
-        ):
-            entries += (
-                (
-                    "permissions",
-                    f"{PERMISSION_TITLE} · "
-                    + permission_label(self.tui.selection.permissions or self._permission_default),
-                ),
-            )
+        if settings is not None:
+            for profile in self.services.profiles:
+                agent = ProfileId(profile.profile_id)
+                if profile.available and agent in settings.profiles:
+                    shown = self._picked(agent) or self._permission_defaults.get(agent)
+                    entries += (
+                        (
+                            f"{_PERMISSIONS}{agent}",
+                            f"{settings.title(agent)} · {settings.value_label(agent, shown)}",
+                        ),
+                    )
+        if self.services.backend.schedules is not None and self.tui.selection.project is not None:
+            # Beside launching, not instead of it: the same agents, started later (DEC-114).
+            entries += (("schedule", "Schedule a session"),)
         self.show_choices(
             entries,
             highlight=len(entries) if resting else None,
             trailing=((_BACK, "Back"),),
         )
+
+    def _picked(self, profile_id: ProfileId) -> PermissionPreset | None:
+        """The preset picked for this agent for this launch, or None for its default."""
+        return self.tui.selection.permissions.get(profile_id)
 
     def _resting_on_nothing(self) -> bool:
         """Whether the list is drawn with no row under the cursor.
@@ -644,30 +642,54 @@ class ProfilesScreen(ChoiceScreen):
             # in flight", and after a failed launch none is. The true statement is about the
             # cursor, so that is what is checked.
             return
-        if key == "permissions":
+        if key.startswith(_PERMISSIONS):
             from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
 
+            agent = ProfileId(key.removeprefix(_PERMISSIONS))
             settings = self.services.backend.permission_presets
-            if settings is None:
+            if settings is None or agent not in settings.profiles:
                 self.announce("Launch permissions are unavailable.")
                 return
             try:
-                current = self.tui.selection.permissions or await settings.read()
+                current = self._picked(agent) or await settings.read(agent)
             except Exception as error:
                 self.announce(f"Launch permissions could not be read: {error}")
                 return
 
             async def save(value: PermissionPreset | None) -> None:
-                self.tui.selection = replace(self.tui.selection, permissions=value)
+                picks = {k: v for k, v in self.tui.selection.permissions.items() if k != agent}
+                if value is not None:
+                    picks[agent] = value
+                self.tui.selection = replace(self.tui.selection, permissions=picks)
 
-            await self.advance_to(PermissionsScreen(current, save, allow_inherit=True))
+            await self.advance_to(
+                PermissionsScreen(
+                    current,
+                    save,
+                    allow_inherit=True,
+                    choices=settings.choices(agent),
+                    title=settings.title(agent),
+                    lacks=settings.lacks(agent),
+                )
+            )
+            return
+        if key == "schedule":
+            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
+
+            if self.tui.selection.project is not None:
+                await self.advance_to(ScheduleScreen(self.tui.selection.project))
             return
         profile = next((item for item in self.services.profiles if item.profile_id == key), None)
         if profile is None or not profile.available:
             reason = profile.blocked_reason if profile is not None else "unknown profile"
             self.announce(f"That agent cannot be launched here: {reason}", severity="warning")
             return
-        self.tui.selection = replace(self.tui.selection, profile=profile)
+        agent = ProfileId(profile.profile_id)
+        self.tui.selection = replace(
+            self.tui.selection,
+            profile=profile,
+            shown_permission=self._picked(agent) or self._permission_defaults.get(agent),
+        )
         project = self.tui.selection.project
         if project is not None and await self.services.backend.sessions.worktree_offered(
             ProjectId(project.opaque_id)

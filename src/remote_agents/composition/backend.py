@@ -6,32 +6,46 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
+    ask_answers,
     codex_daemon_guard,
+    hooks_missing,
+    launch_permissions,
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
     profiles_conversation_roots,
+    profiles_marked_unreported,
     profiles_named_by_payload,
+    profiles_read_off_the_screen,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
     program_table,
     provider_descriptors,
     read_cli_generation,
     remote_control_defaults,
+    server_permissions,
+    turn_interrupts,
     usage_readers,
 )
-from remote_agents.adapters.agents.thread_binding import FileThreadBindings
+from remote_agents.adapters.agents.thread_binding import (
+    FileThreadBindings,
+    UntrustedBinding,
+    thread_of,
+)
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -62,7 +76,6 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.project_catalog import CatalogProject, build_catalogue
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
 )
 from remote_agents.application.reconcile import SessionLocks
@@ -75,10 +88,11 @@ from remote_agents.application.session_views import SessionGit
 from remote_agents.application.store_watch import StoreWatch
 from remote_agents.application.thread_binding import LIVE_STATES, UnboundWatch
 from remote_agents.application.worktrees import WorktreeService
+from remote_agents.composition.limit_accounts import account_limits_reader, limit_accounts
 from remote_agents.composition.limits_source import (
-    ConfigChoiceSetting,
     ConfigEarlyResetSetting,
     ConfigPermissionSetting,
+    ConfigRemoteControlDefault,
     ConfigRestartResumeSetting,
     ConfigResumeSetting,
     ConfigRolloverSetting,
@@ -94,11 +108,17 @@ from remote_agents.domain.models import (
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
 from remote_agents.ports.agent_activity import AgentActivity
 from remote_agents.ports.agent_server import AgentServers
-from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, UsageQuery
+from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
+from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
+from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import SessionFolderLookup
+from remote_agents.ports.turn_interrupt import (
+    UNTRUSTED_CONVERSATION_PREFIX,
+    ConversationResolution,
+)
 from remote_agents.ports.worktree_store import Worktree, WorktreeStore
 from remote_agents.production import ProductionPaths
 
@@ -223,8 +243,8 @@ def _binding_requester(
 
 
 def generation_binder(connection, terminal, programs) -> GenerationBinder:
-    """Bind each session of a profile that runs several programs to the program its live pane
-    runs (Stage 2), by the verticals' declarations (`programs`, BL-154).
+    """Bind each session of a profile that declares a program to the program its live pane was
+    read to run (Stage 2), by the verticals' declarations (`ProviderDescriptor.program`).
 
     One per composition that launches or reconciles. Each keeps its own memory of which panes
     read as unverified; the binding itself is in the shared domain store.
@@ -287,6 +307,10 @@ def _usage_reader(
     store: SQLiteSessionStore,
     folder_for: SessionFolderLookup,
     readers: ProfileUsageReaders,
+    *,
+    screen_context: Callable[[SessionId], Awaitable[ContextWindow | None]] | None = None,
+    on_screen: frozenset[str] = frozenset(),
+    conversation_of: Callable[[SessionId], str | None] = lambda _session_id: None,
 ) -> Callable[[SessionId], Awaitable[AgentUsage | None]]:
     """Bind the provider usage readers to the two things only the root knows.
 
@@ -301,12 +325,39 @@ def _usage_reader(
     `refresh_catalogue` states applies here: neither frontend may block its event loop on the
     disk during a render. The store lookup ahead of it is already `async` and stays on the
     loop, because that is how every other caller drives it and it is a single indexed row.
+
+    A profile `on_screen` draws its context and files none: a running session of it costs one
+    look at its pane per read. A look that finds no figures leaves the last ones standing with
+    the time they were seen, in this process only and only for the conversation they were seen
+    in: a new one starts on a screen that draws none, and the last one's are not its.
     """
+    seen: dict[SessionId, tuple[str | None, ContextWindow]] = {}
+
+    async def drawn(session_id: SessionId) -> AgentUsage:
+        conversation = context = None
+        try:
+            # Named before the look: figures of the last conversation, looked at just before a
+            # new one is named, are then kept under the last one and dropped by the next read.
+            conversation = await asyncio.to_thread(conversation_of, session_id)
+            context = None if screen_context is None else await screen_context(session_id)
+        except Exception:
+            _LOG.debug("a session's context could not be read off its pane", exc_info=True)
+        if context is not None:
+            seen[session_id] = (conversation, replace(context, seen_at=datetime.now(UTC)))
+        kept = seen.get(session_id)
+        if kept is None or kept[0] != conversation:
+            seen.pop(session_id, None)
+            return AgentUsage(awaits_screen=True)
+        return AgentUsage(context=kept[1], observed_at=kept[1].seen_at)
 
     async def read(session_id: SessionId) -> AgentUsage | None:
         record = await store.get(session_id)
         if record is None:
             return None
+        if str(record.profile_id) in on_screen:
+            if record.state is SessionState.RUNNING:
+                return await drawn(session_id)
+            seen.pop(session_id, None)
         try:
             workspace = await folder_for(record.session_id, record.project_id)
         except KeyError:
@@ -323,6 +374,18 @@ def _usage_reader(
         return await asyncio.to_thread(readers.read, query)
 
     return read
+
+
+def _unreported_reader(
+    home: Path, descriptors: tuple[ProviderDescriptor, ...]
+) -> Callable[[ProfileId], bool]:
+    """Whether a session's agent has none of our hooks, for the profiles whose rows say so."""
+    marked = profiles_marked_unreported(descriptors)
+
+    def unreported(profile_id: ProfileId) -> bool:
+        return str(profile_id) in marked and hooks_missing(str(profile_id), home, descriptors)
+
+    return unreported
 
 
 def _usage_record_sweep(
@@ -467,6 +530,98 @@ def _limits_reader(
     return read
 
 
+def build_conversation_resolution(
+    store: SessionStore,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]],
+    activity_directory: Path,
+    *,
+    binding: Callable[[SessionId, SessionRecord | None], Awaitable[str | None]] | None = None,
+) -> Callable[[SessionId], Awaitable[ConversationResolution]]:
+    """Resolve the conversation a pane runs now, with the mark's two trust bounds.
+
+    A mark addresses a control only when it is valid and private, its session is the folder's
+    one live session of that agent, and its write is the folder's latest mark. A mark that
+    cannot be trusted refuses without falling back to the resumed id or the binding. With no
+    mark, the resumed conversation and then the binding answer, as before.
+    """
+    marks = FileConversationMarks(activity_directory)
+
+    async def folder_of(record: SessionRecord) -> Path | None:
+        try:
+            folder = await folder_for(record.session_id, record.project_id)
+        except Exception:
+            return None
+        return None if folder is None else Path(folder).resolve()
+
+    async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
+        if binding is not None:
+            return await binding(session_id, record)
+        try:
+            return await asyncio.to_thread(thread_of, activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
+
+    async def refuse_reason(record: SessionRecord, written_at: datetime) -> str | None:
+        folder = await folder_of(record)
+        if folder is None:
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder could not be resolved"
+        try:
+            records = await store.list()
+        except Exception:
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder could not be read"
+        same_folder = []
+        for other in records:
+            if other.profile_id != record.profile_id:
+                continue
+            other_folder = (
+                folder if other.session_id == record.session_id else await folder_of(other)
+            )
+            if other_folder == folder:
+                same_folder.append(other)
+        live = [other for other in same_folder if other.state in LIVE_STATES]
+        if len(live) != 1 or live[0].session_id != record.session_id:
+            if len(live) > 1:
+                return (
+                    f"{UNTRUSTED_CONVERSATION_PREFIX}: {len(live)} sessions of this agent "
+                    "share its folder"
+                )
+            return f"{UNTRUSTED_CONVERSATION_PREFIX}: it is not its folder's one live session"
+        for other in same_folder:
+            if other.session_id == record.session_id:
+                continue
+            try:
+                marked = await asyncio.to_thread(marks.latest_strict_entry, str(other.session_id))
+            except UntrustedMark:
+                return f"{UNTRUSTED_CONVERSATION_PREFIX}: another mark in its folder cannot be read"
+            if marked is not None and marked[1] >= written_at:
+                return f"{UNTRUSTED_CONVERSATION_PREFIX}: its folder has a later conversation mark"
+        return None
+
+    async def resolve(session_id: SessionId) -> ConversationResolution:
+        record = await store.get(session_id)
+        try:
+            marked = await asyncio.to_thread(marks.latest_strict_entry, str(session_id))
+        except UntrustedMark:
+            return ConversationResolution(
+                refusal=f"{UNTRUSTED_CONVERSATION_PREFIX}: the mark is not a private regular file"
+            )
+        if marked is not None:
+            conversation, written_at = marked
+            if record is None:
+                return ConversationResolution(
+                    refusal=f"{UNTRUSTED_CONVERSATION_PREFIX}: the session is not in the store"
+                )
+            refusal = await refuse_reason(record, written_at)
+            if refusal is not None:
+                return ConversationResolution(refusal=refusal)
+            return ConversationResolution(thread=conversation, from_mark=True, marked_at=written_at)
+        if record is not None and record.resume_source_id is not None:
+            return ConversationResolution(thread=record.resume_source_id)
+        return ConversationResolution(thread=await bound(session_id, record))
+
+    return resolve
+
+
 def compose_backend(
     config,
     connection,
@@ -513,7 +668,7 @@ def compose_backend(
 
     **`worktrees` is a parameter for `store`'s reason**: the composition root builds one pair
     (`worktree_parts`) for the whole process, and every reader here gets that one pair rather
-    than building its own: the session-folder lookup (pane cwd, usage, the resume lists) and
+    than building its own: the session-folder lookup (pane cwd, usage, the histories) and
     the resume binding now; worktree creation, the cleanup pass and the git line as they are
     wired.
 
@@ -550,9 +705,12 @@ def compose_backend(
         # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
         opencode_home=paths.home,
+        pi_home=paths.home,
+        agy_home=paths.home,
+        agy_remote_control_lock=paths.agy_remote_control_lock_path,
     )
     # Which folder each session works in (BL-116), asked by the pane, the usage reader and the
-    # resume lists alike, over the one set of worktree rows this process was handed.
+    # histories alike, over the one set of worktree rows this process was handed.
     folders = SessionFolders(
         projects.paths,
         worktrees.store if worktrees is not None else None,
@@ -578,6 +736,8 @@ def compose_backend(
     # probing a host does and let the two drift about which providers exist. Folded from the
     # descriptors, so the registry — not a second table — decides who answers.
     provider_usage = usage_readers(descriptors)
+    read_limits = _limits_reader(provider_usage)
+    entered_keys = EnteredKeyFile(paths.account_keys_path)
     # One store and one lock set for the session use case and the host one, so a host toggle
     # in flight is counted by the same drain that finishes a stop (DEC-046). Built here
     # rather than defaulted inside each service, because two services defaulting
@@ -603,13 +763,23 @@ def compose_backend(
     # `SessionService.launch` reads it to decide the argv. A second instance would be a second
     # reader of the same file, which is harmless today and is exactly the shape that lets a
     # cached read drift from a written one tomorrow.
-    stored_defaults = remote_control_defaults(descriptors, paths.home)
+    providers_own = remote_control_defaults(descriptors, paths.home)
+    stored_defaults = {
+        descriptor.profile_id: providers_own.get(descriptor.profile_id)
+        or ConfigRemoteControlDefault(
+            config.path or paths.config_path, descriptor.remote_control_default.config_key
+        )
+        for descriptor in descriptors
+        if descriptor.remote_control_default is not None
+    }
     # One guard for the machine's one daemon, held by the launches of whichever provider owns
-    # host Remote Control and by that provider's toggles (BL-037). The profiles come from the
-    # descriptors, as `_host_remote_control`'s owner does, rather than from a name here.
+    # host Remote Control and by that provider's toggles (BL-037). Which provider's launches
+    # attach to a daemon its toggle restarts is the descriptor's to say, not a name here.
     daemon_guard = codex_daemon_guard(paths.codex_launch_lock_path)
     daemon_profiles = [
-        descriptor.profile_id for descriptor in descriptors if descriptor.remote_control is not None
+        descriptor.profile_id
+        for descriptor in descriptors
+        if descriptor.remote_control is not None and descriptor.remote_control.launches_share_daemon
     ]
     permission_settings = PermissionSettings(
         ConfigPermissionSetting(config.path or paths.config_path),
@@ -618,9 +788,30 @@ def compose_backend(
             for descriptor in descriptors
             if descriptor.permission_presets is not None
         },
+        names={descriptor.profile_id: descriptor.name for descriptor in descriptors},
+        launch_only={**launch_permissions(descriptors), **server_permissions(descriptors)},
+        limits={agent: rules.limits for agent, rules in server_permissions(descriptors).items()},
     )
     thread_hooks = profiles_bound_by_thread(descriptors)
     thread_bindings = FileThreadBindings(paths.activity_directory)
+    marks = FileConversationMarks(paths.activity_directory)
+
+    def conversation_of(session_id: SessionId) -> str | None:
+        latest = marks.latest(str(session_id))
+        if latest is not None:
+            return latest
+        try:
+            return thread_of(paths.activity_directory, str(session_id))
+        except (OSError, UntrustedBinding):
+            return None
+
+    resolve_conversation = build_conversation_resolution(
+        backend_store, folders.folder_for, paths.activity_directory
+    )
+
+    async def present_conversation(session_id: SessionId) -> str | None:
+        resolved = await resolve_conversation(session_id)
+        return None if resolved.refusal is not None else resolved.thread
 
     def binding_verified(record):
         hook = thread_hooks.get(str(record.profile_id))
@@ -691,6 +882,18 @@ def compose_backend(
             # The same servers the launch used, so an answer reaches the session's own server
             # and a second owner never trusts a second record.
             control=controls,
+            interrupts=turn_interrupts(
+                runtime.terminal, paths.activity_directory, present_conversation, descriptors
+            ),
+            asks=ask_answers(
+                AskAnswerContext(
+                    paths.activity_directory,
+                    present_conversation,
+                    runtime.terminal,
+                    SQLiteActivityStore(connection).newest,
+                ),
+                descriptors,
+            ),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
@@ -711,7 +914,7 @@ def compose_backend(
         ),
         pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
         host_pairing=host_pairing,
-        host_remote_control=_host_remote_control(
+        host_remote_controls=_host_remote_controls(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard
         ),
         # Each provider's declared settings, with their live ports, in registry order
@@ -720,24 +923,11 @@ def compose_backend(
         # file, and a row that wrote the default path would flip a switch the running process
         # never consults. The Remote Control ports are the very objects `SessionService` reads
         # at launch.
-        limits_sources={
-            descriptor.profile_id: LimitsSourceSetting(
-                descriptor.profile_id,
-                descriptor.limits_source,
-                ConfigChoiceSetting(
-                    config.path or paths.config_path,
-                    descriptor.limits_source.config_key,
-                    descriptor.limits_source.cycle,
-                    descriptor.limits_source.default,
-                ),
-            )
-            for descriptor in descriptors
-            if descriptor.limits_source is not None
-        },
+        limit_accounts=limit_accounts(config.path or paths.config_path, descriptors, entered_keys),
         remote_control_defaults={
             descriptor.profile_id: RemoteControlDefaultSetting(
                 descriptor.profile_id,
-                descriptor.remote_control_default.title,
+                descriptor.remote_control_default,
                 stored_defaults[descriptor.profile_id],
             )
             for descriptor in descriptors
@@ -753,7 +943,9 @@ def compose_backend(
             descriptors,
             worktree_folders=folders.worktree_folders,
             versions={result.profile_id: result.version for result in runtime.compatibility},
+            installed={result.profile_id for result in runtime.compatibility if result.available},
         ),
+        conversation_of=conversation_of,
         catalogue=catalogue,
         refresh_catalogue=lambda: projects.refresh().catalogue,
         registry_error=lambda: projects.snapshot.registry_error,
@@ -763,20 +955,35 @@ def compose_backend(
         # and what took the local surface down on a probe that merely timed out.
         profiles=_narrow_profiles(runtime.compatibility),
         capture=runtime.terminal.capture,
+        waiting_reason=runtime.terminal.waiting_reason,
         activity_feed=activity_feed,
-        usage=_usage_reader(backend_store, folders.folder_for, provider_usage),
+        usage=_usage_reader(
+            backend_store,
+            folders.folder_for,
+            provider_usage,
+            screen_context=runtime.terminal.screen_context,
+            on_screen=profiles_read_off_the_screen(descriptors),
+            conversation_of=conversation_of,
+        ),
         git_summary=(
             None
             if worktrees is None
             else _git_summary_reader(backend_store, folders, worktrees.store, worktrees.git)
         ),
         shared_server=partial(_shares_server, runtime.servers),
-        limits=_limits_reader(provider_usage),
+        limits=read_limits,
+        account_limits=account_limits_reader(
+            config.path or paths.config_path,
+            descriptors,
+            read_limits,
+            entered_keys,
+        ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
         # The feed's own store, on the same connection: one query answers a whole listing.
         last_words=SQLiteActivityStore(connection).last_words,
         mark_at=MappingProxyType(dict(config.mark_at)),
+        activity_unreported=_unreported_reader(paths.home, descriptors),
         # Over the same connection as the session store: schedules are domain rows, so a change
         # wakes the store watcher on both surfaces (DEC-090). Which profiles exist, and whether
         # each can take a `/` command, is the send's own fold of the descriptors (DEC-070,
@@ -821,40 +1028,38 @@ def _schedule_composers(descriptors) -> dict[str, object]:
     }
 
 
-def _host_remote_control(descriptors, *, store, locks, guard=None):
-    """Build the one host-level Remote Control use case, or `None` when nobody declares one.
+def _host_remote_controls(
+    descriptors, *, store, locks, guard=None
+) -> dict[ProfileId, HostRemoteControlService]:
+    """One use case for each provider that declares a per-computer Remote Control.
 
     Folded from the descriptors for the reason `provider_usage` is (ARCH-04, DEC-046): the
-    registry decides who answers, not a second table here that could disagree with it.
-
-    **Exactly one owner, refused rather than tie-broken.** The subject of this capability is
-    the machine, so two providers declaring it is not something to merge -- it is a wiring
-    bug, and picking the first would make behaviour depend on registry iteration order,
-    which only diverges on the host where the order differs. Today codex is the only
-    declarer and this branch is unreachable; it exists so that the day a second one lands,
-    the composition says so instead of quietly choosing.
+    registry decides who answers, not a second table here that could disagree with it. Each has
+    a lock of its own, since each switches a daemon of its own, and all share the one drain.
     """
-    owners = [descriptor for descriptor in descriptors if descriptor.remote_control is not None]
-    if not owners:
-        return None
-    if len(owners) > 1:
-        raise ValueError(
-            "more than one provider declares a host-level remote control "
-            f"({sorted(str(owner.profile_id) for owner in owners)}); the subject is the "
-            "machine, so exactly one may own it"
+    return {
+        descriptor.profile_id: HostRemoteControlService(
+            descriptor.remote_control,
+            store,
+            locks,
+            guard=guard if descriptor.remote_control.launches_share_daemon else None,
         )
-    return HostRemoteControlService(owners[0].remote_control, store, locks, guard=guard)
+        for descriptor in descriptors
+        if descriptor.remote_control is not None
+    }
 
 
 def _conversation_service(
-    project_paths, descriptors, *, worktree_folders, versions=None
+    project_paths, descriptors, *, worktree_folders, installed, versions=None
 ) -> ConversationService:
     """The one conversation composition both surfaces use.
 
     Kept in a single function so the terminal cannot drift onto a different catalogue set
     than the service, which would let a conversation be resumable from one surface only.
     The per-provider sources come off the registry's descriptors (ARCH-04), so a provider
-    that declares no session source simply contributes no catalogue entry.
+    that declares no session source simply contributes no catalogue entry. Nor does one that is
+    not installed here: it could reopen nothing, and a project's history would say on every
+    opening that it did not answer.
     """
     return ConversationService(
         ProfileConversationCatalogue(
@@ -865,7 +1070,7 @@ def _conversation_service(
                     version=(versions or {}).get(descriptor.profile_id),
                 )
                 for descriptor in descriptors
-                if descriptor.sessions is not None
+                if descriptor.sessions is not None and descriptor.profile_id in installed
             }
         )
     )

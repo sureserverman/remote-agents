@@ -9,6 +9,8 @@ from typing import Literal
 from remote_agents.application.health import health_report
 from remote_agents.domain.conversations import ProfileResumeCapability
 from remote_agents.domain.profiles import ProfileCompatibility
+from remote_agents.domain.remote_control import HostConnection, HostRemoteControlStatus
+from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.screen_check import ScreenCheckOutcome, ScreenCheckRecord
 from remote_agents.ports.service_supervisor import LivenessMeaning, SupervisorKind
 
@@ -24,6 +26,46 @@ class SandboxReading:
     holder: SandboxHolder
     label: str
     fix: str | None = None
+
+
+_REMOTE_CONTROL_WORDS = {
+    HostConnection.CONNECTED: "on",
+    HostConnection.DISABLED: "off",
+    HostConnection.CONNECTING: "connecting",
+    HostConnection.DAEMON_ABSENT: "no daemon is running",
+    HostConnection.ERRORED: "on, but the link is broken",
+}
+
+
+def remote_control_line(status: HostRemoteControlStatus | None) -> str:
+    """How one agent's Remote Control for this computer stands, None when the read failed. The
+    computer's name is left out: a report is pasted into issues."""
+    word = "unknown" if status is None else _REMOTE_CONTROL_WORDS.get(status.connection, "unknown")
+    return word if status is None or not status.reason else f"{word} ({status.reason})"
+
+
+def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: int | None) -> str:
+    """One agent's hooks in a sentence that ends with what the reader can do.
+
+    `provider` is the name the installer takes. `review` is the question the agent asks its owner
+    before it runs a new hook, None for an agent that asks none, and `waiting` how many wait for
+    its answer now, None when that could not be read.
+    """
+    run = f"run remote-agents install-agent-hooks --provider {provider}"
+    if state is HookState.EDITED:
+        entry = f"take the agent-event entry out of the {provider} settings"
+        return f"{state.value} ({entry}, then {run})"
+    if state is not HookState.INSTALLED:
+        return f"{state.value} ({run})"
+    if review is None or waiting == 0:
+        return state.value
+    if waiting is None:
+        return f"{state.value} (whether any wait for your review could not be read)"
+    hooks = "1 new or changed hook" if waiting == 1 else f"{waiting} new or changed hooks"
+    return (
+        f"{state.value}, waiting for you: {hooks}, from any source, will not run until you trust "
+        f'them (open a {provider} session and answer "{review}")'
+    )
 
 
 def doctor(
@@ -125,7 +167,7 @@ def production_doctor(
     liveness_meaning: LivenessMeaning | None = None,
     release: dict[str, object] | None = None,
     claude_limits: str | None = None,
-    limits_sources: Mapping[str, str] | None = None,
+    limit_accounts: Mapping[str, str] | None = None,
     schedule_zone: str | None = None,
     ui_store_ready: bool | None = None,
     console_marks: tuple[tuple[str, str, bool], ...] | None = None,
@@ -133,9 +175,11 @@ def production_doctor(
     unbound_sessions: int | None = None,
     permission_failures: int | None = None,
     sandbox: tuple[SandboxReading, ...] | None = None,
+    hooks: Mapping[str, str] | None = None,
     grok_hook: str | None = None,
     opencode_plugin: str | None = None,
     screen_checks: Mapping[str, str] | None = None,
+    remote_control: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -207,8 +251,11 @@ def production_doctor(
     # it calls, so the trust-boundary decision the owner made is legible from the report that
     # shows it. Never aggregated, for the reason the line above is not. Keyed by the
     # vertical's spec, so a new switch costs no edit here (BL-164).
-    for key, line in (limits_sources or {}).items():
+    for key, line in (limit_accounts or {}).items():
         report[key] = line
+    # Each agent's Remote Control for this whole computer. Never aggregated: off is a choice.
+    if remote_control is not None:
+        report["remote_control"] = dict(remote_control)
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:
@@ -298,6 +345,10 @@ def production_doctor(
         # A count, and never a verdict: the session works, on its agent's own configuration,
         # and nothing automatic is typed into it until its preset is applied.
         report["permission_failures"] = permission_failures
+    if hooks:
+        # One sentence per agent that takes hooks (`hooks_line`). Never a verdict: a session
+        # without them works, and only its activity goes unreported.
+        report["hooks"] = dict(hooks)
     if grok_hook is not None:
         report["grok_hook"] = grok_hook
     if opencode_plugin is not None:

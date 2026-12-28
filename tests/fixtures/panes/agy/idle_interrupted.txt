@@ -1,0 +1,40 @@
+  one hundred seventy-five
+  one hundred seventy-six
+  one hundred seventy-seven
+  one hundred seventy-eight
+  one hundred seventy-nine
+  one hundred eighty
+  one hundred eighty-one
+  one hundred eighty-two
+  one hundred eighty-three
+  one hundred eighty-four
+  one hundred eighty-five
+
+  Sources:
+    ▸ patents.google.com · https://patents.google.com/patent/CA3177045A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/CA3177045A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/CA3177045A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2024089673A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+    ▸ patents.google.com · https://patents.google.com/patent/WO2025245166A1/en
+
+  (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Run this exact shell command and nothing else: sleep 25
+
+○ Thought for 3.8s (Conflicting prompts present: one requests counting in words, while a subseq...)
+● Ran (sleep 25) (ctrl+o to expand)
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 5% ──
+? for shortcuts                                                                 Gemini Helium · high

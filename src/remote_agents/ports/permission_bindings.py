@@ -1,6 +1,7 @@
 """Read launch snapshots and track what the daemon confirmed."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from remote_agents.domain.models import SessionId
@@ -28,6 +29,11 @@ class PermissionBindings(Protocol):
 
     async def state(self, session_id: SessionId) -> PermissionState | None:
         """None for a session launched before presets were applied on the daemon."""
+        ...
+
+    async def applied_at(self, session_id: SessionId) -> datetime | None:
+        """When `applied` was last confirmed, or None when nothing is confirmed. Used to tell
+        a conversation mark written after the last apply from one it already covers."""
         ...
 
     async def mark_applied(

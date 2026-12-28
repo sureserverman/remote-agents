@@ -16,9 +16,9 @@ from __future__ import annotations
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, pane_mark_args
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -39,7 +39,7 @@ _IDLE = ("sleep", "600")
 
 class _Server:
     def __init__(self, cwd: Path) -> None:
-        self.socket = f"remote-agents-test-rehome-{uuid4().hex}"
+        self.socket = owned_socket("rehome")
         self.cwd = cwd
 
     def tmux(self, *args: str) -> str:

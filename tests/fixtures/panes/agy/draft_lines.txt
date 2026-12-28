@@ -1,0 +1,40 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+⚠ Warning
+  ⎿  "Gemini 3.8 Flash (High)" is no longer available. Using "Gemini Helium (High)".
+
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+  line 7
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+  line 13
+  line 14
+  line 15
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+                                                                                Gemini Helium · high
+
+
+
+
+
+
+

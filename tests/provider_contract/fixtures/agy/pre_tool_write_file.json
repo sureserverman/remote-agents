@@ -1,0 +1,22 @@
+{
+  "artifactDirectoryPath": "/home/owner/.gemini/antigravity-cli/brain/00000006-0000-4000-8000-000000000006",
+  "conversationId": "00000006-0000-4000-8000-000000000006",
+  "cwd": "/home/owner/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Create a file named note.txt in this folder that holds the single word hello, using your file tool",
+  "modelName": "gemini-helium-high",
+  "rootConversationId": "00000006-0000-4000-8000-000000000006",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "Content": "hello",
+      "Path": "/home/owner/project/note.txt"
+    },
+    "id": "call_1",
+    "name": "write_file"
+  },
+  "transcriptPath": "/home/owner/.gemini/antigravity-cli/brain/00000006-0000-4000-8000-000000000006/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/owner/project"
+  ]
+}

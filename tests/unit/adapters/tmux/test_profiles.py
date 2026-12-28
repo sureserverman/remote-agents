@@ -6,6 +6,8 @@ import os
 import shlex
 from pathlib import Path
 
+from agent_set import AGENT_IDS
+
 from remote_agents.adapters.tmux.profiles import (
     build_launch_profile,
     build_resume_profile,
@@ -188,15 +190,29 @@ def test_the_settle_each_agent_gets_is_the_one_that_was_measured_for_it() -> Non
             0.0,
         ),
         ("codex", "codex", ("codex",), ("/exit", "Enter", "Enter"), None, 0.75),
-        # Cursor's one-time startup tip holds its `Cursor` marker and comes 0.155-0.22 s
-        # before the dialog (2026-12-08), hence 0.35 s by Codex's 1.6x rule.
+        # Kept from the program the alias ran before; Grok's own gap is unmeasured.
         (
             "cursor-agent",
             "cursor-agent",
             ("cursor-agent",),
-            ("/quit", "Enter", "Enter"),
+            ("C-d", "C-d"),
             None,
             0.35,
+        ),
+        ("pi", "pi", ("pi",), ("C-c", "C-d"), None, 0.4),
+        (
+            "agy",
+            "agy",
+            ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
+            ("C-d", "C-d"),
+            (
+                "agy",
+                "--no-server",
+                "--settings",
+                '{"usageIndicators":["context"]}',
+                "--remote-control",
+            ),
+            1.8,
         ),
     ):
         definition = ProfileDefinition(
@@ -214,43 +230,8 @@ def test_an_unmeasured_agent_is_absent_from_the_table_rather_than_zero_in_it() -
     """The table's stated rationale, enforced: a measured zero is not an unmeasured one."""
     from remote_agents.adapters.tmux.profiles import _TRUST_SETTLE_SECONDS
 
-    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex", "cursor-agent"}
+    assert set(_TRUST_SETTLE_SECONDS) == {"claude", "codex", "cursor-agent", "pi", "agy"}
     assert "opencode" not in _TRUST_SETTLE_SECONDS
-
-
-def test_cursors_one_time_tip_shows_ready_before_its_trust_dialog() -> None:
-    """Why `cursor-agent` has a settle at all, on the frames measured 2026-12-08.
-
-    The first launch after Cursor's `hasShownAgentCommandTip` flag is unset draws only its
-    tip, and the tip names the Cursor CLI: the launch marker is met while nothing yet says the
-    agent will stop. The next frame is the trust dialog, which the launch must still see.
-    """
-    from remote_agents.adapters.agents.registry import provider_descriptors
-    from remote_agents.adapters.tmux.trust import classify_trust_capture
-    from remote_agents.domain.trust import TrustState
-
-    fixtures = Path(__file__).parents[3] / "fixtures" / "grok_migration"
-    tip = (fixtures / "legacy_tip_before_trust_100.txt").read_text(encoding="utf-8")
-    dialog = (fixtures / "legacy_trust_after_tip_100.txt").read_text(encoding="utf-8")
-    profile = build_launch_profile(
-        ProfileDefinition(
-            ProfileId("cursor-agent"),
-            "cursor-agent",
-            ("cursor-agent",),
-            ("--version",),
-            ("/quit", "Enter", "Enter"),
-            None,
-        ),
-        Path("/usr/bin/cursor-agent"),
-        SessionId.new(),
-        dict(_CURATED),
-    )
-    (cursor,) = (item for item in provider_descriptors() if str(item.profile_id) == "cursor-agent")
-
-    assert profile.shows_ready(tip)
-    assert classify_trust_capture(tip, cursor.trust_dialog) is not TrustState.AWAITING
-    assert classify_trust_capture(dialog, cursor.trust_dialog) is TrustState.AWAITING
-    assert profile.trust_settle_seconds > 0.22
 
 
 def test_the_settle_is_read_from_one_table_by_both_constructions() -> None:
@@ -320,7 +301,7 @@ def test_a_readiness_marker_is_a_string_the_agent_actually_draws() -> None:
     against a **real capture** here — the same committed pane dumps the trust parser is driven
     over, so the assertion is about what the agent draws rather than about what somebody typed.
 
-    **All four providers, and getting there took the drill.** The first version of this checked
+    **Every provider, and getting there took the drill.** The first version of this checked
     claude and opencode only, because the captures this repository had for codex and
     cursor-agent were of their *folder-trust dialogs* — a screen that appears instead of the
     banner — and there was no way to launch either past that dialog without answering it. The
@@ -334,9 +315,12 @@ def test_a_readiness_marker_is_a_string_the_agent_actually_draws() -> None:
     from remote_agents.adapters.tmux.profiles import _READINESS_MARKERS
 
     captures = Path(__file__).resolve().parents[3] / "fixtures" / "ready_screens"
-    for profile in ("claude", "codex", "cursor-agent", "opencode"):
-        screen = profile
-        drawn = (captures / f"{screen}.txt").read_text(encoding="utf-8")
+    assert set(_READINESS_MARKERS) == set(AGENT_IDS)
+    for profile in AGENT_IDS:
+        drawn = captures / f"{profile}.txt"
+        if profile == "cursor-agent":  # Grok Build's captures are kept together
+            drawn = captures.parent / "grok_migration" / "signed_in_idle_100.txt"
+        drawn = drawn.read_text(encoding="utf-8")
         marker = _READINESS_MARKERS[profile]
 
         assert marker in drawn, (

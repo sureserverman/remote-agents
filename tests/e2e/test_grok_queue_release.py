@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from owner_channels import recording_channels
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
@@ -108,6 +109,9 @@ class Pane:
         self.flag = tmp_path / f"{name}-finish"
         self.submitted = tmp_path / f"{name}-submitted.log"
         self.agent_id = str(uuid4())
+        # Measured 2026-12-26: each pane's Grok runs its hooks in one terminal session, across
+        # `/new`; a nested agent started by a command has another.
+        self.terminal = {"a": 101, "b": 102}[name]
 
     def lines(self) -> list[str]:
         return self.submitted.read_text().splitlines() if self.submitted.exists() else []
@@ -119,7 +123,7 @@ class Pane:
 
 class Rig:
     def __init__(self, tmp_path: Path) -> None:
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        self.socket = owned_socket()
         self.spool = tmp_path / "activity"
         self.spool.mkdir(mode=0o700)
         self.markers = FileTurnMarkers(self.spool)
@@ -140,7 +144,7 @@ class Rig:
                 ),
                 {"PATH": os.environ["PATH"]},
                 "[unified]",
-                graceful_keys=("/quit", "Enter", "Enter"),
+                graceful_keys=("C-d", "C-d"),
             )
         self._profiles = profiles
 
@@ -214,6 +218,11 @@ class Rig:
             licence=lambda: hook_licence("grok"),
             hook_name="grok",
             environment={"REMOTE_AGENTS_SESSION_ID": str(pane.session_id)},
+            terminal=lambda: (
+                pane.terminal
+                if agent == pane.agent_id
+                else 900_000 + int(agent.replace("-", "")[:6], 16)
+            ),
         )
 
     async def drain(self) -> list[str]:
@@ -265,8 +274,12 @@ async def test_one_queued_message_reaches_only_the_pane_whose_turn_finished(rig:
     assert await rig.drain() == [str(b.session_id)]
     assert rig.relay.pending(a.session_id) is not None
 
-    # A is cancelled, then starts again: no completion, nothing typed.
+    # A is cancelled: that is told, and is no completion, so nothing is typed.
     rig.hook(a, "StopCancelled", reason="user_interrupt", turn=1)
+    assert await rig.drain() == [str(a.session_id)]
+    assert rig.relay.pending(a.session_id) is not None
+    assert a.lines() == [] and a.stray() == b""
+    # It starts again.
     rig.hook(a, "UserPromptSubmit", turn=2)
     # A nested `grok` a tool started in A ends its own turn: not A's.
     child = str(uuid4())

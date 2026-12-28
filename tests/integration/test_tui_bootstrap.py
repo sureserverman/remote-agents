@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
 from textual.widgets import OptionList
 
 from remote_agents.adapters.sqlite.database import open_database
@@ -70,12 +71,7 @@ def test_the_local_context_offers_the_catalogue_profiles_and_creation_service(
 
         assert isinstance(context, TuiContext)
         assert "existing" in {project.name for project in context.backend.catalogue}
-        assert {profile.profile_id for profile in context.profiles} == {
-            "claude",
-            "codex",
-            "cursor-agent",
-            "opencode",
-        }
+        assert {profile.profile_id for profile in context.profiles} == set(AGENT_IDS)
         assert context.max_label_length == 40
         assert context.backend.projects.available_areas() == ("infra",)
     finally:
@@ -190,7 +186,9 @@ def test_the_probe_note_survives_all_the_way_to_the_surface(
     try:
         context = local_context(config, connection, paths)
 
-        assert len(context.profiles) == 4, "the curated set is what the surface renders"
+        assert len(context.profiles) == len(AGENT_IDS), (
+            "the curated set is what the surface renders"
+        )
         for profile in context.profiles:
             assert profile.available is True, (
                 f"{profile.profile_id}: an installed executable is available; "
@@ -233,7 +231,7 @@ def test_both_surfaces_are_handed_the_same_profile_tuple(
         backend = compose_backend(config, connection, paths)
 
         assert context.profiles == backend.profiles
-        assert len(backend.profiles) == 4
+        assert len(backend.profiles) == len(AGENT_IDS)
     finally:
         connection.close()
 
@@ -353,6 +351,29 @@ def test_the_local_context_wires_the_two_stage_four_capabilities(
         )
         # No configuration key sources redactions today; the bot passes none either.
         assert context.capture_redactions == ()
+    finally:
+        connection.close()
+
+
+def test_the_local_context_carries_every_agents_own_name(
+    home: Path, paths: ProductionPaths, tmp_path: Path
+) -> None:
+    """What the limits pane calls each agent; left unwired, the pane falls back to the ids."""
+    from remote_agents.config import load_config
+
+    config = load_config(_config_file(home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        context = local_context(config, connection, paths)
+
+        assert context.names == {
+            "claude": "Claude",
+            "codex": "Codex",
+            "opencode": "OpenCode",
+            "cursor-agent": "Grok",
+            "pi": "Pi",
+            "agy": "Antigravity",
+        }
     finally:
         connection.close()
 
@@ -544,5 +565,50 @@ def test_the_local_context_routes_claude_limits_source_by_the_switch_without_rec
         assert second.stale_source != "usage API"
         assert second.windows == (), "no hop file under the scratch state directory"
         assert asked == ["Bearer tok-not-real-000"], "the API was not asked again"
+    finally:
+        connection.close()
+
+
+async def test_a_projects_history_asks_the_installed_agents_and_knows_what_is_open(
+    home: Path, paths: ProductionPaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent this host lacks lists nothing, so no project says it did not answer; and the
+    conversation a hook named for a session is the one the backend says it is in."""
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.composition import tui as composition
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId, SessionId
+    from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
+
+    monkeypatch.setattr(
+        composition,
+        "probe_profiles",
+        lambda *_args, **_kwargs: tuple(
+            ProfileCompatibility(
+                profile.profile_id, str(profile.profile_id) == "claude", None, "unknown", "absent"
+            )
+            for profile in closed_profiles()
+        ),
+    )
+    session_id = SessionId.new()
+    FileConversationMarks(paths.activity_directory).record(str(session_id), "conversation-1")
+    # A Codex session whose hook never reported is known by the thread it was bound to.
+    bound = SessionId.new()
+    binding = paths.activity_directory / "thread-binding"
+    binding.mkdir(mode=0o700)
+    threads = binding / "threads"
+    threads.mkdir(mode=0o700)
+    (threads / "thread-1").write_text(str(bound), encoding="ascii")
+    (threads / "thread-1").chmod(0o600)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = compose_backend(load_config(_config_file(home, paths)), connection, paths)
+
+        capabilities = await backend.conversations.capabilities()
+        assert [item.profile_id for item in capabilities] == [ProfileId("claude")]
+        assert backend.conversation_of(session_id) == "conversation-1"
+        assert backend.conversation_of(bound) == "thread-1"
+        assert backend.conversation_of(SessionId.new()) is None
     finally:
         connection.close()

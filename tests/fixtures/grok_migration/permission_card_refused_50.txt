@@ -1,0 +1,34 @@
+
+  /fixture/workspace      8 / 100k │ [Dashboard]
+
+
+     ❯ DOBASH                          6:44 AM
+
+
+     ◆ Rejected cp /etc/hostname made.txt
+
+     Turn cancelled because a permission was
+     denied in 1.7s.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────╮
+  │ ❯                                          │
+  ╰──────────────────────────────────── proof ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts  [unified]
+

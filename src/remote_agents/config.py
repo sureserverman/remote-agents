@@ -9,11 +9,111 @@ import stat
 import tomllib
 from collections.abc import Collection, Mapping
 from dataclasses import KW_ONLY, dataclass, field
+from functools import partial
 from pathlib import Path
 
 
 class ConfigError(ValueError):
     """Raised when configuration is unsafe, incomplete, or not in the closed schema."""
+
+
+_UNREADABLE = (OSError, ValueError, RecursionError)
+"""What reading and parsing a file can raise: out of `tomllib`, a number of too many digits is a
+plain `ValueError`, and a list too deep a `RecursionError`."""
+
+_LONGEST_NAMED = 4096
+"""The longest line whose key is looked for: the search takes the square of the length."""
+
+
+def _key_on_the_line(path: Path, error: Exception) -> str:
+    """Which of this schema's keys holds what is not TOML, or nothing.
+
+    `key = on` breaks the file rather than the key, so no check of the key ever runs. Only a name
+    the schema has is repeated: whatever else is there was typed by somebody.
+    """
+    if isinstance(error, UnicodeDecodeError):
+        before = error.object[: error.start].decode("utf-8", "replace")
+        above, _, line = before.replace("\r\n", "\n").rpartition("\n")
+    else:
+        at = re.search(r"\(at (?:line (\d+), column (\d+)|end of document)\)$", str(error))
+        if at is None or not isinstance(error, tomllib.TOMLDecodeError):
+            return ""
+        try:
+            lines = path.read_text(encoding="utf-8").split("\n")
+        except (OSError, UnicodeDecodeError):
+            return ""
+        if at.group(1):
+            lines = lines[: int(at.group(1))]
+            lines[-1] = lines[-1][: int(at.group(2))]
+        above, line = "\n".join(lines[:-1]), lines[-1]
+    if len(line) > _LONGEST_NAMED:
+        return ""
+    # What is above does not end where the line starts: the line goes on with a longer value.
+    rest = _as_toml(above)
+    key = "" if rest is None else _account_stated_by(rest, above, line) or _key_stated_by(line)
+    return f", the line of {key}" if key else ""
+
+
+def _account_stated_by(rest: Mapping[str, object], above: str, line: str) -> str:
+    """The `[limit_accounts]` key that a line, cut off at its fault, gives a value to.
+
+    That table's keys are account ids, which this schema does not list, so its place in the file
+    and its form say that the name is one.
+    """
+    name, sign, _ = line.partition("=")
+    stated = _as_toml(f"{above}\n{name}= 0") if sign else None
+    accounts = stated.get("limit_accounts") if stated else None
+    if not isinstance(accounts, dict) or accounts == rest.get("limit_accounts"):
+        return ""
+    account = next(reversed(accounts))
+    return f"limit_accounts.{account}" if _ACCOUNT_KEY.fullmatch(account) else ""
+
+
+def _as_toml(text: str) -> dict[str, object] | None:
+    try:
+        return tomllib.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _key_stated_by(line: str) -> str:
+    """The key of the schema that a line, cut off at its fault, gives a value to.
+
+    TOML itself is asked what the start of the line states, so that quotes, escapes, dots and
+    comments count as they do there, and a name inside the value is never taken for the key. No
+    name of the schema holds one of the two signs, so the first sign decides.
+    """
+    found = ""
+    while sign := re.search("[=:]", line):
+        stated: object = _as_toml(f"{line[: sign.start()]}= 0")
+        while isinstance(stated, dict) and stated:
+            name, stated = next(iter(stated.items()))
+            if name not in _KEYS:
+                return found
+            found = name
+            if name not in _TOP_LEVEL_KEYS:
+                return found
+        value = line[sign.end() :].lstrip()
+        if stated != 0 or not value.startswith("{"):
+            return found
+        # A table on one line: its whole members are passed by, and the next one holds the fault.
+        line, start, depth = value[1:], 0, 1
+        for sign in _INLINE_SIGN.finditer(line):
+            depth += {"{": 1, "[": 1, "}": -1, "]": -1}.get(sign.group(), 0)
+            if depth == 0 or (depth == 1 and sign.group() == ","):
+                if _as_toml(f"x = {{{line[start : sign.start()]}}}") is None:
+                    break
+                if depth == 0:
+                    return found
+                start = sign.end()
+        line = line[start:]
+    return found
+
+
+_INLINE_SIGN = re.compile(
+    r"""\"{3}(?:\\.|[^\\])*?\"{3}|'{3}.*?'{3}|"(?:\\.|[^"\\])*"|'[^']*'|[][{},]"""
+)
+"""What parts a table on one line, and the strings, in which none of it does."""
 
 
 def _unreadable(path: Path, error: Exception) -> str:
@@ -30,7 +130,7 @@ def _unreadable(path: Path, error: Exception) -> str:
     actionable -- a permission problem or a bad encoding needs to say which file.
     """
     if path.exists():
-        return f"cannot read configuration: {error}"
+        return f"cannot read configuration: {error}{_key_on_the_line(path, error)}"
     return "cannot read configuration: no such file (the path is not shown)"
 
 
@@ -89,19 +189,35 @@ module, `adapters.agents.cursor.usage_api`, and nowhere else in the code.
 DEFAULT_CURSOR_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
-OPENCODE_LIMITS_SOURCES = ("off", "usage-api", "ollama-cloud")
-"""Which account OpenCode's limits row reads, if any; a closed set, never free text.
+OPENCODE_LIMITS_SOURCES = ("off", "usage-api")
+"""Whether OpenCode's own account limits are read at all; a closed set, never free text.
 
 `off` reads nothing. `usage-api` lets the service ask the running OpenCode shared service's
 read-only limits route for the OpenCode Go allowance and Console budgets. The route lives in
 `adapters.agents.opencode.usage` and `usage` never starts the service or reads its provider
-login; it uses the service's own existing login and local password. `ollama-cloud` reads the
-Ollama Cloud key OpenCode stores and asks Ollama for the plan's balance
-(`adapters.agents.opencode.ollama_usage`, DEC-170). Both are outbound credential-mediated
-reads and opt-in (DEC-061/087/110); the row shows one account at a time.
+login; it uses the service's own existing login and local password. It is an outbound
+credential-mediated read, and opt-in (DEC-061/087/110).
 """
 
 DEFAULT_OPENCODE_LIMITS_SOURCE = "off"
+"""Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
+
+_MOVED_TO_ACCOUNT = ("opencode_limits_source", "ollama-cloud")
+"""The `[limits]` key and value that became an account in 0.98.0, under the same id (DEC-200).
+
+A file that states it loads: until `[limit_accounts]` states the account it reads as on, and the
+key itself reads as off. Nothing rewrites it but a press on either row (`_writes_of`).
+"""
+
+AGY_LIMITS_SOURCES = ("off", "usage-command")
+"""Whether Antigravity's account limits are read at all; a closed set, never free text.
+
+`off` asks nothing. `usage-command` lets the service run Antigravity's own usage command, which
+calls Google with the owner's login: an outbound call the service otherwise never makes, and so
+opt-in (DEC-061). The command is in `adapters.agents.agy.usage`.
+"""
+
+DEFAULT_AGY_LIMITS_SOURCE = "off"
 """Opt-in means off until the owner says otherwise, and a file that says nothing said nothing."""
 
 EARLY_RESET_NOTICES = ("off", "1h", "6h")
@@ -122,6 +238,9 @@ DEFAULT_AUTO_ROLLOVER = False
 
 DEFAULT_RESUME_INTERRUPTED = True
 """On unless the owner switches it off: a restart that lost the tmux server resumes its sessions."""
+
+DEFAULT_START_CONNECTED = False
+"""Off until the owner says so: it opens every later session to the outside."""
 
 DEFAULT_WORKTREE_COPY: tuple[str, ...] = (
     "CLAUDE.md",
@@ -187,7 +306,7 @@ class AppConfig:
     else (DEC-088). Sub-plan 01 built the key and its writer with no caller and scrubbed this
     sentence rather than let the docstring promise a control that did not exist yet; sub-plan
     02 built the row, so it goes back. The terminal draws it as
-    `settings:claude-limits-source`, the bot as the `settings.limits_source` button, and both
+    `settings:claude-limits-source`, the bot as a button of its Usage limits page, and both
     read it back from this file afterwards rather than drawing what they asked for -- two
     surfaces are two writers (DEC-005), so the file is the only thing that knows.
     """
@@ -197,7 +316,7 @@ class AppConfig:
 
     A permission, optional for `claude_limits_source`'s reason: a host that never granted it
     has not granted it. Written by the Settings row on either surface through
-    `write_limits_key`. The Cursor limits router reads it afresh through
+    `write_limits_key`. The Grok limits router reads it afresh through
     `read_limits_choice` on every account read rather than off this field, so a flip
     lands without a restart.
     """
@@ -209,6 +328,13 @@ class AppConfig:
     either surface through `write_limits_key`. The OpenCode limits router reads it afresh
     through `read_limits_choice` on every account read rather than off this field, so a
     flip lands without a restart.
+    """
+
+    agy_limits_source: str = DEFAULT_AGY_LIMITS_SOURCE
+    """Which of `AGY_LIMITS_SOURCES` the owner chose, or off when they chose nothing.
+
+    A permission, optional for `claude_limits_source`'s reason. Written by the Settings row on
+    either surface, and read afresh through `read_limits_choice` on every account read.
     """
 
     early_reset_notice: str = DEFAULT_EARLY_RESET_NOTICE
@@ -247,8 +373,23 @@ class AppConfig:
     `read_resume_interrupted` with `when_unsure=False`, so a half-edited file resumes nothing.
     """
 
+    agy_start_connected: bool = DEFAULT_START_CONNECTED
+    """Whether a new or resumed Antigravity session starts with its Remote Control on.
+
+    Optional and **off** when absent, in its own `[remote_control]` table. Written by the Settings
+    row on either surface through `write_config_key`. A launch reads it afresh through
+    `read_start_connected`, so a flip lands without a restart.
+    """
+
     worktree_copy: tuple[str, ...] = DEFAULT_WORKTREE_COPY
     """`[worktrees] copy`: the repo-relative files a new session worktree copies (BL-116)."""
+
+    limit_accounts: Mapping[str, str] = field(default_factory=dict)
+    """`[limit_accounts]`: a provider account's id mapped to its switch as the file states it.
+
+    An id or a value this version does not know stands as written, so that a rollback loads the
+    file; the reader of a switch takes such a value for the account's default (DEC-200). Written
+    by the account's Settings row, and read afresh on every account read."""
 
     mark_at: Mapping[str, int] = field(default_factory=dict)
     """`[rollover] mark_at`: a profile id mapped to the context percentage, 50 to 99, at or over
@@ -267,8 +408,6 @@ class AppConfig:
     `ProductionPaths.config_path`. The limits selector reads `claude_limits_source` off this
     path on every account read, which is what lets a Settings flip land without a restart.
     """
-
-    codex_default_permissions: str = "approve_for_me"
 
     def worktree_copy_for(self, project_path: Path) -> tuple[str, ...]:
         """The copy list for a project: its own `[worktrees.projects]` entry, else the default.
@@ -289,11 +428,21 @@ class AppConfig:
         return self.worktree_copy if own is None else own
 
 
-_TOP_LEVEL_KEYS = {"paths", "limits", "rollover", "restart", "worktrees", "codex"}
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"rollover", "restart", "worktrees", "codex"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset(
+    {
+        "rollover",
+        "restart",
+        "worktrees",
+        "codex",
+        "permissions",
+        "remote_control",
+        "limit_accounts",
+    }
+)
+_TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
 _CODEX_KEYS = {"default_permissions"}
 _OPTIONAL_CODEX_KEYS = frozenset(_CODEX_KEYS)
-CODEX_PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
+PERMISSION_PRESETS = ("approve_for_me", "ask", "full_access", "provider_default")
 """Tables the schema accepts but does not require: a host written before one existed lacks it.
 
 DEC-058 for a whole table rather than a key. `[rollover]` holds only optional keys, so a file
@@ -308,6 +457,7 @@ _LIMIT_KEYS = {
     "claude_limits_source",
     "cursor_limits_source",
     "opencode_limits_source",
+    "agy_limits_source",
     "early_reset_notice",
     "resume_after_limit",
 }
@@ -341,6 +491,7 @@ _OPTIONAL_LIMIT_KEYS = frozenset(
         "claude_limits_source",
         "cursor_limits_source",
         "opencode_limits_source",
+        "agy_limits_source",
         "early_reset_notice",
         "resume_after_limit",
     }
@@ -367,10 +518,13 @@ _OPTIONAL_ROLLOVER_KEYS = frozenset({"auto_rollover", "mark_at"})
 _WRITTEN_ROLLOVER_KEYS = frozenset({"auto_rollover"})
 """The `[rollover]` keys a Settings row writes: the switch. `mark_at` is the owner's to type."""
 
-MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent"})
+MARK_AT_PROFILES = frozenset({"claude", "codex", "opencode", "cursor-agent", "pi", "agy"})
 """The profile ids `[rollover] mark_at` may name. Spelled here because this root-layer module
 may not import the domain; pinned equal to `domain.profiles.closed_profiles()` by
 `test_mark_at_profiles_are_the_closed_profiles`."""
+
+_PERMISSION_KEYS = MARK_AT_PROFILES - _TOP_LEVEL_KEYS
+"""The `[permissions]` keys: every agent without a table of its own (`permission_key`)."""
 
 MARK_AT_BOUNDS = (50, 99)
 """A mark below half a window is noise, and one at 100 is too late to act on (BL-119)."""
@@ -379,7 +533,29 @@ _RESTART_KEYS = {"resume_interrupted"}
 _OPTIONAL_RESTART_KEYS = frozenset({"resume_interrupted"})
 """Every `[restart]` key is optional: a file without the table resumes by default (DEC-058)."""
 
+_REMOTE_CONTROL_KEYS = {"agy_start_connected"}
+_OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
+"""Every `[remote_control]` key is optional: a file without the table connects no session."""
+
 _WORKTREE_KEYS = {"copy", "projects"}
+
+_ACCOUNT_KEY = re.compile(r"[a-z0-9-]+")
+"""The form of a `[limit_accounts]` key: an account id. The ids themselves are not listed here,
+so that a file naming an account of a later release still loads."""
+
+_KEYS = frozenset().union(
+    _TOP_LEVEL_KEYS,
+    _PATH_KEYS,
+    _LIMIT_KEYS,
+    _CODEX_KEYS,
+    _ROLLOVER_KEYS,
+    _RESTART_KEYS,
+    _PERMISSION_KEYS,
+    _REMOTE_CONTROL_KEYS,
+    _WORKTREE_KEYS,
+)
+"""Every name this schema has, of a table or a key: what a message may repeat from the file."""
+
 _OPTIONAL_WORKTREE_KEYS = frozenset({"copy", "projects"})
 """Every `[worktrees]` key is optional: a file without the table copies the defaults."""
 
@@ -449,7 +625,7 @@ def describe_schema_drift(path: Path) -> dict[str, object]:
     }
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # `UnicodeDecodeError` is a `ValueError`, not an `OSError`, so it was escaping both
         # here and in `load_config` below -- a truncated or wrongly-encoded config produced a
         # decode traceback rather than a diagnosis, from the command whose whole job is to
@@ -531,8 +707,10 @@ def _schema_sections(
         ),
         ("rollover", _ROLLOVER_KEYS, _OPTIONAL_ROLLOVER_KEYS),
         ("restart", _RESTART_KEYS, _OPTIONAL_RESTART_KEYS),
+        ("remote_control", _REMOTE_CONTROL_KEYS, _OPTIONAL_REMOTE_CONTROL_KEYS),
         ("codex", _CODEX_KEYS, _OPTIONAL_CODEX_KEYS),
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
+        ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
     ):
         section = raw.get(name)
         if isinstance(section, dict):
@@ -544,7 +722,7 @@ def load_config(path: Path) -> AppConfig:
     """Load and validate the complete non-secret TOML configuration."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         # The same class as the handler in `describe_schema_drift` above, and the reason this
         # one matters independently: `serve`, `tui` and `add-project` all reach here, and a
         # non-UTF-8 config crashed each of them with a decode traceback instead of the
@@ -561,13 +739,23 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(raw, _TOP_LEVEL_KEYS, "root", _OPTIONAL_TOP_LEVEL_KEYS)
     codex = _mapping(raw.get("codex", {}), "codex")
     _require_exact_keys(codex, _CODEX_KEYS, "codex", _OPTIONAL_CODEX_KEYS)
-    permissions = _permission_preset(codex.get("default_permissions", "approve_for_me"))
+    # Checked here so a bad value stops the start; a launch reads it by `read_permission_default`.
+    _permission_preset(codex.get("default_permissions", "approve_for_me"))
+    _permission_defaults(raw)
     paths = _mapping(raw["paths"], "paths")
     limits = _mapping(raw["limits"], "limits")
     rollover = _mapping(raw.get("rollover", {}), "rollover")
     _require_exact_keys(rollover, _ROLLOVER_KEYS, "rollover", _OPTIONAL_ROLLOVER_KEYS)
     restart = _mapping(raw.get("restart", {}), "restart")
     _require_exact_keys(restart, _RESTART_KEYS, "restart", _OPTIONAL_RESTART_KEYS)
+    remote_control = _mapping(raw.get("remote_control", {}), "remote_control")
+    _require_exact_keys(
+        remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
+    )
+    limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
+    if (moved := _moved_account(raw)) is not None:
+        limit_accounts.setdefault(moved, "on")
+        limits = {**limits, _MOVED_TO_ACCOUNT[0]: DEFAULT_OPENCODE_LIMITS_SOURCE}
     worktrees = _mapping(raw.get("worktrees", {}), "worktrees")
     _require_exact_keys(worktrees, _WORKTREE_KEYS, "worktrees", _OPTIONAL_WORKTREE_KEYS)
     _require_exact_keys(paths, _PATH_KEYS, "paths")
@@ -619,6 +807,9 @@ def load_config(path: Path) -> AppConfig:
     opencode_limits_source = _opencode_limits_source(
         limits.get("opencode_limits_source", DEFAULT_OPENCODE_LIMITS_SOURCE)
     )
+    agy_limits_source = _agy_limits_source(
+        limits.get("agy_limits_source", DEFAULT_AGY_LIMITS_SOURCE)
+    )
     early_reset_notice = _early_reset_notice(
         limits.get("early_reset_notice", DEFAULT_EARLY_RESET_NOTICE)
     )
@@ -631,6 +822,10 @@ def load_config(path: Path) -> AppConfig:
     mark_at = _mark_at(rollover.get("mark_at", {}))
     resume_interrupted = _flag(
         restart.get("resume_interrupted", DEFAULT_RESUME_INTERRUPTED), "restart.resume_interrupted"
+    )
+    agy_start_connected = _flag(
+        remote_control.get("agy_start_connected", DEFAULT_START_CONNECTED),
+        "remote_control.agy_start_connected",
     )
     worktree_copy = (
         _copy_list(worktrees["copy"], "worktrees.copy")
@@ -651,14 +846,16 @@ def load_config(path: Path) -> AppConfig:
         claude_limits_source=claude_limits_source,
         cursor_limits_source=cursor_limits_source,
         opencode_limits_source=opencode_limits_source,
+        agy_limits_source=agy_limits_source,
         early_reset_notice=early_reset_notice,
         resume_after_limit=resume_after_limit,
         auto_rollover=auto_rollover,
         resume_interrupted=resume_interrupted,
+        agy_start_connected=agy_start_connected,
         mark_at=mark_at,
+        limit_accounts=limit_accounts,
         worktree_copy=worktree_copy,
         worktree_copy_by_project=worktree_copy_by_project,
-        codex_default_permissions=permissions,
     )
 
 
@@ -743,6 +940,33 @@ def _require_exact_keys(
     missing = allowed - set(values) - optional
     if unknown or missing:
         raise ConfigError(f"{name} has unknown or missing keys: {sorted(unknown | missing)}")
+
+
+def _limit_accounts(accounts: Mapping[str, object]) -> dict[str, str]:
+    """`[limit_accounts]`: each provider account's switch, under its id."""
+    return {account: _limit_account(account, value) for account, value in accounts.items()}
+
+
+def _moved_account(raw: Mapping[str, object]) -> str | None:
+    """The account whose switch this file still states as an agent's value, if it does."""
+    key, account = _MOVED_TO_ACCOUNT
+    limits = raw.get("limits")
+    return account if isinstance(limits, dict) and limits.get(key) == account else None
+
+
+def _limit_account(account: str, value: object) -> str:
+    """Admit any account's text: which values an account has is its own declaration's to say.
+
+    A refusal names the key and never the value, which could be a pasted account key.
+    """
+    if not _ACCOUNT_KEY.fullmatch(account):
+        raise ConfigError(
+            f"limit_accounts has a key that is not lower-case letters, digits and hyphens:"
+            f" {account!r}"
+        )
+    if not isinstance(value, str):
+        raise ConfigError(f"limit_accounts.{account} must be text in quotes")
+    return value
 
 
 def _walk_keys(value: object) -> list[str]:
@@ -833,6 +1057,14 @@ def _cursor_limits_source(value: object) -> str:
     return value
 
 
+def _agy_limits_source(value: object) -> str:
+    """Admit one of `AGY_LIMITS_SOURCES` and nothing else, naming both on refusal."""
+    if not isinstance(value, str) or value not in AGY_LIMITS_SOURCES:
+        legal = " or ".join(f'"{source}"' for source in AGY_LIMITS_SOURCES)
+        raise ConfigError(f"limits.agy_limits_source must be {legal}")
+    return value
+
+
 def _opencode_limits_source(value: object) -> str:
     """Admit one of `OPENCODE_LIMITS_SOURCES` and nothing else, naming both on refusal."""
     if not isinstance(value, str) or value not in OPENCODE_LIMITS_SOURCES:
@@ -875,11 +1107,14 @@ _LIMIT_COMMENTS: dict[str, str] = {
         '# "off", reads nothing. "usage-api" asks the already running OpenCode shared service\n'
         "# for its documented read-only limits route; that service uses its own Console\n"
         "# workspace login to contact opencode.ai. It never starts the service, reads or copies\n"
-        '# that login, or changes provider settings. "ollama-cloud" shows your Ollama Cloud\n'
-        "# plan instead: it reads the ollama-cloud key OpenCode keeps in\n"
-        "# ~/.local/share/opencode/auth.json, never copying it, and calls ollama.com at most\n"
-        "# once a minute. Each is a read and a call the service otherwise never makes, which is\n"
-        "# why they are opt-in."
+        "# that login, or changes provider settings. That is a read and a call the\n"
+        "# service otherwise never makes, which is why it is opt-in."
+    ),
+    "agy_limits_source": (
+        '# Whether the service reads Antigravity\'s account limits at all. The default, "off",\n'
+        '# asks nothing. "usage-command" lets the service and the console each run\n'
+        "# `agy usage`, at most once a minute, which calls Google with your login. It spends no\n"
+        "# quota. That is a call out the service otherwise never makes, which is why it is opt-in."
     ),
     "claude_context_window": (
         "# The size of Claude's context window, in tokens. **This is your statement, not a\n"
@@ -969,6 +1204,8 @@ def render_config(
         _cursor_limits_source(values["cursor_limits_source"])
     if "opencode_limits_source" in values:
         _opencode_limits_source(values["opencode_limits_source"])
+    if "agy_limits_source" in values:
+        _agy_limits_source(values["agy_limits_source"])
     if "early_reset_notice" in values:
         _early_reset_notice(values["early_reset_notice"])
     # A bool is a legal value for the flag and nothing else: `_toml_value` spells one as
@@ -1032,8 +1269,25 @@ _ANY_HEADER = re.compile(r"^\s*\[")
 _LINE_END = re.compile(r"\r?\n$")
 
 
-def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: str) -> str:
-    """One `[limits]` switch as the file states it right now, or `default` when it cannot say.
+def require_readable(path: Path) -> None:
+    """Refuse a file that is there and cannot be read, or is not TOML.
+
+    For a caller that shows a choice: the readers below then answer their default, and "off" on a
+    screen would state what nobody read. A file that is not there states its defaults."""
+    try:
+        tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except _UNREADABLE as error:
+        raise ConfigError(f"cannot read {path.name}: {error}") from error
+
+
+def read_limits_choice(
+    path: Path, key: str, allowed: Collection[str], default: str, *, table: str = "limits"
+) -> str:
+    """One limits switch as the file states it right now, or `default` when it cannot say.
+
+    An agent's is a key of `[limits]`, a provider account's one of `[limit_accounts]`.
 
     Total on purpose, and lighter than `load_config`: a limits selector consults its switch on
     every account read (once a minute per surface), and a file that is missing, unreadable,
@@ -1045,10 +1299,12 @@ def read_limits_choice(path: Path, key: str, allowed: Collection[str], default: 
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return default
-    limits = raw.get("limits") if isinstance(raw, dict) else None
-    value = limits.get(key) if isinstance(limits, dict) else None
+    section = raw.get(table)
+    value = section.get(key) if isinstance(section, dict) else None
+    if value is None and table == "limit_accounts" and key == _moved_account(raw):
+        value = "on"
     return value if value in allowed else default
 
 
@@ -1060,7 +1316,7 @@ def read_early_reset_notice(path: Path) -> str:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_EARLY_RESET_NOTICE
     limits = raw.get("limits") if isinstance(raw, dict) else None
     value = limits.get("early_reset_notice") if isinstance(limits, dict) else None
@@ -1082,7 +1338,7 @@ def read_resume_after_limit(path: Path, *, when_unsure: bool = DEFAULT_RESUME_AF
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     limits = raw.get("limits") if isinstance(raw, dict) else None
     if not isinstance(limits, dict):
@@ -1103,7 +1359,7 @@ def read_auto_rollover(path: Path) -> bool:
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return DEFAULT_AUTO_ROLLOVER
     rollover = raw.get("rollover") if isinstance(raw, dict) else None
     value = rollover.get("auto_rollover") if isinstance(rollover, dict) else None
@@ -1124,7 +1380,7 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     """
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except _UNREADABLE:
         return when_unsure
     restart = raw.get("restart", {})
     if not isinstance(restart, dict):
@@ -1135,24 +1391,66 @@ def read_resume_interrupted(path: Path, *, when_unsure: bool = DEFAULT_RESUME_IN
     return value if isinstance(value, bool) else when_unsure
 
 
-def _permission_preset(value: object) -> str:
-    if not isinstance(value, str) or value not in CODEX_PERMISSION_PRESETS:
-        raise ConfigError("codex.default_permissions must name a supported permission preset")
+def read_start_connected(path: Path, key: str) -> bool:
+    """One `[remote_control]` switch as the file states it right now; total, never raising.
+
+    Off for everything that is not a stated `true`: a session is opened to the outside on this
+    answer, so nothing that is in doubt may read as on.
+    """
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return DEFAULT_START_CONNECTED
+    section = raw.get("remote_control")
+    return isinstance(section, dict) and section.get(key) is True
+
+
+def _permission_preset(value: object, name: str = "codex.default_permissions") -> str:
+    if not isinstance(value, str) or value not in PERMISSION_PRESETS:
+        raise ConfigError(f"{name} must name a supported permission preset")
     return value
 
 
-def read_codex_permissions(path: Path) -> str:
-    """Read only this default; malformed or unavailable configuration refuses a launch."""
+def permission_key(profile: str) -> tuple[str, str]:
+    """The table and key that hold `profile`'s default launch preset.
+
+    An agent with a table of its own keeps it there, as that table did before `[permissions]`
+    existed; any other is a key of `[permissions]` under its profile id."""
+    if profile in _TOP_LEVEL_KEYS:
+        return profile, "default_permissions"
+    return "permissions", profile
+
+
+def _permission_defaults(raw: Mapping[str, object]) -> Mapping[str, object]:
+    """`[permissions]`, checked whole: a misspelled agent would otherwise start unasked."""
+    section = _mapping(raw.get("permissions", {}), "permissions")
+    _require_exact_keys(section, set(_PERMISSION_KEYS), "permissions", _PERMISSION_KEYS)
+    for key, value in section.items():
+        _permission_preset(value, f"permissions.{key}")
+    return section
+
+
+def read_permission_default(path: Path, profile: str) -> str:
+    """Read only this default; malformed or unavailable configuration refuses a launch.
+
+    An absent key means the agent's own configuration, so an agent launches as it did before it
+    had a preset. Codex's means `approve_for_me` (DEC-133)."""
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        raise ConfigError("cannot read Codex launch permissions") from error
-    section = _mapping(raw.get("codex", {}), "codex")
-    _require_exact_keys(section, _CODEX_KEYS, "codex", _OPTIONAL_CODEX_KEYS)
-    return _permission_preset(section.get("default_permissions", "approve_for_me"))
+    except _UNREADABLE as error:
+        raise ConfigError("cannot read launch permissions") from error
+    table, key = permission_key(profile)
+    if table != profile:
+        return _permission_preset(_permission_defaults(raw).get(key, "provider_default"))
+    section = _mapping(raw.get(table, {}), table)
+    _require_exact_keys(section, _CODEX_KEYS, table, _OPTIONAL_CODEX_KEYS)
+    return _permission_preset(section.get(key, "approve_for_me"))
 
 
-_CONFIG_VALUE_VALIDATORS = {("codex", "default_permissions"): _permission_preset}
+_CONFIG_VALUE_VALIDATORS = {
+    key: partial(_permission_preset, name=".".join(key))
+    for key in map(permission_key, MARK_AT_PROFILES)
+}
 
 
 def write_limits_key(path: Path, key: str, value: bool | str | int) -> None:
@@ -1185,7 +1483,8 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
         ):
             raise ConfigError("configuration write lock is not an owner-only regular file")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        _write_config_key_locked(target, table, key, value)
+        for write in _writes_of(target, table, key, value):
+            _write_config_key_locked(target, *write)
     except OSError as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
@@ -1193,6 +1492,32 @@ def write_config_key(path: Path, table: str, key: str, value: bool | str | int) 
     finally:
         if descriptor is not None:
             os.close(descriptor)
+
+
+def _writes_of(
+    path: Path, table: str, key: str, value: bool | str | int
+) -> tuple[tuple[str, str, bool | str | int], ...]:
+    """One press as the writes it takes: itself, and `_MOVED_TO_ACCOUNT` where the file has it.
+
+    The account's key goes first. A stop between the two then leaves a file whose account is
+    stated and whose old value still reads as off; the other order would turn the account off.
+    """
+    press = (table, key, value)
+    switch, account = _MOVED_TO_ACCOUNT
+    if press[:2] not in {("limits", switch), ("limit_accounts", account)}:
+        return (press,)
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return (press,)  # and the write says why it cannot be made
+    if _moved_account(raw) is None:
+        return (press,)
+    if table == "limit_accounts":
+        return (press, ("limits", switch, DEFAULT_OPENCODE_LIMITS_SOURCE))
+    stated = raw.get("limit_accounts")
+    if isinstance(stated, dict) and account in stated:
+        return (press,)
+    return (("limit_accounts", account, "on"), press)
 
 
 def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str | int) -> None:
@@ -1219,10 +1544,11 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
     in the meantime -- the edit is refused rather than overwriting theirs, the check
     `hook_settings._refuse_if_changed_since_it_was_read` makes for the settings file.
 
-    **`[rollover]` and `[restart]` are the tables it may add.** Every key in them is optional
-    (DEC-058), so a host written before one existed has no such table; the first flip appends
-    the table and the key at the end of the file. `[limits]` is required, so a file without it
-    is refused.
+    **`[rollover]`, `[restart]`, `[remote_control]` and `[limit_accounts]` are tables it may
+    add.** Every key in them
+    is optional (DEC-058), so a host written before one existed has no such table; the first flip
+    appends the table and the key at the end of the file. `[limits]` is required, so a file
+    without it is refused.
 
     Two shapes it declines by design. A commented-out `# key = ...` line is a comment and is
     left as it is; the active line is appended after it. A `[limits]` table holding a value
@@ -1249,6 +1575,12 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         if key not in _RESTART_KEYS:
             raise ConfigError(f"restart.{key} is not a key this schema writes")
         rendered = _toml_value(_flag(value, f"restart.{key}"))
+    elif table == "remote_control":
+        if key not in _REMOTE_CONTROL_KEYS:
+            raise ConfigError(f"remote_control.{key} is not a key this schema writes")
+        rendered = _toml_value(_flag(value, f"remote_control.{key}"))
+    elif table == "limit_accounts":
+        rendered = _toml_value(_limit_account(key, value))
     elif table != "limits" or key not in _LIMIT_KEYS:
         raise ConfigError(f"{table}.{key} is not a key this schema writes")
     elif key == "claude_limits_source":
@@ -1257,6 +1589,8 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rendered = _toml_value(_cursor_limits_source(value))
     elif key == "opencode_limits_source":
         rendered = _toml_value(_opencode_limits_source(value))
+    elif key == "agy_limits_source":
+        rendered = _toml_value(_agy_limits_source(value))
     elif key == "early_reset_notice":
         rendered = _toml_value(_early_reset_notice(value))
     elif key == "resume_after_limit":
@@ -1272,7 +1606,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         data = target.read_bytes()
         text = data.decode("utf-8")
         raw = tomllib.loads(text)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except _UNREADABLE as error:
         if path.exists():
             raise ConfigError(_unreadable(path, error)) from error
         raise ConfigError(_unreadable(path, error)) from None
@@ -1293,7 +1627,7 @@ def _write_config_key_locked(path: Path, table: str, key: str, value: bool | str
         rewritten = _append_table(text, table, f"{key} = {rendered}")
     try:
         read_back = tomllib.loads(rewritten)[table][key]
-    except (tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+    except (ValueError, RecursionError, KeyError, TypeError) as error:
         raise ConfigError(f"refusing to write {table}.{key}: the result would not load") from error
     if read_back != value:
         raise ConfigError(f"refusing to write {table}.{key}: the result does not read back")
@@ -1348,25 +1682,35 @@ def _replace_limits_line(text: str, key: str, line: str) -> str:
 
 
 def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
-    """Swap or append one key line inside `[table]`, touching no other character.
+    """Swap one key's value, or append its line, inside `[table]`, touching no other character.
 
     Split on `\\n` alone rather than `str.splitlines`, which also breaks on form feeds and the
     Unicode separators -- legal inside a TOML string, and a line split there would be a byte
     moved. The last line is kept without a terminator when the file has none, so that is what
     it gets back. A key on its own line keeps its own line ending; an appended one borrows the
     terminator of the line before it and, when that line was the file's unterminated last, the
-    absence moves down with it.
+    absence moves down with it. The key may stand in quotes, and keeps them.
     """
     lines = [f"{part}\n" for part in text.split("\n")]
     lines[-1] = lines[-1][:-1]
     if not lines[-1]:
         lines.pop()
-    key_line = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    named = "(?:{0}|\"{0}\"|'{0}')".format(re.escape(key))
+    key_line = re.compile(rf"^\s*{named}\s*=")
+    # What stands before the value and after it is the owner's: an indent, a comment. A value of
+    # another shape than one word or one plain string has its whole line replaced.
+    parts = re.compile(
+        rf"^(\s*{named}[ \t]*=[ \t]*)"
+        r"""(?:"[^"\\]*"|'[^']*'|[^\s"'#\[{]+)([ \t]*(?:#.*)?)$"""
+    )
 
     header = _LIMITS_HEADER if table == "limits" else _table_header(table)
     start = next((index for index, item in enumerate(lines) if header.match(item)), None)
     if start is None:
-        raise ConfigError(f"{table} must be a TOML table")
+        raise ConfigError(
+            f"cannot change {table}.{key}: the file needs a [{table}] line of its own,"
+            " with one key on each line under it"
+        )
     end = next(
         (index for index in range(start + 1, len(lines)) if _ANY_HEADER.match(lines[index])),
         len(lines),
@@ -1374,6 +1718,9 @@ def _replace_table_line(text: str, table: str, key: str, line: str) -> str:
     for index in range(start + 1, end):
         if key_line.match(lines[index]):
             ending = _LINE_END.search(lines[index])
+            kept = parts.match(_LINE_END.sub("", lines[index]))
+            if kept:
+                line = f"{kept.group(1)}{line.partition(' = ')[2]}{kept.group(2)}"
             lines[index] = line + (ending.group(0) if ending else "")
             return "".join(lines)
 

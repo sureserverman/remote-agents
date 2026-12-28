@@ -86,7 +86,36 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # BL-154). Only cursor-agent declares it; claude, codex and opencode declare it UNSUPPORTED,
     # and `test_program_contracts.py` drives it through `drive_or_skip`, so they add three
     # SKIPPED tests.
-    assert expected_skips() == 32, (
+    # 32 -> 31 on 2026-12-22: `cursor-agent` is Grok Build alone (project-first Sub-plan 3
+    # Task 1.2), and `programs` became `program`. Its `adopt_template` and `screen_check` became
+    # SUPPORTED and its `limit_screen` UNSUPPORTED (BL-112).
+    # 31 -> 34 the same day: `context_screen` joined the capability set, declared unsupported for
+    # claude, codex and opencode, which keep their figures in files of their own (project-first
+    # Sub-plan 5 Task 2.2). Its contract drives it, so the three add three SKIPPED tests.
+    # 34 -> 36 on 2026-12-22: `permission_presets` became SUPPORTED for claude, opencode and
+    # cursor-agent, and the three ways to say one are three capabilities, of which each provider
+    # declares exactly one: `launch_permissions` adds two and `server_permissions` three (project-
+    # first Sub-plan 6 Tasks 1.1 and 1.3). Their contracts drive them.
+    # 36 -> 39 the same day: `turn_interrupt` joined the capability set, declared by codex alone
+    # (project-first Sub-plan 6 Task 2.1), and 39 -> 37 with cursor-agent's key and claude's
+    # (Tasks 2.2, 2.3). Its contract drives it.
+    # 37 -> 38 on 2026-12-23: `ask_answers` joined the capability set, declared by all but OpenCode
+    # (project-first Sub-plan 7). Its contract drives it.
+    # 38 -> 62 on 2026-12-23: Pi joined with every capability declared unsupported, each until
+    # the change that wires it (the Pi plan, Task 2.1). 62 -> 61 the same day: its `sessions`;
+    # 60, its `composer`; 59, its `trust_dialog`; 57, its `hooks` and `activity`; 56, its
+    # `turn_interrupt`; 54, its `usage` and `context_screen`; 53, its `screen_check`.
+    # 53 -> 77 on 2026-12-23: Antigravity joined the same way (the Antigravity plan, Task 2.1).
+    # 77 -> 74 the same day: its `sessions`, `composer` and `trust_dialog`. 72 on 2026-12-24: its
+    # `hooks` and `activity`; 71, its `action_required_title`;
+    # 70, its `turn_interrupt`; 69, its `context_screen`; 67, its `permission_presets` and
+    # `launch_permissions`; 66, its `ask_answers`; 64, its `usage` and `limits_source`;
+    # 63, its `remote_control`; 62 on 2026-12-25, its `remote_control_default`.
+    # 62 -> 67 on 2026-12-26: `key_store` joined the capability set, declared by OpenCode alone
+    # (settings-and-limits-redesign Sub-plan 2 Task 3.2). No kit test drives it -- the store's own
+    # unit tests do -- so the five add no SKIPPED test.
+    # 67 -> 66 the same day: Pi declared its own (Sub-plan 3 Task 1.1).
+    assert expected_skips() == 66, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

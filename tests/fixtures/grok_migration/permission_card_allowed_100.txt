@@ -1,0 +1,34 @@
+
+  /fixture/workspace                                                        8 / 100k │ [Dashboard]
+
+
+     ❯ DOBASH                                                                            6:44 AM
+
+
+     ◆ Ran copy a file
+
+     finished                                                                            6:44 AM
+
+     Worked for 1.8s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ finished                                                                                   │
+  ╰────────────────────────────────────────────────────────────────────────────────────── proof ─╯
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                        [unified]
+

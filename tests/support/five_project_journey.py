@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from cross_project_writer import WriterJourney
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.sqlite.database import open_database
@@ -23,7 +24,6 @@ from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBi
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.workflow.roots import acceptable_root
 from remote_agents.application.commands import LaunchCommand
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions

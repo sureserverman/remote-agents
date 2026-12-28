@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import pytest
+from backends import CODEX_HOST, codex_host
 
 from remote_agents.adapters.agents.codex.remote_control import (
     REMOTE_CONTROL_ARGV,
@@ -26,6 +27,7 @@ from remote_agents.adapters.agents.codex.remote_control import (
     CommandResult,
 )
 from remote_agents.adapters.agents.protocols import ProtocolError
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import PairingCode
 
 #: The secret this test hunts for. Distinctive enough that a substring match cannot be a
@@ -152,7 +154,7 @@ def _surface_backend(code: str = SECRET, *, for_terminal: bool = False):
             "projects": object(),
             "refresh_catalogue": tuple,
         }
-    return control, backend_for(host_remote_control=control, **extra)
+    return control, backend_for(host_remote_controls=codex_host(control), **extra)
 
 
 async def _press_pair(bot, chat=None):
@@ -206,7 +208,7 @@ async def test_the_bot_renders_the_code_and_keeps_none_of_it(
     for record in caplog.records:
         assert SECRET not in record.getMessage(), record.name
     assert SECRET not in repr(bot.callbacks)
-    assert SECRET not in repr(backend.host_remote_control)
+    assert SECRET not in repr(backend.host_remote_controls)
 
 
 async def test_the_bot_puts_no_control_under_the_secret_that_could_re_send_it() -> None:
@@ -275,7 +277,7 @@ def test_the_terminal_modal_holds_the_code_and_publishes_no_way_back_to_it() -> 
     from remote_agents.adapters.tui.screens.confirm import ALL_CONFIRMS, HostPairingCodeModal
     from remote_agents.domain.remote_control import PairingCode
 
-    modal = HostPairingCodeModal(PairingCode(code=SECRET, expires_at=EXPIRES))
+    modal = HostPairingCodeModal(PairingCode(code=SECRET, expires_at=EXPIRES), CODEX_HOST.title)
 
     assert SECRET in modal.rendered_code(), "a modal that never showed it proves nothing"
     assert SECRET not in repr(modal)
@@ -380,7 +382,7 @@ async def test_a_failed_mint_puts_nothing_in_the_terminal_s_log(
 
     screen = _Screen()
     with caplog.at_level(logging.DEBUG):
-        await app.pair_host_remote_control(screen)  # type: ignore[arg-type]
+        await app.pair_host_remote_control(ProfileId("codex"), screen)  # type: ignore[arg-type]
 
     assert getattr(screen, "said", ""), "the failure path was not actually driven"
     assert SECRET not in screen.said
@@ -419,7 +421,9 @@ def test_a_code_carrying_markup_cannot_crash_the_screen_that_shows_it() -> None:
     from remote_agents.adapters.tui.screens.confirm import HostPairingCodeModal
     from remote_agents.domain.remote_control import PairingCode
 
-    modal = HostPairingCodeModal(PairingCode(code="[bold]ZZZZ", expires_at=EXPIRES))
+    modal = HostPairingCodeModal(
+        PairingCode(code="[bold]ZZZZ", expires_at=EXPIRES), CODEX_HOST.title
+    )
     widget = next(iter(modal.compose()))
 
     assert getattr(widget, "_render_markup", True) is False or widget._content_type != "markup", (
@@ -495,7 +499,7 @@ async def test_a_remembered_screen_is_still_re_sent_so_the_guard_is_not_vacuous(
 
     _, backend = _surface_backend()
     boundary = build_private_bot(_OWNER, _CHAT, backend=backend)
-    ordinary = await boundary.settings._host_remote_control_reply()
+    ordinary = await boundary.settings.host_reply()
     anchors = ChatViewStore()
     anchors.record_anchor(_CHAT, 100)
     view = LiveView(chat_id=_CHAT, anchors=anchors, callbacks=boundary.callbacks)

@@ -11,7 +11,7 @@ Scope and measurement records: `docs/acceptance-2026-12-14-opencode-events.md`,
 `docs/acceptance-opencode-pairing-scope.md`,
 `docs/acceptance-2026-12-17-opencode-shared-service.md` and
 `docs/acceptance-opencode-metered-limits.md`. Three claims stay explicitly open:
-OD-10's authorized metered sample is blocked/unqualified, OD-11's disposable-host internet
+OD-10's read-only check was blocked before 2026-12-26 and one unqualified metered reading was then captured (shape still withheld), OD-11's disposable-host internet
 pairing receipt is outstanding (the owner turned internet exposure on without it, DEC-164), and no OpenCode
 limit-stop screen has been observed. The local model produced a terminal failure. A dedicated
 failure alert remains unclaimed.
@@ -95,7 +95,7 @@ failure alert remains unclaimed.
   handler only.
 - **Steps:**
   1. The v2 handler subscribes to `session.execution.started|succeeded|interrupted|failed`,
-     `session.text.ended`, `permission.asked` and `form.created`, filtered to managed
+     `session.text.ended`, `permission.asked`, `form.created` and `session.model.selected`, filtered to managed
      conversations and dropping sub-agents. The shared service loads several copies of the
      plugin; one sends each event, and the spool counts each event id once. Each deliverable record is written by a bounded local
      child (5 s wait); every path is guarded so the plugin can lose one record but not disturb
@@ -107,7 +107,11 @@ failure alert remains unclaimed.
      `interrupted` notice and is not a completion; `failed` ends the marker and announces
      nothing (retries are not failures; a terminal failed notice is unclaimed). Neither limit
      kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
-     question detail into the same activity pipeline.
+     question detail into the same activity pipeline. A `session.model.selected` that names another
+     model records `model_changed` with both names, and with both providers where the provider
+     changed. For the first model a session is given it has the new name alone. It is one line in
+     the console's Feed, whoever or whatever made the change. The bot
+     does not send it, and a question, a limit stop or a paused turn stands as it did before.
   3. On launch, OpenCode 2 runs on its shared background service, started when it is stopped:
      the pane is `opencode --session <id>`, and a 0600 binding names the session's conversation.
      When that service is turned off in OpenCode's settings, the session gets a per-session
@@ -184,14 +188,16 @@ failure alert remains unclaimed.
 ## WF-OC-003 — Relay, provider queue, interrupt and command refusal
 
 - **Entry:** Session detail's **Send message** relay, provider queue block with cancel and
-  replacement, **Interrupt** row and stop actions on both surfaces; `application/prompt_relay.py`,
-  `application/session_queue.py`, `application/services.py` (`queued`, `cancel_queued`,
-  `replace_queued`, `interrupt`), `ports/prompt_rules.py` and
-  `adapters/agents/opencode/{control,api}.py`.
+  replacement, **Interrupt** and **Interrupt all** rows and stop actions on both surfaces;
+  `application/prompt_relay.py`, `application/session_queue.py`, `application/services.py`
+  (`queued`, `cancel_queued`, `replace_queued`, `interrupt`, `at_work`, `interrupt_all`),
+  `ports/prompt_rules.py` and `adapters/agents/opencode/{control,api}.py`.
 - **Preconditions:** A running managed OpenCode 2 session with a verified conversation root and
   a reachable server for provider routes; the relay additionally needs a readable composer
   and an empty idle composer to type; interrupt needs a verified running turn marker and busy
-  screen; stop uses the existing lifecycle. OpenCode 1 keeps the relay's existing screen rules
+  screen; interrupt all needs a control that declares `interrupts_subagents` and a family at
+  work (`at_work`, including when the session's own turn has ended); stop uses the existing
+  lifecycle. OpenCode 1 keeps the relay's existing screen rules
   and has no provider queue/interrupt routes.
 - **Steps:**
   1. **Relay.** An idle session pastes the bounded text into a freshly captured empty composer
@@ -221,8 +227,21 @@ failure alert remains unclaimed.
      the session lock; a changed or absent turn is refused as stale and interrupts nothing. One
      provider `POST /interrupt` is issued, and only the provider's own
      `{"interrupted": true}` is reported as Interrupted. The session stays running, the pane
-     is untouched, and an unconfirmed reply is not dressed up as success.
-  5. **Commands never executed.** OpenCode 2.5.1's command route was measured and is not
+     is untouched, and an unconfirmed reply is not dressed up as success. It ends the turn of
+     the session's own conversation and keeps its queue: a subagent it started may work on.
+  5. **Interrupt all.** A second action beside Interrupt, offered only when the control
+     declares `interrupts_subagents` and `at_work` is True for the session or a subagent of it
+     — including when the session's own turn has ended. One press calls `interrupt_all`, which
+     uses `OpenCodeApi.interrupt_family`: it polls the active family, interrupts the session
+     and every running descendant by `parentID` at most once a second, never a same-folder
+     sibling, and stops after two quiet readings inside the 5 s deadline. The press is bound to
+     the family its row showed; another family is refused. It returns how many conversations
+     ended, or says nothing was running; the label is the shared
+     `Interrupt all - drops queued messages`. Measured on 2.6.7 for the shared and the private
+     server: calls are under 30 ms, the loop takes 1.6–2.1 s, a steering message or a message
+     that starts a turn is lost, and a `queue` item behind a running parent turn stays in the
+     inbox for a later turn (DEC-203).
+  6. **Commands never executed.** OpenCode 2.5.1's command route was measured and is not
      routed: discovery names carry no immutable provider identifier, a project template can
      shadow a built-in name, a 204 does not prove completion or a clear composer, and invalid
      names/payloads answer 404/400. No surface offers a command row, picker, callback or
@@ -232,16 +251,20 @@ failure alert remains unclaimed.
      provider command route, and nothing retries an uncertain mutation blindly.
 - **Postconditions:** A message reaches the agent once through the intended path; provider and
   local queues remain separate and correctly owned; cancellation/replacement never claims a
-  confirmation OpenCode cannot give; a stale interrupt affects no newer turn; no command is
-  run from a message.
+  confirmation OpenCode cannot give; a stale interrupt affects no newer turn; `Interrupt all`
+  ends the session and every descendant and answers with the count or that nothing ran; no
+  command is run from a message.
 - **Side effects:** Existing guarded paste/Enter, local deferred row, one provider inbox delete
   and/or enqueue where the provider allows it, one interrupt call, or one refusal with text
-  retained. No slash-command route or shell.
+  retained. `Interrupt all` issues one or more interrupt calls until the family is quiet; it
+  leaves a same-folder sibling alone and its label warns that queued messages are dropped. No
+  slash-command route or shell.
 - **Failure states and unavailable paths:** No server (including old standalone
   sessions) or unreadable inbox leaves provider queue/cancel/replace unavailable; a `steer`
   item is not replaceable; changed/delivered item is `changed`/`gone`; OpenCode cancel and
   replacement are `uncertain`; refusal text keeps the draft; interrupt is stale, not running,
-  already done, unknown or unavailable with a distinct sentence; unsupported command is
+  already done, unknown or unavailable with a distinct sentence; interrupt all is not offered
+  without a declaring control and family work, and an unconfirmed family end says so; unsupported command is
   refused, not guessed. Negative command coverage is pinned in
   `docs/acceptance-2026-12-16-opencode-commands-not-routed.md`; the positive command case is
   **NOT COVERED** and recorded as the plan's original refusal exception.
@@ -253,16 +276,22 @@ failure alert remains unclaimed.
   licensed by WF-OC-001/002.
 - **Confirmation and invariants:** Send is one confirmed relay action; Cancel/replacement are
   explicit actions whose outcome sentences distinguish confirmed, uncertain and partial; an
-  interrupt is one deliberate press and never a stop. No message is silently duplicated,
+  interrupt and interrupt all are one deliberate press each and never a stop (DEC-169; only a
+  force stop asks). `Interrupt all` is a second action beside `Interrupt`, never a widening of
+  it, and is offered only for a declaring control with family work; plain `Interrupt` keeps
+  its queue (DEC-203). No message is silently duplicated,
   retried, reinterpreted or converted into a command; no provider item is acted on after it
   changed.
 - **State ownership:** The provider owns its inbox items and running turn. This service owns
   the local deferred message, session lock, turn marker and idempotency claim; surfaces own
-  only the bound row/handle and the typed replacement text.
+  only the bound row/handle and the typed replacement text. The family loop runs over the
+  provider's active map and parent links through `OpenCodeApi.interrupt_family`.
 - **Last verified:** 2026-12-16 against branch `opencode-parity-2026-12-14`; queue and
   interrupt decision tables, both-surface contract suites and the live queue-race replay
   (`tests/live/test_opencode_queue_race.py`) pass. Positive command execution remains not
-  covered by design.
+  covered by design. Updated 2026-12-27 for `Interrupt all` (backlog-sweep Sub-plan 3,
+  Task 2.4): `docs/acceptance-opencode-interrupt-all.md`, both engines measured on 2.6.7, and
+  the control, service and both-surface tests.
 
 ## WF-OC-004 — OpenCode host pairing
 
@@ -381,31 +410,37 @@ failure alert remains unclaimed.
 - **Entry:** Shared Settings row **OpenCode limits** on both surfaces (Telegram
   `/settings` → Usage limits, terminal `F2` → Settings), declared as `LIMITS_SOURCE` in
   `adapters/agents/opencode/limits_source.py` (ARCH-10); preference `limits.opencode_limits_source` in `config.toml`
-  (`"off"` default, optional, closed set `off`, `usage-api` or `ollama-cloud`) through
-  `config.py`; readers `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
-  `OpenCodeAccountLimitsReader`) and `adapters/agents/opencode/ollama_usage.py`
-  (`OllamaCloudBalanceReader`, DEC-170); shared limit renderers
+  (`"off"` default, optional, closed set `off` or `usage-api`) through
+  `config.py`; reader `adapters/agents/opencode/usage.py` (`OpenCodeLimitsSource`,
+  `OpenCodeAccountLimitsReader`); shared limit renderers
   `application/session_views.py`/`adapters/{telegram,tui}`; `doctor`'s
   `opencode_limits_source` line; opt-in live probe
-  `tests/live/test_opencode_metered_read.py` and `tests/live/test_ollama_cloud_balance.py`.
+  `tests/live/test_opencode_metered_read.py`.
 - **Preconditions:** The preference is off unless the owner turns it on. One press turns it on
   and asks nothing (DEC-169); the row draws, before the press, the label of the value the
   press sets, and the on label says what it reads, where it calls and that readings are
   withheld: `on (reads the OpenCode service, which calls opencode.ai; unqualified, so
-  withheld)`. There is no authorized measured sample: the OD-10
-  read-only check is blocked and no live receipt exists; the product gate
-  `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display and
-  decisions. The third value, `ollama-cloud`, is labelled `Ollama Cloud (reads the Ollama key
-  OpenCode stores, calls ollama.com)` and reads the Ollama Cloud plan in place of OpenCode's
-  own account; one press from `usage-api` sets it, and the next press sets `off`.
+  withheld)`. The OD-10 read-only check was blocked before 2026-12-26; one unqualified metered
+  reading (the Go meters, with no Console budget entry) was then captured in
+  `docs/acceptance-opencode-metered-limits.md`, and the shape remains unqualified: the product
+  gate `METERED_SHAPE_QUALIFIED = False` withholds all unmeasured windows from normal display
+  and decisions. The Ollama Cloud plan, the switch's third value from 0.86.0 to 0.97.0, is an
+  account of its own since 0.98.0, with its own row and its own switch (DEC-170, DEC-200). The
+  press, and what every account's switch reads, are [WF-LIM-001](account-limits.md).
 - **Steps:**
-  1. While the switch is `off`, the service reads no OpenCode shared-service state and makes
-     no account request; the OpenCode row still appears reading `off in Settings` beside other
-     providers' rows. Session context stays a separate local read: the newest counted assistant
-     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only.
+  1. While the switch is `off`, the service makes no account request and the limits have no
+     OpenCode row; Settings keeps its row, reading `off`. A file from before 0.98.0 that says
+     `ollama-cloud` reads as `off` here and as on for the Ollama Cloud account; the first press on
+     either row writes that account's switch first and then this one. Where `config.toml` cannot be read, the row
+     reads `unreadable` and no request is made either. Session
+     context is a separate local read, whatever the switch says: the newest counted assistant
+     token total from `opencode.db`'s `session_message`/`session` tables, opened read-only, and
+     that row's model's window from the running shared service's `GET /api/model`. Each process
+     keeps that list five minutes, and asks a service with none yet again after ten seconds. With no service, or a model it does not list, the count stands alone.
   2. While the switch is on but the metered shape is unqualified, the product route returns
-     `LimitsAbsence.UNQUALIFIED` (`unqualified` on both surfaces) and makes zero account
-     requests. Turning the switch off again restores the off row and leaves other providers
+     `LimitsAbsence.UNQUALIFIED` (`OpenCode limits: withheld, see Settings` on both surfaces,
+     with the switch's other values on the opened row and `/limits`) and makes zero account
+     requests. Turning the switch off again takes the row away and leaves other providers
      untouched.
   3. Once a separately authorized measured sample qualifies the shape, the account reader
      would read the running shared service's 0600 state record, require a loopback URL, verify
@@ -428,29 +463,15 @@ failure alert remains unclaimed.
      before typing, no blind retry) is unchanged; a time-controlled OpenCode replay proves one
      delivery across restart but a simulated lift is regression evidence only and cannot
      qualify a measured reading.
-  6. While the switch is `ollama-cloud` (DEC-170), the service asks neither the OpenCode
-     shared service nor opencode.ai. At each reading it opens OpenCode's login store
-     `~/.local/share/opencode/auth.json` read-only (a regular file, never a link), takes the
-     `ollama-cloud` entry's key, and sends it in one bounded, unredirected
-     `GET` to `https://ollama.com/api/balance` with `Authorization: Bearer`, at most once a
-     minute in each process that shows limits (a `429` waits for its `Retry-After`, capped at
-     an hour). A store it cannot read is not remembered, so it is opened again at the next
-     reading. The key is read in place,
-     held only for that request and never copied, logged or written anywhere. A missing entry,
-     a store that is a link, or a `401` reads `unreadable` with `sign in to opencode`, and the
-     first two send nothing; any other fault, or no answer in 5 seconds, reads `unreadable`. The legacy answer becomes `5h` and
-     `week` windows, the monthly answer one `month` window with its period start; each is
-     marked `via Ollama API` and is not live. No stop and no lift is inferred from an Ollama
-     reading: it is shown, never acted on.
 - **Postconditions:** Off makes no account call; on without a qualified sample reports
-  `unqualified` and makes no account call; no account identifier, credential or invented reset
+  `withheld, see Settings` and makes no account call; no account identifier, credential or invented reset
   reaches a surface or fixture; other providers' rows/decisions are unaffected.
 - **Side effects:** One preference write in `config.toml` on first Settings use; no provider
-  setting, login or credential write; bounded loopback read only when the shape is qualified;
-  with `ollama-cloud`, one bounded HTTPS request to ollama.com at most once a minute and a
-  read-only open of OpenCode's login store, which is never written.
+  setting, login or credential write; bounded loopback read of the limits route only when the
+  shape is qualified, and of the model list whatever the switch says, both with the service's
+  recorded password.
 - **Failure states and unavailable paths:** No measured sample/OD-10 blocked → unqualified and
-  withheld; switch off → off in Settings; `data: null` → no reading/sign-in; malformed,
+  withheld; switch off → no row; `data: null` → no reading/sign-in; malformed,
   partial, denied, timeout or read fault → unreadable; stale reading dims and loses countdown;
   missing terminal/screen evidence → no OpenCode stop or lift qualification. The on label
   states the read, the call and the withheld behavior; doctor reports whether the switch is
@@ -470,9 +491,10 @@ failure alert remains unclaimed.
   session context from `opencode.db`, read-only. Shared limit policy owns the rendered words
   on both surfaces.
 - **Rollback:** Turn the switch off (or delete `limits.opencode_limits_source` from
-  `config.toml`) and keep other providers unchanged. Before rolling back below 0.86.0, set
-  the switch to `off` or `usage-api` (or delete the key) if it reads `ollama-cloud`: older
-  versions refuse that value and the service would not start. Before rolling the code back below
+  `config.toml`) and keep other providers unchanged. Before rolling back below 0.97.0, delete the
+  `[limit_accounts]` table, and below 0.86.0 also set the switch to `off` or `usage-api` (or
+  delete the key) if it still reads `ollama-cloud`: older versions refuse each and the service
+  would not start. Before rolling the code back below
   0.84.0, finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. The command below refuses while a
   managed session is still on the shared service or on a private server. Run
@@ -514,7 +536,7 @@ failure alert remains unclaimed.
 - **Failure states and unavailable paths:** Not running, no longer stuck and unreadable each leave
   the pane as it is and say so. A folder or server that cannot be used leaves the pane open. An
   agent that was started again but did not become ready is reported, with the conversation kept
-  for the resume list.
+  for the project's history.
 - **Retention:** Nothing is stored. An unsent draft is lost (OD-13).
 - **Confirmation and invariants:** No confirmation; the stuck notice names the loss before the
   press. No key is ever typed into a stuck pane: it might answer something the owner cannot see.

@@ -11,6 +11,10 @@ argument, which an empty argv never has.
 
 from __future__ import annotations
 
+import ast
+import re
+from pathlib import Path
+
 import pytest
 
 from remote_agents import bootstrap
@@ -310,7 +314,7 @@ def test_the_fold_key_runs_this_interpreter_rather_than_a_name_on_path() -> None
 
     command = tui._panes_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "panes")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "panes")
 
 
 def test_an_unknown_console_action_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -330,7 +334,7 @@ def test_the_projects_key_runs_this_interpreter_rather_than_a_name_on_path() -> 
 
     command = tui._projects_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "projects")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "projects")
 
 
 def test_the_composition_gives_the_console_one_command_per_pane() -> None:
@@ -349,46 +353,39 @@ def test_the_composition_gives_the_console_one_command_per_pane() -> None:
     assert set(commands) == set(ConsolePaneSlot)
     for slot, command in commands.items():
         assert command[0] == sys.executable
-        assert command[1:] == ("-m", "remote_agents", "pane", slot.name.lower())
+        assert command[1:] == ("-I", "-m", "remote_agents", "pane", slot.name.lower())
 
 
-# --- `remote-agents upgrade-sessions` (the repair the console names) -------------------
+# --- every command shipped text sends the owner to exists --------------------------------
 
 
-def test_the_upgrade_verb_reports_what_it_changed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_no_message_sends_the_owner_to_a_command_that_does_not_exist(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from remote_agents.domain.models import SessionId
+    """A message that says "Run: remote-agents X" is a promise that X answers.
 
-    upgraded = (SessionId.parse("04c709b1-06be-4b7b-b3bc-a4423b524718"),)
+    Swept over the string constants rather than the text, so a sentence split over several
+    literals is read whole and a comment is not read at all. A bare mention is not a promise
+    ("remote-agents cannot ..."), so only a command the text marks as one is held to it.
+    """
+    with pytest.raises(SystemExit) as stopped:
+        bootstrap.main(["--help"])
+    assert stopped.value.code == 0
+    listed = re.search(r"\{([a-z,-]+)\}", capsys.readouterr().out)
+    assert listed is not None, "the help lists no commands, so nothing below was compared"
+    offered = set(listed.group(1).split(","))
 
-    class _Gateway:
-        def __init__(self, *args, **kwargs) -> None: ...
+    root = Path(bootstrap.__file__).parent
+    named = {
+        (command, str(path.relative_to(root)))
+        for path in root.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for command in re.findall(r"(?:\bRun:? `?|`)remote-agents ([a-z][a-z-]+)", node.value)
+    }
 
-        async def upgrade_pane_identity(self):
-            return upgraded
-
-    monkeypatch.setattr(bootstrap, "TmuxGateway", _Gateway)
-    assert bootstrap.main(["upgrade-sessions"]) == 0
-    out = capsys.readouterr().out
-    assert "04c709b1-06be-4b7b-b3bc-a4423b524718" in out
-    assert "1 session(s) upgraded" in out
-
-
-def test_the_upgrade_verb_says_so_when_there_is_nothing_to_do(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """ "Nothing happened" with no explanation is the failure this repair exists to end."""
-
-    class _Gateway:
-        def __init__(self, *args, **kwargs) -> None: ...
-
-        async def upgrade_pane_identity(self):
-            return ()
-
-    monkeypatch.setattr(bootstrap, "TmuxGateway", _Gateway)
-    assert bootstrap.main(["upgrade-sessions"]) == 0
-    assert "already carries its identity" in capsys.readouterr().out
+    assert {command for command, _ in named} & offered, "the sweep found no command at all"
+    assert {(command, where) for command, where in named if command not in offered} == set()
 
 
 # `console close` is the third console verb, and the only one that destroys anything. F10
@@ -477,7 +474,7 @@ def test_the_close_command_runs_this_interpreter_rather_than_a_name_on_path() ->
 
     command = tui._close_command()
     assert command[0] == sys.executable
-    assert command[1:] == ("-m", "remote_agents", "console", "close")
+    assert command[1:] == ("-I", "-m", "remote_agents", "console", "close")
 
 
 async def test_the_console_close_launcher_detaches_the_child_from_this_process_group(
@@ -511,7 +508,7 @@ async def test_the_console_close_launcher_detaches_the_child_from_this_process_g
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _record)
     await tui._launch_console_close()
 
-    assert seen["argv"] == (sys.executable, "-m", "remote_agents", "console", "close")
+    assert seen["argv"] == (sys.executable, "-I", "-m", "remote_agents", "console", "close")
     assert seen["start_new_session"] is True, (
         "the closer would be killed with the pane that started it"
     )

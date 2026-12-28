@@ -44,7 +44,7 @@ def _descriptor(profile: str, name: str, recipe: ScreenCheck | None = ScreenChec
 DESCRIPTORS = (
     _descriptor("codex", "Codex"),
     _descriptor("claude", "Claude"),
-    _descriptor("cursor-agent", "Cursor Agent", None),
+    _descriptor("cursor-agent", "No Recipe", None),
 )
 
 
@@ -205,7 +205,7 @@ async def test_a_check_that_raises_is_logged_and_the_next_agent_still_checked(ca
     assert "tmux vanished" in caplog.text
 
 
-async def test_cursor_is_never_checked_and_an_uninstalled_agent_is_skipped() -> None:
+async def test_an_agent_with_no_recipe_is_never_checked_and_an_uninstalled_one_is_skipped() -> None:
     rig = Rig(Checker({}), {"cursor-agent": "2026.12.04"})
     await rig.run()
     assert rig.checker.calls == []
@@ -225,33 +225,17 @@ def test_the_notice_names_the_agent_its_version_and_where_the_screens_are(captur
 
 from dataclasses import replace  # noqa: E402
 
-from remote_agents.ports.provider_descriptor import (  # noqa: E402
-    DeclaredProgram,
-    ProfilePrograms,
-)
+from remote_agents.ports.provider_descriptor import VerifiedProgram  # noqa: E402
 
-_SECOND_SCREENS = ProviderDescriptor(
-    ProfileId("two"),
-    glyph="x",
-    name="Second Program",
-    composer=_COMPOSER,
-    screen_check=ScreenCheck(opening_keys=("Escape",)),
-)
-#: One alias, two programs, as the cursor vertical declares them: its own needs a login, the
-#: other is checked with its own screens. Neither is named by the pass; the patterns tell.
-_TWO = replace(
-    _descriptor("two", "First Program", None),
-    programs=ProfilePrograms(
-        own="first",
-        own_label="First",
-        others=(DeclaredProgram("second", "Second", _SECOND_SCREENS, version_line=r"second \d"),),
-        launches="second",
-        own_version_line=r"\d{4}\.\d{2}\.\d{2}-[0-9a-f]+\Z",
-    ),
+#: One alias, verified by the pattern its vertical declares for its `--version` line. The pass
+#: names no program; the pattern tells.
+_VERIFIED = replace(
+    _descriptor("two", "First Name", ScreenCheck(opening_keys=("Escape",))),
+    program=VerifiedProgram("second", "Second Program", version_line=r"second \d"),
 )
 
 
-class TwoProgramRig(Rig):
+class VerifiedRig(Rig):
     def __init__(self, checker: Checker, line: str, version: str) -> None:
         super().__init__(checker, {"two": version})
         self.line = line
@@ -260,7 +244,7 @@ class TwoProgramRig(Rig):
         return {"two": InstalledAgent(Path("/bin/two"), self.versions["two"], self.line)}
 
     def build(self) -> ScreenCheckPass:
-        return replace_descriptors(super().build(), (_TWO,))
+        return replace_descriptors(super().build(), (_VERIFIED,))
 
 
 def replace_descriptors(built: ScreenCheckPass, descriptors) -> ScreenCheckPass:
@@ -268,8 +252,8 @@ def replace_descriptors(built: ScreenCheckPass, descriptors) -> ScreenCheckPass:
     return built
 
 
-async def test_an_alias_running_the_other_program_is_checked_with_that_program_s_screens():
-    rig = TwoProgramRig(Checker({}), "second 2.0.15 (abc) [unified]", "2.0.15")
+async def test_an_alias_running_its_declared_program_is_checked_under_its_name():
+    rig = VerifiedRig(Checker({}), "second 2.0.15 (abc) [unified]", "2.0.15")
     await rig.run()
     assert rig.checker.calls == [("two", "2.0.15")]
     record = rig.ledger.records["two"]
@@ -277,38 +261,28 @@ async def test_an_alias_running_the_other_program_is_checked_with_that_program_s
     assert record.agent_name == "Second Program" and record.agent_version == "2.0.15"
 
 
-async def test_a_failure_of_the_other_program_names_it_in_the_notice() -> None:
-    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+async def test_a_failure_names_the_declared_program_in_the_notice() -> None:
+    rig = VerifiedRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
     await rig.run()
     assert [(a.name, a.version) for a in rig.alerts] == [("Second Program", "2.0.16")]
     assert "Second Program 2.0.16" in screen_check_notice(rig.alerts[0])
 
 
-async def test_the_check_reads_the_other_program_with_its_own_recipe() -> None:
+async def test_the_check_reads_the_profile_s_own_recipe() -> None:
     seen = []
 
     class Seeing(Checker):
         def check(self, descriptor, executable, version):
-            seen.append((descriptor.name, descriptor.screen_check))
+            seen.append(descriptor.screen_check)
             return super().check(descriptor, executable, version)
 
-    rig = TwoProgramRig(Seeing({}), "second 2.0.15", "2.0.15")
+    rig = VerifiedRig(Seeing({}), "second 2.0.15", "2.0.15")
     await rig.run()
-    assert seen == [("Second Program", _SECOND_SCREENS.screen_check)]
-
-
-async def test_an_alias_running_its_own_program_is_not_checked_for_its_login() -> None:
-    rig = TwoProgramRig(Checker({}), "2026.12.04-3564be9", "2026.12.04-3564be9")
-    await rig.run()
-    assert rig.checker.calls == []
-    record = rig.ledger.records["two"]
-    assert record.outcome is ScreenCheckOutcome.NOT_CHECKED
-    assert record.reason == "needs a login"
-    assert rig.alerts == []
+    assert seen == [_VERIFIED.screen_check]
 
 
 async def test_an_alias_whose_program_cannot_be_told_is_not_checked_never_failed() -> None:
-    rig = TwoProgramRig(Checker({}), "something 9.9", "9.9")
+    rig = VerifiedRig(Checker({}), "something 9.9", "9.9")
     await rig.run()
     assert rig.checker.calls == []
     record = rig.ledger.records["two"]
@@ -317,7 +291,7 @@ async def test_an_alias_whose_program_cannot_be_told_is_not_checked_never_failed
     assert rig.alerts == []
 
 
-def test_doctor_names_the_program_it_checked_where_the_alias_runs_several() -> None:
+def test_doctor_names_the_program_it_checked() -> None:
     from remote_agents.application.doctor import screen_check_lines
 
     record = ScreenCheckRecord(
@@ -328,7 +302,7 @@ def test_doctor_names_the_program_it_checked_where_the_alias_runs_several() -> N
 
 
 async def test_switching_the_alias_away_from_a_failed_program_retracts_its_notice() -> None:
-    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    rig = VerifiedRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
     await rig.run()
     assert len(rig.alerts) == 1 and rig.resolved == []
     rig.line, rig.versions["two"] = "2026.12.04-3564be9", "2026.12.04-3564be9"
@@ -340,7 +314,7 @@ async def test_switching_the_alias_away_from_a_failed_program_retracts_its_notic
 
 
 async def test_a_program_that_cannot_be_told_after_a_failure_retracts_its_notice() -> None:
-    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    rig = VerifiedRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
     await rig.run()
     rig.line = "something else"
     await rig.run()
@@ -348,7 +322,7 @@ async def test_a_program_that_cannot_be_told_after_a_failure_retracts_its_notice
 
 
 async def test_the_notice_names_the_step_that_failed() -> None:
-    rig = TwoProgramRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
+    rig = VerifiedRig(Checker({"two": _FAIL}), "second 2.0.16 (abc)", "2.0.16")
     await rig.run()
     (alert,) = rig.alerts
     assert alert.step == "idle"
@@ -359,10 +333,10 @@ async def test_the_notice_names_the_step_that_failed() -> None:
 
 async def test_a_declaration_that_cannot_be_matched_costs_its_agent_only() -> None:
     broken = replace(
-        _TWO,
-        programs=replace(_TWO.programs, own_version_line="("),  # not a pattern
+        _VERIFIED,
+        program=replace(_VERIFIED.program, version_line="("),  # not a pattern
     )
-    rig = TwoProgramRig(Checker({}), "2026.12.04-3564be9", "2026.12.04-3564be9")
+    rig = VerifiedRig(Checker({}), "2026.12.04-3564be9", "2026.12.04-3564be9")
     rig.build = lambda: replace_descriptors(Rig.build(rig), (broken, DESCRIPTORS[0]))
     rig.versions["codex"] = "0.174.0"
     rig.installed = lambda: {

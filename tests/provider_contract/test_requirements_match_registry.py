@@ -6,6 +6,7 @@ import pytest
 from requirements import CONDITIONAL_CAPABILITIES, DECLARATIONS, Requirement
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.provider_descriptor import capability_fields
 
 #: Asked of the port rather than derived here. The predicate -- a capability is the field
@@ -43,6 +44,28 @@ def test_every_capability_has_exactly_one_declared_state(profile, capability, wi
             f"{profile}.{capability} is declared unsupported but the registry wired "
             f"{type(wired).__name__} — the declaration hides real coverage"
         )
+
+
+#: Words a reason may use only when the descriptor bears them out. A reason is prose, so this
+#: holds the claims about *another* field, which is where three of them had gone stale.
+_CLAIMS = {
+    "turns run in the pane": lambda d: d.runtime is None,
+    "no server outside the pane": lambda d: d.runtime is None,
+    "has no remote control": lambda d: d.runtime is None and d.remote_control is None,
+    "its hooks see every ask": lambda d: ActivityKind.NEEDS_ANSWER in d.activity.reports,
+    "publishes nothing": lambda d: d.limits_source is None,
+}
+
+
+def test_no_reason_contradicts_the_descriptor_it_explains() -> None:
+    wrong = [
+        f"{descriptor.profile_id}.{capability}: {reason!r}"
+        for descriptor in provider_descriptors()
+        for capability, (_, reason) in DECLARATIONS[str(descriptor.profile_id)].items()
+        for words, holds in _CLAIMS.items()
+        if words in reason and not holds(descriptor)
+    ]
+    assert wrong == []
 
 
 def test_no_declaration_names_an_unknown_provider_or_capability() -> None:

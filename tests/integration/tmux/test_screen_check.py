@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux import screen_check
 from remote_agents.adapters.tmux.screen_check import TmuxScreenChecker
@@ -316,7 +317,7 @@ def test_the_owner_server_and_logins_are_untouched(tmp_path, prefix, monkeypatch
     must neither reach nor change. The agent writes into the home it was given, which must not
     be the owner's. The real `remote-agents` server's sessions and the login files stay as
     they were."""
-    sentinel = f"remote-agents-test-{secrets.token_hex(4)}"
+    sentinel = owned_socket()
     environment = {key: value for key, value in os.environ.items() if key != "TMUX"}
     subprocess.run(
         ["tmux", "-L", sentinel, "-f", "/dev/null", "new-session", "-d", "-s", "owner"],
@@ -420,8 +421,8 @@ def test_a_pid_since_reused_by_another_process_is_not_signalled(monkeypatch, mec
     first.kill()
     first.wait(timeout=5)
     # A number is reused only after the pid space wraps; a start time differs by far more than
-    # the clock's 10 ms tick.
-    time.sleep(0.05)
+    # the clock's step: 10 ms on Linux, a second from macOS's `ps`.
+    time.sleep(0.05 if sys.platform.startswith("linux") else 1.1)
     second = subprocess.Popen(["sleep", "30"])
     try:
         # The number the handle was opened for now names another process.

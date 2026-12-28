@@ -25,16 +25,19 @@ from remote_agents.adapters.tmux.composer import (
     in_shell_mode,
     shell_line_refusal,
     turn_ended,
+    unstyled,
 )
+from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
 _PANES = Path(__file__).resolve().parents[3] / "fixtures" / "panes"
 
-#: The fixture directory is named for the agent; the descriptor for its profile.
-_PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode", "cursor": "cursor-agent"}
+#: The fixture directory is named for the agent; the descriptor for its profile. Grok Build's
+#: captures live in `fixtures/grok_migration/`; `test_grok_controls.py` pins each one's state.
+_PROFILE = {"claude": "claude", "codex": "codex", "opencode": "opencode"}
 
 #: Captures whose composer is buried under a command menu drawn below it. They are not idle, and
 #: the classifier cannot read a draft out of them either, so UNKNOWN is the honest answer.
-_MENU_OVER_COMPOSER = {"codex/composed_slash", "cursor/composed_space_slash"}
+_MENU_OVER_COMPOSER = {"codex/composed_slash"}
 
 #: OpenCode draws its slash menu as a boxed overlay above the composer, like its other overlays,
 #: so it reads as a dialog (BL-166). Before, this capture read COMPOSING with the whole menu taken
@@ -169,8 +172,6 @@ def test_a_descriptor_without_a_composer_is_unknown() -> None:
                   "Second line, plain words: Enter and C-c."),
         ("opencode", "Write about 300 words on why terminal multiplexers are useful.\n"
                      "Second line, plain words: Enter and C-c."),
-        ("cursor", "Write about 300 words on why terminal multiplexers are useful.\n"
-                   "Second line, plain words: Enter and C-c."),
     ],
 )  # fmt: skip
 def test_the_draft_is_read_back_line_for_line(agent: str, draft: str) -> None:
@@ -339,6 +340,38 @@ def test_claude_s_dim_suggestion_reads_as_an_idle_composer_only_when_styled() ->
     assert classify(plain, _descriptor("claude")) is PaneState.COMPOSING
 
 
+def _grok() -> ProviderDescriptor:
+    return next(d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent")
+
+
+@pytest.mark.parametrize("columns", [100, 50])
+def test_grok_s_italic_suggestion_reads_as_an_idle_composer(columns: int) -> None:
+    """Grok 2.0.25 draws its suggested next message in italics, not dim, so a pane left on one
+    read COMPOSING, and a message, a stop and a rollover were each refused over text nobody typed.
+    Text typed or pasted over it is never italic (2026-12-22, a stand-in model)."""
+    grok = _PANES.parent / "grok_migration"
+    suggested = (grok / f"suggestion_{columns}.txt").read_text(encoding="utf-8")
+    drafts = ("typed", "command", "mention", "pasted", "pasted_lines")
+
+    assert classify(suggested, _grok()) is PaneState.IDLE
+    assert classify(unstyled(suggested), _grok()) is PaneState.COMPOSING
+    for how in drafts:
+        draft = (grok / f"suggestion_{how}_over_{columns}.txt").read_text(encoding="utf-8")
+        assert classify(draft, _grok()) is not PaneState.IDLE, how
+
+
+def test_only_the_style_an_agent_draws_a_suggestion_in_is_read_as_one() -> None:
+    """Claude's italics and Grok's dim text are not suggestions, so a draft in them is a draft."""
+    claude = (_PANES / "claude" / "idle_suggestion.txt").read_text(encoding="utf-8")
+    grok = (_PANES.parent / "grok_migration" / "suggestion_100.txt").read_text(encoding="utf-8")
+    row = next(line for line in claude.splitlines() if "❯" in line)
+    assert "\x1b[2m" in row and "\x1b[3m" in grok
+    claude = claude.replace(row, row.replace("\x1b[2m", "\x1b[3m"))
+
+    assert classify(claude, _descriptor("claude")) is PaneState.COMPOSING
+    assert classify(grok.replace("\x1b[3m", "\x1b[2m"), _grok()) is PaneState.COMPOSING
+
+
 # --- A named session draws its name into the composer's top rule ---------------------------------
 
 _NAMED = (_PANES / "claude" / "idle_named_session.txt").read_text(encoding="utf-8")
@@ -424,6 +457,12 @@ def test_a_draft_in_a_truecolour_is_still_a_draft() -> None:
     assert composer_draft(coloured, _descriptor("claude")) == "a draft I typed myself"
 
 
+def test_a_claude_answer_that_quotes_a_dialogs_footer_is_no_dialog() -> None:
+    idle = (_PANES / "claude" / "idle.txt").read_text(encoding="utf-8")
+    quoted = "● The footer reads:\n\n  enter to select · esc to cancel\n\n"
+    assert classify(quoted + idle, _descriptor("claude")) is PaneState.IDLE
+
+
 def test_a_hyperlink_at_the_head_of_a_dialog_line_does_not_hide_the_dialog() -> None:
     """Claude draws OSC 8 links; one opening a dialog's line must not unanchor its pattern."""
     dialog = (_PANES / "claude" / "dialog_approval.txt").read_text(encoding="utf-8")
@@ -434,7 +473,7 @@ def test_a_hyperlink_at_the_head_of_a_dialog_line_does_not_hide_the_dialog() -> 
     assert classify(linked, _descriptor("claude")) is PaneState.DIALOG
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex", "cursor"])
+@pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_every_live_trust_dialog_is_a_declared_dialog(agent: str) -> None:
     """The check between a sequence's keys reads declared dialog patterns only, not the trust
     fallback; a live trust dialog must still be one it sees."""
@@ -605,7 +644,7 @@ def test_a_line_the_agent_prints_does_not_read_as_its_turn_ending(spoof: str) ->
 
 def test_every_declared_end_pattern_is_backed_by_a_captured_screen() -> None:
     """A pattern with no real screen behind it is a guess about how the agent draws its end."""
-    for agent in ("claude", "codex", "opencode", "cursor"):
+    for agent in _PROFILE:
         declared = _descriptor(agent).composer
         if declared is None:
             continue
@@ -656,30 +695,12 @@ def _busy_captures() -> list[tuple[str, str]]:
 @pytest.mark.parametrize(("agent", "name"), _busy_captures())
 def test_a_busy_screen_holds_no_draft(agent: str, name: str) -> None:
     """Right after Enter the composer is empty and the agent is working, which is how a submit is
-    confirmed. Cursor draws `ctrl+c to stop` right-aligned on the composer line itself
-    (2026.09.18 and 2026.10.01), and that hint is not text anyone typed: read as a draft, every
-    message relayed into Cursor came back "Typed, but not confirmed" (found by the Stage 2 live
-    drill, 2026-10-09; `cursor/busy_after_submit.txt` is that screen)."""
+    confirmed. A hint an agent draws on the composer line is not text anyone typed: read as a
+    draft, every relayed message comes back "Typed, but not confirmed" (live drill,
+    2026-10-09)."""
     screen = (_PANES / agent / f"{name}.txt").read_text(encoding="utf-8")
 
     assert composer_draft(screen, _descriptor(agent)) in ("", None)
-
-
-def test_a_cursor_hint_with_no_placeholder_beside_it_is_no_draft() -> None:
-    """The hint is stripped wherever it sits on the line, not only after the placeholder."""
-    screen = (_PANES / "cursor" / "busy_after_submit.txt").read_text(encoding="utf-8")
-    bare = screen.replace("→ Add a follow-up", "→" + " " * len(" Add a follow-up"))
-
-    assert "Add a follow-up" not in bare
-    assert composer_draft(bare, _descriptor("cursor")) == ""
-
-
-def test_a_cursor_draft_that_ends_in_the_hints_words_keeps_them() -> None:
-    """Only the right-aligned hint is stripped; text typed up against it is the owner's."""
-    screen = (_PANES / "cursor" / "idle.txt").read_text(encoding="utf-8")
-    typed = re.sub(r"^  → .*$", "  → press ctrl+c to stop", screen, count=1, flags=re.MULTILINE)
-
-    assert composer_draft(typed, _descriptor("cursor")) == "press ctrl+c to stop"
 
 
 #: OpenCode 2.6.4 under a footer plugin (a plan-progress status line), captured 2026-12-18 from

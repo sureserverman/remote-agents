@@ -33,7 +33,9 @@ async def test_launch_uses_only_fixed_runner_and_opaque_session_identifier(tmp_p
         f"ra-{session_id}",
         "-c",
     )
-    assert new_session[-5:-1] == (
+    # Isolated: it starts in the project, whose own modules must not be loaded.
+    assert new_session[-6:-1] == (
+        "-I",
         "-m",
         "remote_agents.adapters.tmux.session_runner",
         str(session_id),
@@ -61,6 +63,12 @@ async def test_a_reopened_pane_keeps_its_place_and_runs_only_the_fixed_runner(
     assert respawned[:8] == (
         *("tmux", "-L", "remote-agents", "respawn-pane", "-k", "-t", "%7", "-c"),
     )
-    assert respawned[-5:-1] == (
-        *("-m", "remote_agents.adapters.tmux.session_runner", str(session_id), "--intent-dir"),
+    assert respawned[-6:-1] == (
+        *(
+            "-I",
+            "-m",
+            "remote_agents.adapters.tmux.session_runner",
+            str(session_id),
+            "--intent-dir",
+        ),
     )

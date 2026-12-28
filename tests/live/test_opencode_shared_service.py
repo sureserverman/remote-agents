@@ -569,7 +569,7 @@ async def _recovery(lab: SharedServiceLab) -> dict[str, Any]:
         if await _soon(partial(use.pending_permission, sessions[key])) is None:
             raise LabFailure(f"session {key} never asked")
 
-    started = await use.turn_started_at(sessions["a"])
+    started = await use.running_turn(sessions["a"])
     interrupted = await use.interrupt(sessions["a"], expected_started_at=started)
     stuck = {
         "a": await _soon(partial(reconnect.stale, sessions["a"])),

@@ -13,6 +13,8 @@ from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ExitTasks,
@@ -20,6 +22,7 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
 #: The composer's top rule. A session whose conversation carries a name draws it into this rule
@@ -36,6 +39,13 @@ def _sessions(
     version: str | None = None,
 ) -> ClaudeSessionCatalogue:
     return ClaudeSessionCatalogue(project_paths, worktree_folders=worktree_folders)
+
+
+def _ask_answers(context: AskAnswerContext) -> AskAnswers:
+    # Loaded by the service only: the hook loads this package on every turn.
+    from remote_agents.adapters.agents.claude.ask_answer import ask_answers
+
+    return ask_answers(context)
 
 
 def _usage(hop: ClaudeUsageReader, limits_switch: Callable[[], str] | None, home: Path | None):
@@ -79,6 +89,24 @@ def descriptor(
         # second spelling would reach a mark.
         glyph="✳️",
         name="Claude",
+        # Measured 2026-12-22 on 2.1.356: a launch with `--permission-mode` starts in the
+        # mode named, whatever its own settings say. A resume passes the same argument.
+        permission_presets=tuple(PermissionPreset),
+        launch_permissions=LaunchPermissions.reviewed(
+            ProfileId("claude"),
+            PermissionPreset.ASK,
+            PermissionPreset.APPROVE_FOR_ME,
+            PermissionPreset.FULL_ACCESS,
+        ),
+        # One `Esc` ended an answer and a running command, and a typed draft stayed (2.1.356,
+        # 2026-12-22, `docs/acceptance-2026-12-21-claude-interrupt.md`). `Ctrl+C` did too, but
+        # Claude exits on a second one.
+        turn_interrupt=InterruptKey(
+            "Escape",
+            keeps_draft=True,
+            cut_off=r"^(?:\s+⎿\s+|∷ )Interrupted · What should Claude do instead\?$",
+        ),
+        ask_answers=_ask_answers,
         sessions=_sessions,
         usage=_usage(
             ClaudeUsageReader(
@@ -97,29 +125,28 @@ def descriptor(
         remote_control_default=REMOTE_CONTROL_DEFAULT,
         hooks="claude",
         activity=HOOK_LICENCE,
-        # **Carried from 2.1.263, not measured** -- and the acceptance document
-        # (`docs/acceptance-2026-09-09-trust-dialogs.md` §5) is labelled as the one section
-        # that is not a measurement, because this host sets `permissions.defaultMode: "auto"`
-        # and 2.1.266 raises no dialog under it at all. Eighteen launches produced nothing to
-        # read. On a host that does ask, this is the first thing to re-measure; until then the
-        # parser's failing closed is what stands between a moved wording and a wrong keypress.
+        # **Measured on Claude Code 2.1.358 (2026-12-26)**, in a throwaway home: 2.1.358
+        # reworded the dialog and dropped the "Accessing workspace:" and "Quick safety check"
+        # lines (`docs/acceptance-2026-09-09-trust-dialogs.md` §10; capture in
+        # `tests/fixtures/panes/claude/dialog_trust.txt`). The old 2.1.263-wording dialog is
+        # no longer recognised, which is the safe direction: it fails closed rather than
+        # matching on a question it no longer asks.
         #
-        # Claude is also the one agent that rests its cursor on the **negative**, which is why
-        # this project reads the rows off the capture instead of sending a bare Enter: on this
-        # dialog a bare Enter answers "No, exit" and the agent leaves.
+        # The options are still unnumbered and the cursor still rests on the **negative**,
+        # which is why this project reads the rows off the capture instead of sending a bare
+        # Enter: on this dialog a bare Enter answers "No, exit" and the agent leaves.
         trust_dialog=TrustDialog(
-            question="Is this a project you created or one you trust?",
+            question="Trust this folder?",
             affirmative="Yes, I trust this folder",
             negative="No, exit",
             cursor="❯",
             # **Not the affirmative.** An identifier that restates an answer is two markers
             # dressed as three: any screen carrying the question and the answer — a file of
             # this project's own fixtures, displayed in a pane — satisfies both at once.
-            # `Quick safety check` is the sentence the dialog opens with and is no answer,
-            # so it is a third string a screen has to carry independently. Carried from
-            # 2.1.263 with the rest of this declaration; if a later version drops the phrase
-            # the parser stops recognising the dialog, which is the safe direction.
-            identifies_by="Quick safety check",
+            # The line 2.1.358 prints above the options is no answer, so it is a third string
+            # a screen has to carry independently. If a later version drops the phrase the
+            # parser stops recognising the dialog, which is the safe direction.
+            identifies_by="Files here can run code without asking.",
         ),
         # Measured on 2.1.280 (`docs/acceptance-2026-09-22-composer-states.md`, captures in
         # `tests/fixtures/panes/claude/`). The composer is the `❯ ` line between two full-width
@@ -148,6 +175,9 @@ def descriptor(
             turn_ended=(
                 r"^✻ \S+ for (?:\d+[hm] )*\d+s · done\b",
                 r"^  ⎿\s+Interrupted · What should Claude do instead\?$",
+                # The same words after an answer was cut off, at column 0 (`interrupted_answer.txt`,
+                # Claude 2.1.356).
+                r"^∷ Interrupted · What should Claude do instead\?$",
             ),
             # The planning plugin's plan-progress band, drawn between the turn's footer and the
             # box (`idle_under_plan_band.txt`, `busy_plan_status.txt`): a gear, a plan name,
@@ -163,7 +193,12 @@ def descriptor(
             # The exit's background-work question (`dialog_exit_background_task.txt`) is a dialog
             # too: an `Enter` onto it confirms "Exit and stop tasks" (R9).
             dialogs=(
-                r"^ \S[^\n]*\bEsc to cancel\b",
+                # `Esc` until 2.1.35x, `esc` since: every approval ends on it (`dialog_ask_*.txt`,
+                # 2.1.357, 2026-12-23), and a question on its own footer, two columns in.
+                r"^ \S[^\n]*\b[Ee]sc to cancel\b",
+                # The footer alone may be quoted in an answer, which is indented as it is.
+                r"^  ❯ \d+\. \S[^\n]*\n(?:[^\n]*\n)*?"
+                r"  (?:\S[^\n]* · )?enter to (?:select|confirm) · esc to cancel$",
                 r"^ Do you want to proceed\?",
                 r"^  Background work is running\n  The following will stop when you exit:$",
             ),

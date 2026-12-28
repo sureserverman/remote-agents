@@ -16,6 +16,12 @@ moves panes belonging to live agent sessions, and the real server has the owner'
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+import pytest
+from live_probe import MARKER, probe_profile, process_gone
+
 # Two drills were removed here when the tab mechanism retired (Sub-plan 3, Task 2.4), and the
 # coverage they represented is worth naming rather than quietly losing:
 #
@@ -33,11 +39,7 @@ from __future__ import annotations
 # supplied directly rather than produced by a mechanism that no longer exists:
 # `tests/unit/adapters/tmux/test_inventory_console_safety.py` (which session hosts a pane is
 # not decided by alphabetical order) and `tests/unit/adapters/tmux/test_arrangement.py`.
-import os
-from pathlib import Path
-
-import pytest
-from live_probe import MARKER, probe_profile, process_gone
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
@@ -153,7 +155,7 @@ class LiveConsole:
 
 
 def live_console(home: Path) -> LiveConsole:
-    return LiveConsole(f"remote-agents-test-{SessionId.new().value.hex}", home)
+    return LiveConsole(owned_socket(), home)
 
 
 async def test_the_swap_round_trip_leaves_both_sessions_alive_and_everything_home(

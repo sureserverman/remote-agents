@@ -114,8 +114,7 @@ class ResumeSkip(StrEnum):
     NO_CONVERSATION = "no-conversation"
     NOT_HELD = "not-held"
     """A conversation was recorded, and the program its profile now runs does not hold it in
-    that folder: a Grok conversation Grok has lost or keeps for another folder (Task 4.2).
-    Legacy Cursor sessions record none, so they read `no-conversation`."""
+    that folder: a Grok conversation Grok has lost or keeps for another folder (Task 4.2)."""
     SUPERSEDED = "superseded"
     """A session an earlier start left `resuming` whose conversation a newer session has opened
     since -- the owner resumed it by hand, or the earlier launch got that far. Never relaunched:
@@ -146,7 +145,7 @@ class RestartSnapshot:
     """Each session's last conversation mark, by session id."""
     rollovers: tuple[Rollover, ...]
     resumable_profiles: frozenset[ProfileId]
-    """Profiles whose agent can reopen a chosen conversation (`resume_capable`)."""
+    """Profiles whose agent can reopen a chosen conversation (`restart_resumable`)."""
     pending: frozenset[str] = frozenset()
     """Sessions an earlier start left at `resuming`. They were judged interrupted then, and
     reconcile has ended them since, so they count whatever their state while no pane is

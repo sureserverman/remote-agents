@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Static
 from textual.widgets._footer import FooterKey
@@ -43,20 +43,18 @@ from remote_agents.adapters.tui.screens import (
     LimitsPaneScreen,
     NameScreen,
     ProfilesScreen,
-    ProjectChooserScreen,
     ProjectReviewScreen,
+    ProjectSessionsScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
     RenameScreen,
-    ResumeConversationsScreen,
-    ResumeProfilesScreen,
-    ResumeProjectsScreen,
     SessionDetailScreen,
     SessionFormScreen,
     SessionsPaneScreen,
     SessionsScreen,
     SettingsScreen,
 )
+from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
 from remote_agents.adapters.tui.screens.base import ChoiceScreen, GatheredSelectionScreen
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
@@ -64,6 +62,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
+    _Dialog,
 )
 from remote_agents.adapters.tui.screens.launch import ProjectsScreen
 from remote_agents.adapters.tui.screens.palette import NavigationPalette
@@ -82,11 +81,9 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_queue import QueueEntry
 from remote_agents.domain.conversations import (
-    ConversationCataloguePage,
     ConversationReference,
     ConversationState,
     ConversationSummary,
-    ProfileResumeCapability,
 )
 from remote_agents.domain.models import (
     ProfileId,
@@ -100,6 +97,7 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import PairingCode, RemoteControlState
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
+from remote_agents.ports.limit_account import AccountId
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION_ID = SessionId.new()
@@ -190,20 +188,13 @@ def _context(*, console_hosted: bool) -> TuiContext:
     )
 
 
-_CAPABLE = (
-    ProfileResumeCapability(
-        ProfileId("claude"), catalogue_available=True, selected_resume_available=True
-    ),
-)
-_PAGE = ConversationCataloguePage((_summary(),), 1, 1)
-
 #: Every screen, by how it is put on the stack. `None` is the app's own resting position.
 _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     DashboardScreen: None,
     ProjectsScreen: ProjectsScreen,
     ProfilesScreen: ProfilesScreen,
     LaunchModeScreen: LaunchModeScreen,
-    ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+    ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
     AreasScreen: AreasScreen,
@@ -220,18 +211,17 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     RenameScreen: lambda: RenameScreen(str(_SESSION_ID)),
     InspectScreen: lambda: InspectScreen("some output"),
     SettingsScreen: SettingsScreen,
+    AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     NavigationPalette: NavigationPalette,
     PermissionsScreen: lambda: PermissionsScreen(PermissionPreset.APPROVE_FOR_ME, _save_permission),
-    ResumeProjectsScreen: ResumeProjectsScreen,
-    ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
-    ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
-        (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+        CODEX_HOST, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
-        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5))
+        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),
+        CODEX_HOST.title,
     ),
     OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
         PairingReading(PairingState.SERVING, remote_route=False),
@@ -252,7 +242,7 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
 }
 
 #: Bases, not positions: nothing navigates to one, so there is nothing to mount.
-_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen}
+_BASES = {ChoiceScreen, GatheredSelectionScreen, SessionListingScreen, _Dialog}
 
 _FUNCTION_KEYS = {entry.key for entry in FUNCTION_KEYS}
 

@@ -14,6 +14,19 @@ from remote_agents.domain.profiles import closed_profiles
         ("claude", ("--resume", "source-123")),
         ("codex", ("resume", "source-123")),
         ("opencode", ("--session", "source-123")),
+        ("pi", ("--session", "source-123")),
+        # The launch's own arguments too: without them a resumed session has no context mark, and
+        # could run its turns on Antigravity's shared server (DEC-126).
+        (
+            "agy",
+            (
+                "--no-server",
+                "--settings",
+                '{"usageIndicators":["context"]}',
+                "--conversation",
+                "source-123",
+            ),
+        ),
     ),
 )
 def test_resume_profile_uses_only_closed_provider_argv(profile_id, expected) -> None:
@@ -32,8 +45,8 @@ def test_resume_profile_uses_only_closed_provider_argv(profile_id, expected) -> 
 
 def test_cursor_agent_resumes_grok_s_exact_session_with_its_hooks_kept_apart() -> None:
     """Grok 2.0.13 reopens `--resume <uuid>` in its own recorded folder (measured 2026-12-08).
-    Only a restart resume that Grok's own record confirms reaches this (`GrokConversations`):
-    no picker offers Cursor, which has no structured catalogue."""
+    Only an id Grok's own record holds reaches this (`GrokConversations`): one a restart resume
+    confirmed, or one its catalogue listed."""
     definition = next(
         profile for profile in closed_profiles() if profile.profile_id == ProfileId("cursor-agent")
     )

@@ -17,15 +17,18 @@ pinned directly, so the contract file is free to claim only what it checks.
 
 from __future__ import annotations
 
+import itertools
 import pathlib
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from account_rows import agent_accounts, agent_rows
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short
 from remote_agents.application.rollover_book import RolloverBook
@@ -36,17 +39,18 @@ from remote_agents.application.session_views import (
     NO_READING,
     NOT_REPORTED,
     UNREADABLE,
+    LimitRow,
     LimitWindow,
     Lineage,
     RolloverMark,
     StateGroup,
-    _window_phrase,
+    column_cells,
     context_gauge,
+    dollars,
     expiry_label,
     group_counts,
     group_emoji,
     is_pooled,
-    limit_lines,
     limit_rows,
     listed_in_sessions,
     listed_sessions,
@@ -54,6 +58,7 @@ from remote_agents.application.session_views import (
     pace_cell,
     percent_gauge,
     rollover_marks,
+    row_cells,
     selectable_area,
     session_identity,
     session_lines,
@@ -61,6 +66,7 @@ from remote_agents.application.session_views import (
     session_row_parts,
     state_emoji,
     state_group,
+    summary_label,
     summary_window,
     with_project_names,
 )
@@ -83,6 +89,14 @@ from remote_agents.ports.agent_usage import (
     ResetInventory,
     UsagePart,
     UsageWindow,
+)
+from remote_agents.ports.limit_account import (
+    AccountId,
+    AccountLimits,
+    Count,
+    KeyFileFault,
+    Money,
+    RowLayout,
 )
 from remote_agents.ports.rollover_store import TRUST_HOLD, TRUSTED_WAITING
 
@@ -195,11 +209,11 @@ def test_the_compact_identity_drops_the_mode_and_keeps_the_owners_label() -> Non
     )
 
 
-def test_a_gauge_is_drawn_only_for_a_running_session_with_a_known_ceiling() -> None:
+def test_a_running_session_draws_its_gauge_or_its_count_alone() -> None:
     window = ContextWindow(250_000, 1_000_000)
 
     assert session_row_parts(_record(), window).gauge == context_gauge(window)
-    assert session_row_parts(_record(), ContextWindow(250_000)).gauge is None, "no ceiling"
+    assert session_row_parts(_record(), ContextWindow(250_000)).gauge == "250k", "no ceiling"
     assert session_row_parts(_record(SessionState.PRESERVED), window).gauge is None, "not live"
     assert session_row_parts(_record()).gauge is None
 
@@ -506,7 +520,7 @@ def test_the_percent_gauge_fills_like_the_context_gauge() -> None:
 
 def test_limit_rows_carry_the_parts_the_surfaces_lay_out() -> None:
     resets = datetime.now(UTC) + timedelta(hours=3)
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (
             _account(
                 "codex",
@@ -517,7 +531,7 @@ def test_limit_rows_carry_the_parts_the_surfaces_lay_out() -> None:
         )
     )
 
-    assert row.profile == "codex"
+    assert row.account == "codex"
     assert [(w.label, w.percent, w.resets_in) for w in row.windows] == [
         ("5h", 41, "2h"),
         ("week", 61, None),
@@ -557,7 +571,7 @@ def test_a_reporting_agent_keeps_its_row_whatever_it_reported() -> None:
     its place. See `test_the_grid_carries_only_agents_that_report_limits_at_all`.
     """
     profiles = (ProfileId("claude"), ProfileId("codex"))
-    rows = limit_rows(
+    rows = agent_rows(
         (
             AgentLimits(ProfileId("claude"), absence=LimitsAbsence.NO_READING),
             _account("codex", UsageWindow("5h", 41.0)),
@@ -565,14 +579,14 @@ def test_a_reporting_agent_keeps_its_row_whatever_it_reported() -> None:
         profiles,
     )
 
-    assert [row.profile for row in rows] == ["claude", "codex"]
+    assert [row.account for row in rows] == ["claude", "codex"]
     assert [row.absence for row in rows] == [NO_READING, None]
 
 
 def test_a_row_with_windows_names_no_absence_and_a_row_without_names_exactly_one() -> None:
     """The two are exclusive: a phrase beside a gauge would be a contradiction on one line."""
     profiles = (ProfileId("claude"), ProfileId("codex"), ProfileId("opencode"))
-    rows = limit_rows(
+    rows = agent_rows(
         (
             _account("claude", UsageWindow("5h", 2.0)),
             AgentLimits(ProfileId("codex"), absence=LimitsAbsence.NO_READING),
@@ -600,30 +614,21 @@ def test_a_row_with_windows_names_no_absence_and_a_row_without_names_exactly_one
     )
 
 
-def test_limit_rows_without_a_profile_set_still_answers_the_way_the_bot_reads_it() -> None:
-    """The bot is deliberately out of this change's scope, so its call must not move.
-
-    `_limit_block` passes no profile set and lays out only agents that answered; keeping that
-    the default is what lets the local surface grow a fixture grid without the bot growing
-    rows of phrases it has no column for.
-    """
-    rows = limit_rows(
+def test_a_limits_row_is_shown_under_the_providers_name_and_keyed_by_its_id() -> None:
+    """The stored id is a key (records, settings, the open row); the owner reads the name."""
+    rows = agent_rows(
         (
-            _account("codex", UsageWindow("5h", 41.0)),
-            AgentLimits(ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED),
-        )
+            _account("cursor-agent", UsageWindow("5h", 41.0)),
+            _account("opencode", UsageWindow("5h", 3.0)),
+        ),
+        (ProfileId("cursor-agent"), ProfileId("opencode")),
+        {"cursor-agent": "Grok", "opencode": "OpenCode"},
     )
 
-    assert [row.profile for row in rows] == ["codex"]
-
-
-def test_limit_lines_are_built_from_the_same_rows() -> None:
-    limits = (_account("claude", UsageWindow("5h", 2.0), stale="status-line cache"),)
-
-    (line,) = limit_lines(limits)
-    (row,) = limit_rows(limits)
-
-    assert line.startswith(f"{row.profile}: ") and row.borrowed == "status-line cache"
+    assert [(row.account, row.shown) for row in rows] == [
+        ("opencode", "opencode"),
+        ("cursor-agent", "grok"),
+    ]
 
 
 def test_a_short_age_is_the_age_without_its_word() -> None:
@@ -926,107 +931,6 @@ def _account(
     return AgentLimits(ProfileId(profile), tuple(windows), observed_at=observed, stale_source=stale)
 
 
-def test_one_line_per_answering_agent_named_by_its_profile() -> None:
-    """The name is the whole point of moving the block: it says whose plan this is."""
-    lines = limit_lines(
-        (
-            _account("claude", UsageWindow("5h", 2.0), UsageWindow("week", 88.0)),
-            _account("codex", UsageWindow("5h", 41.0)),
-        )
-    )
-
-    assert lines == ("claude: 5h 2% · week 88%", "codex: 5h 41%")
-
-
-def test_a_borrowed_figure_says_where_it_came_from() -> None:
-    """DEC-061: a number read out of a file this project does not own is stamped as such."""
-    (line,) = limit_lines((_account("claude", UsageWindow("5h", 2.0), stale="status-line cache"),))
-
-    assert line == "claude: 5h 2% — via status-line cache"
-
-
-def test_a_figure_from_the_providers_own_accounting_carries_no_stamp() -> None:
-    """Codex writes its own rate limits into its own rollout, so there is nothing to disclose."""
-    (line,) = limit_lines((_account("codex", UsageWindow("5h", 41.0)),))
-
-    assert "via" not in line
-
-
-def test_the_window_phrase_is_the_one_the_session_line_already_used() -> None:
-    """DEC-043 reached from the other side: one decision about how a window reads, not two.
-
-    A reset is worded by `_window_phrase`, so the account block and a session's own line
-    cannot start disagreeing about what `resets in` means.
-    """
-    resets = datetime.now(UTC) + timedelta(hours=3)
-
-    (line,) = limit_lines((_account("codex", UsageWindow("5h", 41.0, resets_at=resets)),))
-
-    assert line == f"codex: {_window_phrase(UsageWindow('5h', 41.0, resets_at=resets))}"
-
-
-def test_an_agent_that_published_nothing_contributes_no_line() -> None:
-    """opencode and cursor-agent are always this, and a bare name with no figure is noise."""
-    assert limit_lines((_account("opencode"), _account("cursor-agent"))) == ()
-
-
-def test_an_account_nothing_answered_for_renders_an_empty_block() -> None:
-    """Not a placeholder sentence: the surfaces decide what an absent block looks like.
-
-    DEC-043 -- this returns strings and takes no view on whether a screen shows a heading
-    over nothing, which is a layout question and stays with each adapter.
-    """
-    assert limit_lines(()) == ()
-    assert limit_lines((_account("claude"), _account("codex"))) == ()
-
-
-def test_a_reading_older_than_the_bound_says_how_old_it_is() -> None:
-    """A percentage only moves when the agent takes a turn; the window moves regardless.
-
-    So an hours-old figure is not a slightly-old truth, and rendering it bare would present a
-    stale number as the present one. Codex writes its rate limits into a rollout and then goes
-    quiet with the session, which makes this the ordinary case rather than an edge.
-    """
-    (line,) = limit_lines(
-        (
-            _account(
-                "codex",
-                UsageWindow("week", 61.0),
-                observed=datetime.now(UTC) - timedelta(hours=8),
-            ),
-        )
-    )
-
-    assert line == "codex: week 61% — as of 8h ago"
-
-
-def test_a_fresh_reading_is_not_dated() -> None:
-    """Below the bound the figure is current, and a timestamp on it would be noise."""
-    (line,) = limit_lines(
-        (_account("codex", UsageWindow("week", 61.0), observed=datetime.now(UTC)),)
-    )
-
-    assert line == "codex: week 61%"
-
-
-def test_a_reading_that_states_no_observation_time_is_not_dated() -> None:
-    """`observed_at` is optional, and an absent one is not evidence of staleness."""
-    (line,) = limit_lines((_account("codex", UsageWindow("week", 61.0)),))
-
-    assert "as of" not in line
-
-
-def test_a_window_that_has_already_reset_reads_as_zero_rather_than_negative() -> None:
-    """Carried over from the session line this block replaced, because the clamp still matters.
-
-    `until` refuses a negative remainder: a clock the reader cannot see disagreeing by a second
-    should read `0m`, not `-1m`, which looks like a broken session rather than a slow clock.
-    """
-    (line,) = limit_lines((_account("codex", UsageWindow("5h", 0.0, resets_at=datetime.now(UTC))),))
-
-    assert line == "codex: 5h 0% (resets in 0m)"
-
-
 # --- the per-row context gauge ------------------------------------------------------------
 
 
@@ -1143,7 +1047,7 @@ def test_an_agent_that_never_reports_limits_is_not_listed() -> None:
     missing number is news.
     """
     profiles = tuple(ProfileId(name) for name in ("claude", "codex", "opencode", "cursor-agent"))
-    rows = limit_rows(
+    rows = agent_rows(
         (
             _account("claude", UsageWindow("5h", 9.0)),
             AgentLimits(ProfileId("codex"), absence=LimitsAbsence.NO_READING),
@@ -1153,7 +1057,7 @@ def test_an_agent_that_never_reports_limits_is_not_listed() -> None:
         profiles,
     )
 
-    assert [row.profile for row in rows] == ["claude", "codex"]
+    assert [row.account for row in rows] == ["claude", "codex"]
     assert rows[1].absence == NO_READING, "an agent that does report keeps its absence words"
 
 
@@ -1166,7 +1070,7 @@ def test_limit_rows_keep_a_profile_no_reader_mentioned_as_no_reading_yet() -> No
     (`NOT_REPORTED`) is left off the grid.
     """
     profiles = tuple(ProfileId(name) for name in ("claude", "codex", "opencode"))
-    rows = limit_rows(
+    rows = agent_rows(
         (
             _account("claude", UsageWindow("5h", 9.0)),
             AgentLimits(ProfileId("opencode"), absence=LimitsAbsence.NOT_REPORTED),
@@ -1174,7 +1078,7 @@ def test_limit_rows_keep_a_profile_no_reader_mentioned_as_no_reading_yet() -> No
         profiles,
     )
 
-    assert [row.profile for row in rows] == ["claude", "codex"]
+    assert [row.account for row in rows] == ["claude", "codex"]
     assert rows[1].windows == () and rows[1].absence == NO_READING
 
 
@@ -1185,7 +1089,7 @@ def test_an_agent_whose_read_failed_keeps_its_row_and_says_so() -> None:
     would hide a broken reader behind a provider that never had anything to say, which is the
     conflation DEC-061 exists to prevent.
     """
-    rows = limit_rows(
+    rows = agent_rows(
         (
             AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
             # What opencode's reader always files. Until 0.46.0 this entry was left out and the
@@ -1195,7 +1099,7 @@ def test_an_agent_whose_read_failed_keeps_its_row_and_says_so() -> None:
         (ProfileId("codex"), ProfileId("opencode")),
     )
 
-    assert [row.profile for row in rows] == ["codex"]
+    assert [row.account for row in rows] == ["codex"]
     assert rows[0].absence == UNREADABLE
 
 
@@ -1218,7 +1122,7 @@ def test_a_cursor_pool_is_placed_in_the_5h_column_and_the_other_pool_in_week() -
     one reset, because the pools are metered over the same month.
     """
     resets = datetime.now(UTC) + timedelta(days=4, hours=2)
-    (row,) = limit_rows((_account("cursor-agent", _cursor_month(resets), stale="Cursor API"),))
+    (row,) = agent_rows((_account("cursor-agent", _cursor_month(resets), stale="Cursor API"),))
 
     assert row.windows == (
         LimitWindow("5h", 62, "4d", name="Cursor"),
@@ -1229,7 +1133,7 @@ def test_a_cursor_pool_is_placed_in_the_5h_column_and_the_other_pool_in_week() -
 
 def test_a_pool_row_draws_no_total() -> None:
     """The total decides a stop (DEC-110); no surface draws it, so no cell carries it."""
-    (row,) = limit_rows((_account("cursor-agent", _cursor_month()),))
+    (row,) = agent_rows((_account("cursor-agent", _cursor_month()),))
 
     assert 70 not in [window.percent for window in row.windows]
 
@@ -1250,7 +1154,7 @@ def test_a_cycle_with_its_start_paces_both_pools_over_its_own_length() -> None:
     """The owner's ask of 2026-10-07: 25 days left of a 30-day cycle is 5 days in, so an even
     spend would stand at 17% today. Each pool carries that share and its own distance from it
     (DEC-117, superseding DEC-113's "no pace" and DEC-106's label-only duration)."""
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (
             _account(
                 "cursor-agent",
@@ -1267,7 +1171,7 @@ def test_a_cycle_with_its_start_paces_both_pools_over_its_own_length() -> None:
 
 def test_a_cycle_of_another_length_is_paced_over_that_length() -> None:
     """A 31-day cycle 10 days in is 32%, where a label table's 30 days would say 33%."""
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (
             _account(
                 "cursor-agent",
@@ -1282,7 +1186,7 @@ def test_a_cycle_of_another_length_is_paced_over_that_length() -> None:
 def test_a_month_without_its_start_has_no_pace() -> None:
     """No start, no length: the label `month` names no duration, and none is guessed."""
     resets = datetime.now(UTC) + timedelta(days=10)
-    (row,) = limit_rows((_account("cursor-agent", _cursor_month(resets)),))
+    (row,) = agent_rows((_account("cursor-agent", _cursor_month(resets)),))
 
     assert [(w.expected_percent, w.pace_delta) for w in row.windows] == [(None, None)] * 2
 
@@ -1290,7 +1194,7 @@ def test_a_month_without_its_start_has_no_pace() -> None:
 def test_a_stale_cycle_has_no_pace() -> None:
     window = _cycle(29.0, 2.0, left=timedelta(days=25), length=timedelta(days=30))
     stale = datetime.now(UTC) - timedelta(hours=8)
-    (row,) = limit_rows((_account("cursor-agent", window, observed=stale),))
+    (row,) = agent_rows((_account("cursor-agent", window, observed=stale),))
 
     assert [(w.expected_percent, w.pace_delta) for w in row.windows] == [(None, None)] * 2
 
@@ -1298,7 +1202,7 @@ def test_a_stale_cycle_has_no_pace() -> None:
 def test_the_pace_slot_is_the_week_or_a_pooled_rows_first_pool() -> None:
     """One `expected` / `vs pace` slot per row: the week for Claude and Codex, the Cursor pool
     for Cursor (the owner's pick, 2026-10-07). Nothing paced, nothing in the slot."""
-    claude, cursor, codex = limit_rows(
+    claude, codex, cursor = agent_rows(
         (
             _account(
                 "claude",
@@ -1325,14 +1229,14 @@ def test_a_five_hour_window_has_no_pace_even_with_its_start() -> None:
     anything. Held by a guard, not by no reader happening to give a 5h window a start."""
     resets = datetime.now(UTC) + timedelta(hours=2)
     window = UsageWindow("5h", 40.0, resets_at=resets, starts_at=resets - timedelta(hours=5))
-    (row,) = limit_rows((_account("claude", window),))
+    (row,) = agent_rows((_account("claude", window),))
 
     assert [(w.expected_percent, w.pace_delta) for w in row.windows] == [(None, None)]
 
 
 def test_no_pace_slot_for_a_stale_pooled_row_or_a_day_without_a_week() -> None:
     stale = datetime.now(UTC) - timedelta(hours=8)
-    pooled, daily = limit_rows(
+    daily, pooled = agent_rows(
         (
             _account(
                 "cursor-agent",
@@ -1350,7 +1254,7 @@ def test_no_pace_slot_for_a_stale_pooled_row_or_a_day_without_a_week() -> None:
 
 
 def test_a_row_is_pooled_only_when_limit_rows_placed_its_pools() -> None:
-    cursor, claude = limit_rows(
+    claude, cursor = agent_rows(
         (
             _account("cursor-agent", _cursor_month()),
             _account("claude", UsageWindow("week", 3.0)),
@@ -1362,12 +1266,20 @@ def test_a_row_is_pooled_only_when_limit_rows_placed_its_pools() -> None:
 
 def test_a_pool_window_beside_another_window_is_laid_out_by_kind() -> None:
     """Only a row whose one window is pooled is placed; no provider publishes the other shape."""
-    (row,) = limit_rows((_account("cursor-agent", UsageWindow("5h", 9.0), _cursor_month()),))
+    (row,) = agent_rows((_account("cursor-agent", UsageWindow("5h", 9.0), _cursor_month()),))
 
     assert [(w.label, w.percent, w.name) for w in row.windows] == [
         ("5h", 9, None),
         ("month", 70, None),
     ]
+
+
+def test_a_pooled_window_on_the_fixed_grid_keeps_its_total() -> None:
+    """Pools are cells only where the account declares named cells; the grid's columns are kinds."""
+    (row,) = agent_rows((_account("claude", _cursor_month()),))
+
+    assert [(w.label, w.percent, w.name) for w in row.windows] == [("month", 70, None)]
+    assert not is_pooled(row)
 
 
 def test_a_third_pool_follows_the_fixed_columns_under_its_own_name() -> None:
@@ -1380,7 +1292,7 @@ def test_a_third_pool_follows_the_fixed_columns_under_its_own_name() -> None:
             UsagePart("max", 30.0),
         ),
     )
-    (row,) = limit_rows((_account("cursor-agent", window),))
+    (row,) = agent_rows((_account("cursor-agent", window),))
 
     assert [(w.label, w.percent, w.name) for w in row.windows] == [
         ("5h", 10, "Cursor"),
@@ -1389,34 +1301,8 @@ def test_a_third_pool_follows_the_fixed_columns_under_its_own_name() -> None:
     ]
 
 
-def test_the_one_line_form_names_the_pools_rather_than_the_columns() -> None:
-    resets = datetime.now(UTC) + timedelta(days=4, hours=2)
-
-    assert limit_lines((_account("cursor-agent", _cursor_month(resets)),)) == (
-        "cursor-agent: Cursor 62% (resets in 4d) · other 18% (resets in 4d)",
-    )
-
-
-def test_a_cursor_row_switched_off_keeps_its_place_and_says_where_the_switch_is() -> None:
-    """`NOT_REPORTED` by the switch is not `NOT_REPORTED` by design: one flip would fill it."""
-    profiles = tuple(ProfileId(name) for name in ("claude", "opencode", "cursor-agent"))
-    rows = limit_rows(
-        (
-            _account("claude", UsageWindow("5h", 9.0)),
-            AgentLimits(ProfileId("opencode"), absence=LimitsAbsence.NOT_REPORTED),
-            AgentLimits(
-                ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
-            ),
-        ),
-        profiles,
-    )
-
-    assert [row.profile for row in rows] == ["claude", "cursor-agent"]
-    assert rows[1].windows == () and rows[1].absence == "off in Settings"
-
-
 def test_a_cursor_row_with_no_login_names_the_program_to_sign_in_to() -> None:
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (
             AgentLimits(
                 ProfileId("cursor-agent"),
@@ -1426,13 +1312,14 @@ def test_a_cursor_row_with_no_login_names_the_program_to_sign_in_to() -> None:
             ),
         ),
         (ProfileId("cursor-agent"),),
+        {"cursor-agent": "Grok"},
     )
 
-    assert row.absence == "sign in to cursor-agent"
+    assert row.absence == "sign in to grok"
 
 
 def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (AgentLimits(ProfileId("cursor-agent"), absence=LimitsAbsence.UNREADABLE),),
         (ProfileId("cursor-agent"),),
     )
@@ -1440,24 +1327,110 @@ def test_a_cursor_read_that_failed_without_a_note_is_still_unreadable() -> None:
     assert row.absence == UNREADABLE
 
 
-def test_a_cursor_row_switched_off_stays_out_of_the_block_the_bot_reads() -> None:
-    """With no profile set only agents that answered contribute; the switch does not change it."""
-    off = AgentLimits(
-        ProfileId("cursor-agent"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF
-    )
+@pytest.mark.parametrize(
+    ("said", "phrase"),
+    [
+        ({"note": LimitsNote.NO_KEY}, "no key found, set one in Settings"),
+        (
+            {"note": LimitsNote.KEY_REFUSED, "key_label": "OpenCode's key"},
+            "OpenCode's key was refused",
+        ),
+        ({"note": LimitsNote.KEY_REFUSED, "key_label": "own key"}, "own key was refused"),
+        ({"key_fault": KeyFileFault.LINK}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.NOT_OWNED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.SHARED}, "the key file is not private"),
+        ({"key_fault": KeyFileFault.UNREADABLE}, "the key file cannot be read"),
+    ],
+)
+def test_an_account_with_no_usable_key_says_which_way(said: dict, phrase: str) -> None:
+    account = AccountId("example")
+    reading = AccountLimits(account, absence=LimitsAbsence.UNREADABLE, **said)
 
-    assert limit_rows((off,)) == ()
-    assert limit_lines((off,)) == ()
+    (row,) = limit_rows([reading], [LimitAccountSetting(account, "Example", RowLayout.WINDOWS)])
+
+    assert row.absence == phrase
 
 
-def test_every_note_the_port_can_declare_has_cursor_wording_here() -> None:
+def test_every_note_is_either_no_row_or_a_phrase_of_its_own() -> None:
     """A note with no word would fall back to the bare absence and hide what would mend it."""
     for note in LimitsNote:
-        (row,) = limit_rows(
-            (AgentLimits(ProfileId("cursor-agent"), absence=LimitsAbsence.NO_READING, note=note),),
-            (ProfileId("cursor-agent"),),
+        rows = agent_rows(
+            (AgentLimits(ProfileId("cursor-agent"), absence=LimitsAbsence.NO_READING, note=note),)
         )
-        assert row.absence not in set(_ABSENCE_WORDS.values()), f"{note} has no wording"
+        if note is LimitsNote.OFF:
+            assert rows == ()
+        else:
+            assert rows[0].absence not in set(_ABSENCE_WORDS.values()), f"{note} has no wording"
+
+
+# --- which accounts have a row, and in what order (DEC-200) ---------------------------------
+
+
+_FILLED = (UsageWindow("5h", 9.0), UsageWindow("week", 20.0))
+
+
+def test_named_cell_rows_come_after_the_fixed_grid_whatever_was_read() -> None:
+    """Every mix of silent and filled rows is drawn in one order: red if a silent row moves."""
+    names = ("claude", "cursor-agent", "codex", "agy")
+    accounts = agent_accounts(names)
+    silences = (LimitsAbsence.NO_READING, LimitsAbsence.UNREADABLE, None)
+    for states in itertools.product((None, *silences), repeat=len(names)):
+        readings = tuple(
+            _account(name, *_FILLED)
+            if state is None
+            else AgentLimits(ProfileId(name), absence=state)
+            for name, state in zip(names, states, strict=True)
+        )
+        rows = limit_rows(map(agent_account, readings), accounts)
+        assert [row.account for row in rows] == ["claude", "codex", "agy", "cursor-agent"], states
+    assert [row.account for row in limit_rows((), accounts)][-1] == "cursor-agent"
+    assert [row.layout for row in rows] == [RowLayout.WINDOWS] * 3 + [RowLayout.CELLS]
+
+
+def test_an_account_whose_switch_is_off_has_no_row() -> None:
+    off = AgentLimits(ProfileId("claude"), absence=LimitsAbsence.NOT_REPORTED, note=LimitsNote.OFF)
+    rows = agent_rows((off, _account("codex", *_FILLED)))
+
+    assert [row.account for row in rows] == ["codex"]
+
+
+def test_a_reading_of_no_declared_account_has_no_row() -> None:
+    """Pi answers and declares no account: the accounts decide the rows, not the readings."""
+    rows = agent_rows((_account("claude", *_FILLED), _account("pi")), ("claude",))
+
+    assert [row.account for row in rows] == ["claude"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "windows", "nearer"),
+    [
+        ("claude", (("5h", 34.0), ("week", 48.0), ("month", 71.0)), "month"),
+        ("claude", (("month", 71.0), ("5h", 34.0), ("week", 48.0)), "month"),
+        ("claude", (("5h", 34.0), ("week", 71.0), ("month", 48.0)), None),
+        ("claude", (("5h", 34.0), ("week", 71.0), ("month", 71.4)), None),
+        ("claude", (("5h", 3.0), ("day", 60.0), ("month", 71.0)), "month"),
+        ("claude", (("month", 0.0),), "month"),
+        ("claude", (("5h", 34.0), ("week", 48.0)), None),
+        ("claude", (), None),
+        ("cursor-agent", (("free today", 31.0), ("tokens", 12.0), ("month", 71.0)), "month"),
+        ("cursor-agent", (("free today", 71.0), ("tokens", 12.0), ("month", 31.0)), None),
+    ],
+)
+def test_a_row_names_the_undrawn_window_nearest_its_limit(profile, windows, nearer) -> None:
+    """The columns hold two windows; a third is named only when it is the one to watch."""
+    (row,) = agent_rows((_account(profile, *(UsageWindow(*window) for window in windows)),))
+
+    assert (row.nearer.label if row.nearer else None) == nearer
+    assert [window.label for window in row.windows] == [label for label, _percent in windows]
+    if row.nearer is not None:
+        assert row.nearer not in column_cells(row.layout, row.windows)
+
+
+def test_a_third_pool_nearer_its_limit_is_named_for_its_pool() -> None:
+    pools = (UsagePart("a", 10.0, "Cursor"), UsagePart("other", 20.0), UsagePart("max", 30.0))
+    (row,) = agent_rows((_account("cursor-agent", UsageWindow("month", 50.0, parts=pools)),))
+
+    assert row.nearer is not None and row.nearer.name == "max"
 
 
 # --- weekly pace (DEC-106) ----------------------------------------------------------------
@@ -1465,7 +1438,7 @@ def test_every_note_the_port_can_declare_has_cursor_wording_here() -> None:
 
 def _paced(label: str, percent: float, resets_in: timedelta | None, **kwargs) -> LimitWindow:
     resets = None if resets_in is None else datetime.now(UTC) + resets_in
-    (row,) = limit_rows(
+    (row,) = agent_rows(
         (_account("claude", UsageWindow(label, percent, resets_at=resets), **kwargs),)
     )
     (window,) = row.windows
@@ -1990,7 +1963,7 @@ async def test_a_rollover_that_timed_out_on_a_hook_review_says_which_on_the_row(
 
 def test_a_row_carries_its_read_age_whether_or_not_it_is_stale() -> None:
     now = datetime.now(UTC)
-    live, stale, unread = limit_rows(
+    live, stale, unread = agent_rows(
         (
             _account("claude", UsageWindow("5h", 3.0), observed=now - timedelta(minutes=4)),
             _account("codex", UsageWindow("5h", 3.0), observed=now - timedelta(hours=3)),
@@ -2030,7 +2003,7 @@ def test_banked_keeps_the_inventory_grouping_order_and_counts_as_data() -> None:
         ),
         complete=False,
     )
-    (row,) = limit_rows((AgentLimits(ProfileId("codex"), (), inventory=inventory),))
+    (row,) = agent_rows((AgentLimits(ProfileId("codex"), (), inventory=inventory),))
 
     banked = row.banked
     assert banked is not None
@@ -2048,7 +2021,7 @@ def test_banked_keeps_the_inventory_grouping_order_and_counts_as_data() -> None:
 
 
 def test_banked_is_unavailable_only_for_a_provider_that_reports_inventories() -> None:
-    reports, silent = limit_rows(
+    reports, silent = agent_rows(
         (
             AgentLimits(
                 ProfileId("codex"), (UsageWindow("5h", 3.0),), reports_reset_inventory=True
@@ -2062,7 +2035,7 @@ def test_banked_is_unavailable_only_for_a_provider_that_reports_inventories() ->
 
 
 def test_the_summary_window_is_the_fullest_or_a_pooled_rows_first_pool() -> None:
-    claude, tie, cursor, silent = limit_rows(
+    claude, tie, silent, cursor = agent_rows(
         (
             _account("claude", UsageWindow("5h", 34.0), UsageWindow("week", 61.0)),
             _account("codex", UsageWindow("5h", 40.0), UsageWindow("week", 40.0)),
@@ -2084,7 +2057,7 @@ def test_the_summary_window_is_the_fullest_or_a_pooled_rows_first_pool() -> None
 
 
 def _summary_row(*windows: UsageWindow, observed: datetime | None = None):  # noqa: ANN202
-    (row,) = limit_rows((_account("codex", *windows, observed=observed),))
+    (row,) = agent_rows((_account("codex", *windows, observed=observed),))
     return row
 
 
@@ -2134,26 +2107,26 @@ def test_the_summary_sheds_its_countdown_first_and_its_label_second() -> None:
     )
 
     assert (SUMMARY_LONGEST_NAME, SUMMARY_SHORTEST_NAME) == (8, 6)
-    roomy = summary_fit(longest=8, fixed=20, reset=5, width=40)
+    roomy = summary_fit(longest=8, fixed=17, label=3, reset=5, width=40)
     assert (roomy.name_width, roomy.show_reset, roomy.show_label) == (8, True, True)
-    squeezed = summary_fit(longest=8, fixed=20, reset=5, width=32)
+    squeezed = summary_fit(longest=8, fixed=17, label=3, reset=5, width=32)
     assert (squeezed.name_width, squeezed.show_reset, squeezed.show_label) == (7, True, True)
-    no_reset = summary_fit(longest=8, fixed=20, reset=5, width=29)
+    no_reset = summary_fit(longest=8, fixed=17, label=3, reset=5, width=29)
     assert (no_reset.name_width, no_reset.show_reset, no_reset.show_label) == (8, False, True)
-    no_label = summary_fit(longest=8, fixed=20, reset=5, width=25)
+    no_label = summary_fit(longest=8, fixed=17, label=3, reset=5, width=25)
     assert (no_label.name_width, no_label.show_reset, no_label.show_label) == (6, False, False)
 
 
 def test_the_summary_labels_are_held_here() -> None:
     from remote_agents.application.session_views import (
-        SUMMARY_POOLED_LABEL,
+        SUMMARY_MONTH_LABEL,
         short_label,
         stacked_label,
     )
 
     assert (short_label("week"), short_label("day"), short_label("5h")) == ("wk", "1d", "5h")
     assert (stacked_label("week"), stacked_label("day")) == ("wk", "day")
-    assert SUMMARY_POOLED_LABEL == "mo"
+    assert SUMMARY_MONTH_LABEL == "mo"
 
 
 def test_both_renderers_ask_the_one_mark_function(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2173,3 +2146,74 @@ def test_both_renderers_ask_the_one_mark_function(monkeypatch: pytest.MonkeyPatc
 
     assert "※" in bot, bot
     assert "※" in console, console
+
+
+# --- counts and dollars -------------------------------------------------------------------
+
+
+def _figures_row(*figures: Count | Money, **about: object) -> LimitRow:
+    account = AccountId("counted")
+    reading = AccountLimits(account, figures=figures, **about)
+    (row,) = limit_rows([reading], [LimitAccountSetting(account, "Counted", RowLayout.CELLS)])
+    return row
+
+
+def test_a_count_is_a_window_that_also_says_what_was_counted() -> None:
+    resets = datetime.now(UTC) + timedelta(hours=4, minutes=1)
+    row = _figures_row(Count("free today", 312, 1000, resets, "free requests used today"))
+
+    (window,) = row.windows
+    assert (window.label, window.percent, window.resets_in) == ("free today", 31, "4h")
+    assert window.counted == "312 of 1,000 free requests used today · 688 left"
+    assert window.expected_percent is None and window.pace_delta is None
+    assert not is_pooled(row) and not row.silent and row.absence is None
+    assert row_cells(row) == (window, None)
+    assert summary_label(row, window) == "", "its words would take the countdown from every line"
+
+
+@pytest.mark.parametrize(
+    "used, limit, percent", [(0, 50, 0), (999, 1000, 99), (1000, 1000, 100), (1, 3, 33)]
+)
+def test_only_a_spent_count_is_full(used: int, limit: int, percent: int) -> None:
+    (window,) = _figures_row(Count("free today", used, limit, None)).windows
+
+    assert window.percent == percent
+    assert window.counted == f"{used:,} of {limit:,} free today · {limit - used:,} left"
+
+
+@pytest.mark.parametrize(
+    "spent, total, text, short, full",
+    [
+        (2.4, 10.0, "$7.60 left of $10", "$7.60 left", "$7.60 left of $10 · $2.40 spent"),
+        (2.4, None, "$2.40 spent", "$2.40 spent", "$2.40 spent"),
+        (0.0, 12.5, "$12.50 left of $12.50", "$12.50 left", "$12.50 left of $12.50 · $0.00 spent"),
+        (10.5, 10.0, "$0.00 left of $10", "$0.00 left", "$0.00 left of $10 · $10.50 spent"),
+        (10.0, 1510.0, "$1,500 left of $1,510", "$1,500 left", None),
+    ],
+)
+def test_dollars_say_what_is_left_of_a_total_and_else_what_was_spent(
+    spent: float, total: float | None, text: str, short: str, full: str | None
+) -> None:
+    row = _figures_row(Money("credit", spent, total))
+
+    (amount,) = row.amounts
+    assert (amount.label, amount.text, amount.short) == ("credit", text, short)
+    assert full is None or amount.full == full
+    assert not row.windows and not row.silent and row.absence is None
+    assert row_cells(row) == (None, amount), "it keeps the last column when no count was answered"
+
+
+@pytest.mark.parametrize(
+    "amount, said",
+    [(0.0, "$0.00"), (99.99, "$99.99"), (99.999, "$100"), (100.0, "$100"), (1234.5, "$1,234")],
+)
+def test_dollars_have_cents_below_a_hundred_alone(amount: float, said: str) -> None:
+    assert dollars(amount) == said
+
+
+def test_a_row_names_the_key_that_gave_its_figures_and_no_other() -> None:
+    assert _figures_row(Money("credit", 1.0, None), key_label="Pi's key").key == "Pi's key"
+    refused = _figures_row(
+        absence=LimitsAbsence.UNREADABLE, note=LimitsNote.KEY_REFUSED, key_label="Pi's key"
+    )
+    assert refused.key is None and refused.absence == "Pi's key was refused" and refused.silent

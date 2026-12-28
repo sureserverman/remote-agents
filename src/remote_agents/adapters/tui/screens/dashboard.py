@@ -1,8 +1,8 @@
 """The resting position: projects on the left, sessions and notifications on the right.
 
-Two screens live here. `ProjectsPaneScreen` is the projects position with the Launch-or-Resume
-chooser in front of the wizard — the console's **left pane** in its entirety, and the base the
-dashboard builds on. `DashboardScreen` is that plus the two right-hand regions, which is what
+Two screens live here. `ProjectsPaneScreen` is the projects position whose rows open a
+project's sessions — the console's **left pane** in its entirety, and the base the dashboard
+builds on. `DashboardScreen` is that plus the two right-hand regions, which is what
 a bare terminal running `remote-agents tui` still shows.
 
 `DashboardScreen` subclasses the projects picker rather than replacing it, so the filter,
@@ -26,9 +26,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
-from dataclasses import replace
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from datetime import datetime
+from functools import cached_property, partial
 
 from textual import events
 from textual.app import ComposeResult
@@ -41,7 +41,6 @@ from textual.timer import Timer
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
-from remote_agents.adapters.tui.model import _BACK, LaunchSelection
 from remote_agents.adapters.tui.rows import (
     layout_height,
     limit_rows_lines,
@@ -51,7 +50,6 @@ from remote_agents.adapters.tui.rows import (
 )
 from remote_agents.adapters.tui.screens.base import (
     AGE_TICK_SECONDS,
-    NEVER_EMPTY,
     ChoiceScreen,
     held_option_id,
     restore_highlight_by_id,
@@ -59,16 +57,17 @@ from remote_agents.adapters.tui.screens.base import (
     status_classes,
 )
 from remote_agents.adapters.tui.screens.feed import FeedRegion
-from remote_agents.adapters.tui.screens.launch import ProfilesScreen, ProjectsScreen
-from remote_agents.adapters.tui.screens.resume import advance_to_resume_profiles
+from remote_agents.adapters.tui.screens.launch import ProjectsScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.sessions import session_ages, sessions_title
 from remote_agents.adapters.tui.theme import status_bar_palette
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
-    host_remote_control_directions,
+    HostRemoteControlService,
+    first_profile,
+    host_remote_control_explanation,
     pair_available,
+    pairing_profile,
 )
-from remote_agents.application.project_catalog import CatalogProject
 
 # The same word this pane's reading has always used, kept under its old private name so the
 # rest of this module reads unchanged. It is defined in `application/` because the settings
@@ -86,10 +85,11 @@ from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
     RemoteControlDefault,
-    RemoteControlState,
 )
-from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence
+from remote_agents.ports.agent_usage import LimitsAbsence
 from remote_agents.ports.console import RemoteControlMark, RemoteControlTone, StatusBarPalette
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.limit_account import AccountLimits
 from remote_agents.ports.state_events import StoreChanged, Unsubscribe
 
 _LOG = logging.getLogger(__name__)
@@ -133,10 +133,16 @@ LIMITS_TITLE = "Limits"
 
 HOST_REMOTE_CONTROL_KEY = "h"
 
-#: The Settings row `HOST_REMOTE_CONTROL_KEY` opens: Codex Remote Control's, the row that draws
-#: what each direction costs and acts on its press. Defined here, beside the key, because the
-#: Settings screen imports from this module and not the reverse.
-HOST_SETTINGS_ROW = "settings:codex-remote-control"
+
+def host_settings_row(profile_id: ProfileId) -> str:
+    """The Settings row of one agent's switch for this computer, the row that draws what each
+    direction costs and acts on its press.
+
+    Defined here, beside the key that opens the first of them, because the Settings screen
+    imports from this module and not the reverse.
+    """
+    return f"settings:{profile_id}-remote-control"
+
 
 #: Pairing, on the same screen as the reading it depends on. `P` rather than `p` because
 #: the sessions pane advertises `p` for Projects, and a key the frame names for one subject
@@ -145,7 +151,7 @@ HOST_PAIR_KEY = "P"
 """`h` for *host*, which is the one thing that distinguishes this toggle from `m`.
 
 `m` on a session row toggles Remote Control for that pane; this toggles it for the machine.
-Sharing a letter across the two subjects is precisely the confusion `HOST_REMOTE_CONTROL_TITLE`
+Sharing a letter across the two subjects is precisely the confusion `HostRemoteControlSpec.title`
 names the provider to avoid, so they are deliberately different keys.
 
 Free on both screens that carry the line, which is not the same as being free everywhere:
@@ -266,15 +272,65 @@ _HOST_CONNECTION_EXPLANATIONS: dict[HostConnection, str] = {
 }
 
 
-def host_remote_control_line(status: HostRemoteControlStatus | None) -> str:
+def host_remote_control_line(status: HostRemoteControlStatus | None, title: str) -> str:
     """The one line about this machine's host Remote Control, where there is room for it.
 
     Module-level and named so the render can be asserted across all six connections without
     driving a Textual app to reach each one -- the same reason `remote_control_entries` is a
     function beside the screen that calls it rather than a method on it.
     """
-    word = _HOST_UNAVAILABLE if status is None else _HOST_CONNECTION_WORDS[status.connection]
-    return f"{HOST_REMOTE_CONTROL_TITLE} · {word}"
+    word = _HOST_UNAVAILABLE if status is None else _host_word(status)
+    return f"{title} · {word}"
+
+
+#: How long a pane waits for a switch's reading before it is drawn without it.
+HOST_READ_PATIENCE = 0.5
+
+
+class HostReads:
+    """The readings of this computer's switches in flight, one an agent.
+
+    Each runs its agent's own program, which can be slow. A pane is not painted before its first
+    load ends, so waiting for one would leave the whole console blank. `landed` is called for each
+    that ends after the wait did."""
+
+    def __init__(self, landed: Callable[[], None]) -> None:
+        self._landed = landed
+        self._running: dict[ProfileId, asyncio.Task[None]] = {}
+
+    async def run(
+        self,
+        reads: Mapping[ProfileId, Callable[[], Coroutine[object, object, None]]],
+        patience: float | None,
+    ) -> None:
+        """Start each read, unless its last one still runs, and wait `patience` for these, None for
+        as long as they take."""
+        for profile_id, read in reads.items():
+            if profile_id not in self._running:
+                task = asyncio.create_task(read())
+                self._running[profile_id] = task
+                task.add_done_callback(partial(self._ended, profile_id))
+        asked = {self._running[profile_id] for profile_id in reads}
+        if asked:
+            _, late = await asyncio.wait(asked, timeout=patience)
+            for task in late:
+                task.add_done_callback(lambda _task: self._landed())
+
+    def _ended(self, profile_id: ProfileId, _task: asyncio.Task[None]) -> None:
+        del self._running[profile_id]
+
+
+def _host_word(status: HostRemoteControlStatus) -> str:
+    """The word for a reading. One with a reason of its own is *unknown*: "unreachable" there would
+    be read as a computer that nobody can reach."""
+    if status.reason:
+        return "unknown"
+    return _HOST_CONNECTION_WORDS[status.connection]
+
+
+def host_explanation(status: HostRemoteControlStatus, spec: HostRemoteControlSpec) -> str:
+    """What a reading means, for the screens that have room for it."""
+    return host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
 
 
 #: How the console bar marks each host reading (R6). Only a live link is `on` and only an
@@ -287,36 +343,51 @@ _HOST_CONNECTION_TONES: dict[HostConnection, RemoteControlTone] = {
     HostConnection.ERRORED: RemoteControlTone.BROKEN,
 }
 
-#: How the console bar marks Claude's stored default. `Claude's default` is not `off`
+#: How the console bar marks a stored default. `Claude's default` is not `off`
 #: (`REMOTE_CONTROL_DEFAULT_LABELS` says why), so it is `?`.
-_CLAUDE_DEFAULT_TONES: dict[RemoteControlDefault, RemoteControlTone] = {
+_STORED_DEFAULT_TONES: dict[RemoteControlDefault, RemoteControlTone] = {
     RemoteControlDefault.ON: RemoteControlTone.ON,
     RemoteControlDefault.OFF: RemoteControlTone.OFF,
 }
 
 
-def remote_control_marks(
-    host: HostRemoteControlStatus | None, claude: RemoteControlDefault | None
-) -> tuple[RemoteControlMark, ...]:
-    """The two Remote Control readings as the console bar draws them: `claude …  · codex …`.
+def _host_mark(profile_id: ProfileId, host: HostRemoteControlStatus | None) -> RemoteControlMark:
+    if host is None:
+        return RemoteControlMark(str(profile_id), _HOST_UNAVAILABLE, RemoteControlTone.UNKNOWN)
+    return RemoteControlMark(
+        str(profile_id),
+        _host_word(host),
+        _HOST_CONNECTION_TONES.get(host.connection, RemoteControlTone.UNKNOWN),
+    )
 
-    The words are the ones the pane's own lines end in -- `remote_control_default_word` and
+
+def _default_mark(profile_id: ProfileId, stored: RemoteControlDefault | None) -> RemoteControlMark:
+    tone = RemoteControlTone.UNKNOWN
+    if stored is not None:
+        tone = _STORED_DEFAULT_TONES.get(stored, tone)
+    return RemoteControlMark(str(profile_id), remote_control_default_word(stored), tone)
+
+
+def remote_control_marks(
+    hosts: Mapping[ProfileId, HostRemoteControlStatus | None],
+    defaults: Mapping[ProfileId, RemoteControlDefault | None],
+) -> tuple[RemoteControlMark, ...]:
+    """The declared Remote Control readings as the console bar draws them: `claude … · codex …`.
+
+    One mark for each agent, the stored defaults first and then the switches of this computer. An
+    agent that declares both is marked by its switch, unless its default is on: sessions that
+    start connected can be reached with the switch off, so "off" would be false. The words are
+    the ones the pane's own lines end in -- `remote_control_default_word` and
     `_HOST_CONNECTION_WORDS` -- so the bar and the pane cannot disagree (DEC-084/DEC-085).
     """
-    host_word = _HOST_UNAVAILABLE if host is None else _HOST_CONNECTION_WORDS[host.connection]
-    host_tone = (
-        RemoteControlTone.UNKNOWN
-        if host is None
-        else _HOST_CONNECTION_TONES.get(host.connection, RemoteControlTone.UNKNOWN)
-    )
-    claude_tone = (
-        RemoteControlTone.UNKNOWN
-        if claude is None
-        else _CLAUDE_DEFAULT_TONES.get(claude, RemoteControlTone.UNKNOWN)
-    )
     return (
-        RemoteControlMark("claude", remote_control_default_word(claude), claude_tone),
-        RemoteControlMark("codex", host_word, host_tone),
+        *(_default_mark(agent, value) for agent, value in defaults.items() if agent not in hosts),
+        *(
+            _default_mark(agent, RemoteControlDefault.ON)
+            if defaults.get(agent) is RemoteControlDefault.ON
+            else _host_mark(agent, status)
+            for agent, status in hosts.items()
+        ),
     )
 
 
@@ -360,7 +431,7 @@ DASHBOARD_HINT = "enter open · d detail · / filter · o order"
 class _RightColumn(Vertical):
     """The dashboard's right column, which redraws the limits region when its own size changes.
 
-    The region picks its layout from this column's height (R14, `_limits_are_compact`), and
+    The region picks its layout from this column's height (R14, `_limits_room`), and
     the column can change height with no terminal resize: after one, the status line above it
     still holds the text it was padded to for the old width, wraps to two rows for a layout
     pass, and only then settles back to one. Deciding once, on the terminal's resize, kept the
@@ -402,7 +473,18 @@ class LimitsRegion:
     _remote_control_lock: asyncio.Lock | None = None
     #: The readings the rows were last built from, so their ages can be re-rendered without a
     #: read (`_tick_limit_ages`); `None` until a read succeeds.
-    _limit_entries: tuple[AgentLimits, ...] | None = None
+    _limit_entries: tuple[AccountLimits, ...] | None = None
+
+    @cached_property
+    def _host_statuses(self) -> dict[ProfileId, HostRemoteControlStatus | None]:
+        """The last reading of each switch of this computer. One with none reads *unavailable*:
+        before the first read there is nothing this surface can honestly claim about it."""
+        return {}
+
+    @cached_property
+    def _stored_defaults(self) -> dict[ProfileId, RemoteControlDefault | None]:
+        """The last reading of each stored default, on the same terms."""
+        return {}
 
     def _publish_remote_control(self) -> None:
         """Give the bar the readings this pane draws, in the active theme's colours.
@@ -415,7 +497,7 @@ class LimitsRegion:
             return
         if self.services.console_publish_remote_control is None:
             return
-        marks = remote_control_marks(self._host_status, self._claude_default)
+        marks = self._remote_control_marks()
         wanted = (marks, status_bar_palette(self.app.current_theme))
         if wanted == self._remote_control_wanted:
             return
@@ -480,9 +562,9 @@ class LimitsRegion:
         redraw happens once, after all three, so a pane never flickers between one fact and
         three.
         """
-        await self._reload_host_remote_control()
-        await self._reload_claude_remote_control_default()
-        reader = self.services.backend.limits
+        await self._reload_host_remote_controls()
+        await self._reload_remote_control_defaults()
+        reader = self.services.backend.account_limits
         if reader is not None:
             try:
                 entries = await reader()
@@ -498,16 +580,15 @@ class LimitsRegion:
                     # is most concerned to keep apart: one resolves itself and one needs a
                     # person. Narrow on purpose -- the moment any real figure has been drawn,
                     # the stale-not-wrong contract takes over again and this branch is dead.
-                    self._limit_rows = limit_rows(
+                    self._limit_rows = self._rows_of(
                         tuple(
-                            AgentLimits(profile, absence=LimitsAbsence.UNREADABLE)
-                            for profile in self._agent_profiles()
-                        ),
-                        self._agent_profiles(),
+                            AccountLimits(account, absence=LimitsAbsence.UNREADABLE)
+                            for account in self.services.backend.limit_accounts
+                        )
                     )
             else:
                 self._limit_entries = tuple(entries)
-                self._limit_rows = limit_rows(self._limit_entries, self._agent_profiles())
+                self._limit_rows = self._rows_of(self._limit_entries)
                 # Only a read that succeeded dates the figures (R5): a reload that raises
                 # leaves the drawn figures and, with them, the time they were read.
                 self._limits_read_at = _read_clock()
@@ -529,19 +610,8 @@ class LimitsRegion:
         """
         return (Option(NO_LIMITS, id=_EMPTY_LIMITS_ROW, disabled=True),)
 
-    def _agent_profiles(self) -> tuple[ProfileId, ...]:
-        """Every agent this host offers, which is what the grid's rows are.
-
-        Read off the surface's own profile narrowing rather than from the readings, so the
-        table's shape is a property of the host and not of what the providers happened to
-        publish this minute. An agent that answered nothing keeps its row and says which
-        silence it is (DEC-061); the pane loses its grid only on a host offering no agents at
-        all, which is the empty state DEC-009 requires it to declare.
-        """
-        return tuple(ProfileId(profile.profile_id) for profile in self.services.profiles)
-
-    async def _reload_host_remote_control(self) -> None:
-        """Re-read this machine's host Remote Control, or leave the last reading drawn.
+    async def _reload_host_remote_controls(self) -> None:
+        """Re-read each switch of this computer, or leave its last reading drawn.
 
         `HostRemoteControlService.status()` answers a reading rather than raising -- a boundary
         that would not answer *is* UNREACHABLE -- so the `except` here is for the shapes it
@@ -550,57 +620,77 @@ class LimitsRegion:
         wrong, and a background read having a bad moment must never blank a line the owner is
         reading.
         """
-        control = self.services.backend.host_remote_control
-        if control is None:
-            # A declared absence, not a failure (DEC-061). Left as `None` so the line says
-            # "unavailable" rather than keeping a reading from a capability that is gone.
-            self._host_status = None
-            return
-        try:
-            self._host_status = await control.status()
-        except Exception:
-            _LOG.exception("this host's Remote Control could not be read")
+        switches = self.services.backend.host_remote_controls
+        await self._read_host_remote_controls(switches, HOST_READ_PATIENCE)
 
-    def show_host_remote_control(self, status: HostRemoteControlStatus | None) -> None:
+    async def _read_host_remote_controls(
+        self, switches: Mapping[ProfileId, HostRemoteControlService], patience: float | None
+    ) -> None:
+        reads = {
+            profile_id: partial(self._read_host_remote_control, profile_id, switch)
+            for profile_id, switch in switches.items()
+        }
+        await self._host_reads.run(reads, patience)
+
+    async def _read_host_remote_control(
+        self, profile_id: ProfileId, switch: HostRemoteControlService
+    ) -> None:
+        try:
+            self._host_statuses[profile_id] = await switch.status()
+        except Exception:
+            _LOG.exception("%s could not be read", switch.spec.title)
+
+    @cached_property
+    def _host_reads(self) -> HostReads:
+        return HostReads(self._draw_late_reading)
+
+    def _draw_late_reading(self) -> None:
+        if self.is_attached and self.showing:
+            self._draw_limits()
+
+    def show_host_remote_control(
+        self, profile_id: ProfileId, status: HostRemoteControlStatus | None
+    ) -> None:
         """Draw a reading this region did not read itself.
 
         The one caller is `RemoteAgentsTui.set_host_remote_control`, which has just been
         handed the daemon's own reading of the change it made. Named rather than reaching
-        into `_host_status` from the app, so the pane's one write path is a method the pane
+        into `_host_statuses` from the app, so the pane's one write path is a method the pane
         declares instead of an attribute a caller happens to know about.
         """
-        self._host_status = status
+        self._host_statuses[profile_id] = status
         self._draw_limits()
 
-    async def _reload_claude_remote_control_default(self) -> None:
-        """Re-read Claude's stored Remote Control default, or leave the last reading drawn.
+    async def _reload_remote_control_defaults(self) -> None:
+        """Re-read each stored Remote Control default, or leave its last reading drawn.
 
         The third read, and the one whose subject is an *intention* rather than an observation:
-        the host line says what the machine's daemon is doing now, this one says what the next
-        `claude` pane will come up as. Neither can answer for the other, which is why the pane
-        carries both lines and reads both capabilities.
+        a host line says what the machine's daemon is doing now, this one says what the agent's
+        next pane will come up as. Neither can answer for the other, which is why both are read.
 
-        The port promises never to raise for a read -- every way a settings file can be
-        unreadable resolves to `PROVIDER_DEFAULT` -- so the `except` here is for the shapes it
-        cannot promise about (a composition wiring something else, a cancelled read), and it
-        keeps the pane's contract rather than inventing one: what is drawn is stale, not wrong.
-        Clearing the reading on a failure would be worse than useless here, because the row it
-        would repaint says *unavailable*, which states that no Claude provider is wired at all.
+        A read that raises leaves a stale word, not a wrong one, but for a default kept in our
+        `config.toml`: no session starts connected while that file cannot be read, so an "on" kept
+        on the bar would be wrong, and the reading is dropped.
         """
-        # The pane carries one stored-default line, Claude's: the first declared default in
-        # registry order, and the only one any vertical declares (ARCH-10).
-        setting = next(iter(self.services.backend.remote_control_defaults.values()), None)
-        if setting is None:
-            # A declared absence, not a failure (DEC-061). Left as `None` so the line says
-            # "unavailable" rather than keeping a reading from a capability that is gone.
-            self._claude_default = None
-            return
-        try:
-            self._claude_default = await setting.port.read()
-        except Exception:
-            _LOG.exception("Claude's stored Remote Control default could not be read")
+        for profile_id, setting in self.services.backend.remote_control_defaults.items():
+            try:
+                self._stored_defaults[profile_id] = await setting.port.read()
+            except Exception as error:
+                if setting.spec.config_key is not None:
+                    self._stored_defaults[profile_id] = None
+                _LOG.warning("%s's stored default could not be read: %s", setting.title, error)
 
-    def show_claude_remote_control_default(self, value: RemoteControlDefault | None) -> None:
+    def _remote_control_marks(self) -> tuple[RemoteControlMark, ...]:
+        """The bar's marks: one for each declared switch and default, read or not yet."""
+        backend = self.services.backend
+        return remote_control_marks(
+            {agent: self._host_statuses.get(agent) for agent in backend.host_remote_controls},
+            {agent: self._stored_defaults.get(agent) for agent in backend.remote_control_defaults},
+        )
+
+    def show_remote_control_default(
+        self, profile_id: ProfileId, value: RemoteControlDefault | None
+    ) -> None:
         """Draw a stored default this region did not read itself.
 
         Shaped after `show_host_remote_control` above, and **it has no production caller today**
@@ -628,34 +718,30 @@ class LimitsRegion:
         through. If sub-plan 03's console leaves no such position, the honest change is to
         delete this and its test rather than to keep explaining it.
         """
-        self._claude_default = value
+        self._stored_defaults[profile_id] = value
         self._draw_limits()
 
     #: The last successful read, so a resize can re-measure without a provider sweep.
     _limit_rows: tuple[LimitRow, ...] = ()
 
-    #: The last reading of the host toggle. `None` is both "not read yet" and "no capability
-    #: wired", which the line renders identically and on purpose: before the first read there
-    #: is nothing this surface can honestly claim about the machine either.
-    _host_status: HostRemoteControlStatus | None = None
-
-    #: The last reading of Claude's stored default. `None` is both "not read yet" and "no
-    #: capability wired", which the line renders identically and on purpose, exactly as
-    #: `_host_status` does: before the first read there is nothing this surface can honestly
-    #: claim about what the next pane will come up as either.
-    _claude_default: RemoteControlDefault | None = None
-
     #: When the figures drawn were last read successfully, as `HH:MM` in local time. `None`
     #: until a read has succeeded, which is also what a host with no limits reader stays at.
     _limits_read_at: str | None = None
 
-    #: The profile whose row is open (R12), or `None`. One row at a time, held here so a redraw
+    #: The account whose row is open (R12), or `None`. One row at a time, held here so a redraw
     #: -- the sixty-second reload, a resize -- keeps it open.
     _expanded: str | None = None
 
     #: A row to put the cursor on at the next draw, when the one it was on has gone (a closed
     #: block's line). Consumed by that draw.
     _limits_cursor: str | None = None
+    #: Whether the region is too short for the stacked rows (R14), as the last draw decided.
+    _compact: bool = False
+    #: Whether a draw for a pane with no width yet has asked for its one draw more.
+    _asked_again: bool = False
+
+    def _rows_of(self, entries: tuple[AccountLimits, ...]) -> tuple[LimitRow, ...]:
+        return limit_rows(entries, self.services.backend.limit_accounts.values())
 
     def _tick_limit_ages(self) -> None:
         """Rebuild the rows from the readings last read, and redraw them if their words changed.
@@ -667,7 +753,7 @@ class LimitsRegion:
         """
         if self._limit_entries is None:
             return
-        rows = limit_rows(self._limit_entries, self._agent_profiles())
+        rows = self._rows_of(self._limit_entries)
         if rows != self._limit_rows:
             self._limit_rows = rows
             self._draw_limits()
@@ -690,6 +776,10 @@ class LimitsRegion:
             return
         pane = found.first(OptionList)
         held_id, self._limits_cursor = self._limits_cursor or held_option_id(pane), None
+        # As if no scroll bar were there. Whether one comes is worked out below from the rows the
+        # region can have, never read off the pane: a draw that follows the bar it caused itself
+        # can go on for ever.
+        width = row_width(pane) + pane.scrollbar_size_vertical
         pane.clear_options()
         self._redraw_header()
         rows = self._limit_rows
@@ -708,24 +798,29 @@ class LimitsRegion:
             pane.add_option(Option(NO_LIMITS, id=_EMPTY_LIMITS_ROW, disabled=True))
             _fit_to_content(pane, (Content(NO_LIMITS),), on_measured=self._fit_own_pane)
             return
-        width = row_width(pane)
         if width <= 0:
             # Drawn inside `populate`, before the pane has been laid out: the lines are built
             # for an unknown width now and rebuilt for the real one after the first refresh --
-            # the same deferral `_fit_to_content` makes for its measurement.
-            pane.call_after_refresh(self._draw_limits)
-        if self._expanded not in {row.profile for row in rows if openable(row)}:
+            # the same deferral `_fit_to_content` makes for its measurement. Once: a pane that
+            # still has no width is drawn when it is resized, not at every refresh until then.
+            if not self._asked_again:
+                self._asked_again = True
+                pane.call_after_refresh(self._draw_limits)
+        else:
+            self._asked_again = False
+        if self._expanded not in {row.account for row in rows if openable(row)}:
             self._expanded = None
-        lines = limit_rows_lines(
-            rows,
-            width or None,
-            expanded=self._expanded,
-            compact=self._limits_are_compact(pane, rows, width),
-        )
+        room = self._limits_room(pane) if width > 0 else None
+        if room is not None:
+            self._compact = room < layout_height(rows, width)
+        lay = partial(limit_rows_lines, rows, expanded=self._expanded, compact=self._compact)
+        lines = lay(width or None)
+        if room is not None and room < len(lines):  # a scroll bar will cover the last cells
+            lines = lay(max(width - pane.styles.scrollbar_size_vertical, 1))
         for index, line in enumerate(lines):
-            if line.profile is not None:
-                # An agent's first line, when it has a reading or an inventory: Enter opens it.
-                option = Option(line.content, id=f"{_LIMITS_OPEN_PREFIX}{line.profile}")
+            if line.account is not None:
+                # An account's first line, when it has a reading or an inventory: Enter opens it.
+                option = Option(line.content, id=f"{_LIMITS_OPEN_PREFIX}{line.account}")
             elif line.block is not None:
                 option = Option(line.content, id=f"{_LIMITS_BLOCK_PREFIX}{line.block}:{index}")
             else:
@@ -744,15 +839,19 @@ class LimitsRegion:
         self.set_pane_subtitle(pane, read)
         _fit_to_content(pane, [line.content for line in lines], on_measured=self._fit_own_pane)
 
-    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """Whether this region is too short for the stacked rows (R14). Never, by default."""
-        return False
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """The most lines this region can show without scrolling. `None`: not known.
+
+        Never what the pane is drawn at, which `_fit_to_content` sets from the very lines this
+        decides, so that no answer can flip between draws.
+        """
+        return None
 
     def _redraw_header(self) -> None:
         """Nothing: only bare `tui`'s dashboard has a header to put the Remote Control words in."""
 
     async def open_limits_row(self, key: str) -> None:
-        """Enter on an agent's line opens its row, or closes it if it is the one open (R12).
+        """Enter on an account's line opens its row, or closes it if it is the one open (R12).
 
         Opening mutates nothing -- it only draws what the row already holds -- so it needs no
         confirmation, busy interlock or policy, which is the reason `LimitsPaneScreen` can still
@@ -762,12 +861,12 @@ class LimitsRegion:
         """
         if key.startswith(_LIMITS_BLOCK_PREFIX):
             # Enter on a line of the open block closes its row, and the cursor goes back to it.
-            profile = key.removeprefix(_LIMITS_BLOCK_PREFIX).rsplit(":", 1)[0]
+            account = key.removeprefix(_LIMITS_BLOCK_PREFIX).rsplit(":", 1)[0]
             self._expanded = None
-            self._limits_cursor = f"{_LIMITS_OPEN_PREFIX}{profile}"
+            self._limits_cursor = f"{_LIMITS_OPEN_PREFIX}{account}"
         else:
-            profile = key.removeprefix(_LIMITS_OPEN_PREFIX)
-            self._expanded = None if self._expanded == profile else profile
+            account = key.removeprefix(_LIMITS_OPEN_PREFIX)
+            self._expanded = None if self._expanded == account else account
         self._draw_limits()
 
     def _fit_own_pane(self, height: int) -> None:
@@ -779,11 +878,10 @@ class LimitsRegion:
 
 
 class ProjectsPaneScreen(ProjectsScreen):
-    """The projects position with the chooser in front of the wizard — the console's left pane.
+    """The projects position that opens a project on its sessions — the console's left pane.
 
-    The projects picker on its own sends a chosen project straight into the agent list. This
-    screen is the one that asks the Launch-or-Resume question first (DEC-033: navigation over
-    flows both surfaces already have, never a new wizard step), and it exists as its own class
+    `ProjectsScreen` draws the list and leaves what choosing one does to its subclass. This
+    screen opens the project's sessions (master OD-36), and it exists as its own class
     because two surfaces need exactly that behavior: the console's **left pane**, which is its
     whole content, and the combined dashboard, which adds the two right-hand regions on top.
 
@@ -875,10 +973,10 @@ class ProjectsPaneScreen(ProjectsScreen):
     read_failure_route = "Ctrl+R re-reads this screen."
 
     async def choose(self, key: str) -> None:
-        """A project row opens the chooser.
+        """A project row opens the project's sessions.
 
-        The selection is deliberately not touched here: only Launch commits to a fresh one, so
-        backing out of the chooser must leave nothing behind. Opening is not a stop, so the
+        The selection is deliberately not touched here: only New session commits to a fresh one,
+        so backing out of that screen must leave nothing behind. Opening is not a stop, so the
         resting-cursor discipline (DEC-007) is untouched — no row here mutates anything.
         """
         project = next((item for item in self.tui.catalogue if item.opaque_id == key), None)
@@ -887,7 +985,7 @@ class ProjectsPaneScreen(ProjectsScreen):
                 "That project is no longer available. Refresh and try again.", severity="warning"
             )
             return
-        await self.advance_to(ProjectChooserScreen(project))
+        await self.advance_to(ProjectSessionsScreen(project))
 
 
 class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
@@ -975,18 +1073,21 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
     def __init__(self) -> None:
         super().__init__()
         self._timer = None
+        #: The most rows tmux can give this pane, as its last fit answered. `None`: not known.
+        self._most_rows: int | None = None
 
-    def _fit_own_pane(self, height: int) -> None:
-        """Ask tmux for exactly the rows this pane draws (the console facelift's cell budget).
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """What tmux can give this pane, less its border and the rows beside the list.
 
-        The list's measured height, plus any other row the body shows (normally none: the
-        status, hint and filter are hidden here). Asked only when it differs from the pane's
-        height now, so the resize this causes, which redraws and re-measures, asks nothing
-        the second time round.
+        On an 80 by 24 console the stacked rows of four agents already took all but one row of
+        the feed, and five did not fit even so. One line per agent leaves the feed the rest.
         """
-        fit = self.services.console_fit_pane
-        if fit is None or not self.showing:
-            return
+        if self._most_rows is None:
+            return None
+        return self._most_rows - pane.gutter.height - self._rows_beside()
+
+    def _rows_beside(self) -> int:
+        """The rows of this pane beside its list: normally none, or the border of the body."""
         body = self.query_one("#body")
         others = sum(
             child.outer_size.height
@@ -994,11 +1095,32 @@ class LimitsPaneScreen(LimitsRegion, ChoiceScreen):
             if child.display and child.id != "limits-pane"
         )
         # Plus the frame's own border when the body carries it (`framed`).
-        wanted = height + others + body.gutter.height
-        if wanted != self.app.size.height:
+        return others + body.gutter.height
+
+    async def _fit(self, wanted: int) -> None:
+        fit = self.services.console_fit_pane
+        assert fit is not None
+        most = await fit(wanted)
+        if most is not None and most != self._most_rows:
+            self._most_rows = most
+            self._draw_limits()
+
+    def _fit_own_pane(self, height: int) -> None:
+        """Ask tmux for exactly the rows this pane draws (the console facelift's cell budget).
+
+        The list's measured height, plus any other row the body shows (normally none: the
+        status, hint and filter are hidden here). Asked only when it differs from the pane's
+        height now, so the resize this causes, which redraws and re-measures, asks nothing
+        the second time round. A compact pane asks at every draw: a taller window may have given
+        its rows to the panes beside this one, and only tmux knows.
+        """
+        if self.services.console_fit_pane is None or not self.showing:
+            return
+        wanted = height + self._rows_beside()
+        if wanted != self.app.size.height or self._compact:
             # Not exclusive (DEC-008 forbids a worker cancelling one in flight): a repeated fit
             # asks for the same rows, and tmux answers it the same way.
-            self.run_worker(fit(wanted), group="fit-pane", exit_on_error=False)
+            self.run_worker(self._fit(wanted), group="fit-pane", exit_on_error=False)
 
     def compose(self) -> ComposeResult:
         """The base body with the limits list in place of the list; same ids, no app chrome.
@@ -1123,17 +1245,14 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # key only means something while the sessions pane holds a highlighted row — the
         # sessions pane's border title advertises it instead, where it is true.
         Binding("d", "session_detail", "Session detail", show=False),
-        # The way to the host toggle: it opens Settings on the Codex row, which says what each
-        # direction costs and acts on its press. Hidden for the same reason `d` is, and
-        # labelled from the application's title rather than spelled here: the two Remote
-        # Controls share one vocabulary by identity, not by agreement (DEC-007).
-        Binding(
-            HOST_REMOTE_CONTROL_KEY, "host_remote_control", HOST_REMOTE_CONTROL_TITLE, show=False
-        ),
+        # The way to the switches of this computer: it opens Settings on the first of their rows,
+        # which says what each direction costs and acts on its press. Hidden for the reason `d`
+        # is, and it names no agent, since which ones have a switch is theirs to declare.
+        Binding(HOST_REMOTE_CONTROL_KEY, "host_remote_control", "Remote Control", show=False),
         # Pairing, hidden for the same reason and offered only where the policy says a code
         # could pair anything -- the key exists on the screen, the availability is checked
         # when it is pressed.
-        Binding(HOST_PAIR_KEY, "host_pair", f"{HOST_REMOTE_CONTROL_TITLE} pairing", show=False),
+        Binding(HOST_PAIR_KEY, "host_pair", "Remote Control pairing", show=False),
         # Settings, reached from the resting position because its two rows are facts about this
         # machine rather than about a highlighted row. Hidden for the reason the three above
         # are: the footer is shared with every inherited binding, and six more entries would
@@ -1226,25 +1345,17 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._drawn_header = header.plain
         self.set_status(header, hint=hint)
 
-    def _limits_are_compact(self, pane: OptionList, rows: tuple[LimitRow, ...], width: int) -> bool:
-        """R14: whether this region has fewer rows than the layout its width selects needs.
-
-        The region's room is what its own CSS caps the pane at (`max-height`, a share of the
-        right column), less the pane's border -- not what the pane is drawn at, which
-        `_fit_to_content` sets from the very content this decides, so the answer cannot flip
-        between draws. Unknown before the first layout, and then the layout the width selects is
-        drawn.
-        The console's own pane never asks: it sizes itself to what it draws.
-        """
+    def _limits_room(self, pane: OptionList) -> int | None:
+        """R14: what the region's own CSS caps the pane at (`max-height`, a share of the right
+        column), less the pane's border. Unknown before the first layout."""
         cap = pane.styles.max_height
         right = self.query("#dashboard-right")
-        if cap is None or not right or width <= 0:
-            return False
+        if cap is None or not right:
+            return None
         room = right.first().content_size
         if room.height <= 0:
-            return False
-        available = int(cap.resolve(room, room)) - pane.gutter.height
-        return available < layout_height(rows, width)
+            return None
+        return int(cap.resolve(room, room)) - pane.gutter.height
 
     def _header_content(self, counts: Content | str) -> Content:
         """R15: the running count, with this machine's Remote Control words beside it.
@@ -1258,7 +1369,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         base = Content(counts) if isinstance(counts, str) else counts
         if self.services.console_hosted:
             return base
-        marks = remote_control_marks(self._host_status, self._claude_default)
+        marks = self._remote_control_marks()
+        if not marks:
+            return base
         tones = {
             RemoteControlTone.ON: "$success",
             RemoteControlTone.BROKEN: "$error",
@@ -1303,7 +1416,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         if not self.showing:
             return
         self._draw_session_rows(self._session_records)
-        self._draw_limits()
+        self._draw_limits()  # and the header with it
         self.redraw_feed()
 
     def compose(self) -> ComposeResult:
@@ -1367,7 +1480,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         console's left pane rather than copied into it.
         """
         if key.startswith(_SESSION_KEY_PREFIX):
-            await self.tui._open_or_leave(key.removeprefix(_SESSION_KEY_PREFIX))
+            await self.tui.open_session(key.removeprefix(_SESSION_KEY_PREFIX))
             return
         if key.startswith((_LIMITS_OPEN_PREFIX, _LIMITS_BLOCK_PREFIX)):
             await self.open_limits_row(key)
@@ -1472,40 +1585,35 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         The code is never returned from here, never announced, and never stored. It exists on
         the modal for as long as the modal is on screen and nowhere else (DEC-013).
         """
-        if self.tui.busy or self.services.backend.host_remote_control is None:
+        switches = self.services.backend.host_remote_controls
+        profile_id = pairing_profile(switches)
+        if self.tui.busy or profile_id is None:
             return
         async with self.holding_the_guard():
-            await self._reload_host_remote_control()
+            # Its own reading, and to its end: a code is not minted on what was drawn before.
+            await self._read_host_remote_controls({profile_id: switches[profile_id]}, None)
             if not self.showing:
                 return
             self._draw_limits()
-            if not self.host_pair_offered(self._host_status):
+            status = self._host_statuses.get(profile_id)
+            if not self.host_pair_offered(status):
                 self.announce(
-                    f"{host_remote_control_line(self._host_status)}. "
+                    f"{host_remote_control_line(status, switches[profile_id].spec.title)}. "
                     "Pairing needs a live connection to pair to.",
                     severity="warning",
                 )
                 return
-        await self.tui.pair_host_remote_control(self)
-
-    def host_directions_offered(
-        self, status: HostRemoteControlStatus | None
-    ) -> tuple[RemoteControlState, ...]:
-        """Which directions this screen will act on for `status`.
-
-        The policy's answer, returned rather than re-derived, and consulted by the real key
-        path below so the two cannot disagree. It exists as a method because the terminal's
-        directions live in what the key is willing to do rather than in a keyboard a parity
-        test could scrape -- the bot has buttons to read; this is its equal.
-        """
-        return host_remote_control_directions(status)
+        await self.tui.pair_host_remote_control(profile_id, self)
 
     def host_pair_offered(self, status: HostRemoteControlStatus | None) -> bool:
         """Whether this screen will mint a code for `status`. Same reason as above."""
-        return pair_available(status)
+        switches = self.services.backend.host_remote_controls
+        profile_id = pairing_profile(switches)
+        return profile_id is not None and pair_available(status, switches[profile_id].spec)
 
     async def open_host_remote_control(self) -> None:
-        """Open Settings with the cursor on the Codex row; the press that acts is made there.
+        """Open Settings with the cursor on the first switch of this computer; the press that acts
+        is made there.
 
         **The key used to act from here, and it cannot any more** (DEC-169). The toggle
         restarts the Codex daemon, so running Codex sessions lose the conversation they are in,
@@ -1513,14 +1621,15 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         screen has no room for it -- R15 took Remote Control's lines off it, and its bar draws
         a mark, not words -- so a key acting here would act with nothing on screen saying what
         it costs. The Settings row draws each direction's caution under it and acts on one
-        press (`SettingsScreen.confirm_codex_remote_control`), so the key takes the owner there.
+        press (`SettingsScreen.press_host_remote_control`), so the key takes the owner there.
 
         A host with no toggle wired keeps a dead key rather than a door onto a row that could
         do nothing, and a busy surface opens nothing, as before.
         """
-        if self.tui.busy or self.services.backend.host_remote_control is None:
+        first = first_profile(self.services.backend.host_remote_controls)
+        if self.tui.busy or first is None:
             return
-        await self.tui.show_settings(at_row=HOST_SETTINGS_ROW)
+        await self.tui.show_settings(at_row=host_settings_row(first))
 
     async def populate(self) -> None:
         await super().populate()
@@ -1666,6 +1775,11 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         # trade the sessions pane's staleness note records.
         await self._reload_feed()
         self._draw_session_rows(records)
+        # The status is the counts and the hint is the keymap, both written here because the
+        # sessions are what the counts describe and this is the one place they are read.
+        self._show_header(
+            session_counts_content(records) if records else _NO_SESSIONS, hint=DASHBOARD_HINT
+        )
         return records
 
     async def refresh_contents(self) -> None:
@@ -1695,6 +1809,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         the limits and notifications reads along with it. Folding them together doubled both on
         every gauge tick, and doubled them at mount -- caught by the limits pane's own
         one-read-at-mount check.
+
+        The status line is not drawn here: the ages redraw these rows every second, and a
+        sentence on that line -- "Stopping…", a refusal -- is not theirs to replace.
         """
         self._session_records = records
         self._session_ages = session_ages(records)
@@ -1714,19 +1831,14 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         pane.border_title = sessions_title(records)
         if not records:
             pane.add_option(Option(_NO_SESSIONS, id="empty", disabled=True))
-            self._show_header(_NO_SESSIONS, hint=DASHBOARD_HINT)
             return
-        # The status is the counts and the hint is the keymap, both written here because the
-        # sessions are what the counts describe and this is the one place they are drawn from
-        # (one read, never two).
-        self._show_header(session_counts_content(records), hint=DASHBOARD_HINT)
         parts = [self.tui.row_parts(record) for record in records]
         contents = session_contents(parts, row_width(pane) or None)
         for record, content in zip(records, contents, strict=True):
             pane.add_option(
                 Option(
                     # The gauge rides inside `session_row_parts`, drawn only for a running
-                    # session with a known ceiling; the id stays the record's, so DEC-007's
+                    # session; the id stays the record's, so DEC-007's
                     # cursor restoration is unaffected by what the row now says.
                     content,
                     id=f"{_SESSION_KEY_PREFIX}{record.session_id}",
@@ -1810,65 +1922,3 @@ def _fit_to_content(
     # That is not a rare frame: it is the view the owner opens on, and it left the pane at its
     # `max-height` until the ten-second tick came round and re-measured it.
     pane.call_after_refresh(measure)
-
-
-class ProjectChooserScreen(ChoiceScreen):
-    """Launch new, or reopen saved — one question per project, then the existing flows.
-
-    Navigation over flows both surfaces already have, never a new wizard step (DEC-033):
-    Launch restarts the launch wizard with a fresh selection exactly as the projects
-    picker always did, and Resume enters the same guarded capability fetch the resume
-    flow's own project picker uses. A host with no conversations service never shows
-    Resume at all — a dead-end entry is worse than an absent one (DEC-009's spirit).
-    """
-
-    #: Launch is always offered, so this position cannot be empty by construction.
-    empty_state = NEVER_EMPTY
-    position = "PROJECT_CHOOSER"
-    status = "Launch a new session, or reopen a saved conversation."
-
-    def __init__(self, project: CatalogProject) -> None:
-        super().__init__()
-        self.project = project
-
-    @property
-    def crumb(self) -> str:
-        """The project just chosen — the one fact the trail cannot already carry."""
-        return f"{self.project.area}/{self.project.name}"
-
-    async def populate(self) -> None:
-        self.hide_entry()
-        entries: tuple[tuple[str, str], ...] = (("launch", "Launch a new session"),)
-        if self.services.backend.conversations is not None:
-            entries = (*entries, ("resume", "Resume a conversation"))
-        if self.services.backend.schedules is not None:
-            # Beside the two flows that begin with a project, as on the bot (DEC-114).
-            entries = (
-                *entries,
-                ("schedule", "Schedule a session"),
-                ("schedules", "All schedules"),
-            )
-        self.show_choices((*entries, (_BACK, "Back")))
-
-    async def choose(self, key: str) -> None:
-        if key == _BACK:
-            await self.tui.go_back()
-            return
-        if key == "launch":
-            # A fresh selection rather than a patched one, exactly as the projects picker
-            # committed it: an agent left from an abandoned pass must not survive.
-            self.tui.selection = replace(LaunchSelection(), project=self.project)
-            await self.advance_to(ProfilesScreen())
-            return
-        if key == "schedule":
-            from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
-
-            await self.advance_to(ScheduleScreen(self.project))
-            return
-        if key == "schedules":
-            from remote_agents.adapters.tui.screens.schedule import SchedulesScreen
-
-            await self.advance_to(SchedulesScreen(self.project))
-            return
-        if key == "resume":
-            await advance_to_resume_profiles(self, self.project)

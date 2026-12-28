@@ -88,22 +88,6 @@ _ID_OPTION = "@remote_agents_id"
 _PROJECT_OPTION = "@remote_agents_project_id"
 _PROFILE_OPTION = "@remote_agents_profile"
 
-#: Profile ids that no longer exist, and the curated id each one is now read as.
-#:
-#: **A read, never a write.** `pane_mark_args` stamps only ids `closed_profiles()` curates, so
-#: nothing new ever lands here; this table exists for panes that were already running when the
-#: id was retired, and whose mark is stamped pane-scoped where nothing can rewrite it.
-#:
-#: `claude-remote` was `claude --remote-control {managed_name}` -- the same binary under a
-#: second id -- and Stage 4 made that flag a property of the launch instead. Migration 13
-#: rewrites the stored rows; this is the other half, because a pane outlives the deploy.
-#: Without it a legacy pane reports a profile its own migrated record no longer names, and
-#: `session_actions.pane_is_attachable` refuses it: the session stays listed as running and
-#: becomes unreachable, since `copy_attach` is the only route to it.
-#:
-#: One of exactly two places the retired id survives as a value; the other is migration 13.
-#: Both are reads of history, which is why neither is a table any surface offers.
-_RETIRED_PROFILE_IDS = {"claude-remote": "claude"}
 # Who is where, in one listing: the read the swap composer derives its whole answer from.
 # Deliberately separate from PANE_FORMAT, which is lifecycle evidence and drops the console's
 # own view — the arrangement needs exactly what that drops (a console pane is half of every
@@ -271,17 +255,12 @@ def pane_mark_args(
     reads the schema alone to decide whether a pane owns its identity — so the schema *is*
     the commit record for the other three. Written first, it would be true the instant it
     landed: `raw_id` already reads non-empty on a schema-1 pane by tmux's pane -> session
-    fallback, so a run interrupted after the schema write would leave a pane reporting
-    `pane_scoped` with its project and profile still session-scoped, and
-    `upgrade_pane_identity` skips exactly those. The repair would then decline to repair it,
-    permanently, while the project mark resolved from whatever session the pane was later
-    displaced into — the crossing DEC-038 exists to prevent. (Named in prose rather than
-    spelled, because `test_the_mark_vocabulary_has_one_home` pins how many times each option
-    name appears here, and a mention is indistinguishable from a second vocabulary.)
-
-    Written last, a partial failure leaves the schema at 1, the pane is retried on the next
-    run, and the re-issued `set-option` calls are idempotent. Both callers get this: the
-    launch path and `upgrade_pane_identity`.
+    fallback, so a launch interrupted after the schema write would leave a pane reporting
+    `pane_scoped` with its project and profile still unset, and the project mark would resolve
+    from whatever session the pane was later displaced into — the crossing DEC-038 exists to
+    prevent. (Named in prose rather than spelled, because
+    `test_the_mark_vocabulary_has_one_home` pins how many times each option name appears here,
+    and a mention is indistinguishable from a second vocabulary.)
     """
     target = exact_session_target(f"ra-{session_id}")
     return tuple(
@@ -659,10 +638,10 @@ def console_binding_args(
         if not _FUNCTION_KEY.match(key) or key == _TERMINALS_OWN_KEY:
             raise ValueError("the settings key is one function key, in tmux's own spelling")
         if reserved_keys is None:
-            # The forward's refusal, for the forward's reason: `{}` would silently take
-            # OpenCode's F2 from its own pane.
+            # The key passes nothing through: an agent that binds it is reached behind the
+            # prefix (`PROVIDER_KEY`, DEC-178). A caller must still state the reservations.
             raise ValueError(
-                "the settings key needs the reservations to pass through; pass "
+                "the settings key needs the reservations stated; pass "
                 "reserved_keys={} only to state that no provider reserves one"
             )
         for name in reserved_keys:
@@ -1341,10 +1320,10 @@ def remote_control_words_args(
 
     The words are the limits pane's own (DEC-084/DEC-085: the existing state words, never a
     pairing code). Each state word is coloured by its tone and every mark carries its own
-    glyph, so colour is never the only signal (DEC-010). `None` unsets both values, which the
-    bar reads as nothing to claim.
+    glyph, so colour is never the only signal (DEC-010). `None`, or no mark at all, unsets both
+    values, which the bar reads as nothing to claim.
     """
-    if marks is None:
+    if not marks:
         return (
             console_option_unset_args(REMOTE_CONTROL_OPTION),
             console_option_unset_args(REMOTE_CONTROL_COMPACT_OPTION),
@@ -1644,6 +1623,51 @@ def console_layout_hook_args(
     )
 
 
+def console_border_drag_args(
+    column: Sequence[tuple[str, int]],
+) -> tuple[tuple[str, ...], ...]:
+    """Return the argv that keep a mouse drag from changing the console column's heights.
+
+    With the console's `mouse on`, tmux's own binding makes any border a handle. A drag of the
+    border under Sessions gave its rows to the limits pane, which fits itself to its table, and
+    tmux then handed the rest to the feed: the sessions list stayed squeezed until the next
+    window resize (BL-199). Two bindings, both measured on tmux 3.4 (2026-12-26):
+
+    - **The press.** A drag that begins on a border between two of the column's panes is refused.
+      Not put right at its end instead: the release is a different event for each place the
+      pointer can be let go (a border, a pane, the status bar).
+    - **The release of the divider.** The border beside the projects pane still drags, and
+      `resize-pane -M` also takes up a row border the pointer crosses on the way, or began on,
+      where the two meet. So the end of such a drag issues the column's shares again. The
+      divider follows the pointer, so that release is on a border, unless the pointer is let go
+      on the status bar or the divider was pulled to the window's edge: heights moved on that
+      drag wait for the next resize. Only the shares in *column* are issued; the limits pane
+      fits its own height again on the resize this makes.
+
+    A mouse binding is the whole server's, so each names the console. `-t =` is the pane under
+    the event, and in the console only the column's panes are `pane_at_right`; borders in every
+    other session keep tmux's `resize-pane -M`. Neither takes a key from an agent (DEC-093): a
+    border is in no pane.
+    """
+    if any(not 1 <= percent <= 99 for _, percent in column):
+        raise ValueError("a console layout takes percentages strictly inside 0 and 100")
+    console = f"#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}}"
+    heights = " ; ".join(
+        f"resize-pane -t {exact_pane_target(pane)} -y {percent}%" for pane, percent in column
+    )
+    return (
+        (
+            "bind-key", "-T", "root", "MouseDrag1Border",
+            "if-shell", "-F", "-t", "=", f"#{{&&:{console},#{{pane_at_right}}}}",
+            "", "resize-pane -M",
+        ),
+        (
+            "bind-key", "-T", "root", "MouseDragEnd1Border",
+            "if-shell", "-F", "-t", "=", f"#{{&&:{console},{_UNZOOMED}}}", heights,
+        ),
+    )  # fmt: skip
+
+
 def split_console_pane_args(
     target_pane: str,
     command: tuple[str, ...],
@@ -1941,7 +1965,7 @@ def parse_pane(line: str) -> ManagedPane:
         pane_owned_identity(schema, raw_id) is not None,
         session_id,
         ProjectId(project),
-        ProfileId(_RETIRED_PROFILE_IDS.get(profile, profile)),
+        ProfileId(profile),
         process_id,
         live=pane_dead == "0",
         preserved=pane_dead == "1",

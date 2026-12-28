@@ -16,7 +16,7 @@ from pathlib import Path
 from kit import drive_or_skip
 
 _FIXTURES = Path(__file__).resolve().parent / "fixtures"
-_DIRECTORY = {"claude": "claude", "codex": "codex", "cursor-agent": "cursor"}
+_DIRECTORY = {"claude": "claude", "codex": "codex"}
 
 
 def _meta(profile: str) -> tuple[dict, Path]:

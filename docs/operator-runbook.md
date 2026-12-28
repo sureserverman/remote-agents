@@ -44,14 +44,14 @@ the form the one-liner takes, is never asked and installs nothing. Run it yourse
 remote-agents install-agent-hooks --provider claude
 ```
 
-Until it is installed, Claude's row in the `Plan limits` pane reads `no reading yet` — honest
+Until it is installed, Claude's row in the `Limits` pane reads `no reading yet` — honest
 under DEC-061, and indistinguishable from an agent that genuinely publishes nothing. The
 `claude_limits` line of `remote-agents doctor` is the artifact that tells the two apart, and it
 does not move `healthy` either way. Nothing else is outstanding for limits: Codex's are asked of
 `codex app-server` with its own rollout files as the stamped fallback, and OpenCode's and
 Cursor's account limits are opt-in Settings switches, off by default. OpenCode's declared
-account shape has no authorized measured sample yet, so its switch says *unqualified* and
-withholds the figures; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
+account shape has one unqualified metered reading (2026-12-26) but is still not qualified, so on its own
+account the row reads *withheld, see Settings*; `doctor` reports `opencode_limits_source` and `opencode_plugin` beside
 `claude_limits`, without moving `healthy`. The installer's own closing output names the Claude
 command for the same reason, so an operator who scrolls back has it without re-reading this
 page.
@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.88.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.101.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -173,6 +173,15 @@ on stdout, under `onboarding complete. Still to do, and not part of onboarding:`
 
 ### Upgrading (DEC-057)
 
+**0.80.0 is the oldest version you can upgrade from or roll back to** (DEC-185). A tag older than
+v0.80.0 is refused: `remote-agents upgrade --version` exits 2 and installs nothing. On an older host,
+run `remote-agents upgrade --version v0.80.0` first, following that tag's own runbook, and let the
+service start once.
+
+**Rolling back from 0.90.0 or later while the bot waits for a project name:** 0.89.0 does not know
+that step and leaves every typed word unanswered. Press **Cancel** under the question, or type
+`back`. A keyboard button only sets the step aside; press **Cancel input** after it.
+
 `remote-agents upgrade` does all of this in one command (`--version vX.Y.Z` to name a tag). By
 hand: re-run the bootstrap at a newer tag, then re-run onboarding, which re-registers the daemon
 and restarts it if it is running:
@@ -190,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.88.0 bash
+  | REMOTE_AGENTS_VERSION=v0.101.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -208,8 +217,6 @@ failed, the id did not change, no process is running — is reported with the co
 onboarding (and so `upgrade`) exits 1. A service that was stopped is started, not restarted. The
 managed agent sessions live on their own tmux server and keep running across the restart; the
 console's panes do not pick up the new code until `remote-agents console close` and re-entry.
-Rolling back to a tag before 0.48.0 runs *that* version's onboarding, which does not restart:
-`upgrade` says so and names the restart command to run.
 
 ### Uninstalling (DEC-051)
 
@@ -342,10 +349,12 @@ Confirm Telegram's discoverable owner shell without printing the credential:
 uv run --locked remote-agents telegram-ui-audit --json | python -m json.tool
 ```
 
-The report must be healthy, with no default/global commands and exactly `/launch`,
-`/resume`, `/sessions`, and `/help` in the configured owner's chat scope. `/start` is
+The report must be healthy, with no default/global commands and exactly `/projects`,
+`/sessions`, `/limits`, `/settings` and `/help` in the configured owner's chat scope, plus
+Remote Control's command on a host that offers it. `/start` is
 deliberately absent from that list: it stays registered as a handler because Telegram
-requires it, and is not advertised because it lands where `/sessions` lands. The owner chat's menu opens
+requires it, and is not advertised because it lands where `/sessions` lands. `/launch` and
+`/resume` still answer, with Projects, and are not advertised either. The owner chat's menu opens
 commands; the bot description and short description are checked against the reviewed values.
 
 ### Health checks — Linux
@@ -500,7 +509,7 @@ rebuild.
 
 Open `/start` in the configured private chat. Sessions shows the total, active and
 preserved counts. The persistent keyboard has Sessions and Limits in its first row,
-Launch and the optional Resume in its second, and Settings in its third. The current
+Projects in its second, and Settings in its third. The current
 screen carries the actions for the selected record. If the keyboard is hidden, use
 the command menu or open `/limits` directly.
 
@@ -508,6 +517,10 @@ Limits lists banked resets by provider, type and local expiry. The available tot
 exceed the number with reported expiry details. While entering text, tap Limits to
 inspect the account, then **Return to input** to resume the same bot-side entry. Prefix
 a reserved label with `=` to send it literally, for example `=Limits`.
+
+Claude's banked resets read `Banked resets unavailable` (measured 2026-12-22): Anthropic withholds
+them from this service, which does not call itself Claude Code. Up to 0.90.0 this read
+`No banked resets`, which was wrong.
 
 Choose **Fresh session…** on the running session you intend to replace. It acts on that
 press (DEC-169); its result names the folder, provider and permissions it started with. Telegram opens the replacement card before closing the
@@ -517,18 +530,18 @@ or restart, reopen the replacement in Sessions. Its card identifies the original
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
 Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
-(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `grok` or `cursor` for the program its pane runs) — so two sessions of different
+(both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok), 🥧 Pi, 🛸 Antigravity — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
 no Refresh: every
 route back to a screen re-reads what it shows, so the counts and the session list are current
-on arrival. `/launch`, `/resume`, `/sessions`, and `/help` offer the same owner-only entry
-points from Telegram's command menu; `/start` stays registered but is not listed, because it
+on arrival. `/projects`, `/sessions`, `/limits`, `/settings` and `/help` offer the same
+owner-only entry points from Telegram's command menu; `/start` stays registered but is not listed, because it
 lands where `/sessions` lands.
 
-1. Open Launch and use Search to find a project by name. The reply prompt names the expected
+1. Open Projects and use Search to find a project by name. The screen names the expected
    input; use Cancel or Back to leave it, and retry an empty or unmatched search.
-2. Select an agent. The session starts on that press — there is no review screen and no label
+2. Choose the project, then **New session**, then an agent. The session starts on that press — there is no review screen and no label
    step in front of it — and the screen shows "Launching…" until the agent reports ready.
    Press the same agent a second time while it starts: the repeat is dropped, not serviced,
    and no second session appears.
@@ -553,9 +566,9 @@ lands where `/sessions` lands.
    row from a page other than the first, and verify Back returns to that page rather than to
    the top of the list. The navigation bar's Sessions button and `/sessions` still open the
    first page.
-8. Open Launch. The project you have launched from most recently is first, ahead of registry
-   order — including on the first Launch after a service restart, with nothing pressed
-   beforehand. Confirm Resume and a search that matches both projects agree with it.
+8. Open Projects. The project you have launched from most recently is first, ahead of registry
+   order — including the first time after a service restart, with nothing pressed
+   beforehand. Confirm a search that matches both projects agrees with it.
 9. Restart `remote-agents.service`, press a button drawn before the restart, and verify that it
    still works: it renders the screen it names rather than reporting anything. Verify the
    remaining managed session has the same identity.
@@ -574,7 +587,7 @@ lands where `/sessions` lands.
     a pane capture outside the owner workflow.
 
 11a. **Codex Remote Control is a different thing with the same name, and it is host-level.**
-    It appears beside `Plan limits` on both surfaces rather than on a session, because it is a
+    It appears beside `Limits` on both surfaces rather than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
     Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
@@ -607,29 +620,28 @@ lands where `/sessions` lands.
     message once the phone is paired; Telegram keeps it otherwise. If a code is lost or seen by
     anyone else, turn Codex Remote Control off — that is the only lever here — and mint a new
     one when you are ready.
-12. Open Resume for a project with prior Claude or Codex work. Its buttons show a bounded
-    provider title or resume description when supplied, never a provider ID. Pressing one
+12. Open a project with earlier work in two or more agents. Under **New session** its buttons
+    mix the agents, newest first, ten at a time with **Older** and **Newer**. Each reads the
+    agent, the age and a bounded provider title or resume description when supplied, never a
+    provider ID. Pressing one
     resumes it on that press — there is no review screen in front of it, exactly as there is
     none in front of a launch — and a second press of the same button is dropped rather than
-    starting a second session. Press a conversation whose earlier session is still live and
-    verify the bot reports what that conversation is attached to and what became of it rather
-    than claiming a resume; stop that session, then resume the same conversation again and
-    verify it starts a new one. The bot does not scan, control, or adopt arbitrary local agent
+    starting a second session. Open the project again and verify that the conversation is no
+    longer among the earlier ones: its session is a row above them. Stop that session and
+    verify that the conversation is back, and that pressing it starts a new session. The bot does not scan, control, or adopt arbitrary local agent
     processes; use only provider-catalogued conversations to create a new managed session.
-13. Open Launch and, from its project list, Add Project — it sits beside Search there, and the
-    resume project list never offers it. The area buttons must name only eligible existing
+13. Open Projects and then Add Project — it sits beside Search there. The area buttons must name only eligible existing
     directories under the configured `dev_root`, excluding hidden ones, `archive`, and
     `archives`. Enter a rejected name
     such as `New Thing` and confirm it is refused with no directory created, then enter a valid
     name and confirm that Review shows the area and the name before the mutation. Cancel at Review
     and verify nothing was created or appended. Repeat and confirm, then verify that the new
-    project is selectable from Launch without restarting the service, and that a second create
+    project is selectable from Projects without restarting the service, and that a second create
     with the same area and name is refused.
 
-The bot keeps one message in the chat and edits it, so a restart normally leaves nothing behind.
-One case does need the owner. If the service restarts between a reply prompt being sent and the
-owner answering it, that input box is a second message and nothing is left running to remove it;
-the Bot API cannot enumerate a chat, so it cannot be found afterwards either. Delete it by hand.
+The bot keeps one message in the chat and edits it. A restart also sends one silent message that
+carries the navigation keyboard, in place of the earlier one. A step
+that waits for typing is asked on that same message and is still open after a restart.
 Messages the owner sends unprompted are left in place rather than deleted, which is deliberate:
 only the command messages the bot answers are removed. Telegram also stops permitting an edit 48
 hours after a message was sent; when it refuses, the live view is re-sent as a new message and the
@@ -645,7 +657,7 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 \
 ## Sending a message to a session
 
 A running session's screen offers **✉️ Send message** when its agent declares a composer this
-project can read (DEC-099). Tap it, reply in the input box, and the bot answers on the same
+project can read (DEC-099). Tap it, send the message, and the bot answers on the same
 screen. Send Cancel or Back instead to leave the step without sending.
 
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
@@ -655,8 +667,13 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
-  `session.execution.succeeded` on v2 or `session.idle` on v1, Cursor Agent `stop`), and the
-  pane is checked again first. Still busy means it keeps waiting. On
+  `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
+  `agent_settled`), and the
+  pane is checked again first. Still busy means it keeps waiting. A message queued behind a turn
+  that ends with its hook's "finished" record is typed within a few seconds of the turn's end
+  (measured 2.93 s on Pi, 2026-12-26; [acceptance-held-message-wait](acceptance-held-message-wait.md)):
+  the fast check wakes the 30 s activity pass for that
+  session's own spool file (BL-185). On
   Claude and Codex, since 0.49.0 and once the hooks are re-installed, a turn that is streaming
   its answer counts as busy too, and a message queued behind a turn stopped with Esc -- which
   fires no "finished" event -- is typed within about 3 s of the stop (DEC-104). The
@@ -673,9 +690,11 @@ screen. Send Cancel or Back instead to leave the step without sending.
   not recognised, or another sender was typing into the pane. Those last three can sit on an idle
   agent indefinitely, so a message queued behind one would fire hours later, out of context. An
   agent this service has no "finished" event for refuses a busy send rather than queueing it,
-  because nothing would deliver it. Claude, Codex, OpenCode and Cursor Agent all have one once
-  their hooks are installed (Cursor's since 2026-10-09, BL-106); without the install, nothing
-  arrives to deliver a queued message.
+  because nothing would deliver it. Claude, Codex, OpenCode, Grok, Pi and Antigravity all have one once
+  their hooks are installed; without the install, nothing
+  arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
+  a compaction or a shell command of yours, which end in no "finished" event: a message is queued
+  only while a turn of Pi's is running, and refused as busy otherwise.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
@@ -689,13 +708,92 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 What the relay never does: type into a dialog, press `Enter` on one, send a keystroke or a key
 name, run a `!` shell command, or answer an approval. Slash commands are reachable where the
-agent shows a command menu (Claude). So a compromised Telegram account can `/clear`, `/logout`
-or `/exit` a Claude session; that is the accepted cost recorded in DEC-099.
+agent shows a command menu this project reads (Claude, Codex, Grok and Antigravity), and in Pi, which opens no
+menu for a pasted one. So a compromised Telegram
+account can `/clear`, `/logout` or `/exit` such a session; that is the accepted cost recorded in
+DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported as not confirmed,
+because the input is no longer on the screen; until someone presses `Esc` in the pane, later
+messages wait or are refused.
 
 To drill it: send one message to an idle session and one to a busy one, and watch the busy one
 arrive after its turn ends. The automated drill is
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest tests/live/test_prompt_relay.py -q -ra`, on a
 scratch tmux server. It spends a few short agent turns, so a plain run skips it.
+
+## Settings
+
+Settings is `/settings` on the bot and `F2` or `,` in the console. Both have the same sections, in the same
+order. The contract is [WF-SET-001](workflows/settings.md).
+
+| Section | What it holds |
+|---|---|
+| **Remote Control** | Whether new sessions of an agent start connected, whether this computer can be reached from an agent's app, and OpenCode's pairing. |
+| **Launch permissions** | What each agent may do without asking, for the sessions started from now on. |
+| **Usage limits** | Where each agent's limits are read from, and how long an early reset notice stays. |
+| **Recovery** | Whether a session resumes after a limit lifts and after a restart, and whether one rolls over on a handoff. |
+| **This terminal** | The console's theme and project order. The bot does not have this section. |
+
+**In the console every setting is one line**, a short title and a short value. Move to a row and read the strip
+under the list. It names the setting in full, says what its value means, and says after `Enter sets:` what a
+press will do, with what that reads, calls or costs. Enter then acts at once. Four kinds of row open a list
+instead: launch permissions, OpenCode's pairing, a switch of this computer that can go either way, and an account
+that takes a key, whose strip says while it is off what turning it on reads and calls. A click on
+another row only moves the cursor there; click again to press.
+
+**A press that changes nothing** and says that the row was read again means that the setting was no longer what
+the row showed, mostly because it was changed elsewhere. Read the row and press again.
+
+**An account row** in the limits is one plan that is spent: an agent's own, or a provider's, such as Ollama
+Cloud, whichever agent spends it. An account whose switch is off has no row there; its row in Settings, under
+Usage limits, stays. What each switch reads and calls is in
+[WF-LIM-001](workflows/account-limits.md).
+
+**The `[limit_accounts]` table in `config.toml`** holds the switches of the provider accounts, `"off"` or
+`"on"`. Settings writes it on the first press, and an account it does not name is off. The agents' own switches
+stay in `[limits]`. **0.97.0 is the lowest version that loads a file with a
+`[limit_accounts]` table**, and it reads nothing from it. Its keys are account names in lower-case letters, digits and hyphens, and its values
+are text in quotes, such as `ollama-cloud = "on"`. With any other value there, `on` without quotes included, a bot
+or console that is started does not open, and `remote-agents doctor` names the key. A name that holds `token` or
+`secret` is refused, as anywhere in the file.
+
+**Where a provider account's key comes from.** Three places are looked in, in this order, and the first key found
+is the one read:
+
+1. OpenCode's login store, `~/.local/share/opencode/auth.json`.
+2. Pi's, `~/.pi/agent/auth.json`, or `auth.json` in the folder `PI_CODING_AGENT_DIR` names. A value Pi would run
+   or expand (`!…`, `$NAME`) is no key.
+3. A key of your own, in `~/.config/remote-agents/account-keys.json`.
+
+| Account | Its entry in the agents' stores | What it reads and calls |
+|---|---|---|
+| Ollama Cloud | `ollama-cloud` | The plan's windows, from `https://ollama.com/api/balance` |
+| OpenCode Go | `opencode-go` | The five hours, the week and the month, from `https://opencode.ai/zen/go/v1/usage` |
+| OpenRouter | `openrouter` | The free requests used today and the credit, from `https://openrouter.ai/api/v1/key` and `https://openrouter.ai/api/v1/credits` |
+
+Each account is off until you turn it on. An account that is on is asked at most once a minute by each process
+that shows limits, and once more when the key file changes. Its key goes to its own host only, and no call sends
+a prompt. The account's row in Settings says whose key is read, and so does its `limit_accounts.<account>` line
+in `remote-agents doctor`.
+
+**To enter a key of your own**, open the account's row in the console's Settings
+([WF-LIM-003](workflows/account-limits.md)). The bot takes no key. The file maps each account, under the name in
+the table's second column, to its key. It must be yours, no link, and mode 0600: one that others can read is not
+read, and where no agent's store holds a key either the limits row says `the key file is not private`. `chmod
+600 ~/.config/remote-agents/account-keys.json` closes it to others.
+
+**To remove a key by hand**, when the console cannot be opened, name the account in the last word:
+
+```bash
+python3 -c 'import json, sys
+path, account = sys.argv[1:]
+keys = json.load(open(path))
+keys.pop(account)
+open(path, "w").write(json.dumps(keys, indent=2) + "\n")' ~/.config/remote-agents/account-keys.json openrouter
+```
+
+A `KeyError` means that the file holds no key under that name, and nothing was changed.
+`rm ~/.config/remote-agents/account-keys.json` removes them all. Nothing is restarted: the next reading does without
+the key. It is still valid at the provider, so revoke it there if it got out.
 
 ## OpenCode 2 control
 
@@ -739,7 +837,12 @@ section is the operator summary.
   withheld whole before any delete/enqueue with the owner's text kept, and a `steer` item is
   never replaced. **Interrupt** appears before the stops only for a verified running turn bound
   to its marker start time; it issues one provider interrupt and reports only the provider's own
-  confirmation, keeping the session open. OpenCode 2.5.1's command route was measured and is not
+  confirmation, keeping the session open and leaving its queue waiting. **Interrupt all** is a
+  second action beside it, offered only when the agent's control declares `interrupts_subagents`
+  and the session or a subagent is at work, including when its own turn has ended; its label
+  says it drops queued messages. One press ends the session's turn and every running descendant
+  (never a same-folder sibling), reports how many ended or that nothing was running, and puts
+  the cost on the label first (DEC-203). OpenCode 2.5.1's command route was measured and is not
   routed (name-only dispatch can be shadowed by a project template and has no immutable
   identifier); a `/` line is refused on the provider replacement route, and no surface offers
   a command row or text-to-command path.
@@ -764,21 +867,44 @@ section is the operator summary.
   verifying the old credential fails. The product never runs `opencode service set password
   <value>`, never starts a disabled service, never overrides a foreign listener or unreadable
   state, and never runs `opencode pair --remote --yes` without an owner press for that call.
+- **The Ollama Cloud plan.** Settings **Ollama Cloud** toggles `ollama-cloud` in
+  `[limit_accounts]` (`off` default). On reads the `ollama-cloud` key OpenCode stores in
+  `~/.local/share/opencode/auth.json`, else the one Pi stores in `~/.pi/agent/auth.json`, in place
+  and never copied, else the owner's own in `~/.config/remote-agents/account-keys.json`, and asks
+  `https://ollama.com/api/balance` at most once a minute in each process that shows limits (the
+  service, and each open console, keeps its own minute); `doctor` reports it on its
+  `limit_accounts.ollama-cloud` line as `on (reads your stored Ollama Cloud key and calls ollama.com)`,
+  followed by the place the key is read from. `no key found` means that no place holds one (run
+  `opencode auth login` for Ollama Cloud, or enter a key in the console's Settings), and `OpenCode's key was refused` that ollama.com
+  refused the one OpenCode holds (`Pi's key` and `own key` are said the same way). To turn it off, open its row in
+  the console and choose `Turn off`, press it off in the bot, or set the key to `"off"`; its limits row then goes away. Until
+  0.97.0 this was OpenCode's switch at `ollama-cloud` (DEC-170). A file that still says so
+  reads as this account on and OpenCode's own switch off, and the first press on either row
+  moves it. Before rolling back below 0.97.0, delete the `[limit_accounts]` table, and below 0.86.0
+  also set `opencode_limits_source` to `off` if it still reads `ollama-cloud`: older versions
+  refuse each and the service would not start.
+- **The OpenCode Go plan.** Settings **OpenCode Go** toggles `opencode-go` in `[limit_accounts]` (`off`
+  default). On reads the `opencode-go` key from the same places as Ollama Cloud's, in the same order, and asks
+  `https://opencode.ai/zen/go/v1/usage` at most once a minute in each process that shows limits. The row has the
+  five hours and the week, and names the month when it is the nearest its limit. **OpenCode does not document
+  this call, and it may stop answering**: the row then reads `unreadable`, and nothing here needs repair. What
+  it answered on 2026-12-26, and what was not seen, is in
+  [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md). It is not OpenCode's own switch below, which
+  asks OpenCode's service.
+- **The OpenRouter credit.** Settings **OpenRouter** toggles `openrouter` in `[limit_accounts]` (`off` default). On
+  reads the `openrouter` key from the same places, in the same order, and asks `https://openrouter.ai/api/v1/key` and
+  `https://openrouter.ai/api/v1/credits` at most once a minute in each process that shows limits. The row has the
+  free requests used today, which start again at midnight UTC, and the credit. Where OpenRouter refuses the
+  second call to this key, the row says what the key spent and not what is left. What was spent today and this
+  month is that one key's, not the account's.
 - **Opt-in account limits.** Settings **OpenCode limits** toggles
-  `limits.opencode_limits_source` (`off` default; `usage-api` and `ollama-cloud` opt-in) on
-  both surfaces; each press moves to the next value, so from `ollama-cloud` one press turns it
-  off. `ollama-cloud` shows the Ollama Cloud plan instead of OpenCode's own account (DEC-170):
-  it reads the `ollama-cloud` key OpenCode stores in `~/.local/share/opencode/auth.json`, in
-  place and never copied, and asks `https://ollama.com/api/balance` at most once a minute in
-  each process that shows limits (the service, and each open console, keeps its own minute); `doctor` reports it as `Ollama Cloud (reads the
-  ollama-cloud key OpenCode keeps in ~/.local/share/opencode/auth.json and calls ollama.com)`.
-  `unreadable` with `sign in to opencode` means OpenCode holds no `ollama-cloud` key, or
-  ollama.com refused it (run `opencode auth login` for Ollama Cloud). To turn it off, press the row until it reads `off`, or set the key to
-  `"off"`. Before rolling back below 0.86.0, turn it off or delete the key if it reads
-  `ollama-cloud`: older versions refuse that value and the service would not start. Off
-  reads no service state and makes zero account requests; the row reads `off in Settings`.
-  `On` currently reports `unqualified` and still makes zero account requests because no
-  authorized measured sample qualifies the shape (`METERED_SHAPE_QUALIFIED = False`). A
+  `limits.opencode_limits_source` (`off` default; `usage-api` opt-in) on both surfaces. Off
+  makes zero account requests, and OpenCode then has no limits row. (Whatever the
+  switch says, the shared service is asked for its model list, on this host, with its own password: that
+  is where a session's context window comes from. Each process keeps the list five minutes.)
+  `On` currently reads `OpenCode limits: withheld, see Settings` and still makes zero account requests because no
+  authorized change has qualified the shape (`METERED_SHAPE_QUALIFIED = False`; one unqualified
+  reading was captured on 2026-12-26). A
   qualified reader would only ask the already-running shared service's loopback read-only
   limits route, using its own existing login; it never starts the service, copies the Console
   login or changes provider settings. Local session context still comes from read-only
@@ -804,6 +930,79 @@ section is the operator summary.
   --remove`; removal deletes the generated file only if it carries this project's marker and
   restores `opencode.json` byte for byte.
 
+## Antigravity Remote Control
+
+Two settings, both under **Remote Control** in [Settings](#settings), and both off until you turn them on. The
+console's rows call them **Antigravity · this computer** and **Antigravity · new sessions**. The contracts are
+[WF-AGY-001 and WF-AGY-002](workflows/antigravity-remote-control.md), and what was measured is in the
+[record](acceptance-agy-remote-control.md).
+
+| Setting | What it makes reachable | How long |
+|---|---|---|
+| **Antigravity Remote Control** | This computer. From Antigravity's app or website one can open any folder on it, start Antigravity there and see its active conversations. | Until you turn it off. A restart of the computer does not end it. |
+| **Antigravity sessions start connected** | Each Antigravity session that is started or resumed here while it is on. | Until that session ends. |
+
+**Who can reach it:** whoever is signed in to your Google account. That, and what the app can open, is
+Antigravity's own statement and was not tested here. There is no pairing code to give out or take back.
+
+**What the switch can start by itself.** Turning it on starts Antigravity's own daemon, and that resumes
+conversations that were cut off in the middle of a turn or with a question open. They can run commands
+and they use quota: one start used the last 8.9 percent of a week's limit. A force stop, a crash or a
+reboot can leave such a conversation. Expect the same when the daemon starts by itself after a restart.
+
+**What a connected session gives.** A session that resumes by itself after a restart and a scheduled one
+start connected too. Whoever opens a session has the access it was started with: with **Full access**,
+commands run with nobody asked. The pane shows a private link that opens the session, and **Inspect** sends
+what the pane shows, the link with it, to the chat. Do not pass it on.
+
+**What is not shown here.** A conversation started from Antigravity's app runs in Antigravity's daemon. It is
+not a managed session: no list here shows it, and it sends no notices.
+
+**Turn both off by hand**, without the bot or the console (Linux):
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+agy remote-control stop
+sed -E -i.bak --follow-symlinks 's/^([[:space:]]*"?agy_start_connected"?[[:space:]]*=[[:space:]]*)true/\1false/' ~/.config/remote-agents/config.toml
+```
+
+The first command after `export` stops the daemon and takes away its systemd unit, so it does not come back.
+Expect work that was started from the app to end with it; sessions running here go on. The second is read at
+the next launch, with no restart of the service.
+
+**Neither cuts a session that was started connected.** This lists the `agy` programs that were started so, each
+with its folder:
+
+```bash
+for p in $(pgrep -f 'agy .*--remote-control'); do echo "$p $(readlink /proc/$p/cwd)"; done
+```
+
+End each of those sessions. Antigravity's own page also names `/remote-control off`, typed in the pane; that
+was not tested here. A session where someone typed `/remote-control` is not in the list.
+
+**Check the two settings:**
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+agy remote-control status
+systemctl --user list-unit-files 'antigravity-cli-daemon*'
+grep -n agy_start_connected ~/.config/remote-agents/config.toml
+```
+
+- `status` must say `Daemon status: inactive`. Any other word there is not "off". Its output holds your
+  account's address and a private link, so do not paste it anywhere.
+- The second command must list no unit. If one is still there, run
+  `systemctl --user disable antigravity-cli-daemon.service`.
+- The third must print the key with `false`, or nothing. If it still prints `true` on a line that does not start
+  with `#`, open the file and change that word by hand: the command above leaves a key written as
+  `remote_control.agy_start_connected` or inside `{ }` alone.
+
+`remote-agents doctor` prints the switch's state without the address and the link. It does not print the other
+setting.
+
+All of this was measured on Linux with systemd. On macOS only `agy remote-control status` tells how the
+switch stands.
+
 ## Screen checks after an agent update
 
 An agent update can change its screen so remote-agents no longer reads it. Codex 0.174 did on
@@ -814,7 +1013,8 @@ the owner tried the bot. The service now checks for this itself.
 `--version`. For an agent version, or a remote-agents version, it has not checked, it starts
 that agent in a throwaway folder under `~/.local/state/remote-agents/screen-checks/run-*/`:
 
-- its own home, with a dummy key or none and, where the agent asks, the project marked trusted;
+- its own home, with a dummy key or none and, where the agent asks, the project marked trusted (Pi
+  gets no key and is told to stay offline);
 - `env -i` with only `PATH`, `TERM`, `HOME`, the XDG folders and the agent's own variables;
 - a tmux server of its own (`ra-screen-check-*`), never `remote-agents`.
 
@@ -846,15 +1046,13 @@ replaces, and no keyring is reachable without the session's D-Bus address. On ma
 measured on 2026-12-20 ([`acceptance-2026-12-18-screen-check-macos.md`](acceptance-2026-12-18-screen-check-macos.md)):
 the throwaway home hides the login keychain file, but Claude Code queries the per-user
 data-protection keychain at every start, which no environment hides. So no agent is checked
-there; `doctor` shows `not checked: measured on Linux only`. Legacy Cursor is not checked anywhere: it
-needs a login (OD-1).
+there; `doctor` shows `not checked: measured on Linux only`.
 
-**The `cursor-agent` alias.** It runs legacy Cursor or, after the vendor's channel switch, Grok
-Build. The check tells which from the first line `--version` prints: `grok 2.0.15 (…)` is Grok,
-a build such as `2026.12.04-3564be9` is legacy Cursor. Grok is checked over its signed-out
+**The `cursor-agent` alias.** It runs Grok Build. The check confirms that from the first line
+`--version` prints, `grok 2.0.15 (…)`. Grok is checked over its signed-out
 screens, with no login: `open`, `idle` and `draft` above, no shell step. Only its composer and
 draft patterns are exercised that way; its signed-in idle, busy, permission and plan screens are
-not. Legacy Cursor is `not checked: needs a login`. A line neither prints is `not checked: the
+not. Any other line is `not checked: the
 program its alias runs could not be told from its --version`, never a failure, and sends no
 notice: a Grok whose `--version` line changes shape goes quiet here, so read `doctor` after a
 Grok update. Switching the alias away from a version that failed deletes that notice.
@@ -878,7 +1076,7 @@ what changed, add it there as a fixture, and fix the agent's `ComposerScreen`.
 version, `PASS` or `FAIL at <step> (<why>); screens in <folder>`, and when it was checked. It
 names the program for `cursor-agent` (`Grok Build 2.0.15: PASS · …`). It also shows `not
 checked yet` before the first pass (for `cursor-agent` too, until the pass has read what its
-alias runs), `<build>: not checked: needs a login · checked …` for legacy Cursor, and
+alias runs), and
 `not checked: <why>` when tmux itself failed or the service stopped mid-check. A check stopped
 with the service runs again at the next start; a tmux failure is tried again after 6 hours, not
 every hour. `needs a login`, `measured on Linux only` and `declares no composer` are not tried
@@ -892,6 +1090,118 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_screen
 
 A failed check is an alert, never a gate (DEC-002, DEC-155): the agent still launches, and
 only messages to it are refused, as they would be anyway.
+
+### Interrupting a turn
+
+**Interrupt** ends the turn that is running and leaves the session open. Both surfaces offer it
+above the stops, only while a turn is known to be running. The button is bound to the turn it was
+drawn for; if that turn has ended and another has started, the press is refused and you refresh.
+One key or one request is sent, never two. **Interrupt all** is a second action beside it for a
+control that declares `interrupts_subagents` while its session or a subagent is at work
+(`at_work`, including when the session's own turn has ended): one press ends the session's turn
+and every running descendant by `parentID` — never a same-folder sibling — and answers with the
+count, or that nothing was running; the press is bound to the family its row showed and refuses
+another. Its label says it drops queued messages (DEC-203). Plain
+Interrupt keeps OpenCode's queue; measured on 2.6.7, a steering message or a message that starts
+a turn is lost with Interrupt all, while a `queue` item waiting behind a running parent turn
+stays in the inbox and runs on a later turn.
+
+| Agent | How the turn is ended | What to know |
+|---|---|---|
+| Claude | `Esc` in its pane | Text you had typed stays. A message queued in Claude starts at once. Interrupted before its first output, Claude puts your message back in the input. |
+| Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
+| Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
+| Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt follows the conversation the pane runs now: a trusted hook mark (the folder's one live Codex session and its latest mark), else the conversation it resumed, else its bound thread. After `/new` or `/resume` in the pane, Interrupt follows the new conversation; with another live Codex session in the same folder, or a mark it cannot trust, Interrupt is not offered and you act in the pane (DEC-202). |
+| OpenCode | its server | A subagent it started may work on: look at the session, or press **Interrupt all** to end the turn together with its subagents. The label warns that queued messages are dropped; plain Interrupt keeps the queue. See the OpenCode section on its queue and interrupt. |
+
+Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
+--provider claude`, `--provider grok`, `--provider opencode`, `--provider pi`, `--provider agy`): the hook is what says a turn started. Without it
+there is no Interrupt button.
+
+When nothing was sent, the answer says why:
+
+- *could not tell which program the session runs*: the pane could not be verified.
+- *the agent is asking a question, or a menu is open*: the key would answer it. Answer it first.
+- *the agent's input holds text*: send or clear it in the session first (Grok).
+- *something else was typing into the session*: try again.
+
+*The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
+before you press again.
+
+### Answering a permission request from the bot
+
+The "needs your input" notice shows the whole request, with **Allow** and **Deny**. Allow is for
+this one time; only the session's page has **Always allow**, and only for OpenCode. Claude, Codex,
+OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). What it needs:
+
+- **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
+  shows the same question; whichever comes first wins. It waits for a day at most. A helper agent's
+  question has its own asker's file and a 30-second wait: the notice says a helper agent asks and
+  that it waits 30 seconds, and its **Allow** and **Deny** buttons are there for that wait. When the
+  wait ends unanswered the buttons go and the notice says the question is in the pane. With the
+  service stopped, or its hook not acknowledged within 3 seconds, the hook leaves at once and only
+  the pane asks.
+- **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
+  ask is read and answered in the conversation the pane runs now (a trusted hook mark within its
+  two bounds, else the resumed conversation, else its bound thread); a mark it cannot trust has no
+  buttons (DEC-202).
+- **Grok:** its hooks, and a card that is whole on the screen.
+- **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
+  is the one its hook noted, and the card must show that very command. Antigravity cuts a long
+  command on its card, after some 450 characters at 80 columns: such a one has no buttons. Nor has a
+  card on which you pressed `Tab` to add your own words, or a command that holds a tab or another
+  sign that a screen does not show as it is. The card does not say which command it asks for, so
+  there must be only one: when Antigravity asks for two commands in one step, or once a helper agent
+  or another `agy` ran a command, you answer in the pane. Two commands count only for their own
+  step. After a helper agent or another `agy`, it lasts until a turn ends by itself with nothing
+  left running. One that you refuse or interrupt does not count. After a helper agent, Antigravity
+  can say that something still runs when nothing does, and then that turn does not count either. So
+  it can be several turns. There are no buttons either while another `agy` that began between two
+  turns holds the session. If that one was killed, answer in the pane; then send a message from the
+  bot, or press Interrupt while a turn runs: the buttons come back after the next turn that ends by
+  itself. Nor are there after 32 calls in one step, or 128 by helper agents and other `agy`s. If the
+  session runs one `agy` after another in the background, a press may say that the request is no
+  longer waiting while its card still stands: nothing was sent, so answer in the pane.
+- **OpenCode:** its server, as before.
+
+> **Upgrading to 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`.** With the
+> older entry Claude ends the waiting hook after ten minutes. The notice then says "Answered in the
+> pane, or no longer waiting here." while the question may still be open in the pane.
+> `remote-agents doctor` calls the older entry `stale`. A Claude session that was already
+> running may keep the older limit until it is started again.
+
+What the notice can say after a press or a look, unless another question is reported at that moment
+and takes its place:
+
+- "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
+  moment, look there: the pane's answer may have been first.
+- "Answered in the pane, or no longer waiting here." There was no press from the bot.
+- "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
+  unanswered; answer it in its pane.
+- "Nothing was sent: that request is no longer waiting."
+- "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
+  Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
+  another `agy` ran a command while it waited: then answer in the pane.
+- "The answer did not reach the agent." or "The decision was not confirmed." It is not tried again.
+  Answer in the pane, or look there first.
+- "Cannot be shown whole here." The request is too long, or has characters you would not see or would
+  see in another order, such as right-to-left letters, or a space after a backslash at the end of a
+  line. For Antigravity also: its card does not show for certain which command it is. There are no
+  buttons.
+
+A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
+any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
+agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
+helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
+a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
+(DEC-192). For a file edit
+in OpenCode the notice names the file and not the change, because that is all the request says:
+open the session if you want to see it first. A button on an older notice answers nothing once
+another request has taken its place. Grok does not name its requests, so there is one exception: if
+you answered its card in the pane and it asks for the very same command again, the older button
+answers the new card until the service has read the new report, about half a minute, or longer
+while Telegram is slow.
 
 ## Scheduled sessions
 
@@ -917,10 +1227,6 @@ them, on its own 30-second pass; the console panes list and change them but neve
   symlink, or `UTC (fallback: /etc/localtime names no zone)`. The zone is read each time a next
   start is worked out, so changing it needs no restart; a next start already worked out keeps
   its instant until it fires.
-- **Rollback.** A build from before 0.58.0 never reads `schedules`, so nothing fires, and its
-  `doctor` reports the store not ready because the store is at a schema version it does not
-  know. Its rows are kept; upgrading again brings them back. Restoring the pre-migration backup
-  instead drops every schedule.
 
 To drill it: on the deployed service, schedule a one-shot for `claude` two minutes ahead with
 the message `reply with the word OK and nothing else`. Expect one session labelled `scheduled`,
@@ -949,8 +1255,7 @@ it and ask for it but never act.
   move (or from the reset a spent usage limit held it for), so one left waiting long may end `adoption-timeout` or `predecessor-not-idle` when the
   switch comes back on. **A rollover with a note is not governed by the switch**: it runs only
   on your own press, and it runs whatever the switch says
-  ([Rollover with a note](#rollover-with-a-note)). Rolling back to 0.58.0 or earlier needs the table deleted first; see
-  [rollback](#rollback-and-local-recovery).
+  ([Rollover with a note](#rollover-with-a-note)).
 - **The mark.** `rollover.mark_at`, also in `[rollover]`, is optional: a table of profile to an
   integer from 50 to 99, such as `mark_at = { claude = 80, codex = 85 }`. A running session at
   or over its profile's figure reads `context 83% - roll over?` on both surfaces. It is only a
@@ -964,8 +1269,8 @@ it and ask for it but never act.
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command); legacy Cursor
-  declares none. OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
+  Which agents roll over is each one's own declaration (its adopt command).
+  OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
   <id>`): its composer has no command menu, so a `/` command would be refused. A `cursor-agent`
   session rolls over only when its pane was read to run Grok Build, with Grok's own line
   (`/planning:executing-plans --adopt-handoff <id>`, typed as one paste, which opens no command
@@ -1067,9 +1372,9 @@ if it is not needed.
 A session that runs no plan has no workflow to hand off, so **Rollover now** would only wait
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
-detail. It is offered on a running `claude` or `codex` session with no rollover open, **whatever
-the auto-rollover switch says**: your press is the consent for this one rollover. OpenCode and
-Cursor sessions do not offer it.
+detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0), OpenCode
+(since 0.92.0) or Pi (since 0.100.0), not of Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
+consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
@@ -1079,7 +1384,9 @@ Cursor sessions do not offer it.
    *… waiting for the session's note*.
 2. Once the note is there and the session is idle again, a fresh session of the same agent
    starts in the same folder (through the usual trust and permission steps) and is typed one
-   fixed message: *Read `<path>` and continue the work it describes.*
+   fixed message: *Read `<path>` and continue the work it describes. Work in `<folder>`.*
+   `<folder>` is the folder the note was written for (the session's folder, recorded when the
+   note's folder is made), so a note that says "this folder" means that one.
 3. When that fresh session finishes its first turn, the old one is stopped gracefully, only onto
    an idle composer. The row reads *continued as #N*; the note's folder is removed, as it is
    when the rollover fails or is cancelled. A note the session writes after a failure or a
@@ -1229,8 +1536,8 @@ A second session on a git project can run in its own worktree (BL-116). The READ
   git's state or a secret is refused at load, naming the key (`worktrees.copy` or
   `worktrees.projects`). Only untracked regular files are copied, never through a symlink.
 - **Trust.** Nothing is pre-written (DEC-016). Codex and Claude inherit the main repository's
-  trust; Cursor shows *Workspace Trust Required* for every new worktree — answer it as usual.
-  Measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  trust, measured on 2026-10-09: [acceptance record](acceptance-2026-10-09-worktree-trust.md).
+  Grok has not been measured there; if it asks, answer it as usual.
 - **A failed creation** leaves nothing: the launch fails with git's one-line reason, and any
   branch, folder or copy made so far is undone with git's unforced verbs. If even that undo was
   refused, the reason names what was left and the command that clears it.
@@ -1279,8 +1586,7 @@ this. The terminal never does.
   or key reads as on. A value that is not `true` or `false`, or an unknown key in `[restart]`, is
   refused when `serve` or the terminal starts (`restart.resume_interrupted must be true or
   false`). `serve` reads the switch once at startup, and an unreadable file counts as off. The
-  Settings row reads the same file toward its default, so a file edited into a broken state
-  while `serve` runs can show *on* in the row and resume nothing at the next start. With the
+  Settings row then says *Could not read*, or *Last known* with the last value it read. With the
   switch off, nothing is resumed and nothing is written, so conversation marks and started
   marks wait until a start with it on.
 - **What counts as interrupted.** A record still `running`, or a `failed` one with a readable
@@ -1289,17 +1595,13 @@ this. The terminal never does.
   back, and one that never ran does not. Restarting only the service
   leaves the panes alive, so nothing is resumed. Killing one pane while its server runs is not a
   restart either. The record ends as before, and nothing comes back.
-  **Before you run `upgrade` to 0.68.0, look for old `failed` rows.** `upgrade` restarts the
-  service, so afterwards is too late. A row from before it, with a mark, whose server has
-  restarted since, comes back at that start, even if only the service restarted. List the rows with
-  `sqlite3 ~/.local/state/remote-agents/sessions.sqlite3 "select session_id from sessions where state='failed'"`,
-  and compare them with `ls ~/.local/state/remote-agents/activity/conversations/`. A row with a
-  file there will come back. Force stop any you do not want.
 - **What comes back.** Each interrupted session is resumed with `--resume <id>` /
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
   at each turn's start to `~/.local/state/remote-agents/activity/conversations/<session>`. With
-  no such mark, the session's `resume_source_id` is used. OpenCode's plugin writes the mark when
+  no such mark, the session's `resume_source_id` is used. Pi's extension writes the mark when a
+  turn ends, and when a conversation that already has an answer is opened: after `/new`, a crash
+  during the first turn brings the earlier conversation back. OpenCode's plugin writes the mark when
   a turn ends, from OpenCode's own session id; on OpenCode 2 it also marks the turn's start, so a
   turn interrupted by a crash is known to have been running. A sub-agent's session is never
   marked, nor is an `opencode run` started inside another agent's running turn. That needs the
@@ -1326,14 +1628,23 @@ this. The terminal never does.
   **The stale marker (BL-138).** A turn's marker names the conversation that started the turn.
   If you interrupt a turn, run `/clear`, or submit a new prompt before the old turn's marker has
   ended, the older conversation can stay marked. A restart then resumes and nudges that one.
+  How each agent clears it ([acceptance-hook-terminal-sessions](acceptance-hook-terminal-sessions.md)):
+  Claude's `/clear` fires `SessionStart` with `source: clear`, which ends the stale marker and
+  records the new conversation before its first prompt, while a nested `claude -p` starts with
+  `source: startup` and leaves it alone; Grok keeps the pane's terminal session across `/new`,
+  whose `SessionStart` ends a stale marker and records the new conversation, and a
+  command-started Grok has another session and takes neither (a helper subagent shares the
+  session but is ignored by its payload's subagent fields); Antigravity takes the marker at its
+  first message ([acceptance-agy-hooks](acceptance-agy-hooks.md)). Codex does not take it over:
+  its hooks run in the shared app-server daemon, each in a detached shell session of its own.
 - **What is skipped, and why.** Each skip is listed in the notice:
-  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias runs legacy Cursor).
+  - `not-resumable`: the agent has no resume (`cursor-agent` while its alias does not run Grok),
+    or its program was not found when the service started.
   - `no-conversation`: no mark and no `resume_source_id`. For example, an OpenCode session that
     never started a turn, or one whose plugin predates the build that writes a turn's start mark.
   - `not-held` (0.80.0 and later): a conversation was recorded, but the program the profile now
     runs does not hold it in that folder: a Grok conversation Grok no longer has, or keeps for
-    another folder. Legacy Cursor sessions record no conversation, so after the switch they
-    read `no-conversation`; Grok never reopens Cursor's chats.
+    another folder.
   - `handed-off`: a rollover's successor had already accepted the work.
   - `not-adopted`: it was a rollover's successor that had not accepted the work yet. The
     session it was taking over comes back instead, and the rollover then fails.
@@ -1398,6 +1709,38 @@ remote-agents onboard --install-daemon
 tail -n 100 ~/.local/state/remote-agents/remote-agents.err
 ```
 
+## Drills
+
+A drill never opens a tmux server by hand. It goes through one helper:
+
+```bash
+scripts/dev/drill_tmux.sh limits bash -c 'tmux -L "$RA_DRILL_SOCKET" send-keys -t drill date Enter'
+```
+
+The server is private, named `ra-drill-<pid>-limits`, and holds one session, `drill`. It and its
+socket are removed when the command ends, fails or is stopped, and on Linux also when it is killed
+outright. A command that is stopped has five seconds for its own cleanup. The drill does not see the pane it was started from: `TMUX` and
+`REMOTE_AGENTS_SESSION_ID` are cleared.
+
+**A drill that starts `remote-agents` itself needs a scratch `HOME` and a scratch `TMUX_TMPDIR`,
+both exported before the helper.** The program does not act on the drill's server. It acts on
+`-L remote-agents`, which is your live one, with the database under its `HOME`. With both set,
+`-L remote-agents` is a new server under `$TMUX_TMPDIR/tmux-<uid>/`. The helper does not end that
+one: the drill stops it by its pid.
+
+To see what earlier drills and killed test runs left, and to remove it:
+
+```bash
+python3 scripts/dev/reap_drill_leftovers.py            # list only
+python3 scripts/dev/reap_drill_leftovers.py --check    # the same, exit 1 when there is anything
+python3 scripts/dev/reap_drill_leftovers.py --apply    # stop and remove what is listed
+```
+
+It lists a tmux server, or a process nobody waits for, only when the drill or test run it names is
+gone, so read the list for what it says and not for what it leaves out: a server opened by hand
+names nobody and is never listed. The live service, its console and the default tmux server are never listed either. The
+next test run also ends the servers of a killed one by itself.
+
 ## Drill: does the macOS daemon behave like the Linux one?
 
 [`docs/drill-service-restart-session-survival.md`](drill-service-restart-session-survival.md)
@@ -1454,35 +1797,16 @@ way to re-register a changed definition; neither `launchctl load` nor `launchctl
 in that procedure, for the reasons under [health checks](#health-checks--macos). Record the
 result as `docs/acceptance-<ISO date>-launchd-lifecycle.md` to the standard the Linux drill sets:
 a real reading per step, the actual pids, and a step you did not perform marked unperformed
-rather than folded into a blanket confirmation.
+rather than folded into a blanket confirmation. Name the file here or in the code it supports: a
+test refuses a record nothing points at.
 
 ## Agent activity notifications
 
-> **Upgrading an existing host: edit the config before you upgrade.** Since 0.48.0 onboarding
-> checks the config against the new version before it touches the daemon, and refuses (exit 1)
-> leaving the old service running; before that, the new service's start refused it.
-> This feature added `activity_poll_seconds` to `[limits]`, and `config.py` validates that table
-> against an *exact* key set — unknown keys **and** missing ones are refused. So a config written
-> before this release makes the new service exit 1 on startup, and `Restart=on-failure` turns that
-> into a crash-loop:
->
-> ```text
-> remote_agents.config.ConfigError: limits has unknown or missing keys:
-> ['activity_poll_seconds']
-> ```
->
-> Add it to `~/.config/remote-agents/config.toml` under `[limits]` first — the shipped default is
-> in `config/remote-agents.example.toml`:
->
-> ```toml
-> activity_poll_seconds = 30
-> ```
->
-> It is deliberately required rather than defaulted, which is the same rule that rejects a typo'd
-> key: this file is small, exact and hand-edited, and a silently defaulted knob is one the owner
-> never learns they have. The cost is this upgrade step, and the error names the key.
-> Found by the acceptance run on 2026-08-11 rather than by any test, because every test builds its
-> own config and so can never be out of date with the code.
+> **`activity_poll_seconds` under `[limits]` is required, not defaulted.** `config.py` checks that
+> table against an exact key set, and refuses unknown keys and missing ones. It is the same rule
+> that rejects a typo'd key: this file is small, exact and hand-edited, and a silently defaulted
+> knob is one the owner never learns they have. The shipped value is in
+> `config/remote-agents.example.toml`, and the error names the key.
 >
 > **`activity_quiet_polls` is retired and needs no action.** It was required alongside
 > `activity_poll_seconds` until 2026-08-30, when the pane-digest watch it paced was removed. A
@@ -1517,9 +1841,8 @@ rather than folded into a blanket confirmation.
 > not exist, and the refusal of a file carrying a token or secret all land there too — as does a
 > file that is not valid UTF-8. Most name the setting at fault; the token refusal deliberately
 > names nothing, and reads only `TOML must not contain tokens or secrets`. `healthy` is `false`
-> for any of them. Naming the keys is the point: the fix above
-> is four lines of TOML, and a report that said only "the config is wrong" would send you back
-> here to work out which four.
+> for any of them. Naming the keys is the point: a report that said only "the config is wrong"
+> would send you back here to work out which one.
 
 The service sends unprompted messages when a managed agent stops working, one message per
 session per delivery pass, beside the live view rather than inside it. Two sources feed them and
@@ -1594,7 +1917,8 @@ second engine. The plugin matches the managed conversation before reporting
 as an interruption, or `permission.asked`/`form.created` as a wait; a permission ask carries its
 class and the command (`resources[0]`), a form ask carries its question, and transcript text
 stays out. A failed execution ends its marker and announces nothing (terminal failure remains
-unclaimed), and no limit kind is reported. **The session screen answers both asks** through that
+unclaimed), and no limit kind is reported. A `session.model.selected` that names another model is
+a line in the console's Feed, `new model`, with the names of both, and is sent to nobody. **The session screen answers both asks** through that
 server: complete command and grant pattern with Allow once / Always allow / Reject, or every
 form field with paging, option descriptions, custom entry, Review, Submit and Dismiss; unknown
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
@@ -1620,24 +1944,18 @@ succeeded completion; the spool's 240-character detail bound still applies. Neit
 is reported: OpenCode 1 has no event to read one from, and the OpenCode 2 handler subscribes to
 no limit event. A running OpenCode 2 server loads a reinstalled plugin by itself.
 
-`install-agent-hooks --provider cursor` adds one `stop` entry to the user-level
-`~/.cursor/hooks.json`, in Cursor's own shape (`{"version": 1, "hooks": {"stop": [{"command":
-…}]}}`), beside whatever entries are already there; `--remove` takes out only that entry and
-leaves the file. cursor-agent was measured reading that file, and its hook inheriting the
-session identifier, on 2026-10-09 (`docs/acceptance-2026-10-08-cursor-user-stop-hook.md`). Like
-Claude's hook it fires in every Cursor session on the host and spools nothing unless the
-environment carries the session identifier. It records a finished turn only when Cursor says the
-turn `completed`, and keeps no field of the payload — which carries the account's email address.
-Cursor reported nothing at all before that measurement; the sentence saying so stood for
-`opencode` too, and in both cases turned out to mean "nobody has looked" (DEC-076).
-
 `install-agent-hooks --provider grok` (0.80.0 and later) writes its own file,
 `~/.grok/hooks/remote-agents.json` (under `$GROK_HOME` when that is set), for Grok Build, which
-the `cursor-agent` alias runs once Cursor's channel switch repoints it. It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`; the file is the installer's alone,
-and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. The legacy Cursor
-entry above stays as it is, so both programs report while panes of both run. `doctor`'s
-`grok_hook` reports `missing`, `installed` or `unusable`. Install it before switching the aliases.
+the `cursor-agent` alias runs. It registers
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification` (the
+last and `StopFailure` since 0.91.0); the file is the installer's alone,
+and the installer refuses a symlink at the file, at `hooks/` or at the Grok root. `doctor`'s
+`grok_hook` reports `missing`, `installed`, `out_of_date` (it still reports; since 0.95.0) or
+`unusable`. Since 0.89.0 the same command, with or
+without `--remove`, also takes out the one `stop` entry an older release may have left in
+`~/.cursor/hooks.json`, once its work on Grok's own file has succeeded. It names the file when it
+changes it, and leaves every other entry alone. With `--settings` or `GROK_HOME` pointing
+elsewhere it does not touch that file.
 **Run it, and `doctor`, with `GROK_HOME` unset.** Managed panes never carry `GROK_HOME` (the pane
 environment is a fixed list, DEC-158), so managed Grok always reads `~/.grok`; a hook written under
 another `GROK_HOME` would never fire for them, and doctor would be checking that other file.
@@ -1652,9 +1970,32 @@ Install them once per host:
 uv run --locked remote-agents install-agent-hooks
 uv run --locked remote-agents install-agent-hooks --provider codex
 uv run --locked remote-agents install-agent-hooks --provider opencode
-uv run --locked remote-agents install-agent-hooks --provider cursor
 uv run --locked remote-agents install-agent-hooks --provider grok
+uv run --locked remote-agents install-agent-hooks --provider pi
+uv run --locked remote-agents install-agent-hooks --provider agy
 ```
+
+The `pi` line writes one generated file, `~/.pi/agent/extensions/remote-agents.js`, mode 0600, and
+changes no setting of Pi's. Pi loads it into every session on this computer, inside its own process.
+It reports only for a session this project started, and only while Pi runs on a screen, not for
+`pi -p`. It listens to `session_start`, `agent_start`, `agent_end` and `agent_settled`, and sends the
+session's id, the outcome and Pi's last words, bounded; never your prompt. Its handlers return
+nothing, so it can neither block a tool call nor answer a question. A report that fails or is slow
+costs Pi nothing. A link is refused where the file, the `extensions` folder or `~/.pi/agent` must
+be, so a `~/.pi/agent` linked from a dotfiles folder is too. Run it with
+`PI_CODING_AGENT_DIR` unset: managed panes never carry that variable, so they always read
+`~/.pi/agent`. Sessions already running load the extension once they are started again, or on
+`/reload` in Pi. Until
+it is installed, Pi starts and takes messages, its row reads *activity not reported*, a message sent
+while it works is refused, and there is no Interrupt.
+
+The `agy` line writes one entry named `remote-agents` into `~/.gemini/config/hooks.json`, and makes the
+file if there is none. Every other entry stays as it is. It has four events: `SessionStart`,
+`PreInvocation`, `PreToolUse` and `Stop`. They report which conversation the session is in, and a turn's
+start and end. `PreToolUse` comes before every tool call. It notes the command, the path or the
+question for the notice, answers nothing, and leaves the decision to Antigravity. Your prompt stands
+in every payload and is never read. A turn's end carries no last words. Antigravity waits for a hook
+at most ten seconds.
 
 > **Upgrading to 0.45.0 or later: re-run the `claude` line.** Claude gained a
 > `PermissionRequest` hook on 2026-09-19 (DEC-098), and that is the hook that makes an approval
@@ -1694,6 +2035,28 @@ uv run --locked remote-agents install-agent-hooks --provider grok
 > is recorded `failed` at 20 seconds, as before 0.68.0, and is promoted to `running` by the
 > repair pass after its first prompt. Agents read their hooks when a session starts, so sessions
 > already running pick the hook up only once they are relaunched.
+
+> **Upgrading to 0.89.0 or later: run the `grok` line if this host ever ran
+> `install-agent-hooks --provider cursor`.** That provider is gone, so the `stop` entry it wrote in
+> `~/.cursor/hooks.json` now fails (exit 2) each time the older Cursor program ends a turn. The
+> `grok` line takes the entry out. On a host without Grok, add `--remove`.
+
+> **Upgrading to 0.91.0 or later: run the `grok` line again.** Grok's hook gained two events. Until
+> it is re-run, `doctor` reports `grok_hook: unusable`, and a Grok that waits for your permission
+> sends no notice; finished turns are reported as before.
+
+> **Upgrading to 0.93.0 or later: run the `claude` line again.** Its `PermissionRequest` entry gained
+> a longer limit, so that the hook can wait for your press. Until it is re-run, `doctor` calls it
+> `stale`, and the buttons stop working ten minutes after the question.
+
+> **Upgrading to 0.94.0 or later: run the `pi` line if you use Pi.** It is new. Until it is run, Pi's
+> rows read *activity not reported*.
+
+> **Upgrading to 0.95.0 or later: run the line of every agent you use again.** Each hook command now
+> starts Python isolated (`-I`, DEC-195). Before, a file such as `logging.py` in the project's folder
+> could be loaded by our hook in place of Python's own. Until it is re-run, `doctor` calls the entry
+> `stale`, and it works as before. Codex then opens a new session on *Hooks need review*: read them and
+> trust them. The `agy` line is new; without it an Antigravity session reads *activity not reported*.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -1760,7 +2123,15 @@ again. Both path flags default to the real ones and exist so that the live drill
 agent end to end without going near either. `--activity-dir` must be absolute, and it is refused
 when another user can write to any existing ancestor of it without the sticky bit. Note that
 `serve` always drains `~/.local/state/remote-agents/activity`, so an `--activity-dir` pointing
-anywhere else in production means the hooks spool where the service does not read.
+anywhere else in production means the hooks spool where the service does not read. `doctor` calls
+such hooks out of date, and a plain install puts them right.
+
+**The installed command runs Python isolated (`-I`) since 0.95.0.** An agent runs a hook in the
+project's folder, and before that a file there with the name of one of Python's own modules, such as
+`logging.py`, was loaded in its place. Hooks installed by an older release go on reporting, `doctor`
+calls them out of date, and each agent's install line replaces them. Codex asks you to trust its
+hooks again. Before going back below 0.95.0, take the hooks out with `--remove`: an older release
+does not know this command as its own, and its install would add a second one.
 
 ### Verifying the install
 
@@ -1852,12 +2223,14 @@ rather than shown (DEC-031, DEC-126). If the store cannot be read, the event is 
 uv run --locked remote-agents install-agent-hooks --remove
 uv run --locked remote-agents install-agent-hooks --provider codex --remove
 uv run --locked remote-agents install-agent-hooks --provider opencode --remove
-uv run --locked remote-agents install-agent-hooks --provider cursor --remove
 uv run --locked remote-agents install-agent-hooks --provider grok --remove
+uv run --locked remote-agents install-agent-hooks --provider pi --remove
+uv run --locked remote-agents install-agent-hooks --provider agy --remove
 ```
 
 Use the first command for Claude (the default provider), the second for Codex, the third for
-OpenCode, and the last two for legacy Cursor and Grok Build; removal must name the same provider that installed the hooks. Each deletes only the
+OpenCode, the fourth for Grok Build, the fifth for Pi, and the last for Antigravity; removal must name the same provider that installed the hooks. Pi's
+deletes its one generated file, only when it carries this project's marker, and leaves every other extension. Each of the others deletes only the
 groups — for OpenCode, the one `plugin` entry — its installer wrote, and
 restores that provider settings file to its pre-install content **byte for byte** — the file's own
 indentation, separators and trailing newline are recovered from its original bytes rather than
@@ -1870,6 +2243,20 @@ or one another tool put there — is left where it is. On a host that was never 
 to, `--remove` reports `no agent hooks in <path>` or `no settings file at <path>` and exits 0.
 
 ### When notifications stop arriving and nothing complains
+
+**Start with the hooks.** `remote-agents doctor --json` reports `hooks`, one line for each agent:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `installed` | This release's hooks are in the agent's settings. | Nothing. |
+| `missing` | None of ours are there, or OpenCode's settings no longer name our plugin, so the agent reports no activity. | Run the command the line names. |
+| `stale` | Ours are there, but another release or another install wrote them. | Run the command the line names. |
+| `changed by hand` | Our command runs from an entry somebody has edited or wrapped. | Take that entry out first: the installer leaves it alone, so running the command alone would add a second and report each event twice. |
+| `unreadable` | The file is broken, is a link where ours must not be one, or is somebody else's file under our name. | Run the command: it says why and changes nothing. |
+| `installed, waiting for you` | Codex has new or changed hooks, ours or a plugin's, and runs none of those until you trust them. A new session opens on that question. | Open a Codex session and answer *Hooks need review*. |
+
+Codex is asked through its running daemon. With no daemon the line says that the review could not be
+read. `grok_hook` and `opencode_plugin` stay as they were.
 
 The failure mode to know about is a symlink standing anywhere on the spool path. The hook opens its
 directory through a check that refuses to write *through* a link, and it cannot say so: it is
@@ -1888,7 +2275,7 @@ Every component must be a real directory, and the leaf `drwx------`. A spool tha
 managed Claude sessions finish work is this fault; a spool that grows without shrinking is the
 opposite one, and points at the service rather than at the hook — check
 `journalctl --user -u remote-agents.service` for the three lines the activity pass can log —
-`draining the activity spool failed`, `the Codex approval watch failed`, and
+`draining the activity spool failed`, `the approval watch failed`, and
 `delivering activity notifications failed`. Each source is guarded separately on purpose, so
 which one appears tells you which half failed. (This said `activity watch pass failed` until
 2026-08-30, a string that has never appeared in the source — an operator following it found
@@ -1998,11 +2385,13 @@ notifications are still delivered and the menu simply stays where it was.
 
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
-| `completed` | ✅ **Finished its work** | Claude's `Stop` hook | reported |
+| `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished`; Antigravity's `Stop`, without last words | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
-| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created` | reported |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16) | reported |
+| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command | reported |
+| `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
+| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
+| `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
 bounded final words from `session.text.ended`, `needs_answer` carries the permission command or
@@ -2016,7 +2405,7 @@ The four sentences this table used to quote ("The agent has finished its work.")
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is
 the drift a runbook is least able to afford — it is read when something is wrong.
 
-All five are the agent reporting on itself, and each may carry at most one bounded, escaped
+The five that are sent are the agent reporting on itself, and each may carry at most one bounded, escaped
 line of what it last said. **Since 2026-09-06 that line is drawn collapsed**, inside a
 `<blockquote expandable>` the owner opens with a tap, so it is one gesture away rather than on
 screen — the headline and the session's identity are what a glance gives them. A notification
@@ -2086,7 +2475,8 @@ sends, and the owner can press Stop while it waits. Declining to speak is logged
 no longer identify at all.
 
 An **inferred** observation appends one further sentence, "This is a guess, not something it
-reported." Two signals are inferred: the Codex `Action Required` title edge described above, and
+reported." Two signals are inferred: a title that says a question waits, when nothing says which (Codex's
+`Action Required` described above, and Antigravity's `needs you`), and
 a limit stop read off the pane rather than reported by a hook (DEC-107). Nothing said either, so
 each is worth telling the owner and not worth telling them as a fact. The terminal feed marks the
 same rows with `~` beside the kind glyph, explained first in the feed's title as "~ guessed"; it is a character rather than a colour, so it survives `NO_COLOR` (DEC-010). The hedge is appended on the
@@ -2198,6 +2588,8 @@ window, and a new window ends later. A drop that keeps the old instant is a stal
 same window. Codex writes one into a session's first `token_count` after a start or resume, then
 corrects it seconds later (`5h 66% → 17% → 66%`). The rollout-file fallback and the status-line
 hop can both read such a copy, and before 0.66.0 either could report it as an early reset.
+Two readings of a provider account are compared only if the same key answered both. A new key
+may belong to another account, whose lower figure is no reset.
 Every detection now writes a journal line, `early limits reset detected for <provider> (source
 …): <window> <from>% -> <to>% (was to reset <instant>)`, so a message can be checked afterwards.
 
@@ -2276,10 +2668,11 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **The console takes these keys from every pane on its server.** A root binding is not
   scoped to our own panes; it is taken before any pane sees it, and then delivered to the
   console pane that owns the act.
-- **One exception is built in.** A curated provider that declares a function key it already
-  binds gets it passed through to its own pane. OpenCode is the only one — it binds `F2` to
-  `model_cycle_recent` — so `F2` at an OpenCode pane is the model switch, not Settings. Claude
-  Code, Codex and Cursor bind no function key.
+- **An agent that binds `F2` gets it behind the prefix.** OpenCode binds `F2` to
+  `model_cycle_recent`, and Grok Build and Antigravity bind `F2` too. At each of these panes, press the tmux prefix
+  (usually `Ctrl-b`), then `F2`. Claude Code, Codex and Pi bind no function key.
+  Antigravity also binds `F4`, `F6` and `F7`, which the console keeps, and `F5`. The console hands
+  `F5` to it, which starts its voice dictation.
 - **`F2` is not forwarded to the pane you are in.** It always opens Settings in the projects
   pane and selects that pane. With an agent in the left slot it runs `console projects` first
   (F12's exchange), so the agent goes back to its own window. `,` and the palette in a
@@ -2304,7 +2697,7 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **That covers the position you are in most often, and it is how BL-097 was closed.**
   While an agent is *displayed* in the left slot, `F10` is taken by the tmux **root** binding and
   forwarded: the active pane carries no console slot mark and no curated agent reserves `F10`
-  (only OpenCode reserves anything, and only `F2`), so the forwarding script's third branch
+  (OpenCode and Grok Build reserve `F2`; Antigravity reserves `F2` and `F4` to `F7`), so the forwarding script's third branch
   delivers it **to the sessions pane** — exactly as if you had pressed it there, and that pane's
   quit is the console-aware one. The teardown's first step swaps the displayed agent back into
   its own window, so the agent survives a press made from inside it; if the verify that follows
@@ -2316,24 +2709,6 @@ Four facts that are easy to get wrong when a key appears not to work:
   question ever asked is the existing unsaved-work warning. Nothing is destroyed by it, no store
   is written, and one `remote-agents` restores the surface.
 
-### Upgrading from 0.41.0: what each old key became
-
-Spelled the way 0.41.0's own footer and hint rows drew them.
-
-| Was | Is now |
-|---|---|
-| `⌥i` Inspect output | `F3` |
-| `⌥d` the session detail | `F4` |
-| `⌥r` Rename | `F6` |
-| `⌥s` Stop and close | `F8` |
-| `⌥f` Force stop | `F9` |
-| `⌥a` Copy attach, `⌥c` Clean up, `⌥m` Claude Remote Control | no function key — the bare `a`, `c` and `m` on the sessions pane, and the command palette |
-| `prefix M-<key>`, the forwarding route from a displayed agent | nothing to press — the F-keys reach you there directly |
-| `^n` add project | `F7` |
-| `^s` sessions | no key — the command palette (`:` or `Ctrl+P`), entry "Sessions" |
-| `^o` resume | no key — the palette, entry "Resume" |
-| `^r` refresh, `^q` quit | still work, unchanged — but the footer now draws `F5` and `F10` for those acts, because one line cannot hold both spellings. Inside the console both quit keys close the whole console and the footer entry reads `close console` (see above) |
-
 ## Local terminal acceptance checklist
 
 `remote-agents tui` launches one curated agent on this host and then hands the terminal to its
@@ -2344,11 +2719,13 @@ service active, because the point of the check is that both surfaces work over o
 uv run --locked remote-agents tui
 ```
 
-1. Confirm the wizard opens on the project list with the filter focused. Type to narrow it, press
-   enter to move into the list, and choose a project with the arrows and enter.
-1b. Confirm choosing the project opens the Launch/Resume chooser resting on Launch, that Resume
-    is absent (not greyed) when no conversation service is wired, and that enter on Launch opens
-    the agent list.
+1. Confirm the surface opens on the project list with the cursor on its first row. Press `/`,
+   type to narrow it, press enter to move back into the list, and choose a project with the
+   arrows and enter.
+1b. Confirm choosing the project opens its sessions: the ones the sessions list has, then New
+    session, then the earlier ones of every agent, newest first. Confirm the cursor rests on New session, that
+    moving down a long history draws more rows, and that enter on New session opens the agent
+    list.
 2. Confirm the agent list names each curated profile and the blocking reason beside any that is
    unavailable, and that selecting a blocked one is refused rather than launched.
 2b. Open the sessions list (the palette's Sessions entry) and confirm each row carries a context gauge after its age —
@@ -2380,10 +2757,10 @@ uv run --locked remote-agents tui
     the detail comes back naming it and the sessions list agrees, and that an empty entry
     leaves the existing name alone rather than clearing it. This is the capability the local
     surface gained when the launch-time label step was removed; naming happens here now.
-6c. Open Resume from the palette, choose a project and an agent, and confirm the conversation list is the last
-    position before anything starts — there is no confirmation step, matching Telegram. Confirm
-    the cursor rests on Back rather than on a conversation, so a repeated enter starts nothing,
-    and that choosing a conversation deliberately hands this terminal to the resumed pane.
+6c. Choose a project and then one of its earlier sessions, and confirm it resumes at once with
+    the agent its row names — there is no agent to choose and no confirmation step, matching
+    Telegram — and that this terminal is handed to the resumed pane. Confirm Resume from the
+    palette goes to the project list, and is absent when no conversation service is wired.
 7. Press `F7`, confirm the offered areas are the eligible existing directories under the
    configured `dev_root`, enter a rejected name such as `New Thing` and confirm nothing is
    created, then create a valid one and confirm it becomes selectable without leaving the app.
@@ -2408,8 +2785,8 @@ uv run --locked remote-agents
 ```
 
 1. Confirm one window, four panes: the projects surface on the left, and on the right the
-   sessions list, the agent limits under it, and the notifications feed under those. Confirm the left pane rests with the keyboard in
-   the filter and the projects list beneath it.
+   sessions list, the agent limits under it, and the notifications feed under those. Confirm the left pane rests with the keyboard on
+   the projects list and the filter above it, which `/` reaches.
 2. Press `Ctrl-b o` (or your own prefix + `o`) and confirm focus moves through all four panes
    and back. The console takes no key for this — if it stops working, your prefix changed, not
    this project's bindings. (The console does take one key behind the prefix — `prefix h`, the
@@ -2498,12 +2875,12 @@ uv run --locked remote-agents
     the key before the agent sees it. The cost is that the console takes these keys from every
     pane on its server, which is what the fourth bullet of *The key row* is about.
 
-    **Then check the one pass-through.** Display an **OpenCode** session and press `F2` in it.
-    Confirm the model switch happens *in that pane* and that Settings does **not** open in the
-    projects pane: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
-    binding reads the pane's profile at press time and hands the key over. Press `F2` from any
-    other pane, or at a Claude Code, Codex or Cursor session, and confirm Settings opens in the
-    projects pane, with focus there — none of those three declares a function key.
+    **Then check the one pass-through.** Display an **OpenCode** session, press your tmux prefix
+    and then `F2` in it. Confirm the model switch happens *in that pane* and that Settings does
+    **not** open: OpenCode declares `F2` (`model_cycle_recent`) on its own descriptor, and the
+    prefix binding reads the pane's profile at press time and hands the key over. Then press `F2`
+    alone, from that pane and from any other, and confirm Settings opens in the projects pane,
+    with focus there.
 
 15. **The fold, and it is three presses rather than one.** With an agent displayed as in step
     3, press `Ctrl-b h` (or `h` under your own prefix). Confirm the sessions, limits and feed
@@ -2543,12 +2920,9 @@ uv run --locked remote-agents
 ## Terminal and service on one database
 
 The terminal and the service are separate processes writing one SQLite file — the **domain**
-store, `sessions.sqlite3`. Since the store split there is a second file beside it, `ui.sqlite3`,
-holding what the Telegram surface writes about itself; in steady state only `serve` opens that
-one, so nothing in this section is about it. One exception, during the single upgrade that
-creates it: whichever command runs first — `tui` and `pane` included — is what creates and
-migrates `ui.sqlite3`, because every one of them splits the surface tables out before opening
-the domain store. After that first run, `serve` is its only reader. Which tables are where, and why, is DEC-090. The terminal refuses
+store, `sessions.sqlite3`. A second file beside it, `ui.sqlite3`, holds what the Telegram surface
+writes about itself; only `serve` writes it in normal running, so nothing in this section is about it. Which
+tables are where, and why, is DEC-090. The terminal refuses
 any `database_path` outside the private state directory exactly as `serve` does, so sharing the
 store is not a configuration accident; two consequences of it must be understood before a second
 surface is used. The structure those processes share — the layers, which of them may depend on
@@ -2578,11 +2952,11 @@ moment.
 
 Each process also holds its own catalogue and its own profile probe, both taken when it starts. A
 project created in the terminal is invisible to a running service until it re-reads — opening
-Launch or Resume from the navigation bar re-reads the catalogue, as do `/launch` and `/resume`,
+Projects from the keyboard re-reads the catalogue, as does `/projects`,
 so no Refresh press is needed for this — and one created from Telegram or the command line is
-invisible in a running terminal until it re-reads the catalogue — press `F5` on the project list, the
-resume project list, or use Add Project, which re-reads on the way out. `F5` re-reads only
-what the screen it is pressed on shows, and the catalogue is what those two show; on the
+invisible in a running terminal until it re-reads the catalogue — press `F5` on the project list,
+or use Add Project, which re-reads on the way out. `F5` re-reads only
+what the screen it is pressed on shows, and the catalogue is what the project list shows; on the
 sessions view it re-runs the readiness pass and the session list instead. No screen's Refresh
 re-probes the agents: one installed after the terminal started stays reported as unavailable
 there until the terminal is restarted, and the
@@ -2615,6 +2989,14 @@ since `ensure()` is idempotent. Opened as BL-098. Since v0.70.4 the service leav
 is in (copy-mode from the wheel, or view-mode showing a binding's output) before it types into
 that pane, so a message, a stop or a rollover can drop you out of a scroll-back. Before that, keys
 went to the mode, and a stop's `/exit` hung there and froze the bot until it was killed.
+
+**The borders between Sessions, Limits and Feed do not drag.** A drag there used to leave the
+sessions list squeezed until the next terminal resize, because the limits pane fits its own height
+and tmux gives the rows it does not need to the feed (BL-199). The border beside the projects pane
+still drags, and so do borders in an agent's own session. If that drag crosses one of the others, the
+heights move with it and go back when you let go; let go on the status bar, or pull it all the way to
+the window's edge, and they wait for the next terminal resize. The two bindings, `MouseDrag1Border` and `MouseDragEnd1Border`,
+are installed with the layout hooks, so a running console gets them on the next surface start.
 
 **The console is one window of four panes** — projects left, and on the right sessions, limits,
 then feed — and it shows an agent by **exchanging** that agent's pane into the left slot. The
@@ -2649,7 +3031,9 @@ hand anyway, press `F12` first to bring the projects surface back.
 the window back in its proportions afterwards — including its own projects surface, which is
 split back in beside the sessions pane. "On the next start" is literal: nothing watches the
 panes, so a pane that dies mid-session stays dead until `remote-agents` runs again. An ordinary
-start does *not* resize anything, so a layout you adjusted by hand survives.
+start does *not* resize anything, so a layout you adjusted by hand survives until the terminal is
+next resized or attached, which puts the proportions back. Letting go of a mouse drag on one of the
+console's borders puts the sessions list's height back, and not the width.
 
 **Upgrading an already-running console, which is the surface-side half of every deploy.** A
 console is a tmux session, so it outlives the code that built it: after deploying a new version,
@@ -2662,15 +3046,7 @@ remote-agents console close
 remote-agents
 ```
 
-From inside a console already running this version, `F10` is the same two seconds of work. Note
-the one-time asymmetry on the deploy that *ships* this: the panes in front of you are still the
-old build, so that console is closed from a shell holding the new binary rather than by pressing
-the key.
-
-On a host upgrading from the tab-model console the same commands apply, and the reason to run
-them is stronger: a left pane still running the combined dashboard, possibly with old linked
-windows attached, is *adopted* as the projects slot rather than rebuilt, because the composer
-cannot tell a surface it made from one an older version made.
+From inside the console, `F10` is the same two seconds of work.
 
 Managed sessions do not live in that session and survive it.
 
@@ -2775,12 +3151,13 @@ not require the Telegram environment file, so it starts where `serve` would refu
 uv run --locked remote-agents tui
 ```
 
-1. Check the `Plan limits` pane before anything else: it shows one row per agent with a
-   limits reader — Claude, Codex, Cursor and OpenCode — with the window columns aligned by
-   kind. Cursor's and OpenCode's rows read `off in Settings` until their opt-in switches are
-   on; OpenCode's switch then reports `unqualified` while no measured sample qualifies its
-   account shape. Each row shows its gauges or says which silence it is, `no reading yet`,
-   `unavailable`/`unqualified` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
+1. Check the `Limits` pane before anything else: it shows one row per account — Claude, Codex, OpenCode, Antigravity, Ollama Cloud,
+   OpenCode Go, Grok and OpenRouter; Pi publishes none and has no row — with the
+   window columns aligned by kind. Claude's and Codex's are always there. The others are off by default, and
+   an account that is off has no row: switch it on in Settings, under Usage limits. OpenCode's row then reads `OpenCode limits:
+   withheld, see Settings` while no measured sample qualifies its account shape. Enter on
+   such a row lists the switch's other values. Each row shows its gauges or says which silence it is, `no reading yet`,
+   `unavailable` or `unreadable`. Codex's figure is asked of `codex app-server` and falls
    back to the rollout file, stamped, when the child cannot answer. Claude's comes from the
    **status-line hop**: `install-agent-hooks --provider claude` wraps the owner's Claude Code
    `statusLine` command in `remote-agents statusline --then <previous>`, which records the
@@ -2804,21 +3181,29 @@ uv run --locked remote-agents tui
    Claude stop still waits for its reset or a new period. Cursor's usage API lifts early by the
    same 95% rule.
    Cursor's usage is opt-in the same way and off by default: `cursor_limits_source` under
-   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface; the row says first what that press sets) and
+   `[limits]` is `"off"`; set it to `"usage-api"` (one press in Settings on either surface, which says first what that press sets) and
    the service reads the login token out of `~/.config/cursor/auth.json` and calls
    `https://api2.cursor.sh` for the month's figures, stamping them `Cursor API`. It never
    changes or refreshes that token, and it sends at most one request a minute from each
-   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off, Cursor's row reads `off in Settings`.
-   After the switch to Grok Build nothing renews that login, so the reading lapses at the
-   token's own expiry; a token past it is not sent. From then on, while `cursor-agent` runs
-   Grok, the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
+   surface. `remote-agents doctor` reports it in its `cursor_limits_source` line. With the switch off there is no `grok` row.
+   `cursor-agent` runs Grok Build and nothing renews that login, so the reading lapses at the
+   token's own expiry; a token past it is not sent. From then on the row comes from `cursor-agent usage --json`, Grok's own command with Grok's own
    login, stamped `Grok usage`: the month and its reset, with no `cursor`/`other` pool split.
    The service first runs `cursor-agent --version` (at most once a minute) and asks `usage`
    only when that prints `grok <version>`. Grok's CLI may renew its own login while it runs,
    as it does when you run it; the service never touches `~/.grok/auth.json` itself.
    A network or server fault on the Cursor read does not switch sources. A signed-out Grok
-   reads "sign in to cursor-agent", which after the switch signs Grok in.
-   The bot's `Plan limits` block on `/sessions` carries the same rows and the same facts, one
+   reads "sign in to grok": run `cursor-agent`, which signs Grok in.
+   Antigravity's limits are opt-in too: `agy_limits_source` under `[limits]` is `"off"`; set it to
+   `"usage-command"` (one press in Settings on either surface) and each surface runs `agy usage --json`,
+   at most once a minute and for at most ten seconds. That command calls Google with your own login and
+   spends no quota. The row shows what is spent of the week and when it resets, stamped `agy usage`.
+   Signed out it reads "sign in to antigravity": start `agy` in a terminal and sign in. Any other answer
+   than the measured one reads `unreadable`. An account with several groups of limits was not seen; if
+   they come in the measured shape, the row shows the most spent one, and the opened row names it.
+   `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
+   lifts no limit stop.
+   The bot's `Limits` block on `/sessions` carries the same rows and the same facts, one
    window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
    The pane must never collapse to
    `No agent limits reported.` once a read has landed and any agent reported; that sentence
@@ -2886,8 +3271,8 @@ uv run --locked remote-agents tui
    level, only after its ownership and output have been established. Forcing the first kind kills
    a pane this tool never properly owned — that is intended, and it is still a kill.
 
-The palette's Resume entry starts a new managed session continuing a saved conversation, and it
-is offered only for profiles that report themselves resume-capable on this host. When a session
+A row of a project's history starts a new managed session continuing a saved conversation. The
+history holds the agents that were installed on this host when the process started. When a session
 cannot be salvaged, force stopping it and resuming its conversation into a fresh session is the
 local recovery route that keeps the prior work. That route depends on a conversation being bound
 only to a session that has not ended: force stop takes the session to ENDED, which frees the
@@ -2925,6 +3310,34 @@ processes the only arbitration is SQLite's one-second busy timeout and the
 durable idempotency keys. That is sound for a single owner on one host and would not be for
 concurrent operators. Drive a given session from one surface at a time, and let the other
 surface's next list read the result.
+
+## Adding a provider account
+
+For a developer: a provider whose limits are read with a bare key. The pattern to copy is
+`src/remote_agents/adapters/accounts/openrouter/`, and the decision is DEC-200.
+
+1. **Measure or cite the answer.** Use the provider's document, or one request the owner agreed to. Where the
+   provider documents nothing, record the address, the date and the shape in a file under `docs/`, as
+   [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md) does, and cite it here.
+2. **Write the package** `src/remote_agents/adapters/accounts/<package>/`, named as the account's id with `_` for
+   each `-`. `reader.py` holds a `KeyedReader` that
+   maps the answer and guesses nothing. `ENTRY_NAMES` there holds the names the key is stored under in OpenCode's
+   and Pi's stores: check them in each agent's documents. `__init__.py` holds `descriptor()`: the account's id, its
+   layout, and the words of its switch, which is off by default and says what it reads and calls. No id may hold
+   `token` or `secret`.
+3. **Add its line** to `src/remote_agents/adapters/accounts/registry.py`, where its row stands among the
+   accounts. That is the only shared code that changes. The key's places, the key step, both Settings screens, the
+   limits rows and `doctor` follow from it.
+4. **Record its answers** as `tests/account_contract/fixtures/<package>/*.json`, with made-up figures and no real key.
+   Each file is one reading: `read_at`, and `answers`, which maps each address asked to its body.
+   The reader contract and the sweep for leaked keys drive every registered account from them.
+5. **Pin its words** in `tests/unit/adapters/agents/test_declared_limits_words.py`, and test its refusals beside
+   the other readers in `tests/unit/adapters/accounts/`.
+6. **Write it down**: its rows in [WF-LIM-001](workflows/account-limits.md), its key in
+   `config/remote-agents.example.toml`, and its line in the table under [Settings](#settings).
+
+While one of its windows is full, a rollover waits for the reset if that agent's store holds the account's key.
+Check that this is right for the new account.
 
 ## Project creation and de-registration
 
@@ -3025,15 +3438,64 @@ remote-agents onboard --install-daemon
 remote-agents doctor --json | python3 -m json.tool
 ```
 
-Rolling the *code* back is the upgrade path run at the earlier tag: re-run the installer with
-`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. **Rolling back below
-0.49.0: remove the agent hooks first, while 0.49.0 is still installed**
-(`remote-agents install-agent-hooks --remove` and `--provider codex --remove`), then roll back and
-re-install them with the older version. An older `--remove` does not know the `UserPromptSubmit`
-group, so it would stay behind. It would be harmless: the older hook records the event's name
-alone, which its drain discards, and never the prompt. Removing it first just leaves nothing
-behind. **Rolling back below 0.68.0: the same, for `SessionStart`.** Remove the hooks while 0.68.0
-is installed. Left behind, the older hook records that event's name and its drain discards it.
+Rolling the *code* back is the upgrade path run at the earlier tag, down to
+[the oldest supported one](#upgrading-dec-057): re-run the installer with
+`REMOTE_AGENTS_VERSION` set to the tag you are returning to, then onboard again. The database needs
+nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
+release that migrated. An older version refuses a config with a key it does not know, so delete
+the keys named below first.
+
+**Rolling back below 0.99.0 stops the OpenCode Go and OpenRouter readings**, and Ollama Cloud's key is then
+read from OpenCode's store alone: not from Pi's, and not one you entered yourself. Nothing has to be undone
+first: from 0.97.0 an older version loads their lines in `[limit_accounts]` and ignores them. The keys stay
+in `~/.config/remote-agents/account-keys.json`; delete that file if you do not mean to come back.
+
+**Rolling back to 0.97.0 stops the Ollama Cloud reading** once a press moved it to `[limit_accounts]`: that
+version accepts the table and reads nothing from it. To have it back there, press OpenCode's limits row until
+it shows Ollama Cloud.
+
+**Rolling back below 0.97.0: delete the `[limit_accounts]` table from `config.toml` first**, if it has
+one. 0.98.0 writes it on a press on the Ollama Cloud row, and on the first press on OpenCode's where the file
+still said `ollama-cloud`. An older version refuses the file while it is there, even empty, and then neither the
+service nor the console starts.
+
+**Rolling back below 0.96.0: delete the whole `[remote_control]` table from `config.toml` first**, or any
+line that starts with `remote_control`. An older version refuses the file while one is there, even empty or
+with the key off, and then neither the service nor the console starts. Turn **Antigravity Remote Control** off
+before you go back, too: an older version has no switch for it, and the daemon would stay on. End the
+sessions that were started connected, or they stay reachable; [how to find
+them](#antigravity-remote-control).
+
+**Rolling back below 0.95.0: end the Antigravity sessions, delete their schedules, and take the hooks of
+every agent out first**, while the newer version is still installed: run each line of
+[Removing the hooks](#removing-the-hooks). An older version does not recognise the new commands, and does
+not know Antigravity. It refuses a `config.toml` that holds `agy_limits_source`, or names `agy` under
+`mark_at` or `[permissions]`. Then install the hooks again with the older version.
+
+**Rolling back below 0.94.0: end the Pi sessions, delete their schedules and take Pi's reporting out
+first**, while the newer version is still installed: `remote-agents install-agent-hooks --provider pi
+--remove`. An older version does not know Pi: it cannot remove that file, and it refuses a
+`config.toml` that names `pi` under `mark_at` or `[permissions]`.
+
+**Rolling back below 0.93.0: re-run `remote-agents install-agent-hooks --provider claude`** with the
+older version afterwards. Claude's hook entry of 0.93.0 may run for a day; the older hook never needs
+that. Nothing in the database has to be undone.
+
+**Rolling back below 0.92.0: remove the `[permissions]` table** from `config.toml`. An older version
+refuses the file while it is there. OpenCode keeps **Ask me** and **Full access** on each conversation
+started with them, and an older version neither shows nor removes them. Before rolling back, set
+OpenCode's launch permissions to **Agent's own configuration** and resume each such conversation once.
+Finish or cancel every open rollover first, of any agent. One going to another project carries its
+permissions, which 0.91.0 refuses for every agent but Codex; and 0.91.0 cannot do OpenCode's note rollover.
+
+**Rolling back below 0.91.0: let every note rollover of a Grok session finish, or cancel it, and
+then take Grok's hooks out first, while the newer version is still
+installed.** Run `remote-agents install-agent-hooks --provider grok --remove`, roll back, then run
+it without `--remove`. A note rollover needs the hooks, so it must end before they go; and an
+older version refuses one that was only asked for, or may not manage to type the note's message
+into the new session. An older version knows four of the six events. It leaves the other two in
+the file, where they record nothing and its own `--remove` misses them.
+
 **Rolling back below 0.84.0**
 
 1. While 0.84.0 is running, finish and close managed OpenCode sessions. Allow the service
@@ -3056,53 +3518,20 @@ installed.** Run `remote-agents install-agent-hooks --provider opencode --remove
 opencode`. 0.80.0 recognises only its single-file entry
 (`remote-agents/activity-plugin.mjs` under `plugin`), so it cannot see or remove 0.81.0's package
 entry: installing over it adds a second entry, and its doctor reports the plugin missing. 0.80.0
-drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values. Going
-below 0.80.0 from 0.81.0, remove the OpenCode plugin the same way first.
+drives OpenCode 1 only. Session ids need nothing: they are ordinary `--session` values.
 
-**Rolling back below 0.80.0: first switch the aliases back and remove the Grok hook, while 0.80.0
-is still installed.** Run `cursor-agent update --channel cursor`, stop or let finish every pane
-still running Grok Build, then `remote-agents install-agent-hooks --provider grok --remove`.
-An older release knows neither Grok's screens nor its exit keys, so it would type Cursor's
-`/quit` into a surviving Grok pane; and its `agent-event` has no `grok` provider, so the entry
-left behind would fail (exit 2) on every Grok hook event. 0.79.1 runs on the same database
-0.80.0 migrated (schema 29), so no restore is needed for the code rollback. Its `doctor` then
-reports the store as `database_unavailable` and `healthy: false`, and its kept-worktree,
-permission-failure and unbound-session counts read as unknown: 0.79.1 calls only schema 28
-current. That is expected after this rollback, not a reason to restore.
-
-**The live cutover, 2026-12-09.** Before: remote-agents 0.79.1; `cursor-agent` and `agent` ran
-Cursor 2026.12.04-3564be9; no `grok`. After: remote-agents 0.80.0 (`v0.80.0`, `0bd8b882`); `cursor-agent`,
-`agent` and `grok` run Grok Build 2.0.15 (the `cursor` shim is unchanged) (`f5c6f2a85b5a`, sha256 `20ffe0ce67642d8e…`), switched with
-`cursor-agent update --channel grok`. A backup taken just before the release is in
-`~/.local/state/remote-agents-cutover-2026-12-09`. Observed on the installed release: a legacy
-session launched, held on its trust dialog, and completed a turn; a Grok session did the same
-from the console and from Telegram, where a prompt sent mid-turn waited and went in 77 ms after
-the turn's completion; after `systemctl --user restart remote-agents` both panes kept their
-generation and each turn was credited to its own session only. Service and doctor healthy, Grok
-hook installed. **Rollback:** `cursor-agent update --channel cursor`; for the release too, the
-paragraph above, then `remote-agents upgrade --version v0.79.1`.
-**Rolling back below 0.55.0: delete `cursor_limits_source` and `resume_after_limit`
-from the `[limits]` table of `config.toml` first.** Either Settings switch writes its key there
-the first time it is used, and an older version refuses a config with a key it does not know,
-so `serve`, `tui` and `add-project` would all fail to start. A host that never touched either
-switch has neither key and needs nothing. **Rolling back to 0.58.0 or earlier: delete the `[rollover]`
-table first**, for the same reason. The auto-rollover Settings switch adds it on first use.
-**Rolling back to 0.64.1 or earlier: delete the `[restart]` table first** (`resume_interrupted`),
-for the same reason. The *Resume after restart* switch adds it on first use.
-**Rolling back to 0.65.8 or earlier: delete `early_reset_notice` from `[limits]` first**, for the
-same reason. The *Early limits reset notice* choice adds it on first use. Messages sent before
-the rollback stop deleting themselves; remove those by hand. The database needs nothing either: an older version
-opens it, and its `doctor` reports `database_ready` false, as after any release that migrated.
-**Rolling back below 0.71.0: delete `mark_at` from `[rollover]` first**, for the same reason as the keys above. **And let every note rollover end first** (or cancel it while it waits for its note): an older version reads a `note` row as a workflow rollover, so a requested one could be answered by a plan's handoff and one past it is never carried on. Its `rollovers.kind` column stays, and an older version ignores it. A note folder left behind, `.remote-agents-note-<id>/`, is git-ignored; delete it by hand.
 **0.88.0 caps OpenCode's shared server (DEC-182), and the unit change needs onboarding.** Every
 5 s the service moves `opencode serve --service` and the commands it runs into
 `ra-opencode-shared-<pid>.scope` (12 GiB, no swap): past the cap the kernel kills the biggest
 command there, usually a Gradle daemon or an emulator, and nothing else. Check it with
 `systemctl --user status 'ra-opencode-shared-*'`. The service unit also gains
-`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A daemon an OpenCode
-command detached *before* the server was moved -- a Gradle or Kotlin daemon -- is not a
-descendant any more and stays where it was until it exits. Rolling back below 0.88.0
-leaves a running server in its scope until it restarts; nothing moves the next one.
+`ManagedOOMPreference=avoid`, which `upgrade` installs (it re-onboards). A move caps later growth
+only: memory already charged to the origin cgroup stays charged there until freed. A daemon an
+OpenCode command detached *before* the server was moved -- a Gradle or Kotlin daemon -- follows
+its server on the next pass when it started after the server and is still in an OpenCode pane's
+own `tmux-spawn-*.scope`; any other origin keeps the descendants-only rule, and the service's
+own group is never swept. Rolling back below 0.88.0 leaves a running server in its scope until
+it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
 session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover
@@ -3110,16 +3539,7 @@ finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.
-**Rolling back below 0.65.0 also turns Codex rollover off.** 0.64.1 rolls over Claude sessions only and has no
-`remote-agents session-id`, so a Codex session's handoff writer writes nothing there. Let an open Codex
-rollover finish first: one left open is never carried on. A requested one fails `not-rollable`.
-One whose handoff was ready launches a Codex successor, offers it the Claude `/` adopt form,
-which is refused before anything is typed, fails `not-typed`, and leaves that successor idle. One further along is not
-typed to again, except once you answer a trust question it was still waiting on, and it ends
-failed with its predecessor still running; the notice names why, most often
-`adoption-timeout`. One whose successor had already accepted stops its predecessor as it would
-have. A stop already sent is never sent again: the rollover completes if the predecessor
-stopped, or ends `stop-unconfirmed` for you to stop it.
+
 Do not remove a
 managed tmux session until its ownership and output have been inspected.
 

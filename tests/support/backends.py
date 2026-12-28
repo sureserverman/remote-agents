@@ -31,9 +31,15 @@ every one of them advertise an affordance it cannot perform.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from remote_agents.adapters.agents.codex.remote_control import (
+    host_remote_control as codex_switch,
+)
+from remote_agents.application.ask_answers import AskOutcome, AskReading
 from remote_agents.application.backend import Backend
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
@@ -44,7 +50,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_actions,
 )
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.domain.models import SessionId
+from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import ProfileCompatibility
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -65,29 +71,41 @@ from remote_agents.ports.host_pairing import (
     ServiceConfiguration,
     ServiceIdentity,
 )
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
 _UNSET: object = object()
 
 
 def declared_limits(**ports: object) -> dict:
-    """`Backend.limits_sources` as composition builds it, over the real descriptors' specs.
+    """`Backend.limit_accounts`: every agent's account, with the switches given over real specs.
 
-    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`); a
-    `None` port is left out, which is how a host that wired no such switch looks (ARCH-10).
-    Registry order, as `compose_backend` builds it.
+    Keyword per profile id, with `_` for `-` (`claude=`, `opencode=`, `cursor_agent=`). An agent
+    given none, or None, is an account with no switch. Registry order, as `compose_backend`
+    builds it.
     """
     from remote_agents.adapters.agents.registry import provider_descriptors
-    from remote_agents.application.provider_settings import LimitsSourceSetting
+    from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.ports.limit_account import AccountId
 
     wanted = {name.replace("_", "-"): port for name, port in ports.items()}
-    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_source is not None}
-    unknown = set(wanted) - set(declared)
+    declared = {str(d.profile_id): d for d in provider_descriptors() if d.limits_layout is not None}
+    unknown = set(wanted) - {name for name, d in declared.items() if d.limits_source is not None}
     assert not unknown, f"no vertical declares a limits switch for {sorted(unknown)}"
     return {
-        d.profile_id: LimitsSourceSetting(d.profile_id, d.limits_source, wanted[name])
+        AccountId(name): LimitAccountSetting(
+            AccountId(name),
+            d.name,
+            d.limits_layout,
+            d.limits_source if wanted.get(name) is not None else None,
+            wanted.get(name),
+        )
         for name, d in declared.items()
-        if wanted.get(name) is not None
     }
+
+
+def accounts_of(*agents: str) -> dict:
+    """`Backend.limit_accounts` of a host with these agents alone, and no switch."""
+    return {account: s for account, s in declared_limits().items() if str(account) in agents}
 
 
 def with_declared_limits(backend: Backend, **ports: object) -> Backend:
@@ -96,11 +114,12 @@ def with_declared_limits(backend: Backend, **ports: object) -> Backend:
     from dataclasses import replace
 
     current = {
-        str(profile_id).replace("-", "_"): setting.port
-        for profile_id, setting in backend.limits_sources.items()
+        str(account).replace("-", "_"): setting.port
+        for account, setting in backend.limit_accounts.items()
+        if setting.port is not None
     }
     current.update(ports)
-    return replace(backend, limits_sources=declared_limits(**current))
+    return replace(backend, limit_accounts=declared_limits(**current))
 
 
 def declared_remote_defaults(**ports: object) -> dict:
@@ -115,7 +134,7 @@ def declared_remote_defaults(**ports: object) -> dict:
     assert not unknown, f"no vertical declares a Remote Control default for {sorted(unknown)}"
     return {
         d.profile_id: RemoteControlDefaultSetting(
-            d.profile_id, d.remote_control_default.title, ports[name]
+            d.profile_id, d.remote_control_default, ports[name]
         )
         for name, d in declared.items()
         if ports.get(name) is not None
@@ -141,12 +160,13 @@ def backend_for(
     activity_feed: Callable[[], Awaitable[tuple[AgentActivity, ...]]] | None = _UNSET,  # type: ignore[assignment]
     usage: Callable[[SessionId], Awaitable[AgentUsage | None]] | None = _UNSET,  # type: ignore[assignment]
     limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]] | None = _UNSET,  # type: ignore[assignment]
+    waiting_reason: Callable[[SessionId], Awaitable[str | None]] | None = _UNSET,  # type: ignore[assignment]
     git_summary: Callable[[SessionId], Awaitable[object | None]] | None = _UNSET,  # type: ignore[assignment]
     shared_server: Callable[[object], bool | None] | None = _UNSET,  # type: ignore[assignment]
     pane_reconnect: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
-    host_remote_control: object | None = _UNSET,
-    limits_sources: object = _UNSET,
+    host_remote_controls: object = _UNSET,
+    limit_accounts: object = _UNSET,
     remote_control_defaults: object = _UNSET,
     auto_rollover: object | None = _UNSET,
     state_events: object | None = _UNSET,
@@ -154,6 +174,7 @@ def backend_for(
     forget_usage_records: Callable[[], Awaitable[None]] | None = _UNSET,  # type: ignore[assignment]
     last_words: object | None = _UNSET,
     mark_at: object | None = _UNSET,
+    activity_unreported: Callable[[ProfileId], bool] | None = _UNSET,  # type: ignore[assignment]
     schedules: object | None = _UNSET,
     rollovers: object | None = _UNSET,
     registry_error: Callable[[], str | None] | None = _UNSET,  # type: ignore[assignment]
@@ -189,24 +210,40 @@ def backend_for(
         "usage": usage,
         "pane_reconnect": pane_reconnect,
         "host_pairing": host_pairing,
-        "host_remote_control": host_remote_control,
-        "limits_sources": limits_sources,
+        "host_remote_controls": host_remote_controls,
+        "limit_accounts": limit_accounts,
         "remote_control_defaults": remote_control_defaults,
         "auto_rollover": auto_rollover,
         "state_events": state_events,
         "limits": limits,
+        "waiting_reason": waiting_reason,
         "git_summary": git_summary,
         "shared_server": shared_server,
         "close_usage_readers": close_usage_readers,
         "forget_usage_records": forget_usage_records,
         "last_words": last_words,
         "mark_at": mark_at,
+        "activity_unreported": activity_unreported,
         "schedules": schedules,
         "rollovers": rollovers,
         "registry_error": registry_error,
         "max_label_length": max_label_length,
     }
+    if limits is not _UNSET and limits is not None:
+        # What a surface draws comes from the same reading, by account, as composition wires it.
+        stated["account_limits"] = _by_account(limits)
+        if limit_accounts is _UNSET:
+            stated["limit_accounts"] = declared_limits()
     return Backend(**{name: value for name, value in stated.items() if value is not _UNSET})
+
+
+def _by_account(limits: Callable[[], Awaitable[tuple[AgentLimits, ...]]]):
+    from remote_agents.application.limit_accounts import agent_account
+
+    async def read():
+        return tuple(map(agent_account, await limits()))
+
+    return read
 
 
 class SessionUseCaseDouble:
@@ -257,6 +294,26 @@ class SessionUseCaseDouble:
         """No server to ask, which is every host whose agents answer in their own pane."""
         del session_id
         return None
+
+    async def at_work(self, session_id: object) -> bool | None:
+        """No family-capable control here, so nothing is offered."""
+        del session_id
+        return None
+
+    async def family_at_work(self, session_id: object) -> tuple[str, ...] | None:
+        """No family-capable control here, so nothing is offered."""
+        del session_id
+        return None
+
+    async def waiting_ask(self, session_id: object) -> AskReading:
+        """What `pending_permission` says, so a double models an ask in one place."""
+        return AskReading(await self.pending_permission(session_id))
+
+    async def answer_ask(self, session_id: object, expected: object, answer: object) -> AskOutcome:
+        taken = await self.answer_permission(
+            session_id, expected.request_id, answer, expected=expected
+        )
+        return AskOutcome.ANSWERED if taken else AskOutcome.UNCONFIRMED
 
     async def pending_form(self, session_id: object) -> None:
         del session_id
@@ -341,11 +398,37 @@ def tui_context_for(**arguments: object):
     return TuiContext(backend=backend_for(**backend), **surface)  # type: ignore[arg-type]
 
 
+CODEX_HOST = codex_switch()
+"""Codex's switch for this computer as its vertical declares it: its title and its cautions."""
+
+
+def host_spec(control: object, *, title: str = CODEX_HOST.title, **stated) -> HostRemoteControlSpec:
+    """A declared switch over `control`, in Codex's words but for what the caller states."""
+    return replace(
+        CODEX_HOST,
+        control=control,
+        title=title,
+        **{"launches_share_daemon": False, **stated},  # type: ignore[arg-type]
+    )
+
+
+def codex_host(control: object | None) -> dict[ProfileId, object]:
+    """`Backend.host_remote_controls` holding `control` as Codex's switch, or empty for None.
+
+    A double that declares no words of its own is given Codex's.
+    """
+    if control is None:
+        return {}
+    if not hasattr(control, "spec"):
+        control.spec = CODEX_HOST  # type: ignore[attr-defined]
+    return {ProfileId("codex"): control}
+
+
 class FakeHostRemoteControl:
     """A scripted host-level Remote Control, for a test that cares about the toggle.
 
     Shaped like `application.host_remote_control.HostRemoteControlService` rather than like
-    the port beneath it, because that is what `Backend.host_remote_control` carries and what
+    the port beneath it, because that is what `Backend.host_remote_controls` carries and what
     both surfaces drive. It keeps the service's two contracts that a surface can observe --
     a reading is returned rather than raised, and a repeated idempotency key is refused --
     so a surface test exercising the fake exercises the real shape.
@@ -354,7 +437,13 @@ class FakeHostRemoteControl:
     round trip rather than only the call.
     """
 
-    def __init__(self, connection: HostConnection = HostConnection.DISABLED) -> None:
+    def __init__(
+        self,
+        connection: HostConnection = HostConnection.DISABLED,
+        *,
+        spec: HostRemoteControlSpec | None = None,
+    ) -> None:
+        self.spec = CODEX_HOST if spec is None else spec
         self.connection = connection
         self.server_name: str | None = "Paisleys-Blender"
         self.claimed: set[str] = set()
@@ -363,9 +452,12 @@ class FakeHostRemoteControl:
         #: How long the minted code has left. Settable, so a test can drive the expired arm.
         self.expires_in_minutes = 5
         self.fail_with: Exception | None = None
+        #: How long a reading takes.
+        self.slow = 0.0
 
     async def status(self):
         self.calls.append("status")
+        await asyncio.sleep(self.slow)
         return HostRemoteControlStatus.observed(self.connection, server_name=self.server_name)
 
     async def set_state(self, command):

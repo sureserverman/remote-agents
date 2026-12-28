@@ -94,12 +94,12 @@ class _PaneIsAwaitingTrust(SessionUseCaseDouble):
         return TrustState.AWAITING
 
 
-async def _rendered_rows(launcher: _PaneIsAwaitingTrust) -> list[str]:
+def _app(launcher: _PaneIsAwaitingTrust):
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.application.profiles import ProfileAvailability
 
-    app = RemoteAgentsTui(
+    return RemoteAgentsTui(
         TuiContext(
             backend=backend_for(
                 sessions=launcher,
@@ -110,6 +110,10 @@ async def _rendered_rows(launcher: _PaneIsAwaitingTrust) -> list[str]:
             attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
         )
     )
+
+
+async def _rendered_rows(launcher: _PaneIsAwaitingTrust) -> list[str]:
+    app = _app(launcher)
     async with app.run_test() as pilot:
         await app.show_detail(str(launcher.record.session_id))
         await pilot.pause()
@@ -222,6 +226,35 @@ async def test_neither_answer_is_offered_for_an_untrusted_session() -> None:
         "some row on this surface now says 'trust'; the word belongs to the state, not to "
         "an action offered here"
     )
+
+
+async def test_refresh_on_the_page_sees_a_folder_trusted_in_the_pane() -> None:
+    """Red if Refresh reads the record alone: the page then says `untrusted`, and refuses a stop
+    for it, until the service's next pass."""
+
+    from dataclasses import replace
+
+    class TrustedInThePane(_PaneIsAwaitingTrust):
+        trusted = False
+
+        async def refresh_readiness(self):
+            if self.trusted:
+                self.record = replace(self.record, state=SessionState.RUNNING)
+            return (self.record,)
+
+    launcher = TrustedInThePane(_untrusted_record())
+    app = _app(launcher)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(launcher.record.session_id))
+        await pilot.pause()
+        said = app.screen._status_text()
+        assert "waiting for you to trust" in said
+
+        launcher.trusted = True
+        await pilot.press("f5")
+        await pilot.pause()
+        said = app.screen._status_text()
+        assert "waiting for you to trust" not in said and "The agent is running" in said
 
 
 def test_the_decline_row_is_not_missing_because_the_policy_refuses_it() -> None:

@@ -22,6 +22,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fake_tmux import FakeTerminal
 from opencode_parity import report_measurement
 from opencode_roster import put_on_roster
 
@@ -32,7 +33,6 @@ from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile
 from remote_agents.application.services import SessionService
 from remote_agents.application.session_queue import QueueMutation

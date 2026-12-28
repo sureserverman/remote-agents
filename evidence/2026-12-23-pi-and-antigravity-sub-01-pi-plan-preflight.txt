@@ -1,0 +1,31 @@
+Preflight, Sub-plan 1 (Pi), 2026-12-23, branch pi-agent at 2ce0bb9d
+
+$ git worktree add .claude/worktrees/pi-agent -b pi-agent
+HEAD is now at 2ce0bb9d Merge bot-answers: a resize test waits for the first layout
+
+$ command -v uv tmux git node pi        -> all five answer
+$ pi --version                          -> 0.85.1
+$ tmux -V                               -> tmux 3.4
+
+$ uv lock --check && uv sync --locked   -> Resolved 67 packages; CPython 3.14.4
+$ umask                                 -> 0022
+RA_STAGED_PLANNING is set to the staged-planning checkout for every test command.
+
+$ python3 scripts/dev/reap_drill_leftovers.py --check   -> nothing to reap
+
+Baseline: cited, not run. Tree bb4290c5 passed the full suite in CI on main, Linux and macOS
+(gh run list --commit 2ce0bb9d: run 51304400054, success, 12m33s).
+The same commit's run for the tag v0.93.0 (51306962991) passed on Linux and failed one test on
+macOS: test_an_ask_that_ended_elsewhere_ends_the_hook_in_silence[claude-gone], "it never
+happened". It is outside this plan's tasks; master OD-9 answers it.
+
+Decisions: 192 entries, the number the plan's digest read. No new entry, none newly superseded.
+Calibration: unchanged.
+review-scope: high - tasks 3.1, 3.2 (a generated file the agent runs, and its installer)
+Dispatch roster (Dispatch: YES) - 0 of 18 tasks
+Review: skip annotations at 2ce0bb9d - 0 tasks
+validate-gate-checks.py: 19 checks, 0 instance-shaped. validate-dispatch.py: exit 0.
+owner-decision.py match --at preflight: OD-1, OD-12, OD-14 apply.
+
+Correction: `pi --version` was run once here without PI_CODING_AGENT_DIR. Every later Pi process
+of this run has it set.

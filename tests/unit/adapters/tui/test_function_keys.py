@@ -23,7 +23,7 @@ from textual._xterm_parser import XTermParser
 from textual.binding import Binding
 from textual.events import Key
 from tui_feedback import announcements, status
-from tui_positions import position
+from tui_positions import position, press_until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -140,7 +140,9 @@ class _Capture:
         return "captured output"
 
 
-def _context(launcher: _Listing, *, capture: _Capture | None = None) -> TuiContext:
+def _context(
+    launcher: _Listing, *, capture: _Capture | None = None, waiting_reason=None
+) -> TuiContext:
     return TuiContext(
         backend=backend_for(
             sessions=launcher,  # type: ignore[arg-type]
@@ -148,6 +150,7 @@ def _context(launcher: _Listing, *, capture: _Capture | None = None) -> TuiConte
             refresh_catalogue=lambda: (_EXISTING,),
             catalogue=(_EXISTING,),
             capture=capture,
+            waiting_reason=waiting_reason,
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -290,7 +293,7 @@ async def test_f4_lists_current_prompts_and_rechecks_before_opening() -> None:
     waiting, ready = _record(), _record(ordinal=2)
     reasons = {waiting.session_id: "Folder trust"}
     read = AsyncMock(side_effect=reasons.get)
-    app = ProjectsPane(replace(_context(_Listing((waiting, ready))), waiting_reason=read))
+    app = ProjectsPane(_context(_Listing((waiting, ready)), waiting_reason=read))
     async with app.run_test() as pilot:
         await pilot.press("f4")
         await pilot.pause()
@@ -301,6 +304,26 @@ async def test_f4_lists_current_prompts_and_rechecks_before_opening() -> None:
         await pilot.pause()
         assert app.screen.waiting and not app.screen._drawn
         await pilot.press("escape")
+
+
+@pytest.mark.parametrize("width", [70, 140])
+async def test_each_f4_row_shows_what_is_asked_at_any_width(width: int) -> None:
+    """The reason was appended to a row laid out to the pane's width, so it was always cut."""
+    from textual.widgets import OptionList
+
+    waiting = _record()
+    read = AsyncMock(return_value="Waiting for your answer")
+    app = ProjectsPane(_context(_Listing((waiting,)), waiting_reason=read))
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.press("f4")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        row = choices.get_option_at_index(0).prompt
+        room = choices.scrollable_content_region.width
+        await pilot.press("escape")
+
+    assert "Waiting for your answer" in str(row)
+    assert row.cell_length <= room
 
 
 async def test_f8_from_the_feed_pane_stops_the_published_selection_and_says_how_it_went() -> None:
@@ -353,7 +376,7 @@ async def test_f9_posts_the_force_question_and_it_rests_on_abort() -> None:
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         asked = isinstance(app.screen, ForceConfirmModal)
@@ -539,12 +562,12 @@ def _surfaces() -> list[type[RemoteAgentsTui]]:
 
 
 async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
-    """One key, five processes, the same Settings rows plus Back (BL-057).
+    """One key, five processes, the same Settings rows (BL-057).
 
     Started with ten rows for the then-current settings; OpenCode's remote control, limits
     source, early reset and restart rows brought the shared list to thirteen, and this test
     asserts the rendered list equals `settings_rows` rather than restating each addition."""
-    from textual.widgets import OptionList
+    import settings_page
 
     from remote_agents.adapters.tui.screens.settings import SettingsScreen, settings_rows
 
@@ -558,8 +581,7 @@ async def test_f2_opens_the_settings_screen_from_every_surface() -> None:
             assert isinstance(app.screen, SettingsScreen), (
                 f"F2 on {surface.__name__} left us on {type(app.screen).__name__}"
             )
-            choices = app.screen.query_one("#choices", OptionList)
-            drawn = [choices.get_option_at_index(index).id for index in range(choices.option_count)]
+            drawn = [row.id for row in settings_page.rows(app)]
             expected = list(settings_rows(app.screen.services.backend))
             assert drawn == expected, f"{surface.__name__} drew {drawn}"
             assert len(drawn) == len(set(drawn))

@@ -1,0 +1,11 @@
+{
+  "event": {
+    "type": "session_start",
+    "reason": "reload"
+  },
+  "context": {
+    "session_id": "01a2a331-bb5b-73bc-823f-1c58594a2b92",
+    "mode": "tui",
+    "idle": true
+  }
+}

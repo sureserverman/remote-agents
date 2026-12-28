@@ -52,8 +52,9 @@ that trusts nothing it reads.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
+
+from remote_agents.adapters.agents.hook_settings import embedded_command
 
 #: Both generations resolve the package directory to its index module.
 PLUGIN_RELATIVE_PATH = Path("remote-agents-activity/index.mjs")
@@ -279,6 +280,7 @@ export default {
       "session.text.ended",
       "permission.asked",
       "form.created",
+      "session.model.selected",
     ];
     // One turn per conversation: whether it ended, and the last text it wrote. A replay of the
     // terminal event must not deliver the same completion twice; the next start re-arms it,
@@ -342,6 +344,23 @@ export default {
           ? {hook_event_name: "permission.asked", session_id: root, permission: data.action, detail}
           : {hook_event_name: "permission.asked", session_id: root, detail};
       }
+      if (event.type === "session.model.selected") {
+        // The names of the two models, and of their providers where that changed: the same
+        // model of another provider is another bill. It also fires when only the effort changed.
+        const now = data.model;
+        const before = data.previous;
+        if (!now || typeof now.id !== "string") return null;
+        if (!before || typeof before.id !== "string") {
+          return {hook_event_name: "session.model.selected", session_id: root, detail: now.id};
+        }
+        const moved = before.providerID !== now.providerID;
+        if (!moved && before.id === now.id) return null;
+        const name = (model) => (moved ? `${model.providerID}/${model.id}` : model.id);
+        return {
+          hook_event_name: "session.model.selected", session_id: root,
+          detail: `${name(before)} \\u2192 ${name(now)}`,
+        };
+      }
       // `form.created`: the first field's description, else its title. The options are a menu
       // and stay out, exactly as an `AskUserQuestion`'s options do for Claude.
       const form = data.form;
@@ -404,9 +423,6 @@ def plugin_source(command: list[str]) -> str:
     return _SOURCE % {"command": json.dumps(command), "wait": _WAIT_MILLISECONDS}
 
 
-_COMMAND_LINE = re.compile(r"^const COMMAND = (\[.*\]);$", re.MULTILINE)
-
-
 def rendered_by_this_build(text: str) -> bool:
     """Whether `text` is exactly what this build renders around the command it embeds.
 
@@ -414,14 +430,5 @@ def rendered_by_this_build(text: str) -> bool:
     `plugin_source` of that same command: any other difference means another build wrote it,
     and its host needs `install-agent-hooks` again. Text with no readable command is not ours.
     """
-    found = _COMMAND_LINE.search(text)
-    if found is None:
-        return False
-    try:
-        command = json.loads(found.group(1))
-    except (ValueError, RecursionError):
-        # RecursionError: a deeply nested array, which `json.loads` does not report as ValueError.
-        return False
-    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
-        return False
-    return plugin_source(command) == text
+    command = embedded_command(text)
+    return command is not None and plugin_source(command) == text

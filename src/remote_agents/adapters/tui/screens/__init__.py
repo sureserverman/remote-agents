@@ -18,6 +18,7 @@ owner can be in, still needs a back path, and still has a committed visual basel
 
 from __future__ import annotations
 
+from remote_agents.adapters.tui.screens.account_key import AccountKeyScreen
 from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ForceConfirmModal,
@@ -25,7 +26,6 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.dashboard import (
     DashboardScreen,
     LimitsPaneScreen,
-    ProjectChooserScreen,
     ProjectsPaneScreen,
 )
 from remote_agents.adapters.tui.screens.feed import FeedScreen
@@ -37,11 +37,7 @@ from remote_agents.adapters.tui.screens.project import (
     NameScreen,
     ProjectReviewScreen,
 )
-from remote_agents.adapters.tui.screens.resume import (
-    ResumeConversationsScreen,
-    ResumeProfilesScreen,
-    ResumeProjectsScreen,
-)
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.schedule import ScheduleScreen, SchedulesScreen
 from remote_agents.adapters.tui.screens.sessions import (
     InspectScreen,
@@ -73,8 +69,9 @@ ALL_SCREENS = (
     # with the top-level positions rather than inside a flow: it is somewhere the owner goes,
     # not a step on the way anywhere.
     SettingsScreen,
+    AccountKeyScreen,
     PermissionsScreen,
-    ProjectChooserScreen,
+    ProjectSessionsScreen,
     ProfilesScreen,
     # Between the agent and its launch, only when another session works in the project.
     LaunchModeScreen,
@@ -87,10 +84,7 @@ ALL_SCREENS = (
     QueueReplaceScreen,
     RenameScreen,
     InspectScreen,
-    ResumeProjectsScreen,
-    ResumeProfilesScreen,
-    ResumeConversationsScreen,
-    # A project's schedules, and the making of one: reached from its chooser (DEC-114).
+    # A project's schedules, and the making of one: reached from its screen (DEC-114).
     ScheduleScreen,
     SchedulesScreen,
     ForceConfirmModal,
@@ -99,6 +93,7 @@ ALL_SCREENS = (
 __all__ = [
     "ALL_CONFIRMS",
     "ALL_SCREENS",
+    "AccountKeyScreen",
     "AreasScreen",
     "DashboardScreen",
     "FeedScreen",
@@ -109,13 +104,10 @@ __all__ = [
     "OpeningAction",
     "LaunchModeScreen",
     "ProfilesScreen",
-    "ProjectChooserScreen",
     "ProjectReviewScreen",
+    "ProjectSessionsScreen",
     "ProjectsPaneScreen",
     "RenameScreen",
-    "ResumeConversationsScreen",
-    "ResumeProfilesScreen",
-    "ResumeProjectsScreen",
     "ScheduleScreen",
     "SchedulesScreen",
     "SessionDetailScreen",

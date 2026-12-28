@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import stat
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
-from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
+from remote_agents.adapters.agents.catalogue import (
+    KnownConversations,
+    project_folders,
+    unique_conversations,
+)
 from remote_agents.adapters.agents.claude.paths import project_directory_name
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -23,6 +30,9 @@ from remote_agents.domain.conversations import (
 )
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+#: The newest transcripts kept, as every catalogue keeps (`catalogue.py`); only these are opened.
+_MAX_CATALOGUE_ITEMS = 250
 
 
 class ClaudeSessionCatalogue:
@@ -45,7 +55,7 @@ class ClaudeSessionCatalogue:
         # directory. None lists the project folders alone (BL-116).
         self._worktree_folders = worktree_folders
         self._sessions_root = sessions_root
-        self._resolved: dict[ConversationReference, ResolvedConversation] = {}
+        self._known = KnownConversations()
 
     async def list_conversations(
         self,
@@ -62,37 +72,19 @@ class ClaudeSessionCatalogue:
         projects = self._projects_for(project_id)
         if projects is None:
             return ConversationCataloguePage((), page, 1, "project_not_available")
-        entries: list[ResolvedConversation] = []
         folders = await project_folders(projects, self._worktree_folders)
         try:
-            for candidate_project_id, project_path, worktree in folders:
-                directory = self._sessions_root / _claude_project_directory(project_path)
-                if not directory.is_dir():
-                    continue
-                for transcript in directory.glob("*.jsonl"):
-                    source = _uuid_filename(transcript)
-                    if source is None:
-                        continue
-                    updated_at = datetime.fromtimestamp(transcript.stat().st_mtime, UTC)
-                    summary = ConversationSummary(
-                        _reference(candidate_project_id, source),
-                        ProfileId("claude"),
-                        candidate_project_id,
-                        ConversationState.RESUMABLE,
-                        updated_at,
-                        _resume_description(transcript),
-                    )
-                    entries.append(ResolvedConversation(summary, source, worktree))
+            # Off the event loop: every other agent is being listed on it at the same time.
+            entries = await asyncio.to_thread(self._read, folders)
         except OSError:
             return ConversationCataloguePage((), page, 1, "catalogue_unavailable")
-        entries = unique_conversations(entries, self._project_paths)
-        self._resolved = {entry.summary.reference: entry for entry in entries}
+        self._known.replace([key for key, _path in projects], entries)
         return _page(entries, page, page_size)
 
     async def resolve_conversation(
         self, reference: ConversationReference
     ) -> ResolvedConversation | None:
-        return self._resolved.get(reference)
+        return self._known.get(reference)
 
     async def resume_capabilities(self) -> tuple[ProfileResumeCapability, ...]:
         available = self._sessions_root.is_dir()
@@ -104,6 +96,49 @@ class ClaudeSessionCatalogue:
                 None if available else "catalogue_unavailable",
             ),
         )
+
+    def _read(
+        self, folders: tuple[tuple[ProjectId, Path, Path | None], ...]
+    ) -> list[ResolvedConversation]:
+        found: list[ResolvedConversation] = []
+        transcripts: dict[tuple[ConversationReference, Path | None], Path] = {}
+        for project_id, project_path, worktree in folders:
+            directory = self._sessions_root / _claude_project_directory(project_path)
+            if not directory.is_dir():
+                continue
+            for transcript in directory.glob("*.jsonl"):
+                source = _uuid_filename(transcript)
+                if source is None:
+                    continue
+                try:
+                    status = transcript.stat()
+                except FileNotFoundError:
+                    continue
+                # A named pipe under a transcript's name would hold its reader for ever.
+                if not stat.S_ISREG(status.st_mode):
+                    continue
+                summary = ConversationSummary(
+                    _reference(project_id, source),
+                    ProfileId("claude"),
+                    project_id,
+                    ConversationState.RESUMABLE,
+                    datetime.fromtimestamp(status.st_mtime, UTC),
+                )
+                found.append(ResolvedConversation(summary, source, worktree))
+                transcripts[summary.reference, worktree] = transcript
+        kept = unique_conversations(found, self._project_paths)[:_MAX_CATALOGUE_ITEMS]
+        return [
+            replace(
+                entry,
+                summary=replace(
+                    entry.summary,
+                    description=_resume_description(
+                        transcripts[entry.summary.reference, entry.folder]
+                    ),
+                ),
+            )
+            for entry in kept
+        ]
 
     def _projects_for(
         self, project_id: ProjectId | None

@@ -11,9 +11,9 @@ import asyncio
 import shutil
 import subprocess
 import time
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is no
 
 @pytest.fixture
 def socket():
-    name = f"remote-agents-test-{uuid4().hex}"
+    name = owned_socket()
     subprocess.run(("tmux", "-L", name, "new-session", "-d", "-s", "idle", "sleep 600"), check=True)
     try:
         yield name

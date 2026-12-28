@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fake_tmux import FakeTerminal
 from owner_channels import bot_boundary, channels_over, served
 
 from remote_agents.adapters.agents.turn_markers import (
@@ -28,7 +29,6 @@ from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
 from remote_agents.adapters.telegram.restart_notifications import restart_message
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.interrupted_resume import ResumeReport
 from remote_agents.application.reconcile import ReconciliationService, SessionLocks
 from remote_agents.application.services import SessionService

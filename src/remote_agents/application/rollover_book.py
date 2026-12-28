@@ -302,4 +302,10 @@ class RolloverBook:
 
 
 async def _switch_on(switch: RolloverSettingPort | None) -> bool:
-    return False if switch is None else await switch.read()
+    """The switch, or off with none and for a file that cannot be read."""
+    if switch is None:
+        return False
+    try:
+        return await switch.read()
+    except Exception:
+        return False

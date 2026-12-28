@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import SessionUseCaseDouble, backend_for, codex_host
 
 from remote_agents.adapters.agents.registry import profile_names, profile_trust_dialogs
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
@@ -76,7 +76,7 @@ def _boundary() -> PrivateBotBoundary:
         backend=backend_for(
             catalogue=(PROJECT,),
             sessions=_Busy(),
-            host_remote_control=_BusyToggle(),
+            host_remote_controls=codex_host(_BusyToggle()),
         ),
         profiles=(ProfileAvailability("codex", True, None),),
         names=profile_names(),

@@ -25,7 +25,6 @@ from remote_agents.application.commands import GracefulStopCommand, LaunchComman
 from remote_agents.application.rollover import (
     ADOPTION_PATIENCE,
     NOT_IDLE_PATIENCE,
-    NOTE_FIRST_MESSAGE,
     NOTE_PATIENCE,
     NOTE_REFUSED,
     NOTE_REQUEST,
@@ -33,6 +32,7 @@ from remote_agents.application.rollover import (
     PREDECESSOR_NOT_IDLE,
     STALE_NOTE_DETAIL,
     RolloverPass,
+    _note_first_message,
     _typable,
 )
 from remote_agents.domain.models import (
@@ -571,6 +571,7 @@ class SuccessorRig(NoteRig):
     launched_state: SessionState = SessionState.RUNNING
     turns: dict[SessionId, list[datetime]] = field(default_factory=dict)
     spent: dict[SessionId, datetime] = field(default_factory=dict)
+    ready: object | None = None
 
     async def limit_reset(self, profile_id: ProfileId, session_id: SessionId | None):
         until = self.spent.get(session_id) if session_id is not None else None
@@ -610,6 +611,7 @@ class SuccessorRig(NoteRig):
             notes=FileHandoffNotes(),
             finished_turn=self.finished_turn,
             limit_reset=self.limit_reset,
+            ready=self.ready,
             sessions=self.list_sessions,
             handoff_root=lambda project: self.root if project == PROJECT else None,
             working_folder=self.working_folder,
@@ -659,7 +661,7 @@ async def test_the_successor_is_typed_only_the_fixed_first_message(
     assert command.reuse_folder_of == rig.predecessor
     assert command.inherit_permissions_of == rig.predecessor
     assert command.idempotency_key == f"rollover:{asked.id}"
-    first = NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked))
+    first = _note_first_message(rig.note_path(asked), rig.root)
     assert rig.sends[-1] == (rig.successor, first)
     assert (await rig.row()).state is RolloverState.ADOPTING
     assert rig.stops == []
@@ -727,6 +729,114 @@ async def test_no_finished_turn_within_the_patience_fails_and_keeps_the_predeces
     assert not rig.note_folder(asked).exists()
 
 
+async def test_a_codex_successor_whose_thread_never_binds_fails_binding_failed(
+    tmp_path: Path,
+) -> None:
+    """Production's readiness gate refuses to type an unbound successor, keeping the old one."""
+    from remote_agents.application.permission_apply import Readiness
+    from remote_agents.application.rollover import BINDING_FAILED
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+
+    async def never_bound(session_id: SessionId, profile_id: ProfileId) -> Readiness:
+        return Readiness(bound=False)
+
+    rig.ready = never_bound
+    asked = await rig.to_handoff_ready()
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == BINDING_FAILED
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+    assert rig.stops == []
+    assert rig.sends == [(rig.predecessor, rig.expected_request(asked))], (
+        "the successor was never typed the note"
+    )
+    assert not rig.note_folder(asked).exists()
+
+
+async def test_a_codex_successor_whose_only_finished_turn_is_not_exact_times_out(
+    tmp_path: Path,
+) -> None:
+    """BL-169: a late turn of the predecessor filed under the successor by the folder
+    fallback is not the successor's own, so with no exact turn it cannot adopt and times out."""
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+    asked = await rig.to_handoff_ready()
+    await rig.run()
+    activity = SQLiteActivityStore(rig.store._connection)
+    rig.later(timedelta(seconds=5))
+    await activity.append(
+        AgentActivity(
+            str(rig.successor),
+            ActivityKind.COMPLETED,
+            "the predecessor's late turn",
+            rig.clock[0],
+            exact=False,
+        )
+    )
+
+    async def finished_turn(session_id: SessionId, since: datetime) -> bool:
+        return await activity.finished_turn_since(str(session_id), since)
+
+    rig.finished_turn = finished_turn  # type: ignore[method-assign]
+    rig._pass = rig.new_pass()
+    await rig.run(passes=2)
+
+    assert rig.stops == []
+    assert (await rig.row()).state is RolloverState.ADOPTING
+
+    rig.later(ADOPTION_PATIENCE)
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+    assert rig.stops == []
+    assert not rig.note_folder(asked).exists()
+
+
+async def test_a_codex_successor_whose_own_thread_finished_adopts(tmp_path: Path) -> None:
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+
+    root = tmp_path / "tv-set"
+    root.mkdir()
+    rig = SuccessorRig(
+        SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")), root, profile=CODEX
+    )
+    await rig.to_handoff_ready()
+    await rig.run()
+    activity = SQLiteActivityStore(rig.store._connection)
+    rig.later(timedelta(seconds=5))
+    await activity.append(
+        AgentActivity(
+            str(rig.successor), ActivityKind.COMPLETED, "its own turn", rig.clock[0], exact=True
+        )
+    )
+
+    async def finished_turn(session_id: SessionId, since: datetime) -> bool:
+        return await activity.finished_turn_since(str(session_id), since)
+
+    rig.finished_turn = finished_turn  # type: ignore[method-assign]
+    rig._pass = rig.new_pass()
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.COMPLETED
+    assert [command.session_id for command in rig.stops] == [rig.predecessor]
+
+
 async def test_an_untrusted_successor_holds_and_is_typed_once_trusted(
     successor_rig: SuccessorRig,
 ) -> None:
@@ -742,7 +852,7 @@ async def test_an_untrusted_successor_holds_and_is_typed_once_trusted(
     rig.sessions[rig.successor] = replace(rig.sessions[rig.successor], state=SessionState.RUNNING)
     await rig.run(passes=2)
 
-    first = NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked))
+    first = _note_first_message(rig.note_path(asked), rig.root)
     assert rig.sends[sends_before:] == [(rig.successor, first)]
     assert (await rig.row()).state is RolloverState.ADOPTING
 
@@ -1084,8 +1194,80 @@ async def test_the_successor_is_typed_the_note_in_the_working_folder(
 
     assert rig.sends[-1] == (
         rig.successor,
-        NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
+        _note_first_message(rig.note_path(asked, folder), folder),
     )
+
+
+async def test_the_first_message_names_the_note_then_the_folder_to_work_in(
+    successor_rig: SuccessorRig,
+) -> None:
+    """The folder is the note base -- where the predecessor worked and wrote its note -- not
+    the folder the successor was launched in, which is the root when they differ."""
+    rig = successor_rig
+    folder = _subfolder(rig)
+    asked = await rig.press()
+    await rig.run()
+    _write(rig.note_path(asked, folder), b"# Handoff\nDoing X; next Y.\n")
+    await rig.run()
+
+    await rig.run()
+
+    typed = rig.sends[-1][1]
+    assert "\n" not in typed, "one line"
+    assert _code_spans(typed) == [str(rig.note_path(asked, folder)), str(folder)]
+    assert typed == _note_first_message(rig.note_path(asked, folder), folder)
+    assert f"Work in `{folder}`" in typed
+
+
+def _code_spans(text: str) -> list[str]:
+    """Every backtick code span in `text`, as a reader would take it: a fence longer than any
+    run inside it still reads as one span."""
+    spans: list[str] = []
+    at = 0
+    while (start := text.find("`", at)) != -1:
+        run = len(text[start:]) - len(text[start:].lstrip("`"))
+        end = text.find("`" * run, start + run)
+        assert end != -1, f"unclosed backticks in {text!r}"
+        content = text[start + run : end]
+        if content.startswith(" ") and content.endswith(" ") and content.strip(" "):
+            content = content[1:-1]
+        spans.append(content)
+        at = end + run
+    return spans
+
+
+@pytest.mark.parametrize("name", ["tv set", "tv`set"])
+def test_a_folder_with_a_space_or_a_backtick_still_reads_as_one_path(name: str) -> None:
+    note = Path("/work/project/.remote-agents-note-x/note.md")
+    folder = Path("/work") / name
+    typed = _note_first_message(note, folder)
+
+    assert "\n" not in typed
+    assert _code_spans(typed) == [str(note), str(folder)]
+
+
+async def test_the_message_is_refused_when_there_is_no_note_to_name(
+    successor_rig: SuccessorRig,
+) -> None:
+    rig = successor_rig
+    await rig.to_handoff_ready()
+    sends_before = len(rig.sends)
+    base = rig.new_pass
+
+    def without_note_path() -> RolloverPass:
+        made = base()
+        assert made._notes is not None
+        made._notes.note_path = lambda root, rollover_id: None  # type: ignore[method-assign]
+        return made
+
+    rig.new_pass = without_note_path  # type: ignore[method-assign]
+    rig._pass = None  # the next pass finds no note path to name
+    await rig.run()
+
+    row = await rig.row()
+    assert row.state is RolloverState.FAILED and row.failure_code == "not-typed"
+    assert row.failure_detail == "the note's path cannot be typed"
+    assert rig.sends[sends_before:] == [], "nothing typed into the successor"
 
 
 # -- only a plainly named folder is typed (Task 2.3) ---------------------------------------
@@ -1158,7 +1340,7 @@ async def test_the_folder_recorded_at_the_request_holds_for_every_later_step(
 
     assert rig.sends[-1] == (
         rig.successor,
-        NOTE_FIRST_MESSAGE.format(path=rig.note_path(asked, folder)),
+        _note_first_message(rig.note_path(asked, folder), folder),
     )
     assert not rig.note_folder(asked).exists()
 

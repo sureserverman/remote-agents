@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from types import MappingProxyType
 
 from textual import events
@@ -43,6 +44,7 @@ from remote_agents.adapters.tui.screens.confirm import (
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
+    HELPER_ASK_NOTE,
     PERMISSION_CHANGED,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
@@ -65,6 +67,8 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL,
     INTERRUPT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
     RECONNECT,
     RECONNECT_LABEL,
@@ -75,6 +79,8 @@ from remote_agents.application.session_actions import (
     RemoteControlDirection,
     available_actions,
     explain_state,
+    interrupt_all_offered,
+    interrupt_all_sentence,
     interrupt_offered,
     interrupt_sentence,
     remote_control_available,
@@ -82,6 +88,7 @@ from remote_agents.application.session_actions import (
     remote_control_reading,
     remote_control_target,
     rollover_outcome,
+    state_word,
 )
 from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import answerable_form
@@ -97,7 +104,9 @@ from remote_agents.application.session_views import (
     context_mark,
     git_line,
     owner_dialog,
+    screen_reading_line,
     server_line,
+    waiting_sessions,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -235,8 +244,8 @@ class OpeningAction(Message):
 #: screen's "That session is no longer available." above a lone Back row. See
 #: `action_row_action`, which carries the full account.
 #:
-#: That chain asks before `force` and before either Remote Control direction, and does **not**
-#: ask before Stop and close or Clean up. Stated precisely rather than as "the same
+#: That chain asks before `force` alone (DEC-169), and does **not** ask before a Remote Control
+#: direction, Stop and close or Clean up. Stated precisely rather than as "the same
 #: confirmations a row gets", which was the first version of this comment and was the sentence
 #: a later reader would have used to conclude this path was already safe for all six.
 #:
@@ -933,23 +942,20 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         records = await self.tui.load_sessions()
         if not self.waiting:
             return records
-        read = self.services.waiting_reason
+        read = self.services.backend.waiting_reason
         if read is None:
             raise RuntimeError("Live session prompts are unavailable.")
-        waiting = []
-        reasons = {}
+        # `load_sessions` has just read the running ones.
+        reasons = await waiting_sessions(
+            read,
+            records,
+            states=(SessionState.STARTING, SessionState.UNTRUSTED, SessionState.FAILED),
+        )
         for record in records:
-            if record.state in (
-                SessionState.STARTING,
-                SessionState.UNTRUSTED,
-                SessionState.RUNNING,
-                SessionState.FAILED,
-            ):
-                if reason := await read(record.session_id):
-                    waiting.append(record)
-                    reasons[str(record.session_id)] = reason
+            if reason := self.tui.waiting_reason_for(record.session_id):
+                reasons[str(record.session_id)] = reason
         self._waiting_reasons = reasons
-        return tuple(waiting)
+        return tuple(record for record in records if str(record.session_id) in reasons)
 
     async def _auto_reload(self) -> None:
         """The interval's re-read: quiet, cursor-preserving, and never over work in flight.
@@ -1304,9 +1310,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         contents = self._session_contents(records, keys, width, active)
         for key, content in zip(keys, contents, strict=True):
             if key in held:
-                choices.replace_option_prompt(
-                    key, content + f"  {self._waiting_reasons[key]}" if self.waiting else content
-                )
+                choices.replace_option_prompt(key, content)
 
     def _session_contents(
         self,
@@ -1316,8 +1320,16 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         cursor: int | None,
     ) -> list[Content]:
         displayed = keys.index(self._displayed_session) if self._displayed_session in keys else None
+        rows = [self.tui.row_parts(record) for record in records]
+        if self.waiting:
+            # What each one asks is this list's state column: after a row laid out to the pane's
+            # width it was always cut off.
+            rows = [
+                replace(parts, state=self._waiting_reasons.get(key, parts.state))
+                for key, parts in zip(keys, rows, strict=True)
+            ]
         return session_contents(
-            [self.tui.row_parts(record) for record in records],
+            rows,
             width,
             cursor,
             marks_active=True,
@@ -1494,11 +1506,6 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         # records it so the highlight message `show_choices` posts finds nothing to repaint.
         self._marked_row = None if resting is None else keys[resting]
         contents = self._session_contents(records, keys, width, resting)
-        if self.waiting:
-            contents = [
-                content + f"  {self._waiting_reasons[key]}"
-                for key, content in zip(keys, contents, strict=True)
-            ]
         rows = tuple(zip(keys, contents, strict=True))
         if rest_on_nothing:
             # Through `show_choices`'s own `highlight=None` rather than assigning `highlighted`
@@ -1611,9 +1618,9 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             await self.tui.go_back()
             return
         if self.waiting:
-            read = self.services.waiting_reason
+            read = self.services.backend.waiting_reason
             if read is not None and await read(SessionId.parse(key)):
-                await self.tui._open_or_leave(key)
+                await self.tui.open_session(key)
                 if self.services.console_focus_session is not None:
                     await self.services.console_focus_session(SessionId.parse(key))
             else:
@@ -1724,7 +1731,7 @@ class SessionsPaneScreen(SessionListingScreen):
         if key == _BACK:
             await self.tui.go_back()
             return
-        await self.tui._open_or_leave(key)
+        await self.tui.open_session(key)
 
     async def populate(self) -> None:
         await super().populate()
@@ -1967,6 +1974,7 @@ class SessionDetailScreen(ChoiceScreen):
         #: The turn start time the Interrupt row was drawn for, so a press can refuse a turn
         #: that has since been replaced. None when no row was drawn.
         self._interrupt_started: object | None = None
+        self._interrupt_all_expected: tuple[str, ...] | None = None
 
     position = "SESSION_DETAIL"
 
@@ -1989,7 +1997,16 @@ class SessionDetailScreen(ChoiceScreen):
     can_refresh = True
 
     async def refresh_contents(self) -> None:
-        """Ctrl+R does here what coming back to this position does: read it again."""
+        """Refresh asks the pane again, then reads the record.
+
+        A folder trusted in the pane changes no record until a readiness pass sees it. Only the
+        list ran one, so this page said `untrusted` until the service's next pass. It is the
+        list's own read, which pairs the two; opening the page or coming back to it runs none.
+        """
+        try:
+            await self.tui.load_sessions(panes=False)
+        except Exception:
+            _LOG.debug("the session's readiness could not be read again", exc_info=True)
         await self.on_reveal()
 
     async def populate(self) -> None:
@@ -2065,8 +2082,11 @@ class SessionDetailScreen(ChoiceScreen):
         """
         await self.render_detail()
 
-    async def render_detail(self) -> None:
+    async def render_detail(self, *, resting: bool = True) -> None:
         """Show the session's state, re-read from the shared store.
+
+        `resting=False` after a press that acted here: its row may be gone, so a second quick
+        press must find no row under the cursor (`show_choices`, `highlight=None`).
 
         The record is looked up again rather than trusted from the list: the store has two
         writers, so a session can be stopped elsewhere while this list is on screen.
@@ -2084,14 +2104,16 @@ class SessionDetailScreen(ChoiceScreen):
         rollover = await self._rollover_offer(record)
         git = await self._git_read(record)
         said = await self._agent_said(record)
-        marked = await self._context_mark(record)
+        screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
+        asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
         permission = await self._pending_permission(record)
         # One ask at a time, as the bot reads them: a pending permission is the question.
         form = None if permission is not None else await self._pending_form(record)
         self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
+        family_running = await self._family_at_work(record)
         stuck = (
             form is None
             and permission is None
@@ -2119,7 +2141,9 @@ class SessionDetailScreen(ChoiceScreen):
                 )
                 # Whether the daemon confirmed it, in the sentence both surfaces share.
                 applied = permission_state_line(
-                    preset, await sessions.permission_state(record.session_id)
+                    preset,
+                    await sessions.permission_state(record.session_id),
+                    changes_live=settings.changes_live(record.profile_id),
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
@@ -2128,7 +2152,8 @@ class SessionDetailScreen(ChoiceScreen):
                 "." if applied is None else f"; {applied}."
             )
         self.set_status(
-            f"State: {record.state.value}. {explain_state(record.state, record.orphan_provenance)}"
+            f"State: {state_word(record.state, None, waiting=asks)}. "
+            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
             + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )
@@ -2145,27 +2170,32 @@ class SessionDetailScreen(ChoiceScreen):
             turn_started,
             stuck,
             permission,
+            screen_reading,
+            family_running=family_running,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
         facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
-        self.show_choices(entries, highlight=facts)
+        self.show_choices(entries, highlight=facts if resting else None)
 
-    async def _context_mark(self, record: SessionRecord) -> str | None:
-        """`context N% - roll over?` when the session is at or over its profile's `mark_at`.
+    async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
+        """What this detail says of the context, from one read: that the figure was read off the
+        screen (DEC-107), and `context N% - roll over?` at or over the profile's `mark_at`.
 
-        The bot says it under its context fact; this detail has no context line, so it is a
+        The bot says both under its context fact; this detail has no context line, so each is a
         fact row of its own (BL-119, DEC-033). Total: a usage read never costs the detail."""
         backend = self.services.backend
-        threshold = backend.mark_at.get(str(record.profile_id))
-        if threshold is None or backend.usage is None or record.state is not SessionState.RUNNING:
-            return None
+        if backend.usage is None or record.state is not SessionState.RUNNING:
+            return None, None
         try:
             usage = await backend.usage(record.session_id)
         except Exception:
             _LOG.debug("the session usage could not be read", exc_info=True)
-            return None
-        return None if usage is None else context_mark(usage.context, threshold)
+            return None, None
+        if usage is None:
+            return None, None
+        threshold = backend.mark_at.get(str(record.profile_id))
+        return screen_reading_line(usage.context), context_mark(usage.context, threshold)
 
     async def _agent_said(self, record: SessionRecord) -> str | None:
         """The session's `agent said:` line through `Backend.last_words`, or nothing (BL-122).
@@ -2232,6 +2262,8 @@ class SessionDetailScreen(ChoiceScreen):
         turn_started: object | None = None,
         stuck: bool = False,
         permission: PendingPermission | None = None,
+        screen_reading: str | None = None,
+        family_running: tuple[str, ...] | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2272,6 +2304,8 @@ class SessionDetailScreen(ChoiceScreen):
                     entries.append(
                         (PERMISSION_GRANT_ENTRY, Content(f"Always allow would permit: {grants}"))
                     )
+            if permission.asker is not None:
+                entries.append((PERMISSION_HELPER_ENTRY, Content(HELPER_ASK_NOTE)))
         # A question that only a pane can answer is a fact too, in the bot's words: the form is
         # pending but this project has no measured way to fill it (several values, or nothing
         # to fill), so the row says so rather than offering a press that would refuse itself.
@@ -2285,6 +2319,8 @@ class SessionDetailScreen(ChoiceScreen):
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
             entries.append((AGENT_SAID_ENTRY, said))
+        if screen_reading is not None:
+            entries.append((SCREEN_READING_ENTRY, f"context  {screen_reading}"))
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
@@ -2357,6 +2393,11 @@ class SessionDetailScreen(ChoiceScreen):
         self._interrupt_started = turn_started
         if interrupt_offered(record.state, turn_running, turn_started):
             entries.append((INTERRUPT, INTERRUPT_LABEL))
+        self._interrupt_all_expected = (
+            family_running if interrupt_all_offered(record.state, family_running) else None
+        )
+        if self._interrupt_all_expected is not None:
+            entries.append((INTERRUPT_ALL, INTERRUPT_ALL_LABEL))
         entries.extend(
             (action, ACTION_LABELS[action])
             for action in available_actions(record.state, record.orphan_provenance)
@@ -2373,6 +2414,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.answer_permission(PERMISSION_KEYS[key])
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key == INTERRUPT_ALL:
+            await self.show_interrupt_all()
         elif key == RECONNECT:
             await self.confirm_reconnect()
         elif key in self._queued_rows:
@@ -2408,9 +2451,7 @@ class SessionDetailScreen(ChoiceScreen):
                         await self.services.console_flash(message)
                     return
                 # One press acts (DEC-169): the question's facts are the press's result.
-                said = fresh_sentence(
-                    str(record.profile_id), target, preset, record.display.rendered
-                )
+                said = fresh_sentence(record.display, target, preset)
                 self.announce(said, severity="information")
                 if self.services.console_flash:
                     await self.services.console_flash(said)
@@ -2461,7 +2502,7 @@ class SessionDetailScreen(ChoiceScreen):
             return
         done = said == rollover_outcome(action, done=True)
         self.announce(said, severity="information" if done else "warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_force(self, session_value: str | None = None) -> None:
         """Re-read the record, ask the modal, and issue only on a `True`.
@@ -2665,35 +2706,65 @@ class SessionDetailScreen(ChoiceScreen):
             return ()
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
-        """Whether a turn is verified running, and when it started.
+        """Whether work is known to run, and when the turn an interrupt would end started.
 
-        `True` only when the provider answered that one is, and the start time is what binds a
-        control to *that* turn: the provider's API has no turn identifier. A session that is
-        not running, a pane-only agent (whose turn ends with its pane), an unanswered read and
-        an absent marker all give the surface nothing to aim, so nothing is offered.
+        The start time is that turn's identity: a control that showed turn A must not stop turn B.
+        An agent with no interrupt, a failed read and an ended turn all give nothing to aim at,
+        so no interrupt is offered.
         """
         if record.state is not SessionState.RUNNING:
             return False, None
         sessions = self.services.backend.sessions
+        running, started = False, None
         try:
             running = await sessions.working(record.session_id) is True
+            started = await sessions.running_turn(record.session_id)
         except Exception:
             _LOG.debug("whether the session has a running turn could not be read", exc_info=True)
-            return False, None
-        if not running:
-            return False, None
+        return running or started is not None, started
+
+    async def _family_at_work(self, record: SessionRecord) -> tuple[str, ...] | None:
+        """The working conversations of the session's family, for Interrupt all."""
+        if record.state is not SessionState.RUNNING:
+            return None
         try:
-            return True, await sessions.turn_started_at(record.session_id)
+            return await self.services.backend.sessions.family_at_work(record.session_id)
         except Exception:
-            _LOG.debug("when the running turn started could not be read", exc_info=True)
-            return True, None
+            _LOG.debug("whether the session's family works could not be read", exc_info=True)
+            return None
+
+    async def show_interrupt_all(self) -> None:
+        """End the session's turn together with its subagents, in one press (DEC-169)."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                count = await self.services.backend.sessions.interrupt_all(
+                    record.session_id, expected=self._interrupt_all_expected
+                )
+            except Exception:
+                _LOG.exception("interrupting the family of %s failed", record.session_id)
+                count = None
+        if not self.showing:
+            return
+        self.announce(
+            interrupt_all_sentence(count),
+            severity="information" if count is not None else "warning",
+        )
+        await self.render_detail(resting=False)
 
     async def show_interrupt(self) -> None:
         """Interrupt the running turn, keeping the session, its pane and its draft.
 
-        The turn is re-checked inside the use case at press time (DEC-155), and the outcome is
+        The turn is re-checked inside the use case at press time (DEC-191), and the outcome is
         the provider's own acknowledgement rather than an inference. Nothing here stops the
-        session, presses Escape or touches the composer.
+        session, or knows which agents take a key for it.
         """
         async with self.holding_the_guard():
             try:
@@ -2717,7 +2788,7 @@ class SessionDetailScreen(ChoiceScreen):
             interrupt_sentence(outcome),
             severity="information" if outcome is InterruptOutcome.INTERRUPTED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def confirm_reconnect(self) -> None:
         """Reopen the stuck pane on the press (DEC-169). The stuck notice already said that
@@ -2743,7 +2814,7 @@ class SessionDetailScreen(ChoiceScreen):
                 severity="information" if outcome is ReconnectOutcome.RECONNECTED else "warning",
             )
         if self.showing:
-            await self.render_detail()
+            await self.render_detail(resting=False)
 
     async def cancel_queued(self, entry: QueueEntry) -> None:
         """Cancel one queued item this detail showed, through the use case.
@@ -2768,7 +2839,7 @@ class SessionDetailScreen(ChoiceScreen):
             queue_sentence(receipt),
             severity="information" if receipt.mutation is QueueMutation.CANCELLED else "warning",
         )
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def show_queue_replace(self) -> None:
         """Open the typed step for the item a Replace row was drawn for."""
@@ -2830,7 +2901,7 @@ class SessionDetailScreen(ChoiceScreen):
             self.announce(f"Answered: {PERMISSION_LABELS[answer]}.", severity="information")
         else:
             self.announce(PERMISSION_UNCONFIRMED, severity="warning")
-        await self.render_detail()
+        await self.render_detail(resting=False)
 
     async def _pending_form(self, record: SessionRecord):
         """The form this session is blocked on, or None.
@@ -2880,7 +2951,7 @@ class SessionDetailScreen(ChoiceScreen):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and record.profile_id in settings.profiles
+            and settings.changes_live(record.profile_id)
         )
 
     async def show_permissions(self) -> None:
@@ -3315,6 +3386,9 @@ GIT_ENTRY = "\x00git"
 AGENT_SAID_ENTRY = "\x00said"
 """The detail's `agent said:` row: the agent's claim, a fact row like `GIT_ENTRY`."""
 
+SCREEN_READING_ENTRY = "\x00context"
+"""The detail's context, for a figure read off the agent's screen: a fact row in the bot's words."""
+
 CONTEXT_MARK_ENTRY = "\x00mark"
 """The detail's `context N% - roll over?` row: the owner's threshold, a fact row."""
 
@@ -3333,6 +3407,9 @@ PERMISSION_ENTRY = "\x00permission"
 PERMISSION_GRANT_ENTRY = "\x00permission-grant"
 """What "Always allow" would permit, shown whole: a fact row."""
 
+PERMISSION_HELPER_ENTRY = "\x00permission-helper"
+"""A helper agent's question: who asks and the stated wait, in the shared words."""
+
 PERMISSION_KEYS = {
     "ask.once": PermissionAnswer.ONCE,
     "ask.always": PermissionAnswer.ALWAYS,
@@ -3344,12 +3421,14 @@ FACT_ENTRIES = frozenset(
     {
         GIT_ENTRY,
         AGENT_SAID_ENTRY,
+        SCREEN_READING_ENTRY,
         CONTEXT_MARK_ENTRY,
         OWNER_DIALOG_ENTRY,
         FORM_PANE_ENTRY,
         SERVER_ENTRY,
         PERMISSION_ENTRY,
         PERMISSION_GRANT_ENTRY,
+        PERMISSION_HELPER_ENTRY,
     }
 )
 """The detail's rows that state something and do nothing; they lead, and the cursor skips them."""

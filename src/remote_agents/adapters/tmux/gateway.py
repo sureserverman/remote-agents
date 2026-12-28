@@ -19,6 +19,7 @@ from remote_agents.adapters.tmux.codec import (
     console_background_hook_args,
     console_binding_args,
     console_bindings_listing_args,
+    console_border_drag_args,
     console_clients_args,
     console_key_args,
     console_layout_args,
@@ -61,7 +62,7 @@ from remote_agents.adapters.tmux.codec import (
     swap_pane_args,
     typing_args,
 )
-from remote_agents.adapters.tmux.composer import unstyled
+from remote_agents.adapters.tmux.composer import NextKeys, unstyled
 from remote_agents.adapters.tmux.key_lock import SessionKeyLock
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.console import (
@@ -159,20 +160,6 @@ _ABSENT_TARGET_SIGNATURES = ("can't find session", "can't find pane", "session n
 # tmux key names this adapter will bind: bare keys and function keys, optionally behind one
 # C-/M- modifier. Deliberately narrower than what tmux accepts — a key is configuration, not
 # input, and the closed shape keeps shell metacharacters out of the argv by construction.
-
-
-def _retargeted(mark: tuple[str, ...], pane_id: str) -> tuple[str, ...]:
-    """Point one codec-built pane mark at an exact pane id instead of its default target.
-
-    The argv is still the codec's — only the value after `-t` is replaced, and only with a
-    pane id the adapter read out of its own inventory, so DEC-001's "generated targets, never
-    free text" holds. Written as a substitution rather than a second builder because a second
-    builder is a second place for the option names to drift, which is what
-    `test_the_mark_vocabulary_has_one_home.py` exists to prevent.
-    """
-    arguments = list(mark)
-    arguments[arguments.index("-t") + 1] = exact_pane_target(pane_id)
-    return tuple(arguments)
 
 
 def _reports_absent_server(message: str) -> bool:
@@ -436,40 +423,6 @@ class TmuxGateway:
             return panes[0]
         return None
 
-    async def upgrade_pane_identity(self) -> tuple[SessionId, ...]:
-        """Give every session still marked under schema 1 an identity on its own pane.
-
-        A one-time repair for sessions that were launched before identity moved to the pane
-        (DEC-038). They stayed manageable — listed, captured, typed at, stopped, all through
-        the session target they have always had — but they gained no *pane* to address, and
-        the swap console can only display a session by exchanging its pane. So the owner
-        clicked a row and nothing happened, with only a log line to say why.
-
-        Nothing here is inferred. `inventory` has already decoded which session, project and
-        profile each pane belongs to, and `pane_scoped` already says whether the mark is the
-        pane's own or inherited from its session; this writes the identity it was given onto
-        the pane it was found on. A session that already owns its pane is skipped, so running
-        it twice is not a second write.
-
-        **Deliberately not automatic.** It is a write onto a running agent's pane, and the
-        owner asks for it — named by the message the console shows when a session will not
-        display. The session-scoped marks are left in place: they are what the legacy read
-        path still uses, removing them would be a second change with its own failure mode,
-        and a pane that owns its identity no longer consults them.
-        """
-        upgraded: list[SessionId] = []
-        for pane in (await self.inventory()).managed:
-            if pane.pane_scoped:
-                continue
-            for mark in pane_mark_args(pane.session_id, pane.project_id, pane.profile_id):
-                # `pane_mark_args` builds a pane-scoped `set-option` against a *target*; the
-                # launch path passes the session's own single pane, and here the pane id is
-                # already known and is the only correct target — a schema-1 session's window
-                # may hold an operator's hand-split pane beside the agent.
-                await self._runner.run(*self._base_argv(), *_retargeted(mark, pane.pane_id))
-            upgraded.append(pane.session_id)
-        return tuple(upgraded)
-
     async def _following_target(self, session_id: SessionId) -> str:
         """Return the target that follows this agent: its pane if it has one, else its session.
 
@@ -721,16 +674,18 @@ class TmuxGateway:
         may_enter: Callable[[str], bool],
         settle: float,
         submitted: Callable[[str], bool] | None = None,
+        then: Callable[[str], NextKeys] | None = None,
     ) -> PromptSteps:
         """Paste `text` into one managed pane and press `Enter`, each only if the caller agrees.
 
         Read the title and capture, then paste only if `may_paste` accepts the two; capture again,
         then one `Enter` only if `may_enter` accepts that; capture once more, and up to twice
-        again while `submitted` does not accept the capture. All of it under the
-        session's key lock, so no other sender's keys land between the check and the keystroke
-        (BL-056). The text reaches tmux on `load-buffer`'s stdin, into a buffer named for the
-        session, and is pasted bracketed with its line feeds kept (`-p -r`) and the buffer deleted
-        (`-d`) -- never as a `send-keys` argument, so no word in it can act as a key name.
+        again while `submitted` does not accept the capture. A `then` decides what is pressed in
+        place of that `Enter`, asked again with a new capture for as long as it wants one. All of it
+        under the session's key lock, so no other sender's keys land between the check and the
+        keystroke (BL-056). The text reaches tmux on `load-buffer`'s stdin, into a buffer named for
+        the session, and is pasted bracketed with its line feeds kept (`-p -r`) and the buffer
+        deleted (`-d`) -- never as a `send-keys` argument, so no word in it can act as a key name.
         """
         target = await self._following_target(session_id)
         buffer = f"ra-relay-{session_id}"
@@ -777,7 +732,21 @@ class TmuxGateway:
                         break
                 else:
                     return PromptSteps(before, True, after_paste, title=title)
-                await self._runner.run(*self._base_argv(), "send-keys", "-t", target, "Enter")
+                step = NextKeys(("Enter",)) if then is None else then(after_paste)
+                while True:
+                    if step.keys:
+                        await self._runner.run(
+                            *self._base_argv(), "send-keys", "-t", target, *step.keys
+                        )
+                    if then is None or not step.look:
+                        break
+                    await asyncio.sleep(settle)
+                    after_paste = await self._runner.run(
+                        *self._base_argv(), "capture-pane", "-p", "-e", "-t", target
+                    )
+                    step = then(after_paste)
+                if "Enter" not in step.keys:
+                    return PromptSteps(before, True, after_paste, title=title)
                 # Read up to three times, never pressing again: OpenCode 2.6.4 keeps a session's
                 # first message in its box for about 0.7 s after Enter (measured 2026-12-20,
                 # `opencode/composed_submitting.txt`), past one settle.
@@ -1118,28 +1087,35 @@ class TmuxGateway:
         for tty in clients.split():
             await self._runner.run(*self._base_argv(), *paint_client_args(tty, palette.window))
 
-    async def fit_pane_height(self, pane_id: str, rows: int) -> None:
+    async def fit_pane_height(self, pane_id: str, rows: int) -> int | None:
         """Resize one console pane to *rows* rows; tmux takes them from the pane below. Raises.
 
         Capped at what the pane below can spare (`fit_ceiling`): past that tmux takes the rows
         from the pane above, and a later shrink gives them to the pane below instead, so the
         sessions list lost rows on every oversized fit until it was one row high.
+
+        Returns that cap, so that a surface can draw less where its rows do not fit; `None`
+        where tmux's answer does not name the pane. A pane that is gone raises.
         """
         listing = await self._runner.run(*self._base_argv(), *pane_column_args(pane_id))
         ceiling = fit_ceiling(pane_id, listing)
         if ceiling is None:
-            return
+            return None
         await self._runner.run(*self._base_argv(), *pane_height_args(pane_id, min(rows, ceiling)))
+        return ceiling
 
     async def install_layout_hooks(
         self, main_percent: int, column: Sequence[tuple[str, int]]
     ) -> None:
-        """Set the console session's attach and resize hooks to re-apply its layout.
+        """Set the console session's attach and resize hooks to re-apply its layout, and keep a
+        mouse drag from changing the column's heights between them.
 
         Idempotent: `set-hook` replaces the hook, so every `ensure` may issue it again with the
         pane ids it has now. Raises; the composer logs.
         """
         for arguments in console_layout_hook_args(main_percent, column):
+            await self._runner.run(*self._base_argv(), *arguments)
+        for arguments in console_border_drag_args(column):
             await self._runner.run(*self._base_argv(), *arguments)
 
     async def publish_session_selected(self, selected: bool | None) -> None:
@@ -1433,9 +1409,11 @@ class TmuxGateway:
                 raise _target_missing_or(error, f"ra-{session_id}") from error
 
     def _runner_argv(self, session_id: SessionId) -> tuple[str, ...]:
-        """The only program a managed pane is ever started with."""
+        """The only program a managed pane is ever started with. Isolated, since it starts in the
+        project folder, where a module named like one of Python's would be loaded in its place."""
         return (
             sys.executable,
+            "-I",
             "-m",
             "remote_agents.adapters.tmux.session_runner",
             str(session_id),

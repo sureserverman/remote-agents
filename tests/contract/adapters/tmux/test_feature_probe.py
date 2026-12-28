@@ -12,9 +12,9 @@ import os
 import signal
 import subprocess
 import time
-import uuid
 from pathlib import Path
 
+from owned_sockets import owned_socket
 from process_state import is_running, reaped
 
 from remote_agents.adapters.tmux.feature_probe import probe_features
@@ -82,7 +82,7 @@ def _reaped(pid: str, *, within: float = 10.0) -> bool:
 
 
 def test_the_codecs_verified_tmux_claims_hold_on_this_hosts_tmux(tmp_path: Path) -> None:
-    socket = f"remote-agents-test-{uuid.uuid4().hex}"
+    socket = owned_socket()
     base = ("tmux", "-L", socket)
 
     def run(*args: str) -> str:
@@ -131,7 +131,7 @@ def test_the_codecs_verified_tmux_claims_hold_on_this_hosts_tmux(tmp_path: Path)
         assert marked[moved] == "host|pane-scoped"
         assert marked[stays] == "home|"
         assert set(run("list-sessions", "-F", "#{session_name}").splitlines()) >= {"home", "host"}
-        # Claim 6 (adapters/tmux/fake.py, application PRESERVED handling): a pane's own
+        # Claim 6 (tests/support/fake_tmux.py, application PRESERVED handling): a pane's own
         # options outlive its own process. Armed the way a launch arms it — on the pane's own
         # window, before anything moves — the pane stays as dead evidence and still answers
         # with its marks, which is what keeps a PRESERVED session decodable now that identity

@@ -10,6 +10,10 @@ from remote_agents.domain.models import SessionId
 
 _LOG = logging.getLogger(__name__)
 
+#: Programs a session was bound to by a release that still drove them. The row is immutable and
+#: outlives its session, so it is read on every listing and says nothing worth a warning.
+_NO_LONGER_DRIVEN = frozenset({"cursor"})
+
 
 class SQLiteCliGenerations:
     """`CliGenerations` over the domain database the session store writes."""
@@ -51,13 +55,15 @@ class SQLiteCliGenerations:
 def generation_from_row(value: str | None, profile_id: str) -> CliGeneration | None:
     """A stored value, or None for no row and for one the session's profile does not declare.
 
-    Unknown is a downgrade or a hand edit -- a reading on a profile that runs one program, or a
-    program another profile declares. It reads as unverified, the conservative branch, rather
+    Unknown is a program the profile no longer drives (`cursor`, stored before 0.89.0), a
+    downgrade or a hand edit. It reads as unverified, the conservative branch, rather
     than raising and costing every other session on the page.
     """
     if value is None:
         return None
     if not declared_programs().knows(profile_id, value):
+        if value in _NO_LONGER_DRIVEN:
+            return None
         _LOG.warning("a session has a cli generation its profile does not declare")
         return None
     return CliGeneration(value)

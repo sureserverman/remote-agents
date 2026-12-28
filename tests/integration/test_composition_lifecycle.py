@@ -6,109 +6,16 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from agent_set import AGENT_IDS
+from backends import host_spec
 from owner_channels import bot_boundary, channels_over, served
 
-from remote_agents.application.runtime import RuntimeCoordinator
-
-
-class FakePolling:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-        self.started = asyncio.Event()
-        self._stopped = asyncio.Event()
-
-    async def run_forever(self) -> None:
-        self.events.append("polling-start")
-        self.started.set()
-        await self._stopped.wait()
-        self.events.append("telegram-shutdown")
-
-    def request_stop(self) -> None:
-        self.events.append("polling-stop-requested")
-        self._stopped.set()
+from remote_agents.domain.models import ProfileId
 
 
 class FakeTerminal:
     async def managed_observations(self) -> tuple[str, ...]:
         return ("trusted-session",)
-
-
-class FakeReconciler:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-        self.observations: list[tuple[str, ...]] = []
-
-    async def reconcile(self, observations: tuple[str, ...]) -> None:
-        self.events.append("reconcile")
-        self.observations.append(observations)
-
-
-class FakeDrainer:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-
-    async def drain(self) -> None:
-        self.events.append("mutations-drained")
-
-
-async def test_runtime_reconciles_before_polling_and_drains_after_telegram_shutdown() -> None:
-    events: list[str] = []
-    polling = FakePolling(events)
-    reconciler = FakeReconciler(events)
-    runtime = RuntimeCoordinator(
-        polling=polling,
-        reconciler=reconciler,
-        terminal=FakeTerminal(),
-        drainer=FakeDrainer(events),
-        reconcile_interval=3600,
-    )
-
-    task = asyncio.create_task(runtime.run())
-    await polling.started.wait()
-
-    assert events[:2] == ["reconcile", "polling-start"]
-    assert reconciler.observations == [("trusted-session",)]
-
-    runtime.request_stop()
-    await task
-
-    assert events[-3:] == [
-        "polling-stop-requested",
-        "telegram-shutdown",
-        "mutations-drained",
-    ]
-
-
-async def test_runtime_propagates_periodic_reconciliation_failure_and_stops_polling() -> None:
-    events: list[str] = []
-    polling = FakePolling(events)
-    reconciler = FailingReconciler(events)
-    runtime = RuntimeCoordinator(
-        polling=polling,
-        reconciler=reconciler,
-        terminal=FakeTerminal(),
-        drainer=FakeDrainer(events),
-        reconcile_interval=0,
-    )
-
-    with pytest.raises(RuntimeError, match="synthetic reconciliation failure"):
-        await runtime.run()
-
-    assert events == [
-        "reconcile",
-        "polling-start",
-        "reconcile",
-        "polling-stop-requested",
-        "telegram-shutdown",
-        "mutations-drained",
-    ]
-
-
-class FailingReconciler(FakeReconciler):
-    async def reconcile(self, observations: tuple[str, ...]) -> None:
-        await super().reconcile(observations)
-        if len(self.observations) == 2:
-            raise RuntimeError("synthetic reconciliation failure")
 
 
 _UI_CONNECTIONS = []
@@ -186,16 +93,24 @@ def test_the_service_composition_gives_the_bot_a_durable_callback_store(
 def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatch) -> None:
     """The lift pass exists only if the bot's composition builds it; a dropped keyword would
     leave every limit line standing until later news, with the suite green (sub-plan 2)."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.application.limit_lifts import LimitLiftWatcher
     from remote_agents.bootstrap import _private_boundary
     from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.ports.ask_notes import AskNote
     from remote_agents.production import ProductionPaths
 
     monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
     monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    monkeypatch.setattr(
+        "remote_agents.composition.service.profiles_keeping_a_draft",
+        lambda _descriptors: frozenset({"keeps-a-draft"}),
+    )
     home = tmp_path / "home"
     paths = ProductionPaths.for_home(home)
     paths.ensure_directories()
@@ -210,14 +125,208 @@ def test_the_service_composition_wires_the_limit_stop_watch(tmp_path, monkeypatc
         connection.close()
 
     assert isinstance(composition.limit_lift_watcher, LimitLiftWatcher)
-    # Cursor's lifted stop is retired and never nudged (DEC-110): a dropped keyword here would
-    # type "carry on" into a Cursor session at its cycle end.
-    assert composition.limit_lift_watcher._retire_only == frozenset({"cursor-agent"})
+    # A profile whose stop keeps the owner's draft is retired and never nudged (DEC-110): a
+    # dropped keyword here would type "carry on" over that draft at the lift. No profile declares
+    # one now, so the fold is answered for one that would.
+    assert composition.limit_lift_watcher._retire_only == frozenset({"keeps-a-draft"})
     # BL-111: the same outcome rows reach the service, or the daily prune silently never runs.
     assert composition.limit_stop_outcomes is not None
     # Without its history the limit-screen watch seeds a stop printed during a restart, and that
     # stop is never resumed (2026-10-17).
     assert composition.limit_screen_watcher._history is not None
+    # Without these an Antigravity ask is told with no words and a second one in a row is lost.
+    noted = composition.approval_watcher._noted
+    assert set(noted.cards) == {"agy"}
+    note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), "$ ls", "shell")
+    FileAskNotes(paths.activity_directory).keep("a-session", note)
+    assert noted.notes("a-session") == (note,)
+    noted.sweep(())
+    assert noted.notes("a-session") == ()
+
+
+def test_the_composed_service_tells_a_question_with_its_words(tmp_path, monkeypatch) -> None:
+    """Through the reader the service itself was given: only tmux and the session list are ours.
+    One that raised was logged, and every question went out without its words (2026-12-24)."""
+    import asyncio
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from remote_agents.adapters.agents.ask_notes import FileAskNotes
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.adapters.tmux.gateway import TmuxGateway
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import SessionId
+    from remote_agents.ports.ask_notes import AskNote
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    session_id = SessionId.new()
+    panes = Path(__file__).parents[1] / "fixtures/panes/agy"
+
+    class Tmux:
+        """What a real server answers: the attributes only when they are asked for."""
+
+        async def run(self, *argv: str) -> str:
+            if "capture-pane" in argv:
+                styled = "_styled" if "-e" in argv else ""
+                return (panes / f"command_card{styled}.txt").read_text("utf-8")
+            return "\u2691 1 needs you \u00b7 Antigravity CLI \u00b7 a title\n"
+
+    async def target(_self, _session_id):
+        return "%7"
+
+    async def sessions(_states=None):
+        return (SimpleNamespace(session_id=session_id, profile_id="agy"),)
+
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+        watcher = composition.approval_watcher
+        gateway = watcher._title.__self__._gateway
+        monkeypatch.setattr(TmuxGateway, "_following_target", target)
+        monkeypatch.setattr(gateway, "_runner", Tmux())
+        monkeypatch.setattr(watcher, "_store", SimpleNamespace(list=sessions))
+        command = (
+            "$ cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . "
+            "&& echo finished-with-the-copy"
+        )
+        note = AskNote(datetime(2026, 12, 24, tzinfo=UTC), command, "shell")
+        FileAskNotes(paths.activity_directory).keep(str(session_id), note)
+        (told,) = asyncio.run(watcher.poll())
+    finally:
+        connection.close()
+
+    assert (told.detail, told.ask) == (command, "shell")
+
+
+def test_the_composed_service_answers_a_card_for_the_call_its_hook_noted(
+    tmp_path, monkeypatch
+) -> None:
+    """The hook's own writer and the service's own reader, over one folder: only tmux is ours."""
+    import io
+    import json
+
+    from interrupt_pane import InterruptPane
+
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+    from remote_agents.adapters.agents.hook_licences import hook_licence
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_control import PermissionAnswer
+    from remote_agents.ports.ask_answer import AskDelivery
+    from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    tests = Path(__file__).parents[1]
+    panes = tests / "fixtures/panes/agy"
+    pane = InterruptPane(
+        tmp_path,
+        "agy",
+        (panes / "command_card_styled.txt").read_text("utf-8"),
+        (panes / "command_card_declined.txt").read_text("utf-8"),
+    )
+    command = (
+        "cp hello.txt copy-of-hello.txt && ls -la --time-style=long-iso . "
+        "&& echo finished-with-the-copy"
+    )
+    payload = json.loads(
+        (tests / "provider_contract/fixtures/agy/pre_tool_command.json").read_text("utf-8")
+    )
+    payload["toolCall"]["args"]["CommandLine"] = command
+    spool_agent_event(
+        io.BytesIO(json.dumps(payload).encode()),
+        activity_directory=paths.activity_directory,
+        licence=lambda: hook_licence("agy"),
+        hook_name="agy",
+        environment={SESSION_ID_VARIABLE: str(pane.session_id)},
+    )
+
+    async def pressed(agent):
+        ask = await agent.pending_permission(pane.session_id)
+        said = await agent.answer_permission(
+            pane.session_id, ask.request_id, PermissionAnswer.REJECT, expected=ask
+        )
+        return ask.resources, said
+
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+        agent = composition.backend.sessions._asking._asks[ProfileId("agy")]
+        monkeypatch.setattr(agent.pane._gateway, "_runner", pane)
+        assert asyncio.run(pressed(agent)) == ((command,), AskDelivery.TAKEN)
+    finally:
+        connection.close()
+    assert pane.keys == ["4"]
+
+
+def test_a_message_is_queued_only_for_an_agent_whose_hooks_would_release_it(
+    tmp_path, monkeypatch
+) -> None:
+    from remote_agents.adapters.agents.registry import default_settings_path, install_agent_hooks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.bootstrap import _private_boundary
+    from remote_agents.config import AppConfig, load_secrets
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setenv("REMOTE_AGENTS_TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_USER_ID", "7")
+    monkeypatch.setenv("REMOTE_AGENTS_OWNER_CHAT_ID", "11")
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    paths = ProductionPaths.for_home(home)
+    paths.ensure_directories()
+    (home / "dev").mkdir()
+    (home / ".claude").mkdir()
+    config = AppConfig(home / "dev", home / "registry.yaml", paths.database_path, 40, 10, 30)
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    try:
+        composition = _private_boundary(
+            config, connection, paths, load_secrets(), ui_connection=_ui(paths)
+        )
+    finally:
+        connection.close()
+    relay, unreported = composition.prompt_relay, composition.backend.activity_unreported
+    pi, claude = ProfileId("pi"), ProfileId("claude")
+
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [False, False]
+    assert [unreported(agent) for agent in (pi, claude)] == [True, False], "only Pi's row says so"
+
+    for agent in (pi, claude):
+        install_agent_hooks(
+            default_settings_path(home, provider=str(agent)),
+            provider=str(agent),
+            activity_directory=paths.activity_directory,
+        )
+    assert [relay._queues_for(agent) for agent in (pi, claude)] == [True, True]
+    assert not unreported(pi)
+    assert [relay._busy_outside_a_turn(agent) for agent in (pi, claude)] == [True, False]
 
 
 def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
@@ -524,17 +633,16 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         assert backend.sessions is not None, "no session lifecycle use case"
         assert backend.projects is not None, "no project creation use case"
         assert backend.conversations is not None, "no resume service"
-        assert backend.host_remote_control is not None, (
+        assert ProfileId("codex") in backend.host_remote_controls, (
             "no host remote control: codex declares the capability, so a real composition "
-            "must carry it -- a None here would render 'unavailable' on a host that has it"
+            "must carry it, or no surface draws a row on a host that has it"
         )
         assert "existing" in {project.name for project in backend.catalogue}
-        assert {str(profile.profile_id) for profile in backend.profiles} == {
-            "claude",
-            "codex",
-            "cursor-agent",
-            "opencode",
-        }
+        assert {str(profile.profile_id) for profile in backend.profiles} == set(AGENT_IDS)
+        presets = backend.permission_presets
+        by_name = {str(profile): profile for profile in presets.profiles}
+        assert {str(p) for p in presets.profiles if presets.changes_live(p)} == {"codex"}
+        assert "inside the pane has neither" in presets.lacks(by_name["opencode"])
         assert backend.max_label_length == 40
         assert callable(backend.refresh_catalogue)
         assert "existing" in {project.name for project in backend.refresh_catalogue()}
@@ -544,6 +652,74 @@ def test_compose_backend_builds_one_backend_from_the_real_helpers(
         assert backend.limits is not None
     finally:
         connection.close()
+
+
+async def test_compose_backend_wires_each_agent_s_own_interrupt(composed_home, tmp_path) -> None:
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
+    from remote_agents.adapters.agents.thread_binding import (
+        consume_nonce,
+        mint_nonce,
+        request_binding,
+    )
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    sessions = compose_backend(
+        load_config(_config_file(composed_home, paths)), connection, paths
+    ).sessions
+
+    wired = {str(profile): how for profile, how in sessions._interrupts.items()}
+    assert set(wired) == {"claude", "codex", "cursor-agent", "pi", "agy"}, (
+        "OpenCode's is its server"
+    )
+    for keyed in ("claude", "cursor-agent", "pi", "agy"):
+        assert wired[keyed] is sessions._terminal, "a key, on its pane"
+    codex = wired["codex"]
+    assert isinstance(codex, CodexTurnInterrupt)
+
+    session, thread = SessionId.new(), "01a29f78-1ea2-7cd2-96ea-5cb1e402fe8f"
+    request_binding(paths.activity_directory, str(session))
+    nonce = mint_nonce(paths.activity_directory, str(session))
+    assert consume_nonce(paths.activity_directory, str(session), nonce, thread) is None
+    asked = []
+
+    class Daemon:
+        async def running_turn(self, thread_id):
+            asked.append(thread_id)
+
+    codex._daemon = Daemon()
+    assert await codex.running_turn(session) is None
+    assert asked == [thread], "the thread this service's own hooks bound"
+
+    source = "01a29f78-0000-7cd2-96ea-5cb1e402fe8f"
+    resumed = SessionRecord(
+        SessionId.new(),
+        ProjectId("existing"),
+        ProfileId("codex"),
+        SessionDisplayIdentity("Existing", "codex", "regular", 1),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+        resume_profile_id=ProfileId("codex"),
+        resume_source_id=source,
+    )
+    await sessions._store.save(resumed)
+    assert await codex.running_turn(resumed.session_id) is None
+    connection.close()
+    assert asked == [thread, source], "a resumed session is bound to no thread but its own"
 
 
 def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_used(
@@ -612,6 +788,75 @@ def test_both_surfaces_read_where_a_session_runs_from_the_servers_the_launch_use
         counted = backend.host_pairing._use
         assert counted._servers["opencode"] is engines
         assert counted._controls[ProfileId("opencode")] is control
+    finally:
+        connection.close()
+
+
+async def test_compose_backend_reads_a_grok_session_s_context_off_its_pane(
+    composed_home, tmp_path, monkeypatch
+):
+    """Without this seam every other context test passes and no surface draws a Grok bar."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition import tui as composition
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.ports.agent_usage import AgentUsage, ContextWindow
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setattr(composition, "probe_profiles", lambda definitions, resolve: ())
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        runtime = composition._local_runtime(
+            config,
+            paths,
+            {},
+            provider_descriptors(),
+            folder_for=SessionFolders({}, None).folder_for,
+        )
+        drawn: list[ContextWindow | None] = [ContextWindow(17_000, 256_000), None, None]
+
+        async def look(_session_id):
+            return drawn.pop(0)
+
+        monkeypatch.setattr(runtime.terminal, "screen_context", look)
+        backend = compose_backend(config, connection, paths, runtime=runtime)
+        record = SessionRecord(
+            SessionId.new(),
+            ProjectId("opaque-editor"),
+            ProfileId("cursor-agent"),
+            SessionDisplayIdentity("opaque-editor", "cursor-agent", "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        await SQLiteSessionStore(connection).save(record)
+        marks = FileConversationMarks(paths.activity_directory)
+        paths.activity_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        assert marks.record(str(record.session_id), "conversation-one")
+
+        first = await backend.usage(record.session_id)
+        covered = await backend.usage(record.session_id)
+        assert marks.record(str(record.session_id), "conversation-two")
+        new = await backend.usage(record.session_id)
+
+        assert first.context.used_tokens == 17_000 and first.context.seen_at is not None
+        assert covered.context == first.context
+        assert new == AgentUsage(awaits_screen=True)
     finally:
         connection.close()
 
@@ -687,10 +932,13 @@ def test_compose_backend_shares_one_codex_lock_between_launches_and_toggles(
 
         guards = backend.sessions._daemon_guards
         assert {str(profile) for profile in guards} == {"codex"}
-        assert backend.host_remote_control is not None
-        shared = backend.host_remote_control._guard
+        shared = backend.host_remote_controls[ProfileId("codex")]._guard
+        assert shared is not None
         assert all(guard is shared for guard in guards.values())
         assert shared._path == paths.codex_launch_lock_path
+        # The bot and the console are two processes, and this file is all that keeps them apart.
+        antigravity = backend.host_remote_controls[ProfileId("agy")].spec.control
+        assert antigravity._lock == paths.agy_remote_control_lock_path
     finally:
         connection.close()
 
@@ -730,7 +978,7 @@ def test_compose_backend_wires_the_stored_default_to_the_launches_it_governs(
         assert set(governed) == declaring, (
             "the root must take the governed set from the descriptors rather than naming a profile"
         )
-        assert {str(profile) for profile in governed} == {"claude"}
+        assert {str(profile) for profile in governed} == {"claude", "agy"}
         assert (
             governed[ProfileId("claude")]
             is backend.remote_control_defaults[ProfileId("claude")].port
@@ -1141,11 +1389,10 @@ async def test_a_claude_only_host_still_runs_its_activity_pass_with_no_watcher()
 def test_a_registry_declaring_no_host_remote_control_composes_none():
     """Absence is representable, because a host whose providers wire none must say so.
 
-    The mirror of the assertion above, and the reason `Backend.host_remote_control` is
-    optional at all: `None` is what a frontend reads with `is None` to render "unavailable"
-    (DEC-061/067), so a composition that could not produce one would make that branch dead.
+    The mirror of the assertion above: an empty mapping is what a frontend reads to draw no row
+    at all (DEC-061/067), so a composition that could not produce one would make that branch dead.
     """
-    from remote_agents.composition.backend import _host_remote_control
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
@@ -1156,30 +1403,64 @@ def test_a_registry_declaring_no_host_remote_control_composes_none():
         ProviderDescriptor(ProfileId("claude"), glyph="?", name="claude"),
         ProviderDescriptor(ProfileId("opencode"), glyph="?", name="opencode"),
     )
-    assert _host_remote_control(barren, store=object(), locks=object()) is None
+    assert _host_remote_controls(barren, store=object(), locks=object()) == {}
 
 
-def test_exactly_one_descriptor_may_own_the_host_toggle():
-    """The subject is the machine, so two providers claiming it is a wiring bug, not a merge.
-
-    Refused rather than resolved by order: picking the first would make the composition's
-    behaviour depend on registry iteration order, which is exactly the kind of silent
-    tie-break that only shows up on the host where the order differs.
-    """
-    import pytest
-
-    from remote_agents.composition.backend import _host_remote_control
+def test_each_declarer_gets_its_own_switch_in_registry_order():
+    """Two owners compose, each with its own service. The launch guard goes only to one whose
+    launches share its daemon (BL-037)."""
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
-    doubled = (
-        ProviderDescriptor(ProfileId("codex"), glyph="?", name="codex", remote_control=object()),
-        ProviderDescriptor(
-            ProfileId("opencode"), glyph="?", name="opencode", remote_control=object()
+    guard = object()
+    guarded = host_spec(object(), title="One", launches_share_daemon=True)
+    alone = host_spec(object(), title="Two")
+    switches = _host_remote_controls(
+        (
+            ProviderDescriptor(ProfileId("codex"), glyph="?", name="c", remote_control=guarded),
+            ProviderDescriptor(ProfileId("opencode"), glyph="?", name="o"),
+            ProviderDescriptor(ProfileId("agy"), glyph="?", name="a", remote_control=alone),
         ),
+        store=object(),
+        locks=object(),
+        guard=guard,
     )
-    with pytest.raises(ValueError):
-        _host_remote_control(doubled, store=object(), locks=object())
+    assert [str(profile) for profile in switches] == ["codex", "agy"]
+    assert [switch.spec for switch in switches.values()] == [guarded, alone]
+    assert [switch._guard for switch in switches.values()] == [guard, None]
+
+
+async def test_shutdown_closes_every_switch_within_one_close_timeout(monkeypatch):
+    """The unit's stop budget counts this step once, however many agents declare a switch; and
+    one that hangs or fails does not leave the next one's child unreclaimed."""
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from remote_agents.composition import service as service_module
+
+    monkeypatch.setattr(service_module, "CLOSE_TIMEOUT_SECONDS", 0.2)
+    closed: list[str] = []
+
+    class _Hangs:
+        async def aclose(self) -> None:
+            await asyncio.sleep(60)
+
+    class _Fails:
+        async def aclose(self) -> None:
+            raise RuntimeError("gone")
+
+    class _Closes:
+        async def aclose(self) -> None:
+            closed.append("closed")
+
+    switches = {"one": _Hangs(), "two": _Hangs(), "three": _Fails(), "four": _Closes()}
+    backend = SimpleNamespace(host_remote_controls=switches)
+    started = time.monotonic()
+    await service_module._close_host_remote_controls(SimpleNamespace(backend=backend))
+    assert time.monotonic() - started < 0.35
+    assert closed == ["closed"]
 
 
 async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_service():
@@ -1194,7 +1475,7 @@ async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_servi
 
     from remote_agents.application.host_remote_control import HostRemoteControlCommand
     from remote_agents.application.reconcile import SessionLocks
-    from remote_agents.composition.backend import _host_remote_control
+    from remote_agents.composition.backend import _host_remote_controls
     from remote_agents.domain.models import ProfileId
     from remote_agents.domain.remote_control import (
         HostConnection,
@@ -1217,15 +1498,18 @@ async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_servi
             return True
 
     locks = SessionLocks()
-    service = _host_remote_control(
+    (service,) = _host_remote_controls(
         (
             ProviderDescriptor(
-                ProfileId("codex"), glyph="?", name="codex", remote_control=BlockingControl()
+                ProfileId("codex"),
+                glyph="?",
+                name="codex",
+                remote_control=host_spec(BlockingControl()),
             ),
         ),
         store=Store(),
         locks=locks,
-    )
+    ).values()
 
     task = asyncio.create_task(
         service.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "key-1"))
@@ -1337,10 +1621,10 @@ async def test_service_shutdown_reports_usage_closed_within_the_bounded_timeout(
 async def test_the_tui_reports_usage_closed_when_it_unmounts(tmp_path: Path) -> None:
     """The terminal has no `finally`; its app closes the readers as it unmounts."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.application.services import SessionService
@@ -1376,10 +1660,10 @@ async def test_the_tui_gives_up_on_a_close_that_hangs_and_still_unmounts(
 ) -> None:
     """Bounded like the service's: a pane must not be kept from exiting by a wedged child."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.adapters.tui import app as app_module
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext
@@ -1497,9 +1781,9 @@ def _held_launch_composition(store, locks, held: asyncio.Event, started: asyncio
     The real `SessionLocks` and `SessionService` carry the gate; only the terminal is faked.
     """
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.telegram.service import build_private_bot
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.reconcile import ReconciliationService
     from remote_agents.application.services import SessionService
@@ -1630,12 +1914,12 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
     """BL-130 meets BL-037: a Remote Control change holds the Codex lock and runs inside the
     drained gate. One that never finishes costs the drain bound, like any wedged operation."""
     from backends import backend_for
+    from fake_tmux import FakeTerminal
 
     from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
     from remote_agents.adapters.telegram.service import build_private_bot
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.host_remote_control import (
         HostRemoteControlCommand,
         HostRemoteControlService,
@@ -1666,7 +1950,7 @@ async def test_shutdown_abandons_an_enable_holding_the_codex_lock_after_the_drai
         store = SQLiteSessionStore(connection)
         locks = SessionLocks()
         lock = CodexLaunchLock(tmp_path / "codex-launch.lock")
-        toggles = HostRemoteControlService(_WedgedControl(), store, locks, guard=lock)
+        toggles = HostRemoteControlService(host_spec(_WedgedControl()), store, locks, guard=lock)
         terminal = _Terminal()
         composition = ServiceComposition(
             channels_over(build_private_bot(7, 11, backend=backend_for())),
@@ -1814,12 +2098,7 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
 
     checks = composition.screen_check_pass
     assert isinstance(checks, ScreenCheckPass)
-    assert {str(d.profile_id) for d in checks._descriptors} == {
-        "claude",
-        "codex",
-        "opencode",
-        "cursor-agent",
-    }
+    assert {str(d.profile_id) for d in checks._descriptors} == set(AGENT_IDS)
     assert isinstance(checks._checker, TmuxScreenChecker)
     assert checks._checker._root == paths.state_directory / "screen-checks"
     assert isinstance(checks._ledger, JsonScreenCheckLedger)
@@ -2023,26 +2302,31 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Sixteen: the fifteen ARCH-09 typed and `permission_presets`, typed before it.
+    # Fifteen: fourteen of those ARCH-09 typed and `permission_presets`, typed before it. The
+    # fifteenth of ARCH-09's is `host_remote_controls`, a mapping now that several may declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 16
+    assert named == 15
     assert checked == {"serve": named, "console": named}
 
 
 async def test_the_backend_carries_each_declared_setting_over_the_file_its_reader_reads(
     composed_home, tmp_path, monkeypatch
 ) -> None:
-    """ARCH-10: `Backend.limits_sources` holds one setting per descriptor that declares a
-    limits switch, keyed by profile id in registry order, and `remote_control_defaults` holds
-    Claude's. Each limits port writes the key the selectors read on every pass: a value written
-    through the row is what `config.read_*_limits_source` reads back. Red if the port writes
-    another file or key."""
+    """DEC-200: `Backend.limit_accounts` holds one account per agent that publishes limits and
+    then each provider account, keyed by account in registry order, with its switch where its
+    package declares one, and
+    `remote_control_defaults` holds Claude's. Each limits port writes the key the selectors read
+    on every pass: a value written through the row is what `config.read_*_limits_source` reads
+    back. Red if the port writes another file or key."""
     from remote_agents import config as config_module
+    from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.agents.registry import provider_descriptors
     from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.limit_accounts import switched_accounts
     from remote_agents.bootstrap import local_context
     from remote_agents.config import load_config
     from remote_agents.domain.models import ProfileId
+    from remote_agents.domain.remote_control import RemoteControlDefault
     from remote_agents.production import ProductionPaths
 
     monkeypatch.delenv("TMUX", raising=False)
@@ -2054,30 +2338,229 @@ async def test_the_backend_carries_each_declared_setting_over_the_file_its_reade
     finally:
         connection.close()
 
-    declaring = [d.profile_id for d in provider_descriptors() if d.limits_source is not None]
-    assert list(backend.limits_sources) == declaring
-    assert [str(p) for p in declaring] == ["claude", "opencode", "cursor-agent"]
-    specs = {d.profile_id: d.limits_source for d in provider_descriptors()}
-    for profile_id, setting in backend.limits_sources.items():
-        assert setting.profile_id == profile_id
-        assert setting.spec == specs[profile_id]
-    for profile_id, setting in backend.limits_sources.items():
+    accounts = [str(account) for account in backend.limit_accounts]
+    keyed = [str(account.id) for account in account_descriptors()]
+    assert accounts == ["claude", "codex", "opencode", "cursor-agent", "agy", *keyed]
+    declared = {
+        str(d.profile_id): (d.name, d.limits_layout, d.limits_source)
+        for d in provider_descriptors()
+    }
+    provided = {str(a.id): (a.name, a.layout, a.switch) for a in account_descriptors()}
+    for account, setting in backend.limit_accounts.items():
+        assert setting.account == account
+        assert (setting.name, setting.layout, setting.spec) == (declared | provided)[str(account)]
+    switched = switched_accounts(backend.limit_accounts)
+    assert [str(setting.account) for setting in switched] == [
+        "claude",
+        "opencode",
+        "cursor-agent",
+        "agy",
+        *keyed,
+    ]
+    for setting in switched:
         spec = setting.spec
         other = next(value for value in spec.cycle if value != spec.default)
         assert await setting.port.read() == spec.default
         await setting.port.write(other)
         read = config_module.read_limits_choice(
-            config.path, spec.config_key, spec.cycle, spec.default
+            config.path,
+            spec.config_key,
+            spec.cycle,
+            spec.default,
+            table="limit_accounts" if str(setting.account) in provided else "limits",
         )
         assert read == other, (
-            f"{profile_id}: the port wrote somewhere the config reader does not look"
+            f"{setting.account}: the port wrote somewhere the config reader does not look"
         )
         await setting.port.write(spec.default)
         assert await setting.port.read() == spec.default
 
-    assert list(backend.remote_control_defaults) == [ProfileId("claude")]
+    assert list(backend.remote_control_defaults) == [ProfileId("claude"), ProfileId("agy")]
+    agy_default = backend.remote_control_defaults[ProfileId("agy")]
+    assert backend.sessions._remote_control_defaults[ProfileId("agy")] is agy_default.port
+    await agy_default.port.write(RemoteControlDefault.ON)
+    assert load_config(config.path).agy_start_connected is True, "it wrote another file"
     claude_default = backend.remote_control_defaults[ProfileId("claude")]
     assert claude_default.title == "Claude Remote Control"
     assert backend.sessions._remote_control_defaults[ProfileId("claude")] is claude_default.port, (
         "the Settings row and the launch must read one instance"
     )
+
+
+async def test_the_backend_answers_the_same_readings_by_account(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """Red if the account read asks other readers than `Backend.limits`, or drops one's answer.
+    A provider account follows them, and `Backend.limits` never has it (DEC-118)."""
+    from remote_agents.adapters.accounts.registry import account_descriptors
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.limit_accounts import agent_account
+    from remote_agents.bootstrap import local_context
+    from remote_agents.composition import backend as composition
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
+    from remote_agents.production import ProductionPaths
+
+    readings = (
+        AgentLimits(ProfileId("claude"), (UsageWindow("5h", 12.0),), live=True),
+        AgentLimits(ProfileId("codex"), absence=LimitsAbsence.UNREADABLE),
+    )
+
+    async def read(_self):
+        return readings
+
+    monkeypatch.setattr(composition.ProfileUsageReaders, "account_limits", read)
+    monkeypatch.delenv("TMUX", raising=False)
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = local_context(config, connection, paths).backend
+    finally:
+        connection.close()
+
+    assert await backend.limits() == readings
+    agents = tuple(map(agent_account, readings))
+    accounts = await backend.account_limits()
+    assert accounts[: len(agents)] == agents
+    assert [str(entry.account) for entry in accounts[len(agents) :]] == [
+        str(account.id) for account in account_descriptors()
+    ]
+
+
+async def test_the_composed_terminal_resumes_antigravity_connected(
+    composed_home, tmp_path, monkeypatch
+) -> None:
+    """The arguments a resume really gets are pinned over a rig in
+    `test_launch_permission_arguments.py`; this is that production hands the terminal the same
+    declarations. Red if either composition argument is dropped."""
+    from remote_agents.adapters.agents.registry import (
+        connected_resumes,
+        launch_permissions,
+        provider_descriptors,
+    )
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition import tui as composition
+    from remote_agents.config import load_config
+    from remote_agents.production import ProductionPaths
+
+    monkeypatch.setattr(composition, "probe_profiles", lambda definitions, resolve: ())
+    paths = ProductionPaths.for_home(composed_home)
+    descriptors = provider_descriptors()
+    runtime = composition._local_runtime(
+        load_config(_config_file(composed_home, paths)),
+        paths,
+        {},
+        descriptors,
+        folder_for=SessionFolders({}, None).folder_for,
+    )
+    assert runtime.terminal._connected_resumes == connected_resumes(descriptors) != {}
+    assert runtime.terminal._launch_permissions == launch_permissions(descriptors) != {}
+
+
+async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its_one_live_session(
+    composed_home, tmp_path
+) -> None:
+    """BL-180: a mark addresses a Codex control only within its two bounds."""
+    import os
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.agents.thread_binding import (
+        consume_nonce,
+        mint_nonce,
+        request_binding,
+    )
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    config = load_config(_config_file(composed_home, paths))
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = compose_backend(config, connection, paths)
+        project = ProjectId(
+            next(item.opaque_id for item in backend.catalogue if item.name == "existing")
+        )
+        store = SQLiteSessionStore(connection)
+        paths.activity_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marks = FileConversationMarks(paths.activity_directory)
+        present = backend.sessions._interrupts[ProfileId("codex")]._present_conversation
+
+        def record(resume: str | None = None, state=SessionState.RUNNING) -> SessionRecord:
+            return SessionRecord(
+                SessionId.new(),
+                project,
+                ProfileId("codex"),
+                SessionDisplayIdentity("existing", "codex", "regular", 1),
+                state,
+                datetime.now(UTC),
+                resume_profile_id=ProfileId("codex") if resume else None,
+                resume_source_id=resume,
+            )
+
+        # No mark: the resumed conversation, then the binding, as before.
+        resumed = record(resume="01a2b7a4-0000-7000-8000-000000000001", state=SessionState.ENDED)
+        await store.save(resumed)
+        assert await present(resumed.session_id) == resumed.resume_source_id
+        fresh = record(state=SessionState.ENDED)
+        await store.save(fresh)
+        assert await present(fresh.session_id) is None
+        request_binding(paths.activity_directory, str(fresh.session_id))
+        nonce = mint_nonce(paths.activity_directory, str(fresh.session_id))
+        assert (
+            consume_nonce(paths.activity_directory, str(fresh.session_id), nonce, "bound") is None
+        )
+        assert await present(fresh.session_id) == "bound"
+
+        # One live session, whose mark is the folder's latest: trusted, ahead of its resume id.
+        live = record(resume="01a2b7a4-0000-7000-8000-000000000002")
+        await store.save(live)
+        marks.record(str(live.session_id), "marked-now")
+        assert await present(live.session_id) == "marked-now"
+
+        # A second live session of the same agent in that folder: the mark cannot be trusted.
+        second = record()
+        await store.save(second)
+        assert await present(live.session_id) is None
+        connection.execute(
+            "UPDATE sessions SET state = 'ended' WHERE session_id = ?",
+            (str(second.session_id),),
+        )
+        connection.commit()
+        assert await present(live.session_id) == "marked-now"
+
+        # Even with one live session, another session's newer mark in the folder wins the tie.
+        marks.record(str(second.session_id), "marked-later")
+        later = paths.activity_directory / "conversations" / str(second.session_id)
+        earlier = paths.activity_directory / "conversations" / str(live.session_id)
+        os.utime(earlier, (1_700_000_000, 1_700_000_000))
+        os.utime(later, (1_700_000_001, 1_700_000_001))
+        assert await present(live.session_id) is None
+        os.utime(earlier, (1_700_000_002, 1_700_000_002))
+        assert await present(live.session_id) == "marked-now"
+
+        # A competing mark in the folder that cannot be read fails closed too.
+        os.chmod(later, 0o644)
+        os.utime(later, (1_700_000_003, 1_700_000_003))
+        assert await present(live.session_id) is None
+        assert await present(live.session_id) is None
+        os.chmod(later, 0o600)
+
+        # An unreadable or planted own mark addresses nothing, never the resumed id.
+        os.chmod(earlier, 0o644)
+        assert await present(live.session_id) is None
+    finally:
+        connection.close()

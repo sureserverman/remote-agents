@@ -1,0 +1,40 @@
+
+ pi v0.85.1
+ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Extensions]
+  remote-agents.js
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7
+
+── ⠴ Working ───────────────────────────────────────────────────────────────────────────────────────
+/
+────────────────────────────────────────────────────────────────────────────────────────────────────
+→ settings       Open settings menu
+  model          <provider/model> — Select model (opens selector UI)
+  tree           Navigate session tree (switch branches)
+  thinking       <level> — Set thinking level
+  scoped-models  Enable/disable models for Ctrl+P cycling
+  (1/24)
+~/project
+0.0%/128k (auto)                                                                      stand-in-model
+
+
+
+
+
+
+
+
+
+

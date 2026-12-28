@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+import pytest
 from backends import SessionUseCaseDouble, backend_for
 from textual.widgets import Input, OptionList
 from tui_feedback import announcements
@@ -178,6 +179,31 @@ async def test_a_form_this_project_cannot_fill_is_a_pane_fact_not_a_button() -> 
     assert "Answer question" not in rows
     assert any("answer it in its pane" in row for row in rows)
     assert "form" not in keys, "a fact row, not something to press"
+
+
+async def test_a_long_question_is_drawn_whole() -> None:
+    from tui_feedback import drawn
+
+    asked = "Which of the two folders should the finished report be written to, " * 3 + "please?"
+    form = _two_fields()
+    first = replace(form.fields[0], title="Where the report goes " * 6, description=asked)
+    sessions = _Sessions(form=replace(form, fields=(first, *form.fields[1:])))
+    app = _app(sessions)
+    async with app.run_test(size=(60, 40)) as pilot:
+        await _open(app, pilot)
+        assert " ".join(asked.split()) in drawn(app, "#hint")
+        assert " ".join(first.title.split()) in drawn(app)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (50, 20), (100, 16)])
+async def test_a_question_of_any_length_leaves_room_for_the_answers(size) -> None:
+    form = _two_fields()
+    first = replace(form.fields[0], title="A long title " * 12, description="Explain it all. " * 80)
+    app = _app(_Sessions(form=replace(form, fields=(first, *form.fields[1:]))))
+    async with app.run_test(size=size) as pilot:
+        await _open(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        assert choices.size.height >= 2 and choices.region.bottom <= size[1]
 
 
 async def test_the_first_field_shows_its_options_and_the_typed_route() -> None:

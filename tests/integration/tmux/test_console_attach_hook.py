@@ -18,7 +18,8 @@ import termios
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from uuid import uuid4
+
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
@@ -28,7 +29,7 @@ _CLIENT_ROWS = 31
 
 
 def _socket() -> str:
-    return f"remote-agents-test-attach-{uuid4().hex[:8]}"
+    return owned_socket("attach")
 
 
 async def _read(runner: AsyncTmuxRunner, socket: str, target: str, fmt: str) -> str:

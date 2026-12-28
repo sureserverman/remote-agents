@@ -1,0 +1,40 @@
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+2...'
+  3. Yes, and always allow for commands that start with 'cat << 'EOF' > lines.txt
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+2...' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                    Gemini Helium · high · ⚑ 1 needs you · alt+[ agents

@@ -1,0 +1,38 @@
+Preflight of Sub-plan 3 (Antigravity's Remote Control), 2026-12-24, about 22:07 to 22:12 UTC.
+
+$ git worktree add .claude/worktrees/agy-remote -b agy-remote   (from main; OD-23)
+HEAD is now at f8475dbc4 Merge branch 'agy-agent'
+$ git describe --tags
+v0.95.0
+
+$ for t in uv tmux git agy systemctl; do command -v $t >/dev/null && echo "$t found"; done; agy --version
+uv found
+tmux found
+git found
+agy found
+systemctl found
+1.6.4
+
+$ uv lock --check && uv sync --locked
+Resolved 67 packages in 0.79ms
+(installed)
+
+$ agy remote-control status | head -1
+Daemon status: inactive
+$ systemctl --user list-unit-files | grep -c antigravity-cli-daemon
+0
+
+$ share_left() of tests/support/agy_drill.py
+8.9% left
+quota_left() refuses under 20 percent. So no check that spends a real turn runs before the owner
+says yes to it, or before the reset on 2026-12-30 20:28 UTC.
+
+$ pytest --collect-only -q <the 20 files that the tasks and gates name and that exist now>
+442 tests collected
+
+Baseline: cited, not run. HEAD is v0.95.0, tree e02fc4ce: 16941 passed, 279 skipped, 0 failed, 785 s at de90cdc7.
+Decisions re-check: new since the plan are DEC-193 to DEC-197. DEC-196 bears on this plan (a managed
+session runs with --no-server, and nothing here writes the owner's Antigravity settings); no task is
+invalidated by it. DEC-195 binds any command this plan would put in a pane. None is superseded.
+Calibration: unchanged. Review scope: high, tasks 2.2, 3.2. Dispatch roster: 0 of 12 tasks. Review: skip annotations: 0.
+Isolation, demos: rules for the run, not probes.

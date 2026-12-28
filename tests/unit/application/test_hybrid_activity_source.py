@@ -38,7 +38,9 @@ def test_a_provider_with_neither_hooks_nor_a_title_watch_contributes_nothing() -
     assert activity_source_of("something-nobody-curated") is ActivitySource.UNOBSERVED
     assert activity_source_of("opencode") is ActivitySource.HOOK_EXCLUSIVE
     assert activity_source_of("cursor-agent") is ActivitySource.HOOK_EXCLUSIVE
-    assert reported_kinds_of("cursor-agent") == frozenset({ActivityKind.COMPLETED})
+    assert reported_kinds_of("cursor-agent") == frozenset(
+        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+    )
 
 
 def test_no_source_still_describes_a_pane_digest_watch() -> None:

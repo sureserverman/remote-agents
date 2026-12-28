@@ -174,50 +174,21 @@ def test_the_domain_store_still_owns_what_crosses_processes(
     assert in_domain and not in_ui
 
 
-def test_the_stores_are_opened_split_first(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Bootstrap's order, not the order a test happens to call them in.
-
-    `test_the_rows_survive_a_domain_open_that_applies_the_drop` proves the ordering matters; it
-    does not prove production honours it. Reversing the two calls in bootstrap left every test
-    green, which is how this gap was found.
-    """
-    from remote_agents import bootstrap
-    from remote_agents.production import ProductionPaths
-
-    calls: list[str] = []
-    monkeypatch.setattr(bootstrap, "split_stores", lambda *_a, **_k: calls.append("split"))
-    monkeypatch.setattr(bootstrap, "open_ui_database", lambda *_a, **_k: calls.append("ui"))
-
-    class _Paths(ProductionPaths):
-        def open_database(self, *_args, **_kwargs):
-            calls.append("domain")
-            return object()
-
-    home = tmp_path / "home"
-    paths = _Paths.for_home(home)
-    paths.ensure_directories()
-    bootstrap._open_both_stores(paths, False)
-
-    assert calls[0] == "split", f"the domain store was opened before the split: {calls}"
-    assert calls.index("split") < calls.index("domain")
-
-
-def test_no_domain_open_bypasses_the_split() -> None:
+def test_no_domain_open_bypasses_the_floor() -> None:
     """An absence, swept over the whole of `src/` by parsing it — not grepped in one file.
 
-    The hazard is a *missing* call, which adds nothing for a reviewer to notice: a command that
-    opens the domain store the obvious way applies migration 14 to a store nothing has split,
-    drops the surface rows, and — because `split_stores` decides there is work by finding those
-    tables — leaves every later split a silent no-op. Forever. That is what happened here: the
-    split lived in `_open_both_stores`, used only by `serve`, while `tui`, `pane` and `--history`
-    opened directly.
+    The hazard is a *missing* guard, which adds nothing for a reviewer to notice: a command that
+    opens the domain store the obvious way applies migration 14 to a store from before 0.42.0 and
+    drops the bot's rows in it, reporting success. It has happened here in the shape this
+    prevents: the step that then protected those rows was called by `serve` alone, while `tui`,
+    `pane` and `--history` opened the store directly.
 
     **This was a grep over one file, and a review showed what that missed.** It read only
     `bootstrap.py` and matched the literal `migrations=MIGRATIONS`, so it would not have caught a
     bypass in another module, a positional call, an aliased list — or, worst and most natural, a
     bare `open_database(path)`, since that parameter *defaults* to the domain list. So it parses
     instead, over every module, and asks the question that actually matters: does anything call
-    `open_database` outside the one function allowed to?
+    either opener outside the one function allowed to?
 
     Dropping that default was the other option offered, and it is a fine one; it is not taken
     because 159 call sites rely on it and every single one is a test legitimately opening a
@@ -234,13 +205,13 @@ def test_no_domain_open_bypasses_the_split() -> None:
         # Whatever this module calls it. `from ... import open_database as _od` defeated the
         # first version of this sweep, which matched the name literally — an alias was one of
         # the three miss-modes the review named, and the sweep had only fixed two of them.
-        names = {"open_database"}
+        names = {"open_database", "open_domain_database"}
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 names |= {
                     alias.asname or alias.name
                     for alias in node.names
-                    if alias.name == "open_database"
+                    if alias.name in {"open_database", "open_domain_database"}
                 }
         enclosing = {}
         for node in ast.walk(tree):
@@ -254,7 +225,8 @@ def test_no_domain_open_bypasses_the_split() -> None:
             name = getattr(target, "attr", None) or getattr(target, "id", None)
             if name not in names:
                 continue
-            # `open_ui_database` passes UI_MIGRATIONS and is a different store entirely.
+            # `open_ui_database` passes UI_MIGRATIONS and is a different store entirely, and
+            # `open_domain_database` is the guard itself.
             # Qualified by module, not by bare name. A second function called
             # `_open_domain_store` anywhere under src/ would otherwise exempt itself — the same
             # coincidental-name gap this sweep replaced a grep to avoid.
@@ -264,6 +236,7 @@ def test_no_domain_open_bypasses_the_split() -> None:
             exempt = {
                 ("bootstrap.py", allowed),
                 ("adapters/sqlite/database.py", "open_ui_database"),
+                ("adapters/sqlite/database.py", "open_domain_database"),
             }
             if here in exempt:
                 continue
@@ -272,45 +245,8 @@ def test_no_domain_open_bypasses_the_split() -> None:
 
     assert not offenders, (
         "a domain-store open outside _open_domain_store: it would apply migration 14 to a store "
-        f"nothing has split, and silently disable every later split. Found: {offenders}"
+        f"from before 0.42.0 and drop the bot's rows in it. Found: {offenders}"
     )
-
-
-def test_the_chokepoint_carries_the_rows_out_before_the_drop(tmp_path: Path) -> None:
-    """The behaviour every entry point inherits by going through one function.
-
-    `tui`, `pane` and `--history` are covered by this together with the sweep above: the sweep
-    says they route through here, and this says what happens when they do.
-    """
-    from remote_agents.adapters.sqlite.store_split import split_stores
-    from remote_agents.bootstrap import _open_domain_store
-    from remote_agents.production import ProductionPaths
-
-    home = tmp_path / "home"
-    paths = ProductionPaths.for_home(home)
-    paths.ensure_directories()
-
-    # A store as a real host has it before the upgrade: at 13, with surface rows in it.
-    pre_split = [entry for entry in MIGRATIONS if entry[0] < 14]
-    seeded = open_database(paths.database_path, migrations=pre_split)
-    try:
-        seeded.execute(
-            "INSERT INTO callback_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            ("c1_tok", "session.detail", "e1", 7, 11, 100, 0, 0, "2026-09-14T00:00:00+00:00"),
-        )
-        seeded.commit()
-    finally:
-        seeded.close()
-    assert split_stores is not None  # the chokepoint's collaborator, imported for clarity
-
-    _open_domain_store(paths).close()
-
-    ui = sqlite3.connect(ui_database_path(paths.database_path))
-    try:
-        carried = ui.execute("SELECT COUNT(*) FROM callback_states").fetchone()[0]
-    finally:
-        ui.close()
-    assert carried == 1, "the drop ran without the rows being carried out first"
 
 
 def test_a_failing_ui_open_does_not_leak_the_domain_connection(
@@ -333,7 +269,6 @@ def test_a_failing_ui_open_does_not_leak_the_domain_connection(
             opened.append(connection)
             return connection
 
-    monkeypatch.setattr(bootstrap, "split_stores", lambda *_a, **_k: None)
     monkeypatch.setattr(
         bootstrap, "open_ui_database", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no disk"))
     )

@@ -13,6 +13,7 @@ spellings the operator's file accepts is configuration knowledge (DEC-088).
 from __future__ import annotations
 
 import pytest
+from rich.cells import cell_len
 
 from remote_agents.application.provider_settings import next_choice
 
@@ -27,15 +28,23 @@ _V0842 = {
             "status-line": "status line",
             "usage-api": "usage API (reads your Claude credential, calls Anthropic)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Claude",
+        "short": {"status-line": "status line", "usage-api": "usage API"},
         "cycle": ("status-line", "usage-api"),
         "config": ("claude_limits_source", "status-line"),
     },
     "cursor-agent": {
-        "title": "Cursor limits",
+        # Renamed in 0.88.1: the program under `cursor-agent` is Grok, and every limits surface
+        # says so. The labels still name Cursor's login and server, which is what they read.
+        "title": "Grok limits",
         "labels": {
             "off": "off",
             "usage-api": "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
         },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Grok",
+        "short": {"off": "off", "usage-api": "on"},
         "cycle": ("off", "usage-api"),
         "config": ("cursor_limits_source", "off"),
     },
@@ -46,17 +55,31 @@ _V0842 = {
             "usage-api": (
                 "on (reads the OpenCode service, which calls opencode.ai; unqualified, so withheld)"
             ),
-            # Added in 0.86.0 (DEC-170, BL-168): OpenCode's third value.
-            "ollama-cloud": "Ollama Cloud (reads the Ollama key OpenCode stores, calls ollama.com)",
         },
-        "cycle": ("off", "usage-api", "ollama-cloud"),
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "OpenCode",
+        "short": {"off": "off", "usage-api": "OpenCode service"},
+        "cycle": ("off", "usage-api"),
         "config": ("opencode_limits_source", "off"),
+    },
+    # Added in 0.95.0 with the agent.
+    "agy": {
+        "title": "Antigravity limits",
+        "labels": {
+            "off": "off",
+            "usage-command": "on (reads `agy usage`, which calls Google with your login)",
+        },
+        # One line in the console's list since 0.97.0; the label stays whole beside it.
+        "row": "Antigravity",
+        "short": {"off": "off", "usage-command": "usage command"},
+        "cycle": ("off", "usage-command"),
+        "config": ("agy_limits_source", "off"),
     },
 }
 
 #: The values a `[limits]` switch uses for "read an account and call out" -- the config's
 #: closed sets document them so (`config.CLAUDE_LIMITS_SOURCES` and its siblings).
-_OUTBOUND = frozenset({"usage-api", "ollama-cloud"})
+_OUTBOUND = frozenset({"usage-api", "usage-command"})
 
 
 def _declared() -> dict[str, object]:
@@ -65,7 +88,7 @@ def _declared() -> dict[str, object]:
     return {str(d.profile_id): d.limits_source for d in provider_descriptors()}
 
 
-def test_the_switches_declared_are_the_three_v0842_had() -> None:
+def test_the_switches_declared_are_the_three_v0842_had_and_antigravitys() -> None:
     declared = {profile for profile, spec in _declared().items() if spec is not None}
     assert declared == set(_V0842)
 
@@ -79,6 +102,27 @@ def test_each_vertical_declares_the_words_v0842_showed(profile: str) -> None:
     assert dict(spec.labels) == was["labels"]
     assert spec.cycle == was["cycle"]
     assert (spec.config_key, spec.default) == was["config"]
+    assert (spec.row, dict(spec.short)) == (was["row"], was["short"])
+
+
+@pytest.mark.parametrize("profile", list(_V0842))
+def test_a_row_and_each_of_its_words_fit_one_line(profile: str) -> None:
+    """30 cells for the title and 24 for the value: the two columns of the console's list."""
+    spec = _declared()[profile]
+    assert 0 < cell_len(spec.row) <= 30
+    assert set(spec.short) == set(spec.cycle)
+    for value, word in spec.short.items():
+        assert 0 < cell_len(word) <= 24, (value, word)
+    assert len(set(spec.short.values())) == len(spec.short), "two values read the same"
+
+
+@pytest.mark.parametrize("profile", list(_V0842))
+def test_a_switch_with_more_than_one_source_names_the_source(profile: str) -> None:
+    """A click acts at once, so "on" is enough only where there is one thing to turn on."""
+    spec = _declared()[profile]
+    sources = [value for value in spec.cycle if value != "off"]
+    if len(sources) > 1:
+        assert not {spec.short[value] for value in sources} & {"on", "off"}, dict(spec.short)
 
 
 def test_each_declared_config_key_and_default_is_the_config_s() -> None:
@@ -89,6 +133,8 @@ def test_each_declared_config_key_and_default_is_the_config_s() -> None:
     assert declared["claude"].default == config.DEFAULT_CLAUDE_LIMITS_SOURCE
     assert declared["cursor-agent"].default == config.DEFAULT_CURSOR_LIMITS_SOURCE
     assert declared["opencode"].default == config.DEFAULT_OPENCODE_LIMITS_SOURCE
+    assert declared["agy"].default == config.DEFAULT_AGY_LIMITS_SOURCE
+    assert set(declared["agy"].cycle) == set(config.AGY_LIMITS_SOURCES)
     assert set(declared["claude"].cycle) == set(config.CLAUDE_LIMITS_SOURCES)
     assert set(declared["cursor-agent"].cycle) == set(config.CURSOR_LIMITS_SOURCES)
     assert set(declared["opencode"].cycle) == set(config.OPENCODE_LIMITS_SOURCES)
@@ -120,8 +166,39 @@ def test_each_press_reaches_the_next_value_and_the_last_returns_to_the_first(
         assert next_choice(cycle, here) == there
 
 
-def test_the_press_after_ollama_cloud_is_off() -> None:
-    assert next_choice(_declared()["opencode"].cycle, "ollama-cloud") == "off"
+#: Each provider account's name and what "on" says. Ollama Cloud was OpenCode's third value until
+#: 0.98.0 (DEC-170), an account's switch since (DEC-200).
+_ACCOUNTS = {
+    "ollama-cloud": ("Ollama Cloud", "on (reads your stored Ollama Cloud key, calls ollama.com)"),
+    "opencode-go": (
+        "OpenCode Go",
+        "on (reads your stored OpenCode Go key, calls opencode.ai, "
+        "which does not document this call and may stop answering)",
+    ),
+    "openrouter": ("OpenRouter", "on (reads your stored OpenRouter key, calls openrouter.ai)"),
+}
+
+
+def _account_switches() -> dict[str, object]:
+    from remote_agents.adapters.accounts.registry import account_descriptors
+
+    return {str(account.id): account for account in account_descriptors()}
+
+
+def test_the_words_of_every_provider_account_are_pinned() -> None:
+    assert list(_account_switches()) == list(_ACCOUNTS)
+
+
+@pytest.mark.parametrize("account", list(_ACCOUNTS))
+def test_a_provider_accounts_words_say_what_on_reads_and_calls(account: str) -> None:
+    declared, (name, on) = _account_switches()[account], _ACCOUNTS[account]
+    spec = declared.switch
+
+    assert (declared.name, spec.title, spec.row) == (name, f"{name} limits", name)
+    assert dict(spec.labels) == {"off": "off", "on": on}
+    assert "reads" in on and "calls" in on
+    assert dict(spec.short) == {"off": "off", "on": "on"}
+    assert (spec.cycle, spec.config_key, spec.default) == (("off", "on"), account, "off")
 
 
 @pytest.mark.parametrize("profile", list(_V0842))

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from backends import backend_for
 from fake_telegram import FakeChat
+from fake_tmux import FakeTerminal
 from owner_channels import bot_boundary, channels_over
 from telegram.error import BadRequest
 
@@ -23,7 +24,6 @@ from remote_agents.adapters.sqlite.standing_notification_store import (
 )
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.panes import SessionsPane
 from remote_agents.adapters.tui.screens.confirm import ForceConfirmModal

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 import tempfile
@@ -77,6 +78,31 @@ class _PluginEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class _OwnedFile:
+    """The third settings shape: a generated file alone, in a folder whose files the agent loads.
+
+    Nothing names the file, so there is no entry to write or to take out. The folder is the
+    agent's and holds other extensions: its mode and its other files are left as they are.
+    `render` and `marker` are what `_PluginEntry`'s are.
+    """
+
+    marker: str
+    render: Callable[[list[str]], str]
+
+
+@dataclass(frozen=True, slots=True)
+class _NamedEntry:
+    """The fourth settings shape: one top-level entry of our own name, among the owner's.
+
+    `named_hook_entry` writes and reads it. Each event lists its handlers directly, and those of
+    `matched_events` inside a group with a matcher.
+    """
+
+    key: str
+    matched_events: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class _HookProvider:
     name: str
     configuration_relative_path: Path
@@ -98,8 +124,19 @@ class _HookProvider:
     machinery names no provider (the instances live with the installer).
     """
 
+    owned_file: _OwnedFile | None = None
+    """The one-file shape, or `None` for a provider with a settings file."""
+
+    named_entry: _NamedEntry | None = None
+    """The named-entry shape, or `None` for a provider whose file has a `hooks` key."""
+
     root_variable: str | None = None
-    """An environment override for the first component of the settings path."""
+    """An environment override for the first `root_parts` components of the settings path."""
+
+    root_parts: int = 1
+
+    read_root: Callable[[str, Path], Path] | None = None
+    """How the agent reads that variable, given the home, where it is not a plain path."""
 
     dedicated_file: bool = False
     """This installer owns the file name inside a provider hook directory."""
@@ -107,16 +144,18 @@ class _HookProvider:
     flat: bool = False
     """Whether each event lists hook entries directly, `{"command": ...}`, rather than groups.
 
-    Claude's and Codex's files nest a `hooks` list inside each group; Cursor's puts the entry
-    itself under the event. Everything else -- which entry is ours, the round trip, the refusals
-    -- is the same rule applied one container in.
+    Read when finding our entry to remove it: the one file of this shape is a retired one, and
+    nothing is installed into it any more.
     """
 
-    fresh: tuple[tuple[str, Any], ...] = ()
-    """The keys a file created from nothing starts with, before our hooks are added.
+    timeouts: tuple[tuple[str, int], ...] = ()
+    """Events whose hook may run longer than the agent's default, each with its seconds."""
 
-    Cursor's file carries `"version": 1`. Treated as what a missing file holds, so removal
-    lands back on it and the round-trip check compares like with like.
+    retired_files: tuple[_HookProvider, ...] = ()
+    """Whole files an older release installed into, each with the shape its entry had there.
+
+    What `retired_events` is for an event, for a file: installing or removing this provider's
+    hooks takes our entry out of each (DEC-051). A file leaves the installed set by moving here.
     """
 
 
@@ -177,23 +216,12 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
                 "install into; refusing to create one"
             ) from None
         # A settings file is the agent's, and creating one holding only our own hooks is both
-        # valid and what a fresh machine needs. Removal later empties it back to `{}` (or the
-        # provider's `fresh` keys) rather than deleting it, because by then the file may hold
-        # settings we never saw.
-        document = {} if provider is None else dict(provider.fresh)
-        return _Settings(path, None, document, _DEFAULT_STYLE, 0o600)
+        # valid and what a fresh machine needs. Removal later empties it back to `{}` rather
+        # than deleting it, because by then the file may hold settings we never saw.
+        return _Settings(path, None, {}, _DEFAULT_STYLE, 0o600)
     except OSError as error:
         raise HookInstallError(f"cannot read {path}: {error}") from error
-    try:
-        document = json.loads(content)
-    except ValueError as error:
-        raise HookInstallError(
-            f"{path} is not valid JSON ({error}); it has been left untouched"
-        ) from error
-    if not isinstance(document, dict):
-        raise HookInstallError(f"{path} does not hold a JSON object; it has been left untouched")
-    if provider is not None:
-        _refuse_unmergeable_hooks(path, document, provider)
+    document = _parsed_settings(path, content, provider)
     return _Settings(
         path,
         content,
@@ -201,6 +229,41 @@ def _read_settings(path: Path, provider: _HookProvider | None) -> _Settings:
         _detected_style(path, document, content),
         stat.S_IMODE(path.stat().st_mode),
     )
+
+
+def _not_json(word: str) -> object:
+    """Python reads `NaN` and `Infinity`; JSON has neither, and nor do the agents."""
+    raise ValueError(f"{word} is not JSON")
+
+
+def _parsed_settings(path: Path, content: bytes, provider: _HookProvider | None) -> dict[str, Any]:
+    try:
+        document = json.loads(content, parse_constant=_not_json)
+    except ValueError as error:
+        raise HookInstallError(
+            f"{path} is not valid JSON ({error}); it has been left untouched"
+        ) from error
+    except RecursionError as error:
+        raise HookInstallError(
+            f"{path} is nested too deep to read; it has been left untouched"
+        ) from error
+    if not isinstance(document, dict):
+        raise HookInstallError(f"{path} does not hold a JSON object; it has been left untouched")
+    if provider is not None:
+        _refuse_unmergeable_hooks(path, document, provider)
+    return document
+
+
+def read_hook_document(path: Path, provider: _HookProvider | None) -> dict[str, Any]:
+    """What a settings file says, for a report that will not write it back.
+
+    `_read_settings` also refuses a layout it could not reproduce, which says nothing about
+    whether the agent runs the hooks in it.
+    """
+    try:
+        return _parsed_settings(path, path.read_bytes(), provider)
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path}: {error}") from error
 
 
 def _refuse_unmergeable_hooks(
@@ -239,8 +302,11 @@ def _detected_style(path: Path, document: dict[str, Any], content: bytes) -> _Se
     that is nearly right would reformat the operator's file on the way past.
     """
     for style in _candidate_styles():
-        if style.render(document) == content:
-            return style
+        # Half a surrogate pair has no UTF-8, so a file holding one was written with escapes. One
+        # nested deeper than it can be written back is refused below, like any other layout.
+        with suppress(UnicodeEncodeError, RecursionError):
+            if style.render(document) == content:
+                return style
     raise HookInstallError(
         f"the formatting of {path} cannot be reproduced exactly, so removing these hooks "
         "later would rewrite the rest of the file; it has been left untouched"
@@ -362,6 +428,12 @@ def _write_atomically(
 # hook echoing a reminder about it, a grep for it in an auditing script -- is somebody else's
 # hook, and removing it would be exactly the unrecoverable deletion this module refuses to
 # risk elsewhere. Matching parsed words means "mentions" and "runs" stop being the same thing.
+#
+# The interpreter runs isolated (`-I`), for the reason `supervisor_id_command` gives: an agent runs
+# its hooks in the project folder or beside its hook file, and with plain `-m` a `logging.py` there
+# would be loaded in place of Python's own, and could print a decision to the agent. A release
+# before 0.95.0 wrote the command without it, and that command is still ours to replace or remove.
+ISOLATED = "-I"
 _COMMAND_TAIL = ("-m", "remote_agents", "agent-event")
 _ACTIVITY_DIRECTORY_OPTION = "--activity-dir"
 _PROVIDER_OPTION = "--provider"
@@ -383,11 +455,10 @@ def _with_our_groups(
     command = ours
     hooks = dict(document.get("hooks") or {})
     for event in provider.installed_events:
-        group = (
-            {"command": command}
-            if provider.flat
-            else {"hooks": [{"type": "command", "command": command}]}
-        )
+        entry: dict[str, Any] = {"type": "command", "command": command}
+        if (seconds := dict(provider.timeouts).get(event)) is not None:
+            entry["timeout"] = seconds
+        group = {"hooks": [entry]}
         # `or ()` rather than a `.get` default, because an explicit JSON null defeats the
         # default and unpacking it raised out through the CLI as a traceback. Reading null as
         # "no groups" is what the validator above already decided; the round-trip check then
@@ -526,7 +597,7 @@ def _mentions_our_subcommand(group: Any, provider: _HookProvider) -> bool:
     """Report a group running our subcommand that `_is_our_group` will not claim."""
     if _is_our_group(group, provider) or not isinstance(group, dict):
         return False
-    entries = [group] if provider.flat else group.get("hooks")
+    entries = group.get("hooks")
     if not isinstance(entries, list):
         return False
     for entry in entries:
@@ -539,9 +610,9 @@ def _mentions_our_subcommand(group: Any, provider: _HookProvider) -> bool:
         # The parsed words, exactly as `_runs_our_command` reads them -- so a command that
         # merely *mentions* the subcommand in an echo or a grep is no more a near-miss here
         # than it is one there.
-        if tuple(words[1 : 1 + len(_COMMAND_TAIL)]) != _COMMAND_TAIL:
+        tail = _words_after(words, _COMMAND_TAIL)
+        if tail is None:
             continue
-        tail = words[1 + len(_COMMAND_TAIL) :]
         prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
         if tail[: len(prefix)] == prefix:
             return True
@@ -592,6 +663,14 @@ def _is_our_group(group: Any, provider: _HookProvider) -> bool:
     )
 
 
+def _words_after(words: list[str], tail: tuple[str, ...]) -> list[str] | None:
+    """What follows the interpreter and our subcommand, or None for any other command."""
+    rest = words[1:]
+    if rest[:1] == [ISOLATED]:
+        rest = rest[1:]
+    return rest[len(tail) :] if tuple(rest[: len(tail)]) == tail else None
+
+
 def _runs_our_command(command: str, provider: _HookProvider) -> bool:
     """Decide whether this command line is one this installer could have written.
 
@@ -606,9 +685,9 @@ def _runs_our_command(command: str, provider: _HookProvider) -> bool:
     except ValueError:
         # Unbalanced quoting. Not something this installer wrote, so not ours to touch.
         return False
-    if tuple(words[1 : 1 + len(_COMMAND_TAIL)]) != _COMMAND_TAIL:
+    rest = _words_after(words, _COMMAND_TAIL)
+    if rest is None:
         return False
-    rest = words[1 + len(_COMMAND_TAIL) :]
     prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
     if rest[: len(prefix)] != prefix:
         return False
@@ -642,7 +721,7 @@ def _status_line_argv(interpreter: Path, previous: str | None) -> list[str]:
     file -- and becomes one word, whatever quoting it carries; `shlex.split` gives it back
     exactly, which `_unwrapped_status_line` relies on and a test proves rather than assumes.
     """
-    argv = [str(interpreter), *_STATUS_LINE_TAIL]
+    argv = [str(interpreter), ISOLATED, *_STATUS_LINE_TAIL]
     if previous is not None:
         argv += [_THEN_OPTION, previous]
     return argv
@@ -713,9 +792,9 @@ def _is_command_status_line(value: Any) -> bool:
 
 
 def _status_line_words(command: str) -> list[str] | None:
-    """The parsed words of a command running our statusline subcommand, or `None`.
+    """The words after our statusline subcommand, of a command that runs it, or `None`.
 
-    `None` for a command that does not parse and for one whose second to fourth words are not
+    `None` for a command that does not parse and for one whose words after the interpreter are not
     our tail -- so a command that merely *mentions* the subcommand in a string is no more ours
     here than it is in `_runs_our_command`.
     """
@@ -723,9 +802,7 @@ def _status_line_words(command: str) -> list[str] | None:
         words = shlex.split(command)
     except ValueError:
         return None
-    if tuple(words[1 : 1 + len(_STATUS_LINE_TAIL)]) != _STATUS_LINE_TAIL:
-        return None
-    return words
+    return _words_after(words, _STATUS_LINE_TAIL)
 
 
 def _unwrapped_status_line(command: str) -> tuple[bool, str | None]:
@@ -737,10 +814,9 @@ def _unwrapped_status_line(command: str) -> tuple[bool, str | None]:
     two `--then`s, a hand-edit, a wrapper around our wrapper -- answers `(False, None)`: it is
     somebody else's to keep, and `_foreign_status_line_note` says so.
     """
-    words = _status_line_words(command)
-    if words is None:
+    rest = _status_line_words(command)
+    if rest is None:
         return False, None
-    rest = words[1 + len(_STATUS_LINE_TAIL) :]
     if not rest:
         return True, None
     if len(rest) == 2 and rest[0] == _THEN_OPTION:
@@ -895,8 +971,9 @@ def _holds_our_groups(document: dict[str, Any], provider: _HookProvider, ours: P
         return False
     return any(
         _is_our_group(group, provider)
-        for event in provider.installed_events
-        for group in hooks.get(event) or ()
+        for event in (*provider.installed_events, *provider.retired_events)
+        if isinstance(hooks.get(event), list)
+        for group in hooks[event]
     )
 
 
@@ -1106,6 +1183,104 @@ def _open_our_directory(directory: Path) -> bool:
     return loose
 
 
+_COMMAND_LINE = re.compile(r"^const COMMAND = (\[.*\]);$", re.MULTILINE)
+
+
+def embedded_command(text: str) -> list[str] | None:
+    """The spool command a generated file was rendered around, or None when it holds none."""
+    found = _COMMAND_LINE.search(text)
+    if found is None:
+        return None
+    try:
+        command = json.loads(found.group(1))
+    except (ValueError, RecursionError):
+        # RecursionError: a deeply nested array, which `json.loads` does not report as ValueError.
+        return None
+    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+        return None
+    return command
+
+
+def _refuse_a_path_we_may_not_look_at(path: Path) -> None:
+    """Refuse a file behind a folder this user may not search, a link's target included.
+
+    Asked before anything else looks. `Path.exists` and its kin raise there on Python 3.12
+    and answer False on 3.14, so a closed folder was a traceback on one and "nothing is
+    installed" on the other.
+    """
+    try:
+        path.stat()
+    except PermissionError as error:
+        raise HookInstallError(f"cannot read {path}: {error.strerror}") from error
+    except OSError:
+        return
+
+
+def _refuse_a_folder_we_cannot_use(folder: Path) -> bool:
+    """Whether the folder is there, refusing one that is not this user's to write in."""
+    try:
+        found = folder.stat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {folder}: {error.strerror}") from error
+    if not stat.S_ISDIR(found.st_mode):
+        raise HookInstallError(f"{folder} is not a folder; nothing was written")
+    _refuse_another_users(folder, found)
+    if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+        raise HookInstallError(f"permission to read and write {folder} is missing")
+    return True
+
+
+def _refuse_another_users(folder: Path, found: os.stat_result) -> None:
+    if found.st_uid != os.geteuid():
+        raise HookInstallError(f"{folder} belongs to another user; nothing was written")
+
+
+def _write_owned_file(path: Path, source: str, marker: str) -> bool:
+    """Put the file in place owner-only, and report whether anything changed."""
+    missing = []
+    for folder in (path.parent, *path.parent.parents):
+        if _refuse_a_folder_we_cannot_use(folder):
+            break
+        missing.append(folder)
+    if not missing:
+        # Whoever owns the folder above can put another folder where this one is.
+        above = path.parent.parent
+        _refuse_another_users(above, above.stat())
+    _refuse_a_plugin_file_we_did_not_write(path, marker)
+    content = source.encode("utf-8")
+    try:
+        if path.exists() and path.read_bytes() == content:
+            loose = stat.S_IMODE(path.stat().st_mode) != 0o600
+            path.chmod(0o600)
+            return loose
+        for folder in reversed(missing):
+            folder.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise HookInstallError(f"cannot install into {path.parent}: {error}") from error
+    _write_atomically(path, content, 0o600, follow_symlink=False)
+    return True
+
+
+def _remove_owned_file(path: Path, marker: str) -> bool:
+    """Delete the file, and only one that says this project generated it."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise HookInstallError(f"cannot read {path.parent}: {error}") from error
+    expected = marker.encode("utf-8")
+    if _head(path, len(expected)) != expected:
+        return False
+    try:
+        path.unlink()
+    except OSError as error:
+        raise HookInstallError(f"cannot delete {path}: {error}") from error
+    return True
+
+
 def _head(path: Path, size: int) -> bytes:
     """Read only what a comparison needs, rather than the whole file to inspect its first line."""
     try:
@@ -1217,7 +1392,7 @@ def read_settings_document(path: Path) -> dict[str, Any]:
         return {}
     try:
         document = json.loads(content)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return {}
     return document if isinstance(document, dict) else {}
 

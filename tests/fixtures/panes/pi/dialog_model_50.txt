@@ -1,0 +1,40 @@
+ Took 1.3s
+
+
+ Error: This operation was aborted
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7
+ word8 word9 word10 word11 word12 word13 word14
+
+ Operation aborted
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4
+
+ Operation aborted
+
+──────────────────────────────────────────────────
+
+Only showing models from configured providers. Use
+/login to add providers.
+
+>
+
+→ ✓ stand-in-model [stand-in] · default
+
+  Model Name: stand-in-model
+
+  Model catalogs refreshed.
+
+  Enter to select · Ctrl+S to set as default ·
+Escape/Ctrl+C to cancel
+──────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)         stand-in-model

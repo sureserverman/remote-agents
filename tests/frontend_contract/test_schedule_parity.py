@@ -139,6 +139,36 @@ async def _terminal_rows() -> list[str]:
         return [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
 
 
+async def test_both_surfaces_offer_a_schedule_beside_the_agents_of_a_new_session() -> None:
+    """One place on each surface, the step that starts a session now (DEC-114)."""
+    book = _book(MemoryScheduleStore())
+    bot = build_private_bot(
+        7, 11, backend=backend_for(catalogue=(PROJECT,), sessions=_Launcher(), schedules=book)
+    )
+    reply = await bot.launch_resume._profiles_reply(PROJECT.opaque_id)
+    assert any("Schedule" in button.text for row in reply.keyboard for button in row)
+
+    app = ProjectsPane(
+        tui_context_for(
+            sessions=_Launcher(),
+            projects=_Creator(),
+            profiles=(ProfileAvailability("claude", True),),
+            refresh_catalogue=lambda: (PROJECT,),
+            catalogue=(PROJECT,),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+            schedules=book,
+        )
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.screen.choose(PROJECT.opaque_id)
+        await pilot.pause()
+        await app.screen.choose("launch")
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        assert "Schedule a session" in [str(option.prompt) for option in choices.options]
+
+
 async def test_the_expected_lines_cover_every_kind_of_fact() -> None:
     """The fixture is the premise: each repeat shape, a one-shot, a paused one, a cut message."""
     expected = await _expected()

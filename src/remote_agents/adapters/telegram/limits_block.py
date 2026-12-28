@@ -1,6 +1,6 @@
 """The `Limits` block of the sessions list and the `/limits` screen, laid out for a phone.
 
-The sessions block is one `<code>` line per agent, the same line as the terminal's compact
+The sessions block is one `<code>` line per account, the same line as the terminal's compact
 pane (the shared `summary_window` says which window it shows):
 
     Limits
@@ -9,7 +9,7 @@ pane (the shared `summary_window` says which window it shows):
     cursor…  mo █████░░░ 62% ↻ 12d ▲2
     openco…  no reading yet
 
-`/limits` is the detail, one section per agent: a name line, a `<code>` gauge line per
+`/limits` is the detail, one section per account: a name line, a `<code>` gauge line per
 published window, then banked resets as ordinary text a phone wraps as prose:
 
     claude · via status-line cache
@@ -22,9 +22,9 @@ a medium: the `┃` pace tick, the `expected` figure, and colour. The parity con
 (`tests/frontend_contract/test_limits_parity.py`) hands one `limit_rows` result to this
 renderer and to the terminal's and asks each for every fact in it.
 
-**A function of the rows and nothing else.** Which agents have a row, what a percent rounds to
-and when a reading is dated are `limit_rows`' decisions (DEC-043). What is here is the phone's
-half: the layout and the words.
+**A function of the rows and nothing else.** Which accounts have a row, in what order, what a
+percent rounds to and when a reading is dated are `limit_rows`' decisions (DEC-043). What is here
+is the phone's half: the layout and the words.
 
 **Telegram has no colour**, so a threshold is carried by the bar and the number alone
 (DEC-010: colour is only ever a second signal).
@@ -39,6 +39,7 @@ from collections.abc import Sequence
 from html import escape
 
 from remote_agents.application.session_views import (
+    SUMMARY_MONTH_LABEL,
     BankedView,
     LimitRow,
     LimitWindow,
@@ -66,8 +67,9 @@ _RESET_GLYPH = "↻ "
 
 
 def _label(kind: str) -> str:
-    """A paced kind as a phone line writes it, in two characters: the pace words need the room."""
-    return short_label(kind)
+    """A kind as a phone line writes it, in two characters: the pace words need the room, and
+    the widest label of a section is the width of them all."""
+    return SUMMARY_MONTH_LABEL if kind in ("month", "monthly") else short_label(kind)
 
 
 def _cell_label(window: LimitWindow) -> str:
@@ -92,9 +94,9 @@ def _cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-# --- the sessions block: one line per agent ------------------------------------------------
+# --- the sessions block: one line per account ----------------------------------------------
 def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
-    """One line per agent, in row order, each at most `WIDTH` characters.
+    """One line per account, in row order, each at most `WIDTH` characters.
 
     A live reading is a bar; a stale one or a silence is words, because a bar is a picture of
     the present. To fit, the layout sheds its countdown column first and its window label
@@ -111,30 +113,36 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
     mark_w = max([0, *(len(mark) for mark in marks.values())])
     reset_w = max([0, *(len(text) for text in resets.values())])
     pct_w = max([0, *(len(_percent(shown[index])) for index in live)])
-    longest = max([0, *(len(row.profile) for row in rows)])
+    label_w = max([2, *(len(summary_label(rows[index], shown[index])) for index in live)])
+    longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + 3 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + _CELLS + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        label=label_w + 1,
         reset=1 + len(_RESET_GLYPH) + reset_w if reset_w else 0,
         width=WIDTH,
     )
     name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     lines = []
     for index, row in enumerate(rows):
-        name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
+        name = row.shown if len(row.shown) <= name_w else row.shown[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
         window = shown.get(index)
         if window is None:
-            lines.append(_cut(name + (row.absence or ""), WIDTH).rstrip())
+            said = row.absence_beside_name
+            if row.amounts:  # dollars and no bar
+                said = row.amounts[0].short + (f" as of {row.stale_for}" if row.stale_for else "")
+            lines.append(_cut(name + said, WIDTH).rstrip())
             continue
         label = summary_label(row, window)
         if row.stale_for is not None:
-            line = f"{name}{label} {_percent(window)} as of {row.stale_for}"
+            figure = f"{label} {_percent(window)}".lstrip()
+            line = f"{name}{figure} as of {row.stale_for}"
             lines.append(_cut(line, WIDTH).rstrip())
             continue
         line = name
         if show_label:
-            line += label.ljust(2) + " "
+            line += label.ljust(label_w) + " "
         line += f"{percent_gauge(window.percent, _CELLS)} {_percent(window).rjust(pct_w)}"
         left, mark = resets[index], marks[index]
         if show_reset and (left or mark):
@@ -147,7 +155,7 @@ def _summary_lines(rows: Sequence[LimitRow]) -> list[str]:
 
 
 def limits_block(rows: Sequence[LimitRow]) -> str:
-    """The heading, then one `<code>` line per agent; nothing at all for no rows.
+    """The heading, then one `<code>` line per account; nothing at all for no rows.
 
     The heading is part of the block, so it goes when the block does: a bare `Limits` over
     nothing promises a block and delivers none.
@@ -159,7 +167,7 @@ def limits_block(rows: Sequence[LimitRow]) -> str:
     return "\n".join(lines)
 
 
-# --- /limits: one section per agent --------------------------------------------------------
+# --- /limits: one section per account ------------------------------------------------------
 #: One line of a section: the markup before the text, the text (escaped when drawn, so it may
 #: be clipped by characters), and the markup after it.
 _Entry = tuple[str, str, str]
@@ -214,22 +222,31 @@ def _banked_entries(banked: BankedView) -> list[_Entry]:
 
 
 def _section(row: LimitRow) -> list[_Entry]:
-    """The name line, a `<code>` line per published window, then the banked resets as text."""
+    """The name line, a `<code>` line per published window with a count's own sentence under it,
+    then the dollars and the banked resets as text."""
     notes = []
     if row.borrowed:
         notes.append(f"via {row.borrowed}")
+    if row.key:
+        notes.append(row.key)
     if row.stale_for:
         notes.append(f"as of {row.stale_for}")
-    if not row.windows:
+    if row.silent:
         notes.append(row.absence or "")
     if is_pooled(row) and countdown(row, row.windows[0]) is not None:
         notes.append(f"resets in {row.windows[0].resets_in}")
     text = " · ".join(notes)
-    name = f"<b>{escape(row.profile)}</b>"
+    name = f"<b>{escape(row.shown)}</b>"
     entries: list[_Entry] = [(name + (" · " if text else ""), text, "")]
+    if row.switch is not None:
+        entries.append(("", f"{row.switch.title}, in Settings, can be:", ""))
+        entries.extend(("• ", label, "") for label in row.switch.others)
     label_width = max((len(_cell_label(window)) for window in row.windows), default=0)
     for window in row.windows:
         entries.append(("<code>", _gauge_line(row, window, label_width), "</code>"))
+        if window.counted:
+            entries.append(("", window.counted, ""))
+    entries.extend(("", f"{amount.label}: {amount.full}", "") for amount in row.amounts)
     if row.banked is not None:
         entries.extend(_banked_entries(row.banked))
     return entries
@@ -258,7 +275,7 @@ def _drawn(entry: _Entry, room: int) -> str:
 
 
 def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, ...]:
-    """Each agent's section, a blank line between; a page break inside one repeats its name.
+    """Each account's section, a blank line between; a page break inside one repeats its name.
 
     Leaves space for the screen title and page number. Every line is kept intact: one that
     would not fit a page by itself is clipped to a complete, escaped line.
@@ -266,7 +283,7 @@ def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, 
     pages: list[str] = []
     lines: list[str] = []
     for row in rows:
-        repeat = f"<b>{escape(row.profile)}</b>"
+        repeat = f"<b>{escape(row.shown)}</b>"
         section = _section(row)
         drawn = []
         for position, entry in enumerate(section):

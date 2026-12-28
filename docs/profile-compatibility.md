@@ -17,8 +17,7 @@ local operator action.
 failing (DEC-016). The owner answers from the bot, which is where the pane is *not* visible;
 the local surface shows the word and hands over the dialog itself, because the console has the
 agent's pane on screen (DEC-047). Saying *yes* is confined to the agents whose dialog this
-project can read — `claude` and the declared Codex folder dialog — and is a keypress into that
-exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
+project can read — Claude's, Codex's, Grok Build's, Pi's and Antigravity's — and is a keypress into that exact dialog. A new or unrecognised dialog holds rather than receiving guessed keys. Saying
 *no* is available for every agent, because it ends a session that never started. It takes
 effect without a confirmation step (DEC-078) — not uniquely, since Stop and close and Clean up
 are unconfirmed too (DEC-018), but it is the only ending offered from a state whose stop policy
@@ -26,21 +25,46 @@ otherwise carries force alone.
 
 | Profile | Fixed launch argv | Availability/auth/trust | Resume catalogue / selection | Readiness evidence | Fixed graceful exit |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; local auth/trust stays local | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code`; a workspace-trust dialog answers the launch as `untrusted` | `/exit`, Enter |
-| `codex` | `codex` plus the selected curated permission flags below | executable must be present; local auth/trust stays local | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `/exit` command selection and submit | `/exit`, Enter, Enter |
-| `opencode` | v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off; v1: `opencode` | executable must be present; local auth/trust stays local | bounded `session list --format json` in the registered project and worktree directories | `Ask anything...` interactive UI | Ctrl-C |
-| `cursor-agent` | `cursor-agent` | executable must be present; local auth/trust stays local | disabled: `ls` is interactive and has no structured safe identifier catalogue. Grok Build's `sessions list` has no `--json` either, so no picker is offered for either generation. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first); legacy Cursor chats are never resumed | `/quit` command selection and submit | `/quit`, Enter, Enter |
+| `claude` | `claude`, or `claude --remote-control ra-<uuid>` when the stored Remote Control default reads *on* | executable must be present; sign-in stays local; asks `Trust this folder?`, answered yes on the row `Yes, I trust this folder` | documented UUID filenames/project directories plus a bounded generated title or stored resume description; enabled when the catalogue is available | `Claude Code` on the screen | `/exit`, Enter |
+| `codex` | `codex`, with no added argument; a permission preset is applied after launch | executable must be present; sign-in stays local; asks `Trust this folder?`, answered yes on the row `Trust and continue` | feature-probed app-server `thread/list` with a bounded provider title or preview when supplied | `Codex` on the screen | `/exit`, Enter, Enter |
+| `opencode` | v1: `opencode`; v2: `opencode --session <id>` on OpenCode's shared service, or `opencode --server http://127.0.0.1:<port> --session <id>` on a private server when that service is turned off, or `opencode --standalone --session <id>` when no server can be used | executable must be present; sign-in stays local; raises no folder-trust dialog | bounded `session list --format json` in the registered project and worktree directories | `Ask anything` on the screen | Ctrl-C |
+| `cursor-agent` | `cursor-agent` | executable must be present; sign-in stays local; asks `Do you trust the contents of this directory?`, answered yes with the key `y` | Grok's own record of each session, `~/.grok/agent-host/sessions/<uuid>/meta.json`: its id, its one folder, its title and the end of its last turn. A session with no finished turn, an archived one and one naming several folders are not listed; `session.sqlite` is never opened. Offered only while the alias runs Grok. After a lost tmux server, a Grok session reopens with `--resume <uuid>` only when the alias runs Grok and Grok's `~/.grok/agent-host/sessions/<uuid>/meta.json` names exactly one folder, absolute, and it is the session's folder (the alias is the file a launch runs, `~/.local/bin` first) | `Grok Build` on the screen | Ctrl-D, Ctrl-D |
+| `pi` | `pi` | executable must be present; sign-in stays local; asks `Trust project folder?`, answered yes with the key `Enter` while the row marked is the one that says only that | Pi's own session files, `~/.pi/agent/sessions/--<folder>--/*.jsonl`: the id and the folder in the first line, and the name given with `/name`, else the first message. A session appears when its first answer has ended | `%/` on the screen, the context figure on Pi's last row | Ctrl-C, Ctrl-D |
+| `agy` | `agy --no-server --settings {"usageIndicators":["context"]}`, or `agy --no-server --settings {"usageIndicators":["context"]} --remote-control` when *Antigravity sessions start connected* reads *on*; a resume adds the same word after its conversation | executable must be present; sign-in stays local; asks `Do you trust the contents of this project?`, answered yes on the row `Yes, I trust this folder` | Antigravity's own list, `~/.gemini/antigravity-cli/conversation_summaries.db`: the id, the title, else the first words, and the first folder. The file and its write-ahead log are copied, and the copy is read. Subagents and sessions with no message are not listed | `? for shortcuts` on the screen, the last row under the empty box | Ctrl-D, Ctrl-D |
+
+### Pi qualification, December 23, 2026
+
+Measured on Pi 0.85.1 with a stand-in model on this computer, so no provider's own errors or limits
+were seen: [its screens and keys](acceptance-pi-screens.md), [its events and files](acceptance-pi-events.md).
+Its activity comes from one generated extension: `remote-agents install-agent-hooks --provider pi`
+writes `~/.pi/agent/extensions/remote-agents.js`, and the same command with `--remove` deletes it.
+Log in first: start `pi` in a terminal and type `/login`. What Pi lacks here is in
+[the parity page](agent-parity.md).
+
+### Antigravity qualification, December 24, 2026
+
+Measured on Antigravity CLI 1.6.3 and 1.6.4 with the owner's own login: [its screens and
+keys](acceptance-agy-screens.md), [its hooks](acceptance-agy-hooks.md), [its files and its usage
+command](acceptance-agy-files.md), [its permissions](acceptance-agy-permissions.md), [its Remote
+Control](acceptance-agy-remote-control.md). Its activity comes
+from one entry in `~/.gemini/config/hooks.json`: `remote-agents install-agent-hooks --provider agy` writes
+it, and the same command with `--remove` takes it out. Log in first: start `agy` in a terminal. No screen
+that says a usage limit was reached has been seen (BL-188). What Antigravity lacks here is in [the
+parity page](agent-parity.md).
 
 ### Cursor to Grok Build qualification, December 7, 2026
 
-Since 0.80.0 the service drives whichever program the `cursor-agent` alias runs, legacy Cursor
-or Grok Build, and verifies it per pane. It has a separate native Grok hook installer (`install-agent-hooks --provider grok`). It registers
-`SessionStart`, `UserPromptSubmit`, `Stop` and `StopCancelled`, and doctor's `grok_hook`
-reports `missing`, `installed` or `unusable` (an entry missing for any of the four is
-unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
-session's conversation, counted once per `promptId`. `SessionStart` names the conversation
-while no turn holds the session: at launch, and on `/new`, which starts a new Grok session id
-(measured 2026-12-08). A quit, a cancel, a child agent and a duplicate record nothing. A
+Since 0.89.0 the service drives Grok Build alone behind the `cursor-agent` alias, and verifies it
+per pane; 0.80.0 to 0.88.1 also drove the older Cursor program. It has a native Grok hook installer (`install-agent-hooks --provider grok`). It registers
+`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `StopCancelled` and `Notification`,
+and doctor's `grok_hook` reports `missing`, `installed`, `out_of_date` (another build's command) or
+`unusable` (an entry missing for any of the six is unusable). A completion is a `Stop` with `reason: end_turn` and a `promptId`, from the
+session's conversation, counted once per `promptId`. `SessionStart` names the conversation at
+launch and on `/new`, which starts a new Grok session id (measured 2026-12-08); on `/new` in the
+pane's own terminal session it also ends a stale marker from an interrupted turn and records
+the new conversation (measured 2026-12-26, `docs/acceptance-hook-terminal-sessions.md`). A
+cancelled turn records `interrupted` (since 0.91.0), a quit in the middle of one included. A quit
+from idle, a child agent and a duplicate record nothing. A
 `Stop` past the 32 KiB bound still completes: Grok sends `hookEventName`, `sessionId`,
 `promptId` and `reason` before its answer. A completion releases a queued message only after
 the pane reads idle with an empty composer.
@@ -52,7 +76,7 @@ the pane reads idle with an empty composer.
 | Grok Build `2.0.13` signed in, 100 and 50 columns | Captured: idle, draft, busy, permission, cancelled, plan approval and offline retry. The composer stays open during a turn. Busy screens show `Ctrl+c:cancel` and `[stop]`. One Ctrl+C on an empty prompt cancelled a running turn (`signed_in_cancelled_*.txt`). Observed live, with no replayable capture: one Esc does not clear a draft, while two Esc presses within 800 ms or one idle Ctrl+C do; the second Ctrl+D quit only when sent promptly after the "press again" notice; Shift+Tab cycled auto-review, always-approve, an unlabelled mode, plan and ask. | Identify idle by the final composer, no `Ctrl+c:cancel`, and no permission or plan-approval card (the plan card shows no cancel hint). An empty ❯ composer alone is not idle. Read the screen back between the two Ctrl+D presses. Task 2.2 must capture the keystroke cases before relying on them. |
 | Grok Build `2.0.15`, throwaway home, 120 columns (screen check, 2026-12-20) | With no login, the sign-in chooser shows first. Esc ("Continue signed out") leaves it for an empty composer under `Signed out: /feedback works, and /login signs in.` A typed line shows as a draft and the notice goes. Captures: `tests/fixtures/grok_migration/throwaway_home/`. | None. The hourly screen check presses Esc there and reads the signed-out composer and a draft; a Grok update that redraws them sends one "changed its screen" notice (BL-155). |
 | Grok idle quit, signed out | In the earlier signed-out drill (not in a fixture), three simultaneous roots in one workspace had distinct session IDs at startup. Exiting B, unmanaged U, then A produced Stop and SessionEnd for each root's own ID. Each Stop had a reason and lacked status. The signed-in trace below confirms this. | Withhold completion and queue release on these events. |
-| Native hook installation | Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook for Grok panes. Keep the legacy hooks for surviving Cursor panes. |
+| Native hook installation | Measured with the four events of 0.80.0: Grok's inspector lists the four owned entries (`session_start`, `user_prompt_submit`, `stop`, `stop_cancelled`) alongside an enabled Claude Stop. It did not list the flat Cursor Stop in this configuration. Removing the Grok entry preserved both other files. | Install the Grok hook. Since 0.89.0 that also takes the flat Cursor entry out. |
 | Limits and rollback | This host enables Cursor's usage API. A disposable copy of the legacy CLI required sign-in before its channel updater would switch. On 2026-12-08 Grok 2.0.13's `usage --json` (Grok's own login) reported the same account's month and reset as the Cursor API, with no pool split. Grok does not renew `~/.config/cursor/auth.json` (expires 2027-01-13). Grok's limit screen is unobserved. | Preserve the enabled quota view. Rehearse the forward and inverse switch with the signed-in canary before live cutover. |
 
 #### Grok lifecycle decision table, signed in, December 7
@@ -71,7 +95,7 @@ B was quit and resumed as B2 with `--resume`.
 | Permission rejected | `PermissionDenied`, then `StopCancelled` with `permission_rejected` | Not a completion | Task 3.2 |
 | Child turn | `SubagentStart`; child's own session id, `UserPromptSubmit`, `SubagentStop`, `SessionEnd`; all carry `subagentType` | Not a parent completion | Task 3.2 |
 | Plan approval card open at turn end | `Stop` with `end_turn` | Completion is real, but the pane is not ready for input | Task 3.2 queue release reads the screen back |
-| API failure | Not observed: offline turns kept retrying for 2.5 minutes | `StopFailure` unlicensed | Task 3.2 |
+| API failure | Not observed: offline turns kept retrying for 2.5 minutes | `StopFailure` ends the turn and is not a completion, by Grok's own hook document (2.0.25); still not seen from a run. One that names `rate_limit` also leaves its error text and a redacted screen in `activity/limit-evidence/` (BL-112); the owner is told nothing from it | licensed 2026-12-22 |
 | Claude-format hooks in `~/.claude/settings.json` | Grok ran them for every event they register: `SessionStart`, `UserPromptSubmit` (a child's too), `Notification` and both `Stop` kinds, including the quit `Stop` with `shutdown`. Read through the Claude licence, that quit was a completed turn for the pane's managed session. With `GROK_CLAUDE_HOOKS_ENABLED=0` in the pane, none ran. | Fixed in this stage: the Claude and Codex licences drop any payload carrying Grok's `hookEventName` before the turn marker or a record. Launching Grok panes with the variable remains Task 2.1's | Task 2.1 |
 | Flat Cursor `stop` in `~/.cursor/hooks.json` | Never ran | No effect | none |
 | Identity | Each pane ran its own process. Each hook carried its own pane's environment and its own session id. `active_sessions.json` maps each process id to its session id. Resume kept the session id. | Pane environment and payload id agree | Task 2.1 binding |
@@ -96,9 +120,11 @@ Control of that kind.
 The second curated spelling, `claude-remote`, is **retired as of 0.41.0**. It was
 `claude --remote-control ra-<uuid>`: one launch flag modelled as a separate agent, which put
 the choice in every picker and made it a property of whichever session the owner happened to
-start. The flag is now chosen once per launch from a host-wide setting — Claude's own
+start. Claude's flag is now chosen once per launch from a host-wide setting — Claude's own
 `remoteControlAtStartup`, edited from either surface's Settings screen — and stored sessions
-that named the retired id were rewritten by migration 13.
+that named the retired id were rewritten by migration 13. Antigravity has no setting of its own for
+this, so its choice is `remote_control.agy_start_connected` in this project's `config.toml`, off until
+it is set. It governs launches and resumes, and changes no session that is already running.
 
 That is a statement about the pane action and not about the words "Remote Control". Codex
 publishes one too, with a different subject — the machine rather than a pane — and it is
@@ -107,19 +133,70 @@ controlled" was the misreading this paragraph now exists to prevent.
 
 The profile arguments are defined in the closed catalogue. Telegram can select a named
 permission preset; it does not accept an executable, path, raw argument or arbitrary keystroke
-as launch configuration. No preset is ever a launch argument.
+as launch configuration.
 
-## Codex permission presets
+## Permission asks
 
-Both surfaces use one closed catalogue and one persisted remote-agents default. The absent-key
-default is `approve_for_me`; the setting does not edit `~/.codex/config.toml`.
+What each agent accepts as an answer from outside its pane, measured on 2026-12-23. Pi asks for no
+permission, so it has no row. In all of these the
+pane shows its own question meanwhile and can answer it. Since 0.93.0 the bot's Allow and Deny go
+this way ([the runbook](operator-runbook.md#answering-a-permission-request-from-the-bot)). OpenCode
+is answered through its server, below. The built control on the three real programs:
+[record](acceptance-2026-12-21-ask-answers-built.md). Antigravity was added in 0.95.0.
+
+| Agent | The answer | Never answered from outside | Record |
+| --- | --- | --- | --- |
+| Claude 2.1.357 | what the `PermissionRequest` hook prints | a question with choices, a plan, a helper agent's request: its question is drawn only when the hook has left | [record](acceptance-2026-12-21-claude-ask-answer.md) |
+| Codex 0.180.0 | a second client's reply on its daemon | a file edit: the request does not name the file; network access; wider permissions | [record](acceptance-2026-12-21-codex-ask-answer.md) |
+| Grok 2.0.25 | the digit before the row on its card | a card that cuts the command, or is not for a command | [record](acceptance-2026-12-21-grok-ask-answer.md) |
+| Antigravity 1.6.3 | the digit before the row on its card | a card that is not whole, cuts its command, or is not for the command its hook noted; a file edit; its own question; a subagent's request | [record](acceptance-agy-permissions.md#answer-by-key) |
+
+## Permission presets
+
+Both surfaces use one closed catalogue and one persisted remote-agents default per agent. No
+setting edits an agent's own configuration. Pi has no permission modes and is offered none: it runs
+with the access Pi gives (DEC-193).
+
+Claude and Grok are told by one launch argument, the same on a fresh start and a resume. Checked on
+2026-12-22 (Claude 2.1.356, Grok 2.0.25): a launch with each value starts in the mode it names,
+whatever the agent's own settings say. The absent-key default is `provider_default`.
+
+| Persisted value | Label | Claude and Grok |
+| --- | --- | --- |
+| `approve_for_me` | Approve for me | `--permission-mode auto` |
+| `ask` | Ask me | `--permission-mode default` |
+| `full_access` | Full access | `--permission-mode bypassPermissions` |
+| `provider_default` | Agent's own configuration | None |
+
+Antigravity is told by launch arguments too, the same on a fresh start and a resume
+([measured on 1.6.4](acceptance-agy-permissions.md)). The absent-key default is `provider_default`.
+
+| Persisted value | What the launch adds |
+| --- | --- |
+| `approve_for_me` | Not offered: its mode needs a sandbox, and where that is refused it asks and does not say so |
+| `ask` | `--settings '{"usageIndicators":["context"],"agentMode":"","toolPermission":"request-review"}'` |
+| `full_access` | `--dangerously-skip-permissions` |
+| `provider_default` | None |
+
+OpenCode is told on its server, before its pane opens, by the session's own permission rules
+([measured on 2.6.4](acceptance-2026-12-21-opencode-permission-rules.md)). The absent-key default is
+`provider_default`. A launch whose rules cannot be read back is held, and no pane starts.
+
+| Persisted value | Rules on the session |
+| --- | --- |
+| `approve_for_me` | Not offered |
+| `ask` | `ask` for `edit`, `shell`, `webfetch`, `websearch` and `*_*` (MCP tools, paths outside the project); a denial of one of these becomes a question |
+| `full_access` | `allow` for `*`; it outranks every denial, the plan agent's on edits among them |
+| `provider_default` | None; rules left by an earlier launch from here are taken away |
+
+Codex is told on its daemon instead, after launch. Its absent-key default is `approve_for_me`.
 
 | Persisted value | Label | Launch arguments, fresh and selected resume |
 | --- | --- | --- |
 | `approve_for_me` | Approve for me | None |
 | `ask` | Ask me | None |
 | `full_access` | Full access | None |
-| `provider_default` | Use Codex configuration | None |
+| `provider_default` | Agent's own configuration | None |
 
 Every Codex session starts as plain `codex`, or `codex resume <provider-thread-id>`. Since
 v0.70.0 no preset adds a switch: Codex 0.167 runs a TUI started with any command-line config
@@ -132,7 +209,7 @@ For each new process, precedence is:
 
 | Priority | Source |
 | --- | --- |
-| 1 | Explicit per-launch/resume override |
+| 1 | Explicit per-launch override (a resume button drawn before 0.90.0 may carry one; it counts when that button still finds its conversation) |
 | 2 | Inherited source session's confirmed mode, for restart/rollover (a live change may have moved it since launch; a pick still in flight is never inherited) |
 | 3 | Current persisted default, which a manual resume with no pick takes |
 
@@ -188,13 +265,13 @@ Fresh unbound conversations, missing/stale evidence, ambiguity and unmanaged she
 the daemon starter's inherited session is never a fallback. The native first cross-repo
 fresh-conversation claim remains open until that independent binding is demonstrated.
 
-**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`:
-each declares its own adopt command, and a rollover types the one declared for the program the
+**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`; Pi (BL-183)
+and Antigravity (BL-186) do not yet. Each declares its own adopt command, and a rollover types the one declared for the program the
 successor's pane was read to run. Grok's is Claude Code's spelling,
 `/planning:executing-plans --adopt-handoff <id>`, measured adopting on Grok 2.0.25 with
 staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`). It is typed as one
 bracketed paste, which opens no command menu on 2.0.25; typed one key at a time, Grok's fuzzy
-menu would replace the draft with its highlighted entry. Legacy Cursor declares none. A
+menu would replace the draft with its highlighted entry. A
 `cursor-agent` session whose program was never read is unverified: Rollover now is not
 offered on it, it is never typed into, and a request on it fails `not-rollable`. A Grok
 predecessor stops on `Ctrl+D` twice, onto a composer its screen reads idle.
@@ -273,8 +350,8 @@ to provider-catalogued conversations started in a new managed tmux pane.
 **It is a property of this machine, not of a pane.** Claude's Remote Control is a fixed action
 on one live owned pane. Codex's is a machine-wide setting on the shared `codex app-server`
 daemon: turning it on enrols this host with OpenAI's relay so a paired phone can drive the
-agent sessions running here. There is one reading and one toggle for the whole computer, and
-both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
+agent sessions running here. Codex has one reading and one toggle for the whole computer
+(Antigravity has another, of its own), and both surfaces show it beside `Plan limits` rather than on a session row, because it is not a
 fact about any session.
 
 **Which command each direction runs, and the one that is never run.** Turning it *on* picks
@@ -387,6 +464,15 @@ it is not reported as off. `link broken` means the daemon answered and said its 
 to the relay is broken. `unreachable` means `codex` did not answer at all, which on a host
 without it installed is every path at once.
 
+## Antigravity Remote Control
+
+It comes in two kinds, and each has a row in Settings (DEC-198). One is a switch for this computer,
+which starts and stops Antigravity's own daemon by `agy remote-control start --session` and `agy
+remote-control stop`. The other is the start-connected default above, which connects one session by its
+launch argument. Neither needs the other. There is no pairing, and no switch in a session's pane. What each
+makes reachable, and how to turn both off by hand, is in the
+[runbook](operator-runbook.md#antigravity-remote-control).
+
 ## OpenCode 2 control and host pairing
 
 The full contracts are [OpenCode 2 control](workflows/opencode-control.md) (`WF-OC-001` through
@@ -454,17 +540,22 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   host check and revocation receipt; the physical phone demo remains separate
   (OD-3).
 - **Opt-in account limits.** `limits.opencode_limits_source` is `off` by default and closed to
-  `off|usage-api|ollama-cloud`, with a shared Settings row that acts on one press and says
-  first what the press sets (DEC-169). Off reads no service state and
-  makes no request; on currently reports `unqualified` and still makes no account request
-  because `METERED_SHAPE_QUALIFIED = False` — the OD-10 metered sample is blocked/unqualified.
-  The local session context reader stays read-only on `opencode.db`; a qualified account reader
+  `off|usage-api`, with a shared Settings row that acts on one press and says
+  first what the press sets (DEC-169). Off makes no limits
+  request; on currently reads `OpenCode limits: withheld, see Settings` and still makes none
+  because `METERED_SHAPE_QUALIFIED = False` — one unqualified metered reading was captured on
+  2026-12-26 (Go meters only), and the shape remains unqualified/withheld.
+  The local session context reader stays read-only on `opencode.db`, and takes the model's
+  window from the running shared service's `GET /api/model`, on loopback with its recorded
+  password, whatever the switch says; a qualified account reader
   would only ask the already-running shared service's loopback read-only limits route, never
   starting it, copying the Console login or changing provider settings. No OpenCode limit
   screen or terminal stop evidence exists, so no stop/lift is inferred; a simulated lift is
-  regression evidence only. `ollama-cloud` reads the Ollama Cloud plan with the key OpenCode
-  stores, from ollama.com, at most once a minute (DEC-170); before rolling back below 0.86.0,
-  turn it off or delete the key, because older versions refuse `ollama-cloud`. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
+  regression evidence only. The Ollama Cloud plan is an account of its own since
+  0.98.0 (DEC-200): its switch is in `[limit_accounts]`, and it reads the key OpenCode
+  or Pi stores, else one the owner entered, and calls ollama.com at most once a minute (DEC-170). Before rolling back below 0.97.0, delete that
+  table, and below 0.86.0 also turn OpenCode's switch off if it still reads `ollama-cloud`, because older
+  versions refuse each. Before rolling back below 0.84.0 finish all managed OpenCode sessions, let the service
   publish an empty roster, then stop the service and console. Run
   `remote-agents install-agent-hooks --provider opencode --prepare-downgrade` with 0.84.0.
   Keep the service stopped and delete `opencode_limits_source`

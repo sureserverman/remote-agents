@@ -77,6 +77,7 @@ from remote_agents.ports.terminal import (
     RemoteControlRefused,
     TerminalObservation,
 )
+from remote_agents.ports.turn_interrupt import InterruptOutcome
 
 _LOG = logging.getLogger(__name__)
 
@@ -122,6 +123,16 @@ vocabulary the owner learns once and meets on every surface.
 
 INTERRUPT_LABEL = "Interrupt"
 
+INTERRUPT_ALL = "interrupt-all"
+"""Ending the running turn together with every subagent of the session.
+
+A second action beside Interrupt, for an agent whose control declares `interrupts_subagents`:
+it ends the family in one press and says how many conversations ended. Its label names the
+cost — a message waiting in OpenCode's queue can be dropped with the family.
+"""
+
+INTERRUPT_ALL_LABEL = "Interrupt all - drops queued messages"
+
 RECONNECT = "reconnect"
 """Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
 
@@ -131,27 +142,32 @@ Outside the lifecycle table for `INTERRUPT`'s reason: the session's state does n
 RECONNECT_LABEL = "Reconnect"
 
 
-class InterruptOutcome(StrEnum):
-    """What came of asking the provider to interrupt the running turn."""
-
-    INTERRUPTED = "interrupted"
-    NOT_RUNNING = "not-running"
-    ALREADY_DONE = "already-done"
-    STALE = "stale"
-    UNKNOWN = "unknown"
-    UNAVAILABLE = "unavailable"
-
-
 _INTERRUPT_SENTENCES = {
     InterruptOutcome.INTERRUPTED: "Interrupted. The turn stopped; the session is still open.",
     InterruptOutcome.NOT_RUNNING: "The session is not running; nothing was interrupted.",
-    InterruptOutcome.ALREADY_DONE: "The turn had already finished; nothing was interrupted.",
+    InterruptOutcome.ALREADY_DONE: "Nothing is running, so nothing was interrupted.",
     InterruptOutcome.STALE: (
         "That turn had ended and another had started, so nothing was interrupted. "
         "Refresh the session to act on the turn that is running now."
     ),
     InterruptOutcome.UNKNOWN: "The turn's state could not be read; nothing was interrupted.",
-    InterruptOutcome.UNAVAILABLE: "The provider did not confirm the interrupt.",
+    InterruptOutcome.UNAVAILABLE: (
+        "The agent did not confirm the interrupt. It was asked once; look at the session before "
+        "you try again."
+    ),
+    InterruptOutcome.UNVERIFIED: (
+        "The interrupt was not sent: this host could not tell which program the session runs."
+    ),
+    InterruptOutcome.ASKING: (
+        "The interrupt was not sent: the agent is asking a question, or a menu is open."
+    ),
+    InterruptOutcome.HOLDS_TEXT: (
+        "The interrupt was not sent: the agent's input holds text, which the key would delete. "
+        "Send or clear it in the session first."
+    ),
+    InterruptOutcome.KEYS_BUSY: (
+        "The interrupt was not sent: something else was typing into the session."
+    ),
 }
 
 
@@ -159,14 +175,14 @@ def interrupt_offered(state: SessionState, turn_running: bool, started_at: objec
     """Whether a surface may offer Interrupt right now.
 
     Both facts are required. The session has to be RUNNING -- a stopped or preserved record has
-    no turn a provider could stop -- and the turn has to have been *verified* running, which is
-    `SessionService.working` answering `True` rather than `None`. An unknown answer offers
+    no turn a provider could stop -- and the turn has to have been *verified* running, by the
+    agent's server or by its hook's marker and its screen. An unknown answer offers
     nothing: a surface that guessed would be inviting the owner to interrupt whatever the
     provider happened to be doing next.
 
     **The turn's identity is required too**, and it is why this takes a start time rather than
     a bare flag. A control drawn for turn A must not stop turn B that began after A finished;
-    with no identity to bind, the surface offers nothing (DEC-155).
+    with no identity to bind, the surface offers nothing (DEC-191).
     """
     return state is SessionState.RUNNING and turn_running and started_at is not None
 
@@ -179,6 +195,31 @@ def interrupt_sentence(outcome: InterruptOutcome) -> str:
     could not trust.
     """
     return _INTERRUPT_SENTENCES[outcome]
+
+
+def interrupt_all_offered(
+    state: SessionState, family_running: bool | tuple[str, ...] | None
+) -> bool:
+    """Whether a surface may offer Interrupt all right now.
+
+    Both facts are required: the session is RUNNING and its agent's control answered with the
+    working family (or True for a simple double). The own turn may already have ended while a
+    subagent still works, which is exactly the case this second action exists for.
+    """
+    return state is SessionState.RUNNING and bool(family_running)
+
+
+def interrupt_all_sentence(count: int | None) -> str:
+    """The shared result sentence for Interrupt all: the count, or the refusal."""
+    if count is None:
+        return (
+            "Interrupt all was not sent: the family changed, no work was running, or the agent "
+            "did not confirm. Look at the session before you try again."
+        )
+    if count == 0:
+        return "Nothing was running, so nothing was interrupted."
+    noun = "conversation" if count == 1 else "conversations"
+    return f"Interrupted {count} running {noun}. The session is still open."
 
 
 _FORCEABLE = frozenset(
@@ -295,7 +336,9 @@ whose pane died the same afternoon still renders this line.
 """
 
 
-def explain_state(state: SessionState, orphan_provenance: OrphanProvenance | None) -> str:
+def explain_state(
+    state: SessionState, orphan_provenance: OrphanProvenance | None, *, waiting: bool = False
+) -> str:
     """One line describing `state` to the owner, for any surface that renders a session.
 
     Every member is spelled out rather than defaulted. The bot previously classified four
@@ -306,9 +349,13 @@ def explain_state(state: SessionState, orphan_provenance: OrphanProvenance | Non
     same reason: after DEC-020 the ambiguous branch's "nothing offered here can end it" is
     false for an adopted record, which force stop *can* end, and a caller that forgot the
     argument would print it anyway.
+
+    `waiting` is `state_word`'s: a question on the pane now.
     """
     if _is_adopted_orphan(state, orphan_provenance):
         return _ADOPTED_ORPHAN_EXPLANATION
+    if waiting and state is SessionState.RUNNING:
+        return "Its pane shows a question and waits for your answer."
     return _EXPLANATIONS[state]
 
 
@@ -617,9 +664,9 @@ def rollover_actions(
     **Rollover now** on a RUNNING session of a `rollable` program (the composition's
     `profiles_that_roll_over`, handed in so this module names no provider), with the switch on
     and no rollover open. A session is matched by the program its pane was read to run
-    (`program`, keyed as `controls_key` keys it): a profile whose alias runs several programs is
-    offered it only on a pane verified to run one with an adopt template, never by its profile
-    alone, and an unverified pane, shown as such on both surfaces, is offered none (BL-154).
+    (`program`, keyed as `controls_key` keys it): a profile that declares a program is offered it
+    only on a pane verified to run it, never by its profile alone, and an unverified pane, shown
+    as such on both surfaces, is offered none.
     Pressing it writes a REQUESTED row and nothing else; the pass in `serve` acts on it at the
     workflow's own gate (brief §32).
 
@@ -651,7 +698,7 @@ def rollover_actions(
         offered.append(RETRY_ROLLOVER)
     if switch_on and rolls:
         offered.append(ROLLOVER)
-    if profile_id in note_rollable:
+    if key is not None and profile_id in note_rollable:
         offered.append(NOTE_ROLLOVER)
     return tuple(offered)
 
@@ -761,8 +808,8 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     COMPOSER_HOLDS_TEXT: (
         "The stop was not sent: the agent's input holds text or is in shell mode.",
-        "The exit keys end in Enter, which would have submitted that text as a message -- or, in "
-        "shell mode, run the line as a command -- instead of stopping the agent. Nothing was "
+        "With text there the exit keys can submit it as a message -- or, in shell mode, run it as "
+        "a command -- or do nothing, instead of stopping the agent. Nothing was "
         "typed and the session is still running. Clear the input or leave shell mode in the "
         "session, then stop it again, or force stop it.",
     ),
@@ -782,24 +829,24 @@ _GRACEFUL_FAILURES: dict[str, tuple[str, str]] = {
     ),
     AGENT_ASKING: (
         "The stop was not sent: the agent is asking a question, or a menu is open.",
-        "A dialog or the Remote Control menu is open in the session, and the exit keys end in "
-        "Enter, which would have chosen for you — an approval dialog opens on its yes option, "
-        "and the menu's Enter keeps the agent running. Nothing was typed and the session is "
+        "A dialog or the Remote Control menu is open in the session, and the exit keys "
+        "could have chosen for you — an approval dialog opens on its yes option, and the menu "
+        "keeps the agent running. Nothing was typed and the session is "
         "still running. Answer the dialog or close the menu (Esc) in the session, then stop "
         "again, or force stop it.",
     ),
     GENERATION_UNVERIFIED: (
         "The stop was not sent: this host could not tell which program the session runs.",
-        "The cursor-agent command now starts either Cursor or Grok Build, and the two take "
-        "different exit keys. Sending the wrong ones would type them into the input as a "
-        "message. Nothing was typed and the session is still running. Attach to it and exit "
-        "by hand, or force stop it.",
+        "The exit keys for this agent are Grok Build's, and the program in the session was not "
+        "verified to be Grok Build. Another program could take them as a message. Nothing was "
+        "typed and the session is still running. Attach to it and exit by hand, or force stop "
+        "it.",
     ),
     TURN_RUNNING: (
-        "The stop was not sent: the agent is busy, or its screen could not be read.",
-        "Grok Build is stopped only from an empty input with no turn running, and never by "
-        "interrupting a turn. Nothing was typed and the session is still running. Stop it again "
-        "when the turn is done, or force stop it.",
+        "The stop was not sent: the agent's screen could not be read.",
+        "This agent's exit keys go only onto a screen this host recognises, and this one is not. "
+        "Nothing was typed and the session is still running. Look at the session, then stop it "
+        "again, or force stop it.",
     ),
 }
 """Deliberately worded so no two of them can be mistaken for each other.
@@ -962,7 +1009,9 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
     return StopFailure(observation.detail, summary, remedy)
 
 
-def state_word(state: SessionState, orphan_provenance: OrphanProvenance | None) -> str:
+def state_word(
+    state: SessionState, orphan_provenance: OrphanProvenance | None, *, waiting: bool = False
+) -> str:
     """The word a list row shows for a session's state (BL-031).
 
     Lives beside `available_actions` for the same reason and under the same rule (DEC-001):
@@ -982,7 +1031,12 @@ def state_word(state: SessionState, orphan_provenance: OrphanProvenance | None) 
     keeps the bare word. That is the same three-way `None` this module's `available_actions`
     already handles, and it is honest: an unqualified `orphaned` says "this is orphaned and
     nobody recorded which kind", which is exactly true.
+
+    `waiting` is what the pane shows now, not a state: a RUNNING session whose agent asks the
+    owner something reads `waiting for input` until the question is gone (`waiting_sessions`).
     """
+    if waiting and state is SessionState.RUNNING:
+        return "waiting for input"
     if state is not SessionState.ORPHANED:
         return state.value
     if orphan_provenance is OrphanProvenance.ADOPTED:

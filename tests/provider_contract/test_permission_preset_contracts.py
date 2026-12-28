@@ -9,3 +9,33 @@ def test_permission_preset_contract(descriptor):
     presets = drive_or_skip(descriptor, "permission_presets")
     assert presets and len(presets) == len(set(presets))
     assert set(presets) <= set(PermissionPreset)
+    assert PermissionPreset.PROVIDER_DEFAULT in presets, "today's launch must stay a choice"
+    ways = (
+        descriptor.launch_permissions,
+        descriptor.server_permissions,
+        descriptor.thread_permissions,
+    )
+    assert sum(way is not None for way in ways) == 1, "one way to say a preset, never two or none"
+
+
+def test_a_preset_becomes_its_agents_own_argument_and_the_default_none(descriptor):
+    declared = drive_or_skip(descriptor, "launch_permissions")
+    explicit = set(descriptor.permission_presets) - {PermissionPreset.PROVIDER_DEFAULT}
+    assert declared.profile_id == descriptor.profile_id, "another agent's rows"
+    assert set(declared.rows) == explicit
+    assert declared.arguments(None) == declared.arguments(PermissionPreset.PROVIDER_DEFAULT) == ()
+    said = {preset: declared.arguments(preset) for preset in explicit}
+    assert all(said.values()), "a choice that adds nothing starts the agent's own configuration"
+    assert len(set(said.values())) == len(said), "two labels start the same freedom"
+    broadest = [
+        preset
+        for preset, words in said.items()
+        if {"bypassPermissions", "--dangerously-skip-permissions"} & set(words)
+    ]
+    assert broadest in ([], [PermissionPreset.FULL_ACCESS])
+
+
+def test_the_presets_set_on_a_server_are_the_ones_offered(descriptor):
+    declared = drive_or_skip(descriptor, "server_permissions")
+    explicit = set(descriptor.permission_presets) - {PermissionPreset.PROVIDER_DEFAULT}
+    assert set(declared.presets) == explicit

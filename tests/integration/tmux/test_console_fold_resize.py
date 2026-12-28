@@ -9,10 +9,10 @@ without the owner having to resize again (BL-148).
 from __future__ import annotations
 
 import os
-import uuid
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import console_target
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -28,7 +28,7 @@ from remote_agents.ports.console import ConsolePaneSlot
 
 @pytest.fixture
 async def console(tmp_path: Path):
-    socket = f"remote-agents-test-fold-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("fold")
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner)
     composer = ConsoleComposer(

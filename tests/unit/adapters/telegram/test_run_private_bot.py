@@ -37,15 +37,18 @@ from __future__ import annotations
 import asyncio
 import signal
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from backends import backend_for
+from backends import backend_for, codex_host
+from fake_telegram import FakeChat
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler
 
 from remote_agents.adapters.telegram import service
 from remote_agents.adapters.telegram.service import build_private_bot, run_private_bot
 from remote_agents.config import TelegramSecrets
+from remote_agents.ports.chat_view import GuidedEntry
 
 OWNER = 7
 CHAT = 11
@@ -82,6 +85,11 @@ class _FakeBot:
     async def get_webhook_info(self) -> _Webhook:
         self.log.append("bot.get_webhook_info")
         return _Webhook(self.webhook_url)
+
+    async def send_message(self, **_arguments: Any) -> Any:
+        """The navigation keyboard; `test_keyboard_at_start.py` holds what it must be."""
+        self.log.append("bot.send_message")
+        return SimpleNamespace(message_id=900)
 
 
 @dataclass
@@ -232,7 +240,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
     await run_private_bot(SECRETS, _boundary(harness.log))
 
     handlers = harness.application.handlers
-    assert len(handlers) == 11, f"expected 11 handlers, found {len(handlers)}"
+    assert len(handlers) == 12, f"expected 12 handlers, found {len(handlers)}"
 
     commands = {
         next(iter(handler.commands)): handler.callback
@@ -244,6 +252,7 @@ async def test_every_handler_the_owner_can_reach_is_registered(
     # than silence.
     assert set(commands) == {
         "start",
+        "projects",
         "launch",
         "resume",
         "sessions",
@@ -279,6 +288,7 @@ async def test_each_command_routes_to_its_own_boundary_method(
     }
     assert routes == {
         "start": boundary.start,
+        "projects": boundary.projects_command,
         "launch": boundary.launch_command,
         "resume": boundary.resume_command,
         "sessions": boundary.sessions_command,
@@ -293,6 +303,65 @@ async def test_each_command_routes_to_its_own_boundary_method(
     message = next(h for h in harness.application.handlers if isinstance(h, MessageHandler))
     assert callback.callback == boundary.callback
     assert message.callback == boundary.text
+
+
+def _person(user_id: int | None) -> SimpleNamespace | None:
+    return None if user_id is None else SimpleNamespace(id=user_id)
+
+
+@pytest.mark.parametrize(
+    ("user", "chat_id", "chat_type"),
+    (
+        (_person(OWNER + 1), CHAT, "private"),
+        (_person(OWNER), CHAT + 1, "private"),
+        (_person(OWNER), CHAT, "group"),
+        (_person(None), CHAT, "private"),
+        (_person(OWNER), None, None),
+    ),
+    ids=("another sender", "another chat", "a group", "no sender", "no chat"),
+)
+async def test_no_registered_handler_serves_anyone_but_the_owner(
+    monkeypatch: pytest.MonkeyPatch, user: object, chat_id: int | None, chat_type: str | None
+) -> None:
+    """Swept over what is registered, so a new command without the check fails here.
+
+    Each handler is first run on the owner's own update, which must do something: a handler
+    that is silent for everyone would otherwise pass for the wrong reason.
+    """
+    harness = _harness(monkeypatch)
+    boundary = _boundary(harness.log)
+    await run_private_bot(SECRETS, boundary)
+    resolved: list[object] = []
+    resolve = boundary.callbacks.resolve
+    monkeypatch.setattr(
+        boundary.callbacks, "resolve", lambda *a, **k: resolved.append(a) or resolve(*a, **k)
+    )
+
+    def state(chat: FakeChat, update: SimpleNamespace) -> tuple[object, ...]:
+        answers = getattr(update.callback_query, "answers", ())
+        return repr(chat.messages), repr(answers), len(resolved), repr(boundary._awaiting_text)
+
+    assert harness.application.handlers
+    for handler in harness.application.handlers:
+        for served in (True, False):
+            chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+            if isinstance(handler, CallbackQueryHandler):
+                await boundary.start(chat.message_update("/start"), None)
+                update = chat.press("a-token")
+            else:
+                update = chat.message_update("Sessions")
+            if not served:
+                update.effective_user = user
+                update.effective_chat = (
+                    None if chat_id is None else SimpleNamespace(id=chat_id, type=chat_type)
+                )
+                # The owner is half-way through an entry, which a stranger must not end.
+                boundary._save_entry(GuidedEntry("rename", "a-session"))
+            before = state(chat, update)
+            await handler.callback(update, None)
+            assert (state(chat, update) != before) is served, (
+                f"{handler.callback.__name__} {'ignored the owner' if served else 'served it'}"
+            )
 
 
 async def test_the_notifier_is_attached_to_the_running_application_bot(
@@ -386,21 +455,20 @@ async def test_the_published_menu_is_the_one_this_composition_can_actually_serve
 
     `owner_commands` decides which entries a composition may publish, and this is the only
     place that decision reaches Telegram. Passing the module constant instead would compile,
-    run, and publish four commands on a host that can serve five -- which is invisible
+    run, and publish the shorter menu on a host that can serve more -- which is invisible
     everywhere except on the owner's phone.
     """
     from backends import FakeHostRemoteControl
 
     wired = _harness(monkeypatch)
     await run_private_bot(
-        SECRETS, _boundary(wired.log, host_remote_control=FakeHostRemoteControl())
+        SECRETS, _boundary(wired.log, host_remote_controls=codex_host(FakeHostRemoteControl()))
     )
     bare = _harness(monkeypatch)
     await run_private_bot(SECRETS, _boundary(bare.log))
 
     assert [command.command for command in wired.bot.commands_set] == [
-        "launch",
-        "resume",
+        "projects",
         "sessions",
         "limits",
         "settings",
@@ -477,7 +545,7 @@ async def test_the_default_boundary_is_a_wired_one(monkeypatch: pytest.MonkeyPat
 
     await run_private_bot(SECRETS)
 
-    assert harness.log.count("add_handler") == 11, "the default path wired no handlers"
+    assert harness.log.count("add_handler") == 12, "the default path wired no handlers"
     assert harness.log[-1] == "shutdown", "the default path did not complete"
     assert "initialize" in harness.log
 
@@ -503,8 +571,6 @@ async def test_an_error_handler_is_registered_before_any_handler_that_can_raise(
 async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkeypatch, tmp_path):
     from contextlib import closing
     from unittest.mock import AsyncMock
-
-    from fake_telegram import FakeChat
 
     from remote_agents.adapters.sqlite.callback_state_store import SQLiteCallbackStateStore
     from remote_agents.adapters.sqlite.chat_view_store import SQLiteChatViewStore
@@ -546,7 +612,7 @@ async def test_registered_handlers_reach_all_tabs_and_write_recovery_once(monkey
             }
 
         text = next(h for h in handlers if type(h) is MessageHandler)
-        for tab in ("Limits", "Launch", "Resume", "Settings"):
+        for tab in ("Limits", "Projects", "Settings"):
             await text.callback(chat.message_update(tab), None)
             assert tab in anchor.text
         await presses.callback(chat.press(buttons()["Recovery"]), None)

@@ -1,0 +1,23 @@
+{
+  "artifactDirectoryPath": "/home/owner/.gemini/antigravity-cli/brain/00000005-0000-4000-8000-000000000005",
+  "conversationId": "00000005-0000-4000-8000-000000000005",
+  "cwd": "/home/owner/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Run this exact shell command in the background, do not wait for it, then reply started: sleep 12",
+  "modelName": "gemini-helium-high",
+  "rootConversationId": "00000005-0000-4000-8000-000000000005",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "CommandLine": "sleep 12",
+      "WaitMsBeforeAsync": 500,
+      "toolSummary": "Run sleep 12 in background"
+    },
+    "id": "call_1",
+    "name": "run_command"
+  },
+  "transcriptPath": "/home/owner/.gemini/antigravity-cli/brain/00000005-0000-4000-8000-000000000005/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/home/owner/project"
+  ]
+}

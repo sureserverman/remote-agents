@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import json
+import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -193,7 +195,7 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
     await boundary.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None]
-    assert callback.edits[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert callback.edits[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
@@ -221,7 +223,10 @@ async def test_private_bot_boundary_launches_on_the_agent_press_and_drops_a_repe
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
     project = projects.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)
@@ -380,14 +385,17 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     search = projects.edits[0]["reply_markup"].inline_keyboard[2][0].callback_data
     awaiting_search = _Callback(search)
     await boundary.callback(_trusted_update(callback=awaiting_search), None)
-    assert awaiting_search.edits[0]["text"] == "Reply below with a project name."
-    assert awaiting_search.sends[0]["reply_markup"].input_field_placeholder == "Project name"
+    assert awaiting_search.edits[0]["text"].startswith("Reply with a project name.")
+    assert awaiting_search.sends == [], "the question is drawn, never sent beside the screen"
 
     result = _Message("verse")
     await boundary.text(_trusted_update(message=result), None)
 
     project = result.replies[0]["reply_markup"].inline_keyboard[0][0].callback_data
-    profiles = _Callback(project)
+    screen = _Callback(project)
+    await boundary.callback(_trusted_update(callback=screen), None)
+    new_session = screen.edits[-1]["reply_markup"].inline_keyboard[0][0].callback_data
+    profiles = _Callback(new_session)
     await boundary.callback(_trusted_update(callback=profiles), None)
     profile = profiles.edits[0]["reply_markup"].inline_keyboard[0][0].callback_data
     launched = _Callback(profile)
@@ -414,7 +422,7 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
     await boundary.sessions_command(_trusted_update(message=sessions), None)
     await boundary.help_command(_trusted_update(message=help_message), None)
 
-    assert launch.replies[0]["text"] == "<b>Launch 1/1</b>\nSelect a project to launch."
+    assert launch.replies[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
     assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
     assert not sessions.replies[0]["reply_markup"].inline_keyboard
     assert len(launch.carriers) == 1
@@ -524,7 +532,7 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     await boundary.callback(_trusted_update(callback=first), None)
 
     first_page = first.edits[0]["reply_markup"].inline_keyboard
-    assert first.edits[0]["text"] == "<b>Launch 1/3</b>\nSelect a project to launch."
+    assert first.edits[0]["text"] == "<b>Projects 1/3</b>\nSelect a project."
     assert [row[0].text for row in first_page[:10]] == [f"Project {number}" for number in range(10)]
     second = _Callback(
         next(
@@ -728,6 +736,12 @@ class _Paths:
         return _Connection()
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_program_for_doctor(monkeypatch) -> None:
+    """`doctor` reads each Remote Control from the agent's real program; none runs here."""
+    monkeypatch.setattr("remote_agents.bootstrap._remote_control_lines", lambda _paths: {})
+
+
 class _DoctorPaths:
     """Stands in for `ProductionPaths` in every `doctor` test.
 
@@ -748,6 +762,7 @@ class _DoctorPaths:
         self.config_path = config_path
         self.home = config_path.parent
         self.environment_path = config_path.parent / "telegram.env"
+        self.account_keys_path = config_path.parent / "account-keys.json"
         self.environment_path.write_text(
             "REMOTE_AGENTS_TELEGRAM_BOT_TOKEN=test-token\n"
             "REMOTE_AGENTS_OWNER_USER_ID=7\n"
@@ -991,58 +1006,31 @@ def _catalogue(count: int) -> tuple[CatalogProject, ...]:
     )
 
 
-def test_resume_picks_a_project_the_same_way_launch_does() -> None:
-    """Resume rendered the whole catalogue as one button per project, unpaged.
-
-    At 94 projects that was 95 keyboard rows against launch's 14, and Telegram refuses a
-    keyboard past 100 buttons, so the screen was a few projects away from not rendering.
-    Both flows now share one renderer; only the action each button carries differs.
-    """
+def test_the_list_of_projects_is_paged() -> None:
+    """One button per project for the whole catalogue once stopped rendering: Telegram refuses
+    a keyboard past 100 buttons."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(94)))
 
-    resume = boundary.launch_resume._resume_projects_reply()
-    launch = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
+    listed = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
-    assert len(resume.keyboard) == len(launch.keyboard)
-    assert resume.text.startswith("<b>Resume 1/10</b>")
+    assert listed.text.startswith("<b>Projects 1/10</b>")
     # No Back: the picker is reachable in one press from every screen, so it has no single
     # parent for Back to name, and the bar is the way out.
-    assert [[unpadded(button.text) for button in row] for row in resume.keyboard[-2:]] == [
+    assert [[unpadded(button.text) for button in row] for row in listed.keyboard[-2:]] == [
         ["Next"],
         ["Search"],
     ]
 
 
-def test_a_resume_project_page_stays_inside_the_resume_flow() -> None:
-    """A project chosen after paging or searching must still resume, never launch."""
+def test_a_search_nobody_kept_is_refused_and_the_whole_list_is_not() -> None:
+    """A restart empties the stored views while the buttons that page them survive it."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._resume_projects_reply()
 
-    second = boundary.launch_resume._project_page_reply("all|2", flow="resume")
-
-    def _action(token: str) -> str | None:
-        boundary.callbacks.bind_pending(11, 1)
-        state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
-        return None if state is None else state.action
-
-    assert second.text.startswith("<b>Resume 2/3</b>")
-    assert _action(second.keyboard[0][0].callback_data) == "resume.project"
-    assert _action(second.keyboard[-1][0].callback_data) == "resume.search"
-
-
-def test_the_two_flows_cannot_page_into_each_others_stored_views() -> None:
-    """Launch and resume both store a view called "all"; keying by flow keeps them apart."""
-    boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
-    boundary.launch_resume._projects_reply(_catalogue(30), view_id="search", flow="launch")
-
-    # Resume never stored a "search" view, so paging into one is refused rather than
-    # silently answered with the launch flow's results. Only a search is refused: an "all"
-    # view is reconstructible from the catalogue and re-renders instead.
-    assert boundary.launch_resume._project_page_reply("search|2", flow="resume").text == (
+    assert boundary.launch_resume._project_page_reply("search|2").text == (
         "That search is no longer open. Search again."
     )
-    assert boundary.launch_resume._project_page_reply("all|2", flow="resume").text.startswith(
-        "<b>Resume 2/3</b>"
+    assert boundary.launch_resume._project_page_reply("all|2").text.startswith(
+        "<b>Projects 2/3</b>"
     )
 
 
@@ -1253,6 +1241,10 @@ def test_only_the_actions_that_make_the_owner_wait_get_a_pending_notice() -> Non
     assert boundary._pending_notice("graceful") is not None
     # Selecting the agent is the launch now, so the wait it causes is announced there.
     assert boundary._pending_notice("launch.profile") is not None
+    # Opening a project asks every agent for its sessions, by today's button or an older one.
+    for opens in ("projects.show", "projects.older", "projects.newer", "launch.project"):
+        assert boundary._pending_notice(opens) is not None, opens
+    assert boundary._pending_notice("projects.open") is None
     assert boundary._pending_notice("launch.confirm") is None, "the review step is gone"
     assert boundary._pending_notice("session.detail") is None
     # A first press on force only opens the confirmation, so nothing is running yet — and
@@ -2601,6 +2593,9 @@ class _WaitingRelay:
     async def sweep(self) -> None:
         return None
 
+    def waiting_sessions(self):
+        return tuple(SessionId.parse(session) for session in self.waiting)
+
 
 class _MarkedSessions:
     def __init__(self, *sessions: str) -> None:
@@ -2610,7 +2605,7 @@ class _MarkedSessions:
         return tuple(self.present)
 
 
-def _fast_composition(relay, markers=None, announced=None):
+def _fast_composition(relay, markers=None, announced=None, activity_directory=None):
     boundary, _bot = _notified(_running())
 
     async def announce(session_id, result) -> None:
@@ -2621,6 +2616,7 @@ def _fast_composition(relay, markers=None, announced=None):
         recording_channels(announce=announce, deliver=boundary.notifier.deliver),
         _SilentTerminal(),
         _SilentReconciler(),
+        activity_directory=activity_directory,
         prompt_relay=relay,
         turn_markers=markers,
     )
@@ -2761,6 +2757,126 @@ async def test_fast_check_a_waiting_read_that_raises_costs_only_that_session() -
     await _check_waiting_turns_once(composition)
 
     assert announced == [(fine, RelayOutcome.SENT)]
+
+
+async def test_fast_check_wakes_the_activity_pass_for_an_unmarked_waiting_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert composition.activity_wake.is_set()
+    assert relay.retried == [] and relay.pending_asked == []
+
+
+async def test_fast_check_does_not_wake_for_a_session_with_nothing_waiting(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert not composition.activity_wake.is_set()
+    assert relay.retried == []
+
+
+async def test_fast_check_does_not_wake_for_a_marked_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.QUEUED]})
+    composition = _fast_composition(relay, _MarkedSessions(session), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert relay.retried == [session]
+    assert not composition.activity_wake.is_set()
+
+
+async def test_fast_check_does_not_wake_for_another_sessions_spool_file(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session, other = str(SessionId.new()), str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, other)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+
+    assert not composition.activity_wake.is_set()
+    assert relay.retried == []
+
+
+async def test_a_spool_file_that_stays_unread_wakes_the_pass_once(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session, stamp="000001")
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+    await _check_waiting_turns_once(composition)
+    assert composition.activity_wake.is_set()
+
+    composition.activity_wake.clear()
+    await _check_waiting_turns_once(composition)
+    assert not composition.activity_wake.is_set()
+
+    _spool(spool, session, stamp="000002")
+    await _check_waiting_turns_once(composition)
+    assert composition.activity_wake.is_set()
+
+
+async def test_the_activity_loop_wakes_promptly_for_the_fast_checks_session(tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    _spool(spool, session)
+    relay = _WaitingRelay({session: [RelayOutcome.SENT]})
+    started, woken = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def roster() -> None:
+        nonlocal calls
+        calls += 1
+        (started if calls == 1 else woken).set()
+
+    composition = ServiceComposition(
+        recording_channels(),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+        prompt_relay=relay,
+        turn_markers=_MarkedSessions(),
+        hook_roster=roster,
+    )
+    loop = asyncio.create_task(_watch_activity_periodically(composition, 3600.0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        await _check_waiting_turns_once(composition)
+        await asyncio.wait_for(woken.wait(), timeout=5.0)
+        for _ in range(500):
+            if relay.retried:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop
+
+    assert relay.retried == [session]
 
 
 class _DroppingThenRaisingRelay(_WaitingRelay):
@@ -2986,3 +3102,147 @@ def test_telegram_ui_audit_without_the_environment_file_says_so_in_one_line(
 
     assert main(["telegram-ui-audit"]) == 1
     assert "Telegram environment file is" in capsys.readouterr().err
+
+
+# --- a helper agent's question: acknowledged by the fast check, woken into the next pass -------
+
+
+def _helper_ask_locked(spool, session_id: str, token: str = "ask-token-1"):
+    from remote_agents.adapters.agents.claude.ask_hook import asker_name
+
+    asks = spool / "asks"
+    asks.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = asks / f"{session_id}.{asker_name('helper-1')}.ask"
+    path.write_text(json.dumps({"ask": token, "tool": "Bash", "text": ["cp a b"]}))
+    path.chmod(0o600)
+    descriptor = os.open(path, os.O_RDWR)
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return path, descriptor
+
+
+async def test_fast_check_acknowledges_a_helpers_question_and_wakes_its_pass(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session)
+    try:
+        relay = _WaitingRelay({})
+        composition = _fast_composition(relay, _MarkedSessions(), activity_directory=spool)
+
+        await _check_waiting_turns_once(composition)
+
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "ask-token-1"}
+        assert composition.activity_wake.is_set()
+        composition.activity_wake.clear()
+        await _check_waiting_turns_once(composition)
+        assert not composition.activity_wake.is_set(), "one unread ask wakes the pass once"
+        assert relay.retried == []
+    finally:
+        os.close(holding)
+
+
+async def test_a_helpers_question_reaches_the_notice_in_one_fast_check_and_one_pass(
+    tmp_path,
+) -> None:
+    from ask_phone import AskingAgent, AskPhone, AskSessions
+
+    from remote_agents.application.ask_text import HELPER_ASK_NOTE
+    from remote_agents.ports.agent_control import PendingPermission
+
+    phone = AskPhone(AskSessions("claude", AskingAgent()))
+    phone.sessions.agent.pending = PendingPermission(
+        "r-helper", "Bash", ("cp a b",), generation="gh", asker="0123456789abcdef"
+    )
+    session = str(phone.sessions.record.session_id)
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    _spool(spool, session, event="PermissionRequest", stamp="000001")
+    path, holding = _helper_ask_locked(spool, session, token="r-helper")
+    started, woken = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def roster() -> None:
+        nonlocal calls
+        calls += 1
+        (started if calls == 1 else woken).set()
+
+    composition = ServiceComposition(
+        recording_channels(deliver=phone.boundary.notifier.deliver),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+        prompt_relay=_WaitingRelay({}),
+        turn_markers=_MarkedSessions(),
+        hook_roster=roster,
+    )
+    loop = asyncio.create_task(_watch_activity_periodically(composition, 3600.0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+        await _check_waiting_turns_once(composition)
+        assert path.with_suffix(".ack").exists()
+        await asyncio.wait_for(woken.wait(), timeout=5.0)
+        for _ in range(500):
+            if phone.chat.content_messages:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop
+        os.close(holding)
+
+    assert HELPER_ASK_NOTE in phone.text
+    assert {"Allow", "Deny"} <= set(phone.buttons)
+
+
+async def test_fast_check_wakes_again_when_the_same_helper_asks_a_new_question(tmp_path) -> None:
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session, token="first-token")
+    try:
+        composition = _fast_composition(
+            _WaitingRelay({}), _MarkedSessions(), activity_directory=spool
+        )
+        await _check_waiting_turns_once(composition)
+        assert composition.activity_wake.is_set()
+        composition.activity_wake.clear()
+        await _check_waiting_turns_once(composition)
+        assert not composition.activity_wake.is_set()
+
+        path.write_text(json.dumps({"ask": "second-token", "tool": "Bash", "text": ["cp a b"]}))
+        path.chmod(0o600)
+        await _check_waiting_turns_once(composition)
+
+        assert composition.activity_wake.is_set(), "the new question under the same asker name"
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "second-token"}
+    finally:
+        os.close(holding)
+
+
+async def test_helper_acknowledgement_runs_without_a_prompt_relay(tmp_path) -> None:
+    from remote_agents.composition.service import _acknowledge_helper_asks_periodically
+
+    session = str(SessionId.new())
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    path, holding = _helper_ask_locked(spool, session, token="relay-free-token")
+    composition = ServiceComposition(
+        recording_channels(),
+        _SilentTerminal(),
+        _SilentReconciler(),
+        activity_directory=spool,
+    )
+    task = asyncio.create_task(_acknowledge_helper_asks_periodically(composition, 0.02))
+    try:
+        for _ in range(200):
+            if path.with_suffix(".ack").exists():
+                break
+            await asyncio.sleep(0.01)
+        assert json.loads(path.with_suffix(".ack").read_text()) == {"ask": "relay-free-token"}
+        assert composition.activity_wake.is_set()
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        os.close(holding)

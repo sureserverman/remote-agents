@@ -76,6 +76,9 @@ _LIST_KEY_ACTIONS = frozenset({"list_down", "list_up", "list_first", "list_last"
 #: newly added screen on. Left as a plain `None` default, a sixteenth screen would inherit
 #: silence and the exhaustiveness check would pass over it.
 NEVER_EMPTY = "\x00never-empty"
+#: What the key of a row that is a heading starts with. It is drawn disabled, so the cursor steps
+#: over it and a press on it is no press.
+HEADING = "\x00heading:"
 
 #: How often a pane re-renders the ages it drew, from what it last read. An age under a minute
 #: reads in seconds (BL-149), and the panes re-read their sources once a minute (the feed every
@@ -327,6 +330,10 @@ class ChoiceScreen(Screen[None]):
     #: fails any screen still carrying it. That is what makes the check exhaustive rather than
     #: a list of the four screens someone thought of: adding a screen forces the question.
     empty_state: str | None = None
+    #: The widget its rows are drawn in.
+    choices_list: type[OptionList] = OptionList
+    #: The widget its text is typed into.
+    entry_input: type[Input] = Input
     #: What this position is called in the header's breadcrumb. A screen whose name depends on
     #: what it was opened with overrides this as a property — the session detail is called
     #: after its session, not after its class.
@@ -404,7 +411,7 @@ class ChoiceScreen(Screen[None]):
             # The hint row: what the keys do here, muted, under the facts. Hidden by the
             # `-empty` class until a screen gives it words (`set_hint`).
             yield Static("", id="hint", classes="-empty", markup=False)
-            yield Input(placeholder=self.filter_placeholder or "", id="filter")
+            yield self.entry_input(placeholder=self.filter_placeholder or "", id="filter")
             # `markup=False` because row text is displayed, never interpreted. Three sources
             # reach the rows that console markup would otherwise consume or act on: the
             # project list's `[Registered]` tag, which vanished outright; the owner's own
@@ -418,7 +425,7 @@ class ChoiceScreen(Screen[None]):
             # with `visualize(self, option.prompt, markup=self._markup)`, so the flag lives
             # on the widget and `Option` has no `markup` argument at all. Passing it to
             # `Option` would be a `TypeError`; forgetting it here is silent.
-            yield OptionList(id="choices", markup=False)
+            yield self.choices_list(id="choices", markup=False)
             with VerticalScroll(id="output-pane"):
                 # A read-only `TextArea` rather than the `Static` this used to be. The pane
                 # carries up to `_INSPECT_MAX_LINES` (2000) lines of captured agent output,
@@ -540,7 +547,7 @@ class ChoiceScreen(Screen[None]):
         re-read leave it as this no-op.
         """
 
-    async def refresh_contents(self) -> None:
+    async def refresh_contents(self) -> str | None:
         """Re-read whatever this screen shows, because the owner asked for it directly.
 
         What Ctrl+R does. A per-screen capability rather than an app-level action, because
@@ -554,6 +561,9 @@ class ChoiceScreen(Screen[None]):
         root would put a disk scan on the way out of every flow; this fires only when the
         owner asked for it, which is when that cost is the whole point. A screen wanting the
         same work for both says so by calling one from the other.
+
+        Answers what to say of it, or None for "Refresh finished.": a screen that reads in a
+        worker has only begun.
 
         A screen with nothing to re-read leaves this as the no-op it is, and leaves
         `can_refresh` false alongside it.
@@ -900,7 +910,7 @@ class ChoiceScreen(Screen[None]):
         The example used to be the force confirmation, which was pushed through here. It is a
         `ModalScreen` awaited through `ask_to_confirm` now and does not come this way at all,
         so the hazard is the same and the illustration had to change with the call sites: the
-        inspect screen and the three resume pushes are what still travel through this.
+        inspect screen is what still travels through this.
 
         **The navigation guard narrows this window; it does not close it, and the callers'
         comments should not be read as saying otherwise.** Holding the guard across a fetch
@@ -911,8 +921,7 @@ class ChoiceScreen(Screen[None]):
         therefore still reaches this early return. Measured against Textual 8.2.8; the palette
         binding is added in `App.__init__` when `ENABLE_COMMAND_PALETTE` is set.
 
-        That return is also the one exit from a resume `choose` that says nothing at all —
-        every other branch announces — so the owner sees their selection do nothing. It is not
+        That return says nothing at all, so the owner sees their selection do nothing. It is not
         a regression and nothing unsafe happens (the palette's own entries all gate on `busy`),
         but giving it a voice is a UX call with a real argument on both sides: a screen the
         owner has already left is a questionable place to put a message. Recorded rather than
@@ -1165,7 +1174,7 @@ class ChoiceScreen(Screen[None]):
         "renders an ambiguous list" into "raises uncaught inside the fill".
 
         That matters at exactly one call site today and it is the one fed by data this app does
-        not own: the resume conversation list keys its rows on `ConversationReference`s built by
+        not own: a project's history keys its rows on `ConversationReference`s built by
         the agent adapters from on-disk provider state. Its `try/except` covers the catalogue
         await, not the fill below it, so a provider reporting one conversation twice on a
         page would crash the screen. Every other caller keys on ids this app controls.
@@ -1254,7 +1263,10 @@ class ChoiceScreen(Screen[None]):
         # back as `option_id`. It replaces the attribute this used to bolt onto each mounted
         # row: `OptionList` mounts no widget per row, so there is nothing to attach to, and
         # row identity is first-class rather than monkey-patched.
-        choices.add_options(Option(text, id=key, disabled=key == _EMPTY) for key, text in entries)
+        choices.add_options(
+            Option(text, id=key, disabled=key == _EMPTY or key.startswith(HEADING))
+            for key, text in entries
+        )
         if entries and highlight is None:
             # Resting on nothing, and **cleared whether or not this fill takes the keyboard**.
             # The `focus` flag says where the *keyboard* goes; the cursor is a different
@@ -1769,6 +1781,10 @@ class ChoiceScreen(Screen[None]):
         key = event.option_id
         if key is None or self.tui.busy:
             return
+        if self.tui.screen is not self:
+            # The second Enter of one read, on the row that left this screen: acting on it would
+            # leave the screen beneath as well.
+            return
         if _is_from_a_replaced_fill(event):
             # **A selection built against a fill this list no longer holds is not acted on**
             # (DEC-069). One terminal read can carry several Enters — autorepeat, a double tap,
@@ -1780,8 +1796,8 @@ class ChoiceScreen(Screen[None]):
             # What that was worth, measured: a resume whose session came back FAILED issued
             # **two** resumes, and two panes writing to one provider conversation is worse than
             # the two launches its sibling defect caused (BL-036). The launch half needed a
-            # cursor guard on `ProfilesScreen`; this half could not reuse it, because the resume
-            # failure path leaves a lone `Back` row and its cursor is never `None`. Two guards
+            # cursor guard on `ProfilesScreen`; this half could not reuse it, because a failed
+            # resume leaves its cursor on a row (`New session` now), never `None`. Two guards
             # for one defect is what moved the fix here, where every selection is dispatched.
             #
             # Deliberately **not** a `busy` check: `busy` means "a command is in flight", and by
@@ -1792,7 +1808,7 @@ class ChoiceScreen(Screen[None]):
             return
         if key == _BACK:
             # **Handled here, once, because the failure paths render this row onto screens
-            # that never asked for it.** `report_store_failure` and `fetch_page` both draw a
+            # that never asked for it.** `report_store_failure` and a failed read draw a
             # lone `_BACK` row onto whichever position's read failed — which can be any of
             # them — and a screen whose `choose` did not know about the key treated it as
             # data: the sessions list asked the store for a session called `\x00back`, the

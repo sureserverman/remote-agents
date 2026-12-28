@@ -34,6 +34,13 @@ Each admitted event's payload, and what the plugin sends:
 | `session.execution.failed` | `data.sessionID`, `data.error` (on retries) | `session.execution.failed`, `session_id` |
 | `permission.asked` | `data.{id, sessionID, action, resources, save, source}` | `permission.asked`, `session_id`, `permission` (`action`), `detail` (`resources[0]`) |
 | `form.created` | `data.form.{id, sessionID, title, metadata, fields}` | `form.created`, `session_id`, `detail` (first field's description, else title) |
+| `session.model.selected` (2.6.7, added 2026-12-26) | `data.sessionID`, `data.model.{id, providerID, variant}`, `data.previous` (the same three) | `session.model.selected`, `session_id`, `detail` (both models' names) |
+
+The last row was measured on 2026-12-26 on 2.6.7: a private server in a throwaway home without a
+network, and four presses of its own route `POST /api/session/<id>/model`. The first carried no
+`previous`, because the session had named no model yet, and gives a line with the new name alone. It
+also fires when only `variant` changed, and then nothing is sent. OpenCode loads a folder's plugins
+with its first turn there, so a model chosen before that is not reported.
 
 **Ownership across an adopted engine** (review repair): the server process outlives the pane
 that started it, so its inherited session variable names the wrong owner after a resume. Every
@@ -51,7 +58,7 @@ unchanged.
 
 ## What is licensed, and what is not
 
-- **Licensed:** the six fields above, bounded by the spool's own detail line.
+- **Licensed:** the fields above, bounded by the spool's own detail line.
 - **Refused:** a permission ask's `patterns`, `metadata`, `save` and `source`; a form's `options`,
   `metadata` and `id`; the request id. Answering an ask is not this pipe's job -- OpenCode's reply
   route carries the decision, and nothing here reads it.

@@ -48,9 +48,9 @@ from remote_agents.domain.profiles import closed_profiles
 
 @lru_cache(maxsize=1)
 def _curated_ids() -> frozenset[str]:
-    """The five closed profiles, read from the domain rather than restated here.
+    """The closed profiles, read from the domain rather than restated here.
 
-    Cached because `closed_profiles()` rebuilds five dataclasses on every construction and
+    Cached because `closed_profiles()` rebuilds the dataclasses on every construction and
     this runs in `__post_init__`. The cache has no invalidation hook, which is sound only
     while `closed_profiles` is never monkeypatched — it is not, anywhere in the suite. A test
     that ever needs to patch it must call `_curated_ids.cache_clear()`.
@@ -78,19 +78,3 @@ class ProfileAvailability:
             raise ValueError("launch profiles must be curated")
         if self.available and self.blocked_reason is not None:
             raise ValueError("an available profile has no blocking reason")
-
-    @property
-    def any_reason(self) -> str | None:
-        """The blocking reason if there is one, otherwise the diagnostic note.
-
-        This exists for a surface that renders one string for "why this row is not offered"
-        without distinguishing the two cases. Its one caller is the Telegram resume list,
-        which composes `profile.any_reason or <catalogue fallback>` and reaches that branch
-        with `available` true whenever the catalogue is not resume-capable — so it has always
-        shown a probe note there. Before the field was split it read a single `.reason`, and
-        `any_reason` is that same string: the property exists so the split costs that caller
-        nothing.
-
-        A reader's convenience, not a third state: nothing constructs from it.
-        """
-        return self.blocked_reason if self.blocked_reason is not None else self.note

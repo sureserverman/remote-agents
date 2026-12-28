@@ -11,13 +11,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from remote_agents.adapters.agents.cursor.generation import CURSOR as CURSOR_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
-from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
+from remote_agents.adapters.sqlite.cli_generations import (
+    SQLiteCliGenerations,
+    generation_from_row,
+)
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, apply_migrations, current_version
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.domain.cli_generation import GenerationSource
+from remote_agents.domain.cli_generation import CliGeneration, GenerationSource
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -61,7 +63,7 @@ def test_migration_29_adds_the_generation_table(tmp_path) -> None:
     assert current_version(before) == 28
     before.close()
 
-    connection = open_database(path)
+    connection = open_database(path, migrations=MIGRATIONS[:29])
 
     assert current_version(connection) == 29
     assert connection.execute(
@@ -73,35 +75,47 @@ async def test_a_bound_generation_is_read_back_and_carried_on_the_record(tmp_pat
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     generations = SQLiteCliGenerations(connection)
-    grok, legacy = SessionId.new(), SessionId.new()
+    grok, unread = SessionId.new(), SessionId.new()
     await store.save(_record(grok))
-    await store.save(_record(legacy))
+    await store.save(_record(unread))
 
     assert await generations.bind(grok, GROK_PROGRAM, GenerationSource.LAUNCH) == GROK_PROGRAM
-    assert (
-        await generations.bind(legacy, CURSOR_PROGRAM, GenerationSource.RECOVERED) == CURSOR_PROGRAM
-    )
 
     assert await generations.generation_of(grok) == GROK_PROGRAM
     got = await store.get(grok)
     assert got is not None and got.cli_generation == GROK_PROGRAM
     listed = {record.session_id: record.cli_generation for record in await store.list()}
-    assert listed == {grok: GROK_PROGRAM, legacy: CURSOR_PROGRAM}
+    assert listed == {grok: GROK_PROGRAM, unread: None}
 
 
 async def test_a_second_bind_never_replaces_the_first(tmp_path) -> None:
-    """A pane's program cannot change, so a later, different reading is not believed."""
+    """A pane's program cannot change, so a later, different reading is not believed: a pane
+    stored as `cursor` before 0.89.0 stays unverified, and never gets Grok's keys."""
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     generations = SQLiteCliGenerations(connection)
     session_id = SessionId.new()
     await store.save(_record(session_id))
-    await generations.bind(session_id, CURSOR_PROGRAM, GenerationSource.LAUNCH)
+    await generations.bind(session_id, CliGeneration("cursor"), GenerationSource.LAUNCH)
 
     kept = await generations.bind(session_id, GROK_PROGRAM, GenerationSource.RECOVERED)
 
-    assert kept == CURSOR_PROGRAM
-    assert await generations.generation_of(session_id) == CURSOR_PROGRAM
+    assert kept is None
+    assert await generations.generation_of(session_id) is None
+    stored = connection.execute("SELECT generation FROM session_cli_generations").fetchall()
+    assert [row[0] for row in stored] == ["cursor"]
+
+
+@pytest.mark.parametrize(("stored", "warned"), [("cursor", False), ("vim", True)])
+def test_a_row_from_before_the_older_program_was_retired_is_read_quietly(
+    caplog, stored, warned
+) -> None:
+    """Every ended session of the older program keeps its row, and every pass lists them all: a
+    warning each would fill the journal for good. A value nothing ever wrote is still named."""
+    with caplog.at_level("WARNING"):
+        assert generation_from_row(stored, "cursor-agent") is None
+
+    assert bool(caplog.records) is warned
 
 
 def test_the_table_refuses_an_update_and_an_unknown_value(tmp_path) -> None:
@@ -145,7 +159,7 @@ async def test_a_row_written_before_the_migration_reads_as_unverified(tmp_path) 
 
 
 async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> None:
-    """Rollback: the build before this one knows 28 migrations and never names the table."""
+    """Rollback: the build before this one knows 29 migrations and never names `exact`."""
     path = tmp_path / "sessions.sqlite3"
     connection = open_database(path)
     session_id = SessionId.new()
@@ -154,14 +168,24 @@ async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> No
     connection.close()
 
     rolled_back = sqlite3.connect(path)
-    apply_migrations(rolled_back, MIGRATIONS[:28])
+    apply_migrations(rolled_back, MIGRATIONS[:29])
     row = rolled_back.execute(
         "SELECT session_id, profile_id, state FROM sessions WHERE session_id = ?",
         (str(session_id),),
     ).fetchone()
 
     assert row == (str(session_id), "cursor-agent", SessionState.RUNNING.value)
-    assert current_version(rolled_back) == 29, "the older build leaves the newer schema alone"
+    assert current_version(rolled_back) == 30, "the older build leaves the newer schema alone"
+    # Its own insert names no `exact` column and still lands, reading back as no claim.
+    rolled_back.execute(
+        "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+        " VALUES (?, 'completed', NULL, 'reported', '2026-12-26T09:00:00+00:00')",
+        (str(session_id),),
+    )
+    rolled_back.commit()
+    assert rolled_back.execute(
+        "SELECT exact FROM agent_activity WHERE session_id = ?", (str(session_id),)
+    ).fetchall() == [(None,)]
 
 
 async def test_a_value_this_build_does_not_know_reads_as_unverified(tmp_path) -> None:

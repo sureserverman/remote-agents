@@ -113,10 +113,11 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "by its own letter (Grok Build's `y`/`n`), anything but that dialog still asking",
     ),
     ("_confirmed_exit", "keys"): (
-        "idle",
+        "stoppable",
         "noticed",
-        "anything but an idle composer judged under the lock (Grok Build's `Ctrl+D`, never onto "
-        "a turn, a draft or a dialog); between keys, any screen without the exit notice",
+        "anything but an idle composer judged under the lock, or for an owner's stop a running "
+        "turn where the exit was measured ending it (Grok Build's `Ctrl+D`, never onto a draft "
+        "or a dialog); between keys, any screen without the exit notice",
     ),
     ("_answered_exit_tasks", "exit_tasks.keys"): (
         "asking",
@@ -133,6 +134,19 @@ _GUARDED: dict[tuple[str, str], tuple[str, str, str]] = {
         "own_stale_line",
         "own_stale_line",
         "a dialog, or a composer holding anything but this session's own earlier binding line",
+    ),
+    ("interrupt_turn", "(interrupt.key,)"): (
+        "running",
+        "running",
+        "anything but the marked turn the owner's Interrupt named, still running: a dialog, an "
+        "unread screen, another turn, and a draft where the key would delete it (one key, so "
+        "nothing is ever sent after the first)",
+    ),
+    ("press_when", "(key,)"): (
+        "still_shown",
+        "still_shown",
+        "anything but the permission card the owner was shown, whole and unchanged, as the agent's "
+        "own vertical reads it (one key, so nothing is ever sent after the first)",
     ),
     ("_interrupt_running_turn", "interrupt"): (
         "running",

@@ -19,14 +19,21 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.composition.limits_source import ConfigChoiceSetting
+from remote_agents.composition.limits_source import (
+    ConfigChoiceSetting,
+    ConfigRestartResumeSetting,
+    ConfigResumeSetting,
+)
 from remote_agents.config import (
+    AGY_LIMITS_SOURCES,
     CLAUDE_LIMITS_SOURCES,
     CURSOR_LIMITS_SOURCES,
+    DEFAULT_AGY_LIMITS_SOURCE,
     DEFAULT_CLAUDE_LIMITS_SOURCE,
     DEFAULT_CURSOR_LIMITS_SOURCE,
     DEFAULT_OPENCODE_LIMITS_SOURCE,
     OPENCODE_LIMITS_SOURCES,
+    ConfigError,
     read_limits_choice,
 )
 
@@ -57,10 +64,17 @@ def _opencode(path: Path) -> ConfigChoiceSetting:
     )
 
 
+def _agy(path: Path) -> ConfigChoiceSetting:
+    return ConfigChoiceSetting(
+        path, "agy_limits_source", AGY_LIMITS_SOURCES, DEFAULT_AGY_LIMITS_SOURCE
+    )
+
+
 _SWITCHES = [
     pytest.param(_claude, "claude_limits_source", "status-line", "usage-api", id="claude"),
     pytest.param(_cursor, "cursor_limits_source", "off", "usage-api", id="cursor"),
     pytest.param(_opencode, "opencode_limits_source", "off", "usage-api", id="opencode"),
+    pytest.param(_agy, "agy_limits_source", "off", "usage-command", id="agy"),
 ]
 
 
@@ -91,6 +105,23 @@ async def test_a_written_source_reads_back_through_the_config(tmp_path: Path) ->
         )
         == "usage-api"
     )
+
+
+async def _read_back(setting) -> str:
+    """What a Settings row gets: the value, or that the file cannot be read."""
+    try:
+        return str(await setting.read())
+    except ConfigError:
+        return "cannot be read"
+
+
+@pytest.mark.parametrize("make", [ConfigResumeSetting, ConfigRestartResumeSetting])
+async def test_a_resume_row_states_no_default_for_a_file_that_cannot_be_read(
+    tmp_path: Path, make
+) -> None:
+    path = _config(tmp_path, _CONFIG + "\nmistake = 1,\n")
+    assert await _read_back(make(path)) == "cannot be read"
+    assert await _read_back(make(tmp_path / "absent.toml")) == "True"
 
 
 async def test_writing_keeps_every_other_byte_of_the_owner_s_file(tmp_path: Path) -> None:
@@ -125,7 +156,7 @@ async def test_a_refused_write_is_not_an_exception_and_the_read_back_reports_it(
 
     await setting.write("usage-api")
 
-    assert await setting.read() != "usage-api", why
+    assert await _read_back(setting) in ("cannot be read", "status-line"), why
 
 
 async def test_a_missing_config_file_reads_as_the_default_and_refuses_the_write(
@@ -210,15 +241,22 @@ async def test_the_rollover_switch_defaults_off_and_round_trips_through_the_conf
     assert await setting.read() is False, "a hand-edit underneath is read on the next call"
 
 
-async def test_a_refused_rollover_write_is_not_an_exception(tmp_path: Path) -> None:
-    from remote_agents.composition.limits_source import ConfigRolloverSetting
+@pytest.mark.parametrize(
+    ("setting_for", "asked"),
+    [("ConfigRolloverSetting", True), ("ConfigEarlyResetSetting", "off")],
+)
+async def test_a_broken_file_is_not_told_by_the_default(tmp_path: Path, setting_for, asked) -> None:
+    """A row would draw the default as if the file said so (BL-192)."""
+    from remote_agents.composition import limits_source
 
     path = _config(tmp_path, "this is not toml [[[\n")
-    setting = ConfigRolloverSetting(path)
+    setting = getattr(limits_source, setting_for)(path)
 
-    await setting.write(True)
+    with pytest.raises(ConfigError, match="cannot read config.toml"):
+        await setting.write(asked)
+    with pytest.raises(ConfigError, match="cannot read config.toml"):
+        await setting.read()
 
-    assert await setting.read() is False
     assert path.read_text(encoding="utf-8") == "this is not toml [[[\n"
 
 
@@ -312,7 +350,7 @@ async def test_a_refused_opencode_write_is_not_an_exception_and_reads_back_off(
         await setting.write("usage-api")
         await setting.write("carrier-pigeon")
 
-        assert await setting.read() == "off"
+        assert await _read_back(setting) in ("cannot be read", "off")
         assert path.read_text(encoding="utf-8") == body
 
 
@@ -333,7 +371,7 @@ async def test_a_refused_cursor_write_is_not_an_exception_and_reads_back_off(
     await setting.write("usage-api")
     await setting.write("carrier-pigeon")
 
-    assert await setting.read() == "off", why
+    assert await _read_back(setting) in ("cannot be read", "off"), why
     assert path.read_text(encoding="utf-8") == body
 
 
@@ -371,12 +409,12 @@ async def test_a_refused_restart_resume_write_is_not_an_exception(tmp_path: Path
 @pytest.mark.parametrize(
     "shape", ["absent", "unreadable", "malformed", "unknown value", "not a table"]
 )
-async def test_every_switch_reads_its_default_from_a_file_that_does_not_answer(
+async def test_a_switch_no_file_states_is_its_default_and_one_nobody_can_read_is_not(
     tmp_path: Path, build, key: str, default: str, other: str, shape: str
 ) -> None:
-    """For each of the three keys, a file that cannot answer reads as that switch's default and
-    never raises: absent, unreadable, not TOML, naming a value outside the closed set, or with
-    `limits` not a table."""
+    """The default where the file is absent, names a value outside the closed set, or has no
+    `limits` table. A file that cannot be read may say the other value, so a row must not say
+    "off" for it (red if it does)."""
     path = tmp_path / "config.toml"
     if shape == "unreadable":
         path.write_bytes(b"\xff\xfe not utf-8")
@@ -386,32 +424,33 @@ async def test_every_switch_reads_its_default_from_a_file_that_does_not_answer(
         path.write_text(f'[limits]\n{key} = "from-a-later-version"\n', encoding="utf-8")
     elif shape == "not a table":
         path.write_text('limits = "flat"\n', encoding="utf-8")
-    assert await build(path).read() == default
+    unread = shape in ("unreadable", "malformed")
+    assert await _read_back(build(path)) == ("cannot be read" if unread else default)
 
 
 @pytest.mark.parametrize(("build", "key", "default", "other"), _SWITCHES)
 async def test_every_switch_writes_through_the_one_config_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build, key: str, default: str, other: str
 ) -> None:
-    """The write goes through `config.write_limits_key` under the switch's own key, and the
-    value reads back. Red if a second writer appears."""
+    """The write goes through `config.write_config_key` under the switch's own table and key, and
+    the value reads back. Red if a second writer appears."""
     from remote_agents import config
     from remote_agents.composition import limits_source
 
     calls: list[tuple] = []
-    real = config.write_limits_key
+    real = config.write_config_key
 
-    def spy(path, written_key, value):
-        calls.append((written_key, value))
-        return real(path, written_key, value)
+    def spy(path, table, written_key, value):
+        calls.append((table, written_key, value))
+        return real(path, table, written_key, value)
 
-    monkeypatch.setattr(limits_source, "write_limits_key", spy)
+    monkeypatch.setattr(limits_source, "write_config_key", spy)
     path = _config(tmp_path)
     setting = build(path)
 
     await setting.write(other)
 
-    assert calls == [(key, other)]
+    assert calls == [("limits", key, other)]
     assert await setting.read() == other
 
 
@@ -429,3 +468,30 @@ async def test_every_refused_write_leaves_the_read_back_unchanged(
 
     assert await setting.read() == default
     assert path.read_bytes() == before
+
+
+async def test_a_provider_accounts_switch_is_a_key_of_its_own_table(tmp_path: Path) -> None:
+    """The two tables never answer for each other (DEC-200)."""
+    path = _config(tmp_path)
+    account = ConfigChoiceSetting(
+        path, "some-account", ("off", "on"), "off", table="limit_accounts"
+    )
+    twin = ConfigChoiceSetting(path, "some-account", ("off", "on"), "off")
+
+    await account.write("on")
+
+    assert (await account.read(), await twin.read()) == ("on", "off")
+
+
+async def test_the_rollover_pass_and_its_rows_take_a_broken_file_for_off(tmp_path: Path) -> None:
+    """The Settings row says that it could not be read; what acts on the switch stays idle."""
+    from remote_agents.application.rollover_book import _switch_on
+    from remote_agents.composition.limits_source import ConfigRolloverSetting
+    from remote_agents.composition.service import _rollover_switch
+
+    path = _config(tmp_path, _CONFIG + "\n[rollover]\nauto_rollover = true\n")
+    setting = ConfigRolloverSetting(path)
+    assert await _rollover_switch(path)() is await _switch_on(setting) is True
+
+    path.write_text(path.read_text(encoding="utf-8") + "broken = = 1\n", encoding="utf-8")
+    assert await _rollover_switch(path)() is await _switch_on(setting) is False

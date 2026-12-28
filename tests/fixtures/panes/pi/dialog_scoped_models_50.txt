@@ -1,0 +1,40 @@
+ │                   │ editor                   │
+ ├───────────────────┼──────────────────────────┤
+ │ Ctrl+X            │ Copy last assistant      │
+ │                   │ message                  │
+ ├───────────────────┼──────────────────────────┤
+ │ Alt+Enter         │ Queue follow-up message  │
+ ├───────────────────┼──────────────────────────┤
+ │ Alt+Up            │ Restore queued messages  │
+ ├───────────────────┼──────────────────────────┤
+ │ Ctrl+V            │ Paste image or text from │
+ │                   │ clipboard                │
+ ├───────────────────┼──────────────────────────┤
+ │ /                 │ Slash commands           │
+ ├───────────────────┼──────────────────────────┤
+ │ !                 │ Run bash command         │
+ ├───────────────────┼──────────────────────────┤
+ │ !!                │ Run bash command         │
+ │                   │ (excluded from context)  │
+ └───────────────────┴──────────────────────────┘
+
+──────────────────────────────────────────────────
+
+──────────────────────────────────────────────────
+
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+
+>
+
+→ ✓ stand-in-model [stand-in]
+
+  Model Name: stand-in-model
+
+  Model catalogs refreshed.
+  Enter toggle · Ctrl+A all · Ctrl+X clear ·
+Ctrl+P provider · Alt+Up/Alt+Down reorder · Ctrl+S
+save · all enabled
+──────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)         stand-in-model

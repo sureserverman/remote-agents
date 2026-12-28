@@ -14,11 +14,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import http.client
 import json
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -29,6 +32,16 @@ Call = Callable[[str, str, Mapping[str, object] | None], Awaitable[tuple[int, ob
 
 #: A wedged server must cost a bounded call, not a hung surface.
 REQUEST_TIMEOUT_SECONDS = 5.0
+
+#: How long ending a conversation and its family may take before it is unconfirmed.
+END_TURN_SECONDS = 5.0
+
+#: How long nothing may run before a turn counts as ended.
+QUIET_SECONDS = 0.3
+
+#: When to interrupt again what still runs: a subagent's end wakes its parent, which may start
+#: a turn of its own.
+INTERRUPT_AGAIN_SECONDS = 1.0
 
 
 @dataclass
@@ -138,6 +151,38 @@ class OpenCodeApi:
         status, _ = await self._request("GET", f"/api/session/{conversation}")
         return status
 
+    async def permission_rules(self, conversation: str) -> tuple[int, list[object] | None]:
+        """This session's own permission rules, as (status, rules); None when it has none.
+
+        A 200 whose rules cannot be read is answered as status 0: "none" would be a claim.
+        """
+        status, document = await self._request("GET", f"/api/session/{conversation}")
+        if status != 200:
+            return status, None
+        data = document.get("data") if isinstance(document, Mapping) else None
+        rules = data.get("permissions") if isinstance(data, Mapping) else None
+        if not isinstance(data, Mapping) or not isinstance(rules, list | None):
+            return 0, None
+        return status, rules
+
+    async def create_session(
+        self, conversation: str, folder: Path, rules: list[dict[str, str]]
+    ) -> int:
+        """Create a session with its rules. An existing one is answered unchanged (measured)."""
+        status, _ = await self._request(
+            "POST",
+            "/api/session",
+            {"id": conversation, "location": {"directory": str(folder)}, "permissions": rules},
+        )
+        return status
+
+    async def set_permission_rules(self, conversation: str, rules: list[dict[str, str]]) -> int:
+        """Replace a session's rules. An empty list clears them; `null` changes nothing."""
+        status, _ = await self._request(
+            "PATCH", f"/api/session/{conversation}", {"permissions": rules}
+        )
+        return status
+
     async def pending_permissions(self, conversation: str) -> list[dict[str, Any]]:
         status, document = await self._request("GET", f"/api/session/{conversation}/permission")
         return _rows(status, document)
@@ -171,6 +216,52 @@ class OpenCodeApi:
         return (
             status == 200 and isinstance(document, Mapping) and document.get("interrupted") is True
         )
+
+    async def interrupt_family(
+        self,
+        conversation: str,
+        *,
+        deadline_seconds: float | None = None,
+        quiet_seconds: float | None = None,
+        interrupt_again_seconds: float | None = None,
+        require_confirmed_interrupts: bool = True,
+    ) -> int | None:
+        """Interrupt this conversation and every running descendant until nothing runs.
+
+        Returns how many conversations were ended, or None when that could not be confirmed
+        (the active map could not be read, or something was still running at the deadline).
+        A descendant's interruption wakes its parent, which may start another turn; the loop
+        interrupts whatever still runs until two quiet readings in a row.
+        """
+        deadline = time.monotonic() + (
+            END_TURN_SECONDS if deadline_seconds is None else deadline_seconds
+        )
+        quiet_after = QUIET_SECONDS if quiet_seconds is None else quiet_seconds
+        again_after = (
+            INTERRUPT_AGAIN_SECONDS if interrupt_again_seconds is None else interrupt_again_seconds
+        )
+        asked: dict[str, float] = {}
+        confirmed: set[str] = set()
+        unconfirmed: set[str] = set()
+        quiet = False
+        while True:
+            found = await self.at_work(conversation)
+            if found == () and quiet:
+                if require_confirmed_interrupts and unconfirmed:
+                    return None
+                return len(confirmed)
+            quiet = found == ()
+            for each in found or ():
+                if time.monotonic() - asked.get(each, float("-inf")) >= again_after:
+                    if await self.interrupt(each):
+                        confirmed.add(each)
+                        unconfirmed.discard(each)
+                    else:
+                        unconfirmed.add(each)
+                    asked[each] = time.monotonic()
+            if time.monotonic() >= deadline:
+                return None
+            await asyncio.sleep(quiet_after if quiet else 0.05)
 
     async def enqueue(self, conversation: str, text: str, *, token: str, delivery: str) -> bool:
         """Hold a message in this session's inbox (measured: 200 with the created item).
@@ -245,6 +336,42 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+#: What `GET /api/model` may answer with. 41 models were 30 KB on 2.6.4.
+_MAX_MODEL_BYTES = 4 * 1024 * 1024
+
+
+def model_windows_sync(
+    address: AgentServerAddress,
+    timeout: float,
+    get: Callable[[AgentServerAddress, str, float], tuple[int, object]] | None = None,
+) -> dict[tuple[str, str], int] | None:
+    """Each listed model's context window, by (provider, model). None when it cannot be read.
+
+    Measured on 2.6.4 (2026-12-21): `{"data": [{"id", "providerID", "limit": {"context"}, ...}]}`,
+    and an empty list for a moment after the server starts. A row also carries its provider's
+    settings, an `apiKey` among them, so only the ids and the window leave this function.
+    """
+    if get is None:
+        status, document = request_json_sync(
+            address, "/api/model", timeout, max_bytes=_MAX_MODEL_BYTES
+        )
+    else:
+        status, document = get(address, "/api/model", timeout)
+    rows = document.get("data") if isinstance(document, Mapping) else None
+    if status != 200 or not isinstance(rows, list):
+        return None
+    windows = {}
+    for row in rows:
+        limit = row.get("limit") if isinstance(row, Mapping) else None
+        window = limit.get("context") if isinstance(limit, Mapping) else None
+        if type(window) is not int or window < 1:
+            continue
+        provider, model = row.get("providerID"), row.get("id")
+        if isinstance(provider, str) and isinstance(model, str):
+            windows[provider, model] = window
+    return windows
+
+
 def request_json_sync(
     address: AgentServerAddress,
     path: str,
@@ -303,7 +430,8 @@ def request_sync(
     except urllib.error.HTTPError as error:
         with contextlib.closing(error):
             return error.code, None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        # An answer that is not HTTP, or stops short, is an `HTTPException` and no `OSError`.
         return 0, None
     return status, _parsed(raw)
 

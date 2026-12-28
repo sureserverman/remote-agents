@@ -44,10 +44,9 @@ class LimitsSourcePort(Protocol):
     """
 
     async def read(self) -> str:
-        """The source the file names right now, or the default for every way reading fails.
+        """The source the file names right now, or the default where it names none.
 
-        Never raises. A surface calls this to draw a row, and a row has one branch for a
-        reading and none for a traceback.
+        Raises where the file cannot be read: the row then says so, and states no value.
         """
         ...
 

@@ -5,3 +5,15 @@
 - [Session continuation](session-continuation.md) — WF-CONT-001 through WF-CONT-008: permission
   defaults, inherited snapshots, frozen project routing/adoption, folder recovery,
   finished-request cleanup, live permissions, note rollover and fresh same-folder sessions.
+- [Agent controls](agent-controls.md) — WF-CTRL-001 through WF-CTRL-003: an agent's permissions,
+  Interrupt, and a `/` command where the agent takes one.
+- [Answering a permission ask](ask-answers.md) — WF-ASK-001 through WF-ASK-003: from the bot, in the
+  pane, and with a stale button.
+- [Project sessions](project-sessions.md) — WF-PROJ-001 through WF-PROJ-004: what a project opens
+  on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
+- [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch
+  it on or off for this computer, and start sessions connected.
+- [Account limits](account-limits.md) — WF-LIM-001 through WF-LIM-003: switch an account's limits on or
+  off, read them, and give an account a key of your own.
+- [Settings](settings.md) — WF-SET-001: the five sections, what a row says before the press, and one
+  press that acts only on the value it showed.

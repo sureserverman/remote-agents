@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Mapping
 from dataclasses import replace
 
 from remote_agents.domain.profiles import PermissionPreset
@@ -28,6 +29,31 @@ def split_permission_entity(value: str) -> tuple[str, PermissionPreset | None]:
         return entity, PermissionPreset(preset)
     except ValueError:
         raise ValueError("unknown permission preset") from None
+
+
+def launch_picks(value: str) -> tuple[str, dict[str, PermissionPreset]]:
+    """The project of a launch entity and what was picked for each agent for this launch.
+
+    `picks_entity` writes it. A pick that names no agent, as 0.91.0's buttons hold, is dropped.
+    """
+    entity, own = split_permission_entity(value)
+    held, _, agent = entity.partition("|")
+    project, *others = held.split("+")
+    picks = {}
+    for other in others:
+        name, _, preset = other.partition("=")
+        picks[name] = PermissionPreset(preset)
+    picks.pop(agent, None)
+    if agent and own is not None:
+        picks[agent] = own
+    return project, picks
+
+
+def picks_entity(project: str, agent: str, picks: Mapping[str, PermissionPreset]) -> str:
+    """One agent's permission button: its own pick in the envelope, the others' beside the
+    project, so that choosing for one keeps what was chosen for another."""
+    others = "".join(f"+{name}={pick.value}" for name, pick in picks.items() if name != agent)
+    return permission_entity(f"{project}{others}|{agent}", picks.get(agent))
 
 
 class CallbackStateStore:

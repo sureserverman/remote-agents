@@ -23,9 +23,9 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
@@ -53,7 +53,7 @@ def _agent(tmp_path: Path) -> Path:
 
 class Rig:
     def __init__(self, tmp_path: Path) -> None:
-        self.socket = f"remote-agents-test-{uuid4().hex}"
+        self.socket = owned_socket()
         self.gateway = TmuxGateway(
             self.socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents"
         )

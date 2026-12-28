@@ -24,6 +24,7 @@ see `plan_trust_keys`.
 """
 
 import logging
+import re
 
 from remote_agents.domain.trust import TrustState
 from remote_agents.ports.provider_descriptor import TrustDialog
@@ -72,12 +73,22 @@ def classify_trust_capture(capture: str, dialog: TrustDialog) -> TrustState:
     "never asked", and inventing a third answer from an absence is the failure DEC-009 names
     for screens and which applies just as well to a classifier.
     """
+    capture = _unwrapped(capture, dialog)
     if dialog.identifies_by not in capture:
         return TrustState.UNKNOWN
+    if dialog.last_row is not None:
+        if re.search(rf"(?:\A|\n)(?:{dialog.last_row})\Z", capture.rstrip()) is None:
+            return TrustState.UNKNOWN
     asked_at = capture.rfind(dialog.question)
     if asked_at < 0:
         return TrustState.UNKNOWN
-    if capture.find(dialog.affirmative, asked_at) < 0:
+    if dialog.whole_rows:
+        rows = capture[asked_at:].splitlines()
+        if not _rows_of(rows, dialog, dialog.affirmative) or not _rows_of(
+            rows, dialog, dialog.negative
+        ):
+            return TrustState.UNKNOWN
+    elif capture.find(dialog.affirmative, asked_at) < 0:
         return TrustState.UNKNOWN
     return TrustState.AWAITING
 
@@ -120,7 +131,10 @@ def plan_trust_keys(
     """
     if classify_trust_capture(capture, dialog) is not TrustState.AWAITING:
         return None
+    capture = _unwrapped(capture, dialog)
     lines = capture[capture.rfind(dialog.question) :].splitlines()
+    if dialog.whole_rows:
+        return _whole_row_keys(lines, dialog, accept=accept)
     block = _option_block(lines, dialog.affirmative)
     if block is None:
         return None
@@ -184,6 +198,42 @@ def trust_cursor_on(capture: str, dialog: TrustDialog, *, accept: bool = True) -
     if dialog.answer_keys is not None:
         return keys is not None
     return keys == (TRUST_CONFIRM_KEY,)
+
+
+def _unwrapped(capture: str, dialog: TrustDialog) -> str:
+    """The capture with each of the dialog's own phrases on one row, however narrow the pane.
+
+    An agent breaks a long row at a word: Antigravity's question at 41 columns, and its first answer
+    at 24. An answer put back on its one row is one step for the cursor again. A blank row or a
+    border between two words is no such break.
+    """
+    for phrase in (dialog.identifies_by, dialog.question, dialog.affirmative, dialog.negative):
+        words = (re.escape(word) for word in phrase.split(" "))
+        capture = re.sub(r"(?: |[ \t]*\n[ \t]*)".join(words), lambda _, p=phrase: p, capture)
+    return capture
+
+
+def _rows_of(rows: list[str], dialog: TrustDialog, answer: str) -> list[str]:
+    """The rows that hold `answer` and nothing else, the dialog's mark aside."""
+    return [row for row in rows if row.strip().removeprefix(dialog.cursor).strip() == answer]
+
+
+def _whole_row_keys(
+    rows: list[str], dialog: TrustDialog, *, accept: bool
+) -> tuple[str, ...] | None:
+    """The one key that answers a `TrustDialog.whole_rows` dialog, or None.
+
+    The *yes* key takes whatever row is marked, so it is planned only where the one mark drawn is
+    on the one *yes* row. The *no* key answers wherever the mark is.
+    """
+    if dialog.answer_keys is None:
+        return None
+    if not accept:
+        return (dialog.answer_keys[1],)
+    marked = [row for row in rows if row.strip().startswith(dialog.cursor)]
+    if len(marked) != 1 or _rows_of(rows, dialog, dialog.affirmative) != marked:
+        return None
+    return (dialog.answer_keys[0],)
 
 
 def _option_block(lines: list[str], affirmative: str) -> list[str] | None:

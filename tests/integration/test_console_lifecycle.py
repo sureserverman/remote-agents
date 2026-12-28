@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from backends import SessionUseCaseDouble, backend_for
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -267,12 +268,11 @@ async def test_kill_console_removes_the_console_and_leaves_a_managed_session_run
     string the argv-level test stubs.
     """
     import subprocess
-    from uuid import uuid4
 
     from remote_agents.adapters.tmux.gateway import TmuxGateway
     from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
-    socket = f"remote-agents-test-close-{uuid4().hex}"
+    socket = owned_socket("close")
     session_id = SessionId.new()
     managed = f"ra-{session_id}"
 

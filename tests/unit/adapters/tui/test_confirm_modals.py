@@ -35,13 +35,16 @@ guessed.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for
 from stop_results import a_clean_stop, a_verified_force_stop
+from textual import events
+from textual.screen import ModalScreen
 from textual.widgets import OptionList
 from textual.worker import Worker, WorkerFailed
 from tui_feedback import announcements
@@ -50,11 +53,16 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
-from remote_agents.adapters.tui.model import _CANCEL
+from remote_agents.adapters.tui.model import _BACK, _CANCEL
 from remote_agents.adapters.tui.screens import ALL_CONFIRMS
+from remote_agents.adapters.tui.screens import confirm as confirm_module
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     ForceConfirmModal,
+    HostPairingCodeModal,
+    HostRemoteControlDirectionModal,
+    OpenCodePairingActionModal,
+    OpenCodePairingLinkModal,
 )
 from remote_agents.application.commands import ForceStopCommand, RemoteControlCommand
 from remote_agents.application.profiles import ProfileAvailability
@@ -72,6 +80,8 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.remote_control import RemoteControlState
+from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
+from remote_agents.ports.host_remote_control import PairingCode
 
 #: The catalogue's name is deliberately **not** the record's project slug below.
 #:
@@ -883,3 +893,77 @@ def _drawn_text(app: RemoteAgentsTui) -> str:
         parts.extend(static.render_line(row).text for row in range(max(static.size.height, 0)))
     parts.append(str(app.sub_title))
     return " ".join(parts)
+
+
+#: Every dialog of the console, by how it is raised.
+_DIALOGS: dict[type[ModalScreen], Callable[[], ModalScreen]] = {
+    ConfirmScreen: lambda: ConfirmScreen("Stop it?", "Stop"),
+    ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
+    HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
+        CODEX_HOST, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+    ),
+    OpenCodePairingActionModal: lambda: OpenCodePairingActionModal(
+        PairingReading(PairingState.SERVING, remote_route=False), ()
+    ),
+    OpenCodePairingLinkModal: lambda: OpenCodePairingLinkModal(
+        PairingLink("http://127.0.0.1:49374/auth/connect/a-token"), remote=False
+    ),
+    HostPairingCodeModal: lambda: HostPairingCodeModal(
+        PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),
+        CODEX_HOST.title,
+    ),
+}
+
+
+def test_every_dialog_is_arranged_for_the_burst() -> None:
+    declared = {
+        member
+        for _name, member in inspect.getmembers(confirm_module, inspect.isclass)
+        if issubclass(member, ModalScreen)
+        and member.__module__ == confirm_module.__name__
+        and not member.__name__.startswith("_")
+    }
+    assert declared == set(_DIALOGS)
+
+
+@pytest.mark.parametrize("dialog", _DIALOGS, ids=lambda cls: cls.__name__)
+async def test_a_burst_of_keys_closes_a_dialog_and_nothing_beneath_it(dialog) -> None:
+    """Four Enters in one read, each handed to the dialog before the first has closed it."""
+    app = RemoteAgentsTui(_context(_Launcher()))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.show_sessions()
+        await pilot.pause()
+        await app.show_detail(str(_SESSION_ID))
+        await pilot.pause()
+        answers: list[object] = []
+        app.push_screen(_DIALOGS[dialog](), answers.append)
+        await pilot.pause()
+        beneath = app.screen_stack[:-1]
+        choices = app.screen.query("#choices")
+        for _ in range(4):
+            if choices:
+                rows = choices.first(OptionList)
+                rows.post_message(OptionList.OptionSelected(rows, rows.get_option_at_index(0), 0))
+            else:
+                app.screen.post_message(events.Key("enter", "\r"))
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen_stack == beneath
+        assert len(answers) == 1
+
+
+async def test_a_burst_on_the_back_row_goes_back_once() -> None:
+    app = RemoteAgentsTui(_context(_Launcher()))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.show_sessions()
+        await pilot.pause()
+        await app.show_detail(str(_SESSION_ID))
+        await pilot.pause()
+        beneath = app.screen_stack[:-1]
+        rows = app.screen.query_one("#choices", OptionList)
+        back = rows.get_option_index(_BACK)
+        for _ in range(3):
+            rows.post_message(OptionList.OptionSelected(rows, rows.get_option_at_index(back), back))
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen_stack == beneath

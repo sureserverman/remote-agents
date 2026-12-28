@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 from backends import backend_for
 from fake_telegram import FakeChat
+from fake_tmux import FakeTerminal
 from opencode_parity import EvidenceWriter, cli_version, measured_controls
 from opencode_roster import put_on_roster
 
@@ -43,7 +44,6 @@ from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.notifications import activity_text
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tmux.profiles import build_launch_profile, build_resume_profile
 from remote_agents.adapters.tui.screens.feed import feed_rows
 from remote_agents.application.activity import drain_activity

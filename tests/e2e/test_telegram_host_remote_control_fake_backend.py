@@ -9,7 +9,13 @@ call to a reply method can fail on.
 
 from __future__ import annotations
 
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    CODEX_HOST,
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    codex_host,
+)
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -20,7 +26,6 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
@@ -48,7 +53,9 @@ def _boundary(control: object | None) -> PrivateBotBoundary:
     return build_private_bot(
         7,
         11,
-        backend=backend_for(sessions=_NoSessions(), limits=_one_limit, host_remote_control=control),
+        backend=backend_for(
+            sessions=_NoSessions(), limits=_one_limit, host_remote_controls=codex_host(control)
+        ),
     )
 
 
@@ -119,8 +126,8 @@ async def test_the_sessions_screen_reports_this_machine_beneath_the_plan_limits(
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
     text = chat.content_messages[0].text
-    assert f"{HOST_REMOTE_CONTROL_TITLE} · on (Paisleys-Blender)" in text, text
-    assert text.index("Limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
+    assert f"{CODEX_HOST.title} · on (Paisleys-Blender)" in text, text
+    assert text.index("Limits") < text.index(CODEX_HOST.title)
 
 
 async def test_help_names_the_host_toggle_only_where_this_composition_wired_one() -> None:
@@ -130,8 +137,8 @@ async def test_help_names_the_host_toggle_only_where_this_composition_wired_one(
     await wired.help_command(wired_chat.message_update("/help"), None)
     await bare.help_command(bare_chat.message_update("/help"), None)
 
-    assert HOST_REMOTE_CONTROL_TITLE in wired_chat.content_messages[0].text
-    assert HOST_REMOTE_CONTROL_TITLE not in bare_chat.content_messages[0].text
+    assert CODEX_HOST.title in wired_chat.content_messages[0].text
+    assert CODEX_HOST.title not in bare_chat.content_messages[0].text
 
 
 async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> None:

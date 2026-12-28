@@ -153,6 +153,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "profiles",
         # DEC-039: deliberately not host-following, unlike the bot's.
         "attach_argv",
+        # What each provider calls itself, for the limits rows (0.88.1): a fact, not a
+        # capability. The root folds it from the descriptors, as it does for the bot.
+        "names",
         # A parameter of `backend.capture`, not a capability of its own.
         "capture_redactions",
         # Added by the 2026-09-17 plan's Task 1.1 (BL-097), and listed here because this test
@@ -179,7 +182,6 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "console_displayed_session",
         "console_toggle_panes",
         "pane_idle",
-        "waiting_reason",
         # The console capabilities (DEC-040), wired only under console hosting.
         "open_in_console",
         "console_sync",
@@ -267,15 +269,17 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "permission_failures",
         # Sub-plan1 adds the shared launch permission Settings capability.
         "permission_presets",
-        # Each provider's declared limits switch with its port (pluggable-frontends Sub-plan 2,
+        # The read both surfaces draw their limits rows from, beside `limits` (DEC-200).
+        "account_limits",
+        # Each account's declared limits switch with its port (pluggable-frontends Sub-plan 2,
         # ARCH-10), replacing the three named switches. It is on the **backend** rather than
         # on the surface -- unlike `preferences_path` two paragraphs up -- because both
         # surfaces render a row per entry. Putting it on the context would have made the phone
         # unable to reach the settings it has most reason to want, since each decides whether
         # this service reads a credential and calls out.
-        "limits_sources",
+        "limit_accounts",
         # Limit-lifecycle sub-plan 2 Task 3.2: the resume switch, drawn as a Settings row on
-        # both surfaces for `limits_sources`' reason.
+        # both surfaces for `limit_accounts`' reason.
         "resume_after_limit",
         # 2026-10-18: whether an early limits reset is told and for how long, a Settings row on
         # both surfaces for `resume_after_limit`'s reason -- it decides what this service does.
@@ -295,6 +299,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "sessions",
         "projects",
         "conversations",
+        # A project's history leaves out what its open sessions hold (project-first 1.4).
+        "conversation_of",
         "catalogue",
         "refresh_catalogue",
         "profiles",
@@ -311,6 +317,10 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # one, and the distinction is the point: `capture` sat here before both surfaces drew
         # on it too.
         "usage",
+        # What one session's pane asks the owner now: both surfaces word its row by it.
+        "waiting_reason",
+        # Whether an agent's turns go unreported here (Pi, Stage 3): both surfaces' rows say so.
+        "activity_unreported",
         # One session's git summary (BL-117), shared for `usage`'s reason: a fact about a
         # session, the same whichever surface asks, and both render it -- the bot as a detail
         # fact and a row mark, the terminal as a detail row and a row mark.
@@ -336,13 +346,14 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "limits",
         # The first capability whose subject is neither a session nor a project but the
         # *machine*: Codex's Remote Control is a property of the shared app-server daemon
-        # this host runs. It sits here for the reason `limits` does -- the fact is the same
-        # fact whichever session is open, or none -- and it reaches the surfaces from the
-        # provider registry, so a host whose providers declare no host-level toggle carries
-        # a `None` both surfaces read as "unavailable" (DEC-061/067).
-        "host_remote_control",
+        # this host runs, and more than one agent may declare one. It sits here for the
+        # reason `limits` does -- the fact is the same fact whichever session is open, or
+        # none -- and it reaches the surfaces from the provider registry, so a host whose
+        # providers declare no host-level toggle carries an empty mapping, and both surfaces
+        # draw no row (DEC-061/067).
+        "host_remote_controls",
         # Its sibling, and the pair is worth reading together because the difference is easy to
-        # miss: `host_remote_control` asks a live daemon what is true *now*, while this reads an
+        # miss: `host_remote_controls` asks a live daemon what is true *now*, while this reads an
         # intention out of a file that decides what happens *next* time. Both are about the
         # machine rather than a session, which is why both are here; neither can answer for the
         # other, which is why there are two. Unenrolling Codex's daemon says nothing about

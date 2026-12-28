@@ -120,6 +120,7 @@ import os
 import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1218,16 +1219,33 @@ def _stat(path: Path) -> tuple[int, int, int]:
 
 def _owner_fingerprint() -> dict[str, tuple[int, int]]:
     """Size and mtime of the owner's registers the planning skills know (the project registry
-    and the vault's Portfolio roll-ups), and of every root report in the owner's activity
-    directory, which the Claude pane's verb would write under the owner's `HOME`. A file absent
-    on this host is simply not listed."""
+    and the vault's Portfolio roll-ups), and of every root report a drill could write under the
+    owner's `HOME`: one naming a folder in a temporary tree, where every drill's repository is
+    made. A root report naming one of the owner's own projects is a live session's, not this
+    drill's. Recorded paths and temporary trees are compared resolved, so `/var/folders` and
+    `/private/var/folders` (or a `TMPDIR` set beside `/tmp`) still match. Only a regular file of
+    at most 4096 bytes is read. A file absent on this host is simply not listed.
+
+    Was: every root report in the owner's activity directory. Another live session on this host
+    records its project's root there while a drill runs, and failed a drill that wrote nothing
+    (2026-12-26, OD-10, Rule wrong-check)."""
     watched = [Path.home() / ".claude" / "projects-registry.yaml"]
     portfolio = Path(os.environ.get("REMOTE_AGENTS_LIVE_VAULT", "/mnt/vault")) / "Portfolio"
     if portfolio.is_dir():
         watched.extend(sorted(portfolio.glob("*.md")))
     with contextlib.suppress(Exception):
         roots = ProductionPaths.for_home(Path.home()).activity_directory / "roots"
-        watched.extend(sorted(roots.iterdir()))
+        temporary = (Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve())
+        for path in sorted(roots.iterdir()):
+            try:
+                details = path.lstat()
+                if not stat.S_ISREG(details.st_mode) or details.st_size > 4096:
+                    continue
+                recorded = Path(os.fsdecode(path.read_bytes()).strip()).resolve()
+            except (OSError, ValueError):
+                continue
+            if any(recorded.is_relative_to(root) for root in temporary):
+                watched.append(path)
     return {
         str(path): (path.stat().st_size, path.stat().st_mtime_ns)
         for path in watched
@@ -1851,6 +1869,7 @@ async def test_native_destination_adoption_waits_for_trust_and_preserves_saved_p
                 print(f"BL-144 rollouts kept at {kept}")
                 print("BL-144 applier steps:", *applier_tries, sep="\n  ")
             retire_codex_home(codex_home)
+        shutil.rmtree(tmux_directory, ignore_errors=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2316,11 +2335,12 @@ async def _collect_folder_native(native, checks, prompt_attempts, record, *, all
     await checks.run("folder.prepare", prepare)
     # These are independent of catalogue discovery and native startup.
     await checks.run(
-        "settings.write", lambda: harness.backend.permission_presets.set(PermissionPreset.ASK)
+        "settings.write",
+        lambda: harness.backend.permission_presets.set(ProfileId("codex"), PermissionPreset.ASK),
     )
     await checks.run(
         "settings.read",
-        harness.backend.permission_presets.read,
+        lambda: harness.backend.permission_presets.read(ProfileId("codex")),
         expect=lambda value: value is PermissionPreset.ASK,
     )
     launched = await checks.run(

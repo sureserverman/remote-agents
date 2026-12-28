@@ -63,11 +63,11 @@ if TYPE_CHECKING:
         HostPairingService,
         HostRemoteControlService,
     )
+    from remote_agents.application.limit_accounts import LimitAccountSetting
     from remote_agents.application.pane_reconnect import PaneReconnect
     from remote_agents.application.permission_apply import PermissionFailureWatch
     from remote_agents.application.project_admin import ProjectCreationService
     from remote_agents.application.provider_settings import (
-        LimitsSourceSetting,
         RemoteControlDefaultSetting,
     )
     from remote_agents.application.rollover_book import RolloverBook
@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from remote_agents.application.services import SessionService
     from remote_agents.application.thread_binding import UnboundWatch
     from remote_agents.ports.early_reset_setting import EarlyResetSettingPort
+    from remote_agents.ports.limit_account import AccountId, AccountLimits
     from remote_agents.ports.restart_resume_setting import RestartResumeSettingPort
     from remote_agents.ports.resume_setting import ResumeSettingPort
     from remote_agents.ports.rollover_setting import RolloverSettingPort
@@ -143,6 +144,10 @@ class Backend:
     conversations: ConversationService | None = None
     """Resume catalogue and resolution, or None on a host that offers no resume."""
 
+    conversation_of: Callable[[SessionId], str | None] | None = None
+    """The provider conversation a session is in now: the one its agent's hook last named, else
+    the one it was bound to, else None. A project's history leaves these out: they are open."""
+
     catalogue: tuple[CatalogProject, ...] = ()
     """The catalogue snapshot this process started with."""
 
@@ -169,10 +174,9 @@ class Backend:
     at once — why a profile is blocked, and why no version is being shown — and the local
     surface's old type read any reason as blocking, so a version probe that merely timed out
     took it down. `ProfileAvailability` splits that field, and each surface reads the part it
-    means: the local surface's launch list reads `blocked_reason` alone, and the bot's resume
-    list — the one row anywhere that renders a reason without distinguishing the two cases —
-    reads `any_reason`. The bot's launch list renders no reason at all, filtering on
-    `available`. DEC-043 — the decision is shared, the sentence stays the surface's.
+    means: the local surface's launch list reads `blocked_reason` alone, and the bot's renders no
+    reason at all, filtering on `available`. DEC-043 — the decision is shared, the sentence stays
+    the surface's.
     """
 
     capture: Callable[[SessionId], Awaitable[str]] | None = None
@@ -195,6 +199,12 @@ class Backend:
     means this session's conversation could not be matched — that is an answer, and the bot
     renders it as one.
     """
+
+    waiting_reason: Callable[[SessionId], Awaitable[str | None]] | None = None
+    """What one session's pane asks the owner now, or `None` for no question.
+
+    Read off the live pane, so an answered question is gone at the next read. A host that wired
+    no reader leaves a session that asks reading `running`."""
 
     git_summary: Callable[[SessionId], Awaitable[SessionGit | None]] | None = None
     """Read one session's git state live, for its detail line and row token (BL-117).
@@ -223,11 +233,17 @@ class Backend:
     tail read, and neither frontend may block its event loop on the disk during a render.
     """
 
+    account_limits: Callable[[], Awaitable[tuple[AccountLimits, ...]]] | None = None
+    """Read every account's limits, keyed by account: what a surface draws (DEC-200).
+
+    `limits` above stays keyed by profile, for the limit stops and lifts of an agent's own plan.
+    """
+
     close_usage_readers: Callable[[], Awaitable[None]] | None = None
     """Reclaim what the usage readers hold open — today, Codex's `app-server` child.
 
     A declared capability rather than something a surface discovers, for the reason
-    `host_remote_control`'s close is reached through a field: a host may wire readers that
+    `host_remote_controls`' close is reached through a field: a host may wire readers that
     own nothing, and both surfaces must be able to see that they did. Each surface calls it
     on its own way out — the service in the `finally` that reclaims the host control, the
     terminal as its app unmounts — bounded there, because an unbounded await on the way out
@@ -246,6 +262,11 @@ class Backend:
     """`[rollover] mark_at`: each profile's context percentage at which a running row is marked
     `context N% - roll over?` (BL-119), as the config states it. Both surfaces read it here, so
     they mark the same rows; empty marks none.
+    """
+
+    activity_unreported: Callable[[ProfileId], bool] | None = None
+    """Whether nothing reports what a session of this profile does, because the agent's settings
+    hold none of this project's hooks. Both surfaces ask it per row; `None` marks no row.
     """
 
     forget_usage_records: Callable[[], Awaitable[None]] | None = None
@@ -271,35 +292,27 @@ class Backend:
     session it serves; it is a second subject of the same kind as the host toggle above and is
     deliberately a field of its own rather than a second owner of that one, which refuses two.
     """
-    host_remote_control: HostRemoteControlService | None = None
-    """The one host-level action (`application.host_remote_control.HostRemoteControlService`).
+    host_remote_controls: Mapping[ProfileId, HostRemoteControlService] = field(default_factory=dict)
+    """Each provider's per-computer Remote Control as its vertical declares it, keyed by profile
+    id in registry order (DEC-167).
 
-    Wired from whichever provider descriptor declares `remote_control`, and `None` when none
-    does. The twelfth field, and the first whose subject is the *machine* rather than a
-    session or a project: every capability above answers a question about something this
-    process manages, and this one answers a question about the computer it is running on.
-
-    Optional for the reason the rest are, and with a sharper consequence: a host whose
-    providers publish no host-level toggle renders "unavailable" from `is None`, and that
-    branch has to stay reachable or the honest answer becomes unrepresentable (DEC-061/067).
-
+    The subject is the *machine*, not a session or a project. More than one agent may own a
+    switch, each its own. Empty is a host whose providers declare none: a surface draws no row.
     """
 
-    limits_sources: Mapping[ProfileId, LimitsSourceSetting] = field(default_factory=dict)
-    """Each provider's limits switch as its vertical declares it, with the port over its
-    value, keyed by profile id in registry order (ARCH-10).
+    limit_accounts: Mapping[AccountId, LimitAccountSetting] = field(default_factory=dict)
+    """Each account whose limits are shown, in the order it is drawn, with its switch and the
+    port over its value where it has one (DEC-200).
 
-    Both Settings screens draw one row per entry, so a provider that declares a switch gets
-    its row on both surfaces with no frontend edit. Empty, not `None`, is a host that wired
-    none: a surface draws no rows rather than an unavailable one, because no provider has a
-    switch to be unavailable.
+    Both Settings screens draw one row per account with a switch, so a new one gets its row on
+    both surfaces with no frontend edit. Empty, not `None`, is a host that wired none.
     """
 
     remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting] = field(
         default_factory=dict
     )
     """Each provider's stored Remote Control default, with its row's title and the port over
-    it, keyed by profile id in registry order (ARCH-10). Claude's alone today."""
+    it, keyed by profile id in registry order (ARCH-10). Claude and Antigravity today."""
 
     resume_after_limit: ResumeSettingPort | None = None
     """Whether a limit-stopped session is sent one nudge after its lift, a `ports.resume_setting`.

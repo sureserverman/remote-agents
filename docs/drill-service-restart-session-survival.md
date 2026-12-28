@@ -137,7 +137,8 @@ Write it up as `docs/acceptance-<ISO date>-service-restart-survival.md`, followi
 of `docs/acceptance-2026-08-11-agent-activity.md`: a provenance block (date, release commit,
 this drill), a status blockquote saying **who performed which steps and how each confirmation
 arrived**, the step-1 output in fenced blocks, and a per-step checkbox carrying **a real reading
-each** — the actual pids, not "as expected".
+each** — the actual pids, not "as expected". Name the file in the runbook or in the code it
+supports: a test refuses a record nothing points at.
 
 The standard is the one that document set when it corrected a transcribed byte count by
 reproducing the drill. A step you did not perform is marked unperformed, not folded into a

@@ -1,0 +1,47 @@
+{
+  "event": {
+    "type": "agent_end",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "hi"
+          }
+        ],
+        "timestamp": 1798035138544
+      },
+      {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "error",
+        "timestamp": 1798035138554,
+        "errorMessage": "Connection error."
+      }
+    ]
+  },
+  "context": {
+    "session_id": "01a2a33e-e313-737d-ac71-04825e6c888b",
+    "mode": "tui",
+    "idle": false,
+    "aborted": false
+  }
+}

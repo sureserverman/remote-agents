@@ -48,17 +48,19 @@ from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 #: `test_the_selector_literal_for_cursor_limits_source_is_in_the_closed_set`.
 USAGE_API = "usage-api"
 
-#: Cursor's limits switch as both Settings screens draw it (ARCH-10, DEC-122). Named for the
-#: provider and not "source": Cursor has one place its limits can be read from, so the choice is
-#: whether to read at all. Off is the default, so its label is the short one. One press turns it
-#: on and asks nothing (DEC-169), so the on label says what the removed question did: the local
-#: login it reads, the server it calls, and the Grok step once that login is unusable (DEC-160).
+#: This provider's limits switch as both Settings screens draw it (ARCH-10, DEC-122). Named for
+#: the program the owner runs, Grok, and not "source": the choice is whether to read at all. Off
+#: is the default, so its label is the short one. One press turns it on and asks nothing
+#: (DEC-169), so the on label says what the removed question did: the local login it reads, the
+#: server it calls, and the Grok step once that login is unusable (DEC-160).
 LIMITS_SOURCE = LimitsSourceSpec(
-    title="Cursor limits",
+    title="Grok limits",
+    row="Grok",
     labels={
         "off": "off",
         USAGE_API: "on (reads your Cursor login, calls Cursor; then Grok's usage command)",
     },
+    short={"off": "off", USAGE_API: "on"},
     cycle=("off", USAGE_API),
     config_key="cursor_limits_source",
     default="off",
@@ -104,8 +106,8 @@ class CursorLimitsSource:
     def limits(self) -> AgentLimits:
         try:
             chosen = self._read_switch()
-        except Exception:  # noqa: BLE001 -- a switch that cannot be read is off, never a screen down
-            chosen = None
+        except Exception:  # noqa: BLE001 -- nothing is asked, and "off" would state what nobody read
+            return AgentLimits(self.limits_profile, absence=LimitsAbsence.UNREADABLE)
         if isinstance(chosen, str) and chosen == USAGE_API:
             answer = self._api.limits()
             if self._fallback is None or answer.note is not LimitsNote.SIGN_IN:

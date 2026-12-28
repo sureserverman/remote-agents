@@ -91,6 +91,7 @@ KIND_WORDS = {
     ActivityKind.LIMIT_REACHED: "usage limit",
     ActivityKind.OUTPUT_LIMIT: "output limit",
     ActivityKind.NEEDS_ANSWER: "needs answer",
+    ActivityKind.MODEL_CHANGED: "new model",
 }
 """Two words a kind, in a column of their own, after a glyph that says the same thing.
 

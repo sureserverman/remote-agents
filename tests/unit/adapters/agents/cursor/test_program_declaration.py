@@ -1,32 +1,41 @@
-"""The second program `cursor-agent` runs is declared in its vertical (BL-154, ARCH-02).
+"""The one program a `cursor-agent` pane must be verified to run is declared in its vertical.
 
-Before this, the fact that one profile id names two programs sat in four shared layers: the
-domain's `GENERATIONAL_PROFILES` and `PROFILE_LAUNCH_TOKENS`, the binder, the runtime and the
-registry, plus `"grok"` added by name to the hook command's choices. Now the cursor descriptor
-declares its programs (`ProviderDescriptor.programs`), the registry folds every declaration
-into one `ProgramTable`, and the shared layers read that table.
+The `cursor-agent` alias is Grok Build, and nothing else is driven under it. The alias can still
+be repointed under a live pane, so the profile declares the program its panes are read for
+(`ProviderDescriptor.program`), the registry folds the declaration into one `ProgramTable`, and
+the shared layers read that table: a pane whose process is not that program is unverified and
+gets no keys (DEC-177).
 
-Two things are pinned here. Every key, label and token a `cursor-agent` pane got at v0.85.1
-is unchanged. And a fake fifth descriptor declaring a second program is treated as
-two-program by the registry, the binder and the runtime, with no edit outside the fake.
+Two things are pinned here: what `cursor-agent` declares, and that a fake fifth descriptor
+declaring a program is treated the same by the registry, the binder and the runtime, with no
+edit outside the fake (DEC-122).
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from dataclasses import replace
+from pathlib import Path
 
-from remote_agents.adapters.agents.cursor.grok_screens import GROK_COMPOSER, GROK_TRUST_DIALOG
+import pytest
+
+import remote_agents.adapters.tmux.profiles as tmux_profiles
+from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.cursor.grok_screens import (
+    GROK_ADOPT_TEMPLATE,
+    GROK_COMPOSER,
+    GROK_SCREEN_CHECK,
+    GROK_TRUST_DIALOG,
+)
 from remote_agents.adapters.agents.registry import (
     profile_composers,
     profile_trust_dialogs,
-    program_hook_names,
     program_table,
     provider_descriptors,
 )
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
-from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS, HOOK_PROVIDERS
 from remote_agents.application.cli_generations import GenerationBinder
 from remote_agents.domain.cli_generation import (
     CliGeneration,
@@ -35,10 +44,12 @@ from remote_agents.domain.cli_generation import (
     declared_programs,
 )
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.ports.provider_descriptor import DeclaredProgram, ProfilePrograms
+from remote_agents.domain.profiles import closed_profiles
+from remote_agents.ports.provider_descriptor import VerifiedProgram
 from remote_agents.ports.terminal import TerminalObservation
 
 _CURSOR = ProfileId("cursor-agent")
+_GROK = CliGeneration("grok")
 
 
 def _cursor():
@@ -48,63 +59,61 @@ def _cursor():
 # --- the declaration --------------------------------------------------------------------
 
 
-def test_the_cursor_descriptor_declares_its_second_program() -> None:
-    programs = _cursor().programs
-    assert programs is not None
-    assert (programs.own, programs.own_label, programs.launches) == ("cursor", "Cursor", "grok")
-    (grok,) = programs.others
-    assert (grok.name, grok.label, grok.hook) == ("grok", "Grok", "grok")
-    assert grok.screens.composer is GROK_COMPOSER
-    assert grok.screens.trust_dialog is GROK_TRUST_DIALOG
-    assert grok.screens.limit_screen is None
+def test_the_cursor_agent_descriptor_is_grok_s_alone() -> None:
+    descriptor = _cursor()
+    assert descriptor.name == "Grok"
+    assert descriptor.composer is GROK_COMPOSER
+    assert descriptor.trust_dialog is GROK_TRUST_DIALOG
+    assert descriptor.screen_check is GROK_SCREEN_CHECK
+    assert descriptor.adopt_template == GROK_ADOPT_TEMPLATE
+    assert (descriptor.hooks, descriptor.activity) == ("grok", HOOK_LICENCE)
+    assert descriptor.limit_screen is None, "Grok's exhaustion screen is unmeasured (BL-112)"
+    assert descriptor.program is not None
+    assert (descriptor.program.name, descriptor.program.label) == ("grok", "Grok Build")
 
 
-def test_every_other_profile_declares_one_program() -> None:
-    assert {str(d.profile_id) for d in provider_descriptors() if d.programs is not None} == {
+def test_grok_s_exit_is_the_profile_s_own() -> None:
+    (cursor,) = [p for p in closed_profiles() if p.profile_id == _CURSOR]
+    assert cursor.graceful_keys == ("C-d", "C-d")
+
+
+def test_every_other_profile_is_read_by_its_id_alone() -> None:
+    assert {str(d.profile_id) for d in provider_descriptors() if d.program is not None} == {
         "cursor-agent"
     }
 
 
-# --- what cursor-agent panes got at v0.85.1, unchanged ------------------------------------
-
-
-def test_every_key_label_and_token_is_unchanged() -> None:
+def test_every_key_label_and_token_follows_the_verified_program() -> None:
     table = program_table()
-    cursor, grok = CliGeneration("cursor"), CliGeneration("grok")
-    assert table.runs_several(_CURSOR)
-    assert table.controls_key(_CURSOR, cursor) == "cursor-agent"
-    assert table.controls_key(_CURSOR, grok) == "cursor-agent@grok"
+    assert table.verifies(_CURSOR)
+    assert table.controls_key(_CURSOR, _GROK) == "cursor-agent"
     assert table.controls_key(_CURSOR, None) is None
-    assert table.controls_keys(_CURSOR) == ("cursor-agent", "cursor-agent@grok")
     assert table.generation_label(_CURSOR, None) == "unverified"
-    assert table.generation_label(_CURSOR, grok) is None
-    assert table.generation_label(_CURSOR, cursor) is None
+    assert table.generation_label(_CURSOR, _GROK) is None
     assert table.launch_token(_CURSOR) == "grok"
-    assert (agent_token(cursor), agent_token(grok), agent_token(None)) == ("cursor", "grok", None)
+    assert (agent_token(_GROK), agent_token(None)) == ("grok", None)
     for one in ("claude", "codex", "opencode"):
         profile = ProfileId(one)
-        assert not table.runs_several(profile)
+        assert not table.verifies(profile)
         assert table.controls_key(profile, None) == one
-        assert table.controls_keys(profile) == (one,)
         assert table.generation_label(profile, None) is None
         assert table.launch_token(profile) == one
 
 
-def test_a_stored_reading_no_program_declares_reads_as_unverified() -> None:
+@pytest.mark.parametrize("stored", ["cursor", "vim"])
+def test_a_stored_reading_the_profile_does_not_declare_reads_as_unverified(stored) -> None:
+    """`cursor` is what a session of before 0.89.0 may have stored: no key, never Grok's."""
     table = program_table()
-    assert table.knows(_CURSOR, CliGeneration("grok"))
-    assert not table.knows(_CURSOR, CliGeneration("vim"))
-    assert table.controls_key(_CURSOR, CliGeneration("vim")) is None
+    assert table.knows(_CURSOR, _GROK)
+    assert not table.knows(_CURSOR, CliGeneration(stored))
+    assert table.controls_key(_CURSOR, CliGeneration(stored)) is None
 
 
-def test_grok_is_read_with_its_own_screens_under_its_key() -> None:
-    assert profile_composers()["cursor-agent@grok"].composer is GROK_COMPOSER
-    assert profile_trust_dialogs()["cursor-agent@grok"] is GROK_TRUST_DIALOG
-
-
-def test_the_hook_command_still_takes_grok() -> None:
-    assert "grok" in HOOK_COMMAND_PROVIDERS
-    assert set(HOOK_COMMAND_PROVIDERS) == {*HOOK_PROVIDERS, *program_hook_names()}
+def test_the_profile_s_screens_are_read_under_its_own_id() -> None:
+    composers, dialogs = profile_composers(), profile_trust_dialogs()
+    assert composers["cursor-agent"].composer is GROK_COMPOSER
+    assert dialogs["cursor-agent"] is GROK_TRUST_DIALOG
+    assert not [key for key in (*composers, *dialogs) if "@" in key]
 
 
 def test_the_test_session_declares_the_production_table() -> None:
@@ -118,29 +127,21 @@ _FAKE = ProfileId("fake")
 
 def _with_fake():
     base = next(d for d in provider_descriptors() if d.profile_id == ProfileId("codex"))
-    other = replace(base, name="Fake Two")
     fake = replace(
         base,
         profile_id=_FAKE,
         name="Fake",
-        programs=ProfilePrograms(
-            own="one",
-            own_label="One",
-            others=(DeclaredProgram(name="two", label="Two", screens=other, hook="fake-two"),),
-            launches="two",
-        ),
+        program=VerifiedProgram(name="one", label="One", version_line=r"one \d"),
     )
     return (*provider_descriptors(), fake)
 
 
-def test_the_registry_reads_a_fake_second_program() -> None:
-    built = _with_fake()
-    table = program_table(built)
-    assert table.runs_several(_FAKE)
-    assert table.controls_keys(_FAKE) == ("fake", "fake@two")
-    assert table.launch_token(_FAKE) == "two"
-    assert profile_composers(built)["fake@two"].name == "Fake Two"
-    assert "fake-two" in program_hook_names(built)
+def test_the_registry_reads_a_fake_program() -> None:
+    table = program_table(_with_fake())
+    assert table.verifies(_FAKE)
+    assert table.launch_token(_FAKE) == "one"
+    assert table.controls_key(_FAKE, CliGeneration("one")) == "fake"
+    assert table.controls_key(_FAKE, _GROK) is None, "another profile's program"
 
 
 class _Store:
@@ -155,44 +156,29 @@ class _Store:
         return self.bound.get(session_id)
 
 
-def test_the_binder_reads_a_fake_two_program_profile() -> None:
-    store = _Store()
-    session = SessionId("s-fake")
-
-    async def pid(_session):
-        return 42
-
-    binder = GenerationBinder(
-        store,
-        pid,
-        lambda _pid: CliGeneration("two"),
-        programs=program_table(_with_fake()),
-    )
-    asyncio.run(
-        binder.recover(
-            [TerminalObservation(session_id=session, live=True, preserved=False, profile_id=_FAKE)]
-        )
-    )
-    assert store.bound == {session: "two"}
-
-
-def test_the_binder_leaves_a_one_program_profile_alone() -> None:
+def _bound(profile: ProfileId, read: str) -> dict[SessionId, CliGeneration]:
     store = _Store()
 
     async def pid(_session):
         return 42
 
     binder = GenerationBinder(
-        store, pid, lambda _pid: CliGeneration("two"), programs=program_table(_with_fake())
+        store, pid, lambda _pid: CliGeneration(read), programs=program_table(_with_fake())
     )
     observation = TerminalObservation(
-        session_id=SessionId("s-codex"), live=True, preserved=False, profile_id=ProfileId("codex")
+        session_id=SessionId("s-one"), live=True, preserved=False, profile_id=profile
     )
     asyncio.run(binder.recover([observation]))
-    assert store.bound == {}
+    return store.bound
 
 
-def test_the_runtime_keys_a_fake_two_program_pane_by_its_program() -> None:
+def test_the_binder_binds_only_the_program_the_profile_declares() -> None:
+    assert _bound(_FAKE, "one") == {SessionId("s-one"): "one"}
+    assert _bound(_FAKE, "grok") == {}
+    assert _bound(ProfileId("codex"), "one") == {}, "a profile that declares none is not read"
+
+
+def test_the_runtime_gives_a_fake_pane_no_key_until_it_is_verified() -> None:
     built = _with_fake()
 
     def terminal(generation: CliGeneration | None) -> TmuxTerminal:
@@ -211,37 +197,27 @@ def test_the_runtime_keys_a_fake_two_program_pane_by_its_program() -> None:
         )
 
     session = SessionId("s-fake")
-    key = asyncio.run(terminal(CliGeneration("two"))._controls_key(session, _FAKE))
-    assert key == "fake@two"
     assert asyncio.run(terminal(CliGeneration("one"))._controls_key(session, _FAKE)) == "fake"
+    assert asyncio.run(terminal(CliGeneration("two"))._controls_key(session, _FAKE)) is None
     assert asyncio.run(terminal(None)._controls_key(session, _FAKE)) is None
 
 
-def test_an_empty_table_is_one_program_everywhere() -> None:
+def test_an_empty_table_verifies_nothing() -> None:
     table = ProgramTable()
-    assert not table.runs_several(_CURSOR)
-    assert table.controls_keys(_CURSOR) == ("cursor-agent",)
+    assert not table.verifies(_CURSOR)
+    assert table.controls_key(_CURSOR, None) == "cursor-agent"
 
 
-def test_grok_s_launch_facts_are_declared_here_and_read_from_the_table() -> None:
-    """Stage 1's goal: a provider author finds everything about the second program in
-    `adapters/agents/cursor/`. Grok's readiness banner and its launch variable used to sit in
-    `adapters/tmux/profiles.py` (Stage 1 review, I4)."""
-    import ast
-    from pathlib import Path
-
-    import remote_agents.adapters.tmux.profiles as tmux_profiles
-
+def test_grok_s_launch_variable_is_declared_here_and_read_from_the_table() -> None:
+    """A provider author finds it in `adapters/agents/cursor/`, not in the tmux adapter."""
     table = program_table()
 
     assert dict(table.launch_environment("cursor-agent")) == {"GROK_CLAUDE_HOOKS_ENABLED": "0"}
-    assert table.other_banners("cursor-agent") == ("Grok Build",)
     assert dict(table.launch_environment("claude")) == {}
-    assert table.other_banners("claude") == ()
     tree = ast.parse(Path(tmux_profiles.__file__).read_text(encoding="utf-8"))
     literals = {
         node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    assert not {"Grok Build", "GROK_CLAUDE_HOOKS_ENABLED"} & literals
+    assert "GROK_CLAUDE_HOOKS_ENABLED" not in literals

@@ -1,0 +1,40 @@
+   Antigravity CLI Changelog
+
+  The terminal-first surface to interact with Antigravity agents. Stay in your flow without
+  context switching.
+
+  1.6.3
+
+  • Added /diff to --remote-agent sessions, showing All Changes for remote Git repositories and
+  Per Turn diffs without waking a stopped environment (Commit Tree is hidden). Custom status line
+  scripts in --remote-agent sessions now also receive the remote workspace's vcs field (for Git
+  repositories) instead of checking the local directory.
+  • Improved automatic conversation titles in local interactive sessions to use short sentence-
+  case summaries in your message's language (previously title case), and to fall back to another
+  model on capacity errors or timeouts when one is available. Opening messages that are only
+  greetings, brief pleasantries, or a single non-code word without attachments are skipped and
+  stay untitled unless renamed.
+  • Improved error messages when a model is unavailable for your account or license, a TLS
+  certificate check fails, or a request times out, instead of showing a generic error.
+  Unavailable-model errors now stop without retrying, and print mode marks timeouts as retryable
+  and TLS certificate or unavailable-model errors as non-retryable.
+  • Improved Agent View digests to show the turn's latest error message in the Error row when
+  available, replacing turn failed or appearing after a step- or token-limit reason.
+  • Fixed a startup race where --dangerously-skip-permissions could override already-loaded admin
+  controls or a later admin policy refresh could clear --sandbox. In --remote-agent sessions, the
+  remote permission preset now takes precedence over both flags right away.
+  • Fixed the selection shifting in quota and credit limit recovery menus when AI credit or
+  upgrade options finish loading, so pressing Enter stays on the option you picked (such as Switch
+  model or Not now) instead of turning on Use AI credits or opening an upgrade or credits link.
+  • Fixed agent replies sometimes disappearing from the transcript when a tool call followed a
+  thinking step and reply, merging them into the previous tool group.
+  • Fixed pressing Tab to amend when rejecting a file-edit or file-creation approval erasing
+  inline comments kept from its expanded diff. The amend box now grows up to 5 rows and scrolls
+  while Enter still submits, and stale approval prompt state no longer carries over when the
+  prompt changes.
+  • Fixed /resume being hidden behind an incoming tool approval or agent question while still
+  capturing your keys, which made the prompt look frozen; /resume now stays visible and scrollable
+  (1–36 of 5576 lines)
+
+  ↑/↓ Navigate · esc Cancel
+                                                                                Gemini Helium · high

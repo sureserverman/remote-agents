@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
@@ -70,7 +71,7 @@ async def test_a_launched_pane_carries_its_identity_wherever_it_is_hosted(
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
 
     session_id = SessionId.new()
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner, intent_directory=tmp_path / "intents")
     base = ("tmux", "-L", socket)

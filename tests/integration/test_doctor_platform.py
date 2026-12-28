@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agent_set import AGENT_IDS
 
 from remote_agents.adapters.agents.registry import (
     default_settings_path,
@@ -38,6 +39,7 @@ class _DoctorPaths:
         self.config_path = config_path
         self.home = config_path.parent
         self.environment_path = config_path.parent / "telegram.env"
+        self.account_keys_path = config_path.parent / "account-keys.json"
         self.environment_path.write_text(
             "REMOTE_AGENTS_TELEGRAM_BOT_TOKEN=test-token\n"
             "REMOTE_AGENTS_OWNER_USER_ID=7\n"
@@ -88,6 +90,10 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     )
     monkeypatch.setattr("remote_agents.bootstrap._command_succeeds", _fake_command_succeeds)
     monkeypatch.setattr("remote_agents.bootstrap._supervisor_for_host", lambda: supervisor)
+    # Each reading runs the agent's real program (`test_doctor_remote_control.py` covers them).
+    monkeypatch.setattr(
+        "remote_agents.bootstrap._remote_control_lines", lambda _paths: {"example": "off"}
+    )
     monkeypatch.setattr(
         "remote_agents.bootstrap._telegram_credentials_are_private", lambda _paths: True
     )
@@ -102,15 +108,11 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     monkeypatch.setattr("remote_agents.composition.backend.build_catalogue", lambda *_a, **_k: ())
     monkeypatch.setattr(
         "remote_agents.bootstrap.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     monkeypatch.setattr(
         "remote_agents.composition.tui.probe_profiles",
-        lambda *_a, **_k: tuple(
-            _compatibility(name) for name in ("claude", "codex", "opencode", "cursor-agent")
-        ),
+        lambda *_a, **_k: tuple(_compatibility(name) for name in AGENT_IDS),
     )
     return invoked
 
@@ -654,6 +656,67 @@ def test_doctor_reports_the_grok_hook_independently_of_delivery(
     assert json.loads(capsys.readouterr().out)["grok_hook"] == expected
 
 
+def test_doctor_prints_each_remote_control_beside_the_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    assert main(["doctor", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["remote_control"] == {"example": "off"}
+    assert report["healthy"] is True and "remote_control" not in report["components"]
+
+
+def test_doctor_prints_a_hooks_line_for_every_agent_beside_the_verdict(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    assert main(["doctor", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report["hooks"]) == {"claude", "codex", "cursor-agent", "opencode", "pi", "agy"}
+    assert report["hooks"]["codex"].startswith("missing (run remote-agents install-agent-hooks")
+    assert report["healthy"] is True and "hooks" not in report["components"]
+
+
+@pytest.mark.parametrize(
+    ("stated", "expected"),
+    [(None, "off"), ("off", "off"), ("on", "on (calls provider.invalid)"), ("later", "off")],
+)
+def test_doctor_reports_each_provider_account_with_what_its_value_reads_and_calls(
+    tmp_path, monkeypatch, capsys, stated, expected
+) -> None:
+    """Off the accounts' registry, so a new account costs no edit here (DEC-200)."""
+    from remote_agents.adapters.accounts import registry
+    from remote_agents.ports.limit_account import AccountDescriptor, AccountId, RowLayout
+    from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+
+    words = {"off": "off", "on": "on (calls provider.invalid)"}
+    switch = LimitsSourceSpec(
+        title="Stand In limits",
+        row="Stand In",
+        labels=words,
+        short={"off": "off", "on": "on"},
+        cycle=("off", "on"),
+        config_key="stand-in",
+        default="off",
+        report=words,
+    )
+    account = AccountDescriptor(
+        AccountId("stand-in"), "Stand In", RowLayout.WINDOWS, switch, ("x",), lambda _sources: None
+    )
+    monkeypatch.setattr(registry, "account_descriptors", lambda: (account,))
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    if stated is not None:
+        config = tmp_path / "config.toml"
+        config.write_text(f'{config.read_text()}\n[limit_accounts]\nstand-in = "{stated}"\n')
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["limit_accounts.stand-in"] == f"{expected} · no key found"
+    assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
+    assert report["healthy"] is True
+
+
 def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doctor(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -668,7 +731,9 @@ def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doct
 
     fourth = LimitsSourceSpec(
         title="Fourth limits",
+        row="Fourth",
         labels={"off": "Off", "on": "On"},
+        short={"off": "off", "on": "on"},
         cycle=("off", "on"),
         config_key="fourth_limits_source",
         default="off",

@@ -13,7 +13,7 @@ from stop_results import a_clean_stop, a_stop_that_did_not_take
 from textual.widgets import Input, OptionList
 from tui_feedback import announcements, status
 from tui_filter import settle_filter
-from tui_positions import position
+from tui_positions import position, press_until_asked
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -126,9 +126,9 @@ class _Creator:
 
 def _context(launcher: _Listing) -> TuiContext:
     return TuiContext(
-        waiting_reason=AsyncMock(return_value=None),
         pane_idle=AsyncMock(return_value=True),
         backend=backend_for(
+            waiting_reason=AsyncMock(return_value=None),
             sessions=launcher,  # type: ignore[arg-type]
             projects=_Creator(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_EXISTING,),
@@ -165,7 +165,7 @@ def test_the_existing_bindings_keep_their_behavior() -> None:
 
 @pytest.mark.parametrize(
     "step_setup",
-    ["projects", "chooser", "profiles", "areas"],
+    ["projects", "project", "profiles", "areas"],
 )
 async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> None:
     """Ctrl+S reaches the sessions list from every position the launch wizard has.
@@ -174,8 +174,8 @@ async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> 
     green throughout.** `"profiles"` walked one `choose` and stopped — which reached the agent
     list when it was written, and stopped doing so the day the Launch-or-Resume chooser was
     inserted between them (DEC-033). `"review"` walked a second `choose("claude")` on top,
-    which is not a row the chooser offers, so it did nothing at all: both cases sat on
-    `PROJECT_CHOOSER`, testing it twice under two wrong names while the agent list — the
+    which is not a row that position offers, so it did nothing at all: both cases sat on
+    `PROJECT_SESSIONS`, testing it twice under two wrong names while the agent list — the
     position with the most bindings of the three — went untested.
 
     Neither was caused by removing the review position; the collapse predates it, and removing
@@ -188,13 +188,13 @@ async def test_the_sessions_flow_opens_from_any_wizard_step(step_setup: str) -> 
     app = RemoteAgentsTui(_context(launcher))
     expected = {
         "projects": "DASHBOARD",
-        "chooser": "PROJECT_CHOOSER",
+        "project": "PROJECT_SESSIONS",
         "profiles": "PROFILES",
         "areas": "AREAS",
     }[step_setup]
 
     async with app.run_test() as pilot:
-        if step_setup in {"chooser", "profiles"}:
+        if step_setup in {"project", "profiles"}:
             await app.screen.choose("opaque-existing")
             await pilot.pause()
         if step_setup == "profiles":
@@ -961,7 +961,7 @@ async def test_f9_asks_for_force_from_the_receiving_pane_and_escape_dismisses_it
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         assert isinstance(app.screen, ForceConfirmModal), "force did not ask before killing"
@@ -1113,7 +1113,7 @@ async def test_f9_on_a_session_detail_asks_about_that_detail_s_own_session() -> 
         await app.push_screen(SessionDetailScreen(str(subject.session_id)))
         await pilot.pause()
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
 
         asked = position(app)
@@ -1208,7 +1208,7 @@ async def test_an_aborted_force_stop_leaves_the_projects_filter_exactly_as_the_o
         await settle_filter(pilot)
         typed = app.screen.query_one("#filter", Input).value
 
-        await pilot.press("f9")
+        await press_until_asked(app, "f9")
         await pilot.pause()
         asked = isinstance(app.screen, ForceConfirmModal)
 

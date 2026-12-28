@@ -1,0 +1,40 @@
+    [38;5;107m[48;5;113m▀[38;5;71m[48;5;72m▀[38;5;72m[48;5;68m▀[38;5;67m[49m▀[38;5;103m▀[38;5;98m[48;5;68m▀[38;5;97m[48;5;62m▀[38;5;132m[48;5;97m▀
+[39m[49m   [38;5;78m▄[48;5;74m▀[38;5;73m▀[39m[49m    [38;5;68m[48;5;69m▀▀[49m▄[39m
+  [38;5;75m▄[38;5;79m[48;5;75m▀[38;5;75m[49m▀[39m      [38;5;69m▀[48;5;69m▀[49m▄[39m
+
+  [1m[94mAntigravity CLI 1.6.3[0m
+  [90msomeonexx@example.com (Antigravity Starter Quota
+[39m  [90mGemini Helium (High)[39m
+  [90m/tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+───────────────────────────────────────────────[39m
+[1m[34m> Run this exact shell command and nothing else:[0m
+[1m[34m  cp hello.txt copy-of-hello.txt && ls -la[0m
+[1m[34m  --time-style=long-iso . && echo[0m
+[1m[34m  finished-with-the-copy[0m
+
+[33m⚠ Sign-in update needed[39m
+[1m[34m  ⎿  [0m[37mYour sign-in is missing permissions that are[39m
+     [37mnow required, so some requests may fail. Run[39m
+     [37m/logout to sign in again.[39m
+
+[33m●[39m [1m[33mRan[0m [37m(cp hello.txt copy...)[39m [37m(ctrl+o to expand)[39m
+
+[1m[33mCommand[0m
+[90m──────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m
+[37m   cp hello.txt copy-of-hello.txt && ls -la[39m
+[37m--time-style=long-iso . && echo[39m
+[37mfinished-with-the-copy[39m
+
+[1mRun this command?[0m
+[94m> 1. Yes, run command[39m
+  2. Yes, and always allow in this conversation
+for commands that start with 'cp'
+  3. Yes, and always allow for commands that start
+with 'cp' (Persist to settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mtab[0m[90m Amend · [1m[94mctrl+g[0m[90m edit/expand co
+esc to cancel[39m         [33m⚑ 1 needs you[2m[39m · alt+[ agents

@@ -7,6 +7,7 @@ import io
 import logging
 import signal
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from html import escape
@@ -17,7 +18,6 @@ from telegram import (
     BotCommand,
     BotCommandScopeChat,
     CopyTextButton,
-    ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     LinkPreviewOptions,
@@ -25,7 +25,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import RetryAfter, TelegramError
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import (
     ApplicationBuilder,
     CallbackQueryHandler,
@@ -35,6 +35,7 @@ from telegram.ext import (
     filters,
 )
 
+from remote_agents.adapters.telegram.ask_notice import NOTICE_ANSWERS
 from remote_agents.adapters.telegram.binding_notifications import BindingNotifier
 from remote_agents.adapters.telegram.callbacks import (
     CallbackStateStore,
@@ -44,7 +45,11 @@ from remote_agents.adapters.telegram.inspection import inspect_capture
 from remote_agents.adapters.telegram.labels import _MESSAGE_EMOJI
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
-from remote_agents.adapters.telegram.launch_resume import LaunchResumeScreens
+from remote_agents.adapters.telegram.launch_resume import (
+    LaunchResumeScreens,
+    ProjectListPlace,
+    as_drawn_now,
+)
 from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
@@ -89,7 +94,6 @@ from remote_agents.application.errors import (
     SessionNotFoundError,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_COPY_HINT,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
@@ -97,6 +101,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_TITLE,
     PairCommand,
     PairingAction,
+    first_profile,
     opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
@@ -131,6 +136,7 @@ from remote_agents.application.session_views import (
     session_row,
     session_row_parts,
     unnamed_projects,
+    waiting_sessions,
     with_project_names,
 )
 from remote_agents.config import TelegramSecrets
@@ -144,6 +150,7 @@ from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
 from remote_agents.ports.host_pairing import PairingFailure
+from remote_agents.ports.limit_account import AccountId
 from remote_agents.ports.message_relay import (
     MessageRelay,
     RelayOutcome,
@@ -169,89 +176,67 @@ _BOT_DESCRIPTION = "Private control for curated local agent sessions."
 _BOT_SHORT_DESCRIPTION = "Private local agent-session control"
 _LOG = logging.getLogger(__name__)
 _OWNER_COMMANDS = (
-    BotCommand("launch", "Launch a curated agent"),
-    BotCommand("resume", "Resume a saved conversation"),
+    BotCommand("projects", "Open a project and its sessions"),
     BotCommand("sessions", "View managed sessions"),
     BotCommand("limits", "View account usage and banked resets"),
     BotCommand("settings", "Configure this machine and future sessions"),
     BotCommand("help", "Show available actions"),
 )
 """Settings is always a destination. Its root explains which controls this host provides."""
-_HOST_REMOTE_COMMAND = BotCommand("remote", HOST_REMOTE_CONTROL_TITLE)
-"""The one command this bot lists conditionally, named by `application` rather than here.
+_HOST_REMOTE_COMMAND = "remote"
+"""The one command this bot lists conditionally, described by the switch it opens.
 
-The description is the shared title and not a literal, for the reason the direction labels
-are shared: an owner who already knows the pane toggle would read a bare "Remote Control" as
-that one, and the two must not be able to drift apart in this file (DEC-007).
+The description is the switch's declared title and not a literal: an owner who already knows the
+pane toggle would read a bare "Remote Control" as that one.
 
-Conditional because `/resume`'s asymmetry does not apply. Resume is listed on every host and
-answers "unavailable" where it is not wired, which is a sentence rather than a dead end; this
-one is offered only where a provider declared the capability, because a host with no `codex`
-has no relay to enrol with, and an entry whose only possible answer is no is worse than none.
+Offered only where a provider declared the capability: an entry whose only possible answer is no
+is worse than none.
 """
 
 
 def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
     """The command menu this composition should publish, given what it actually wired."""
-    if backend.host_remote_control is None:
+    opened = first_profile(backend.host_remote_controls)
+    if opened is None:
         return _OWNER_COMMANDS
-    return _OWNER_COMMANDS + (_HOST_REMOTE_COMMAND,)
+    title = backend.host_remote_controls[opened].spec.title
+    return _OWNER_COMMANDS + (BotCommand(_HOST_REMOTE_COMMAND, title),)
 
 
 _GUIDED_TEXT_ENTRY = {
-    "launch.search": (
-        "Reply with a project name. Send Cancel or Back to leave this step.",
-        "Project name",
-    ),
-    "resume.search": (
-        "Reply with a project name. Send Cancel or Back to leave this step.",
-        "Project name",
-    ),
-    "project.name": (
-        "Reply with the new project name. Send Cancel or Back to leave this step.",
-        "New project name",
-    ),
+    "projects.search": "Reply with a project name. Send Cancel or Back to leave this step.",
+    "launch.search": "Reply with a project name. Send Cancel or Back to leave this step.",
+    "resume.search": "Reply with a project name. Send Cancel or Back to leave this step.",
+    "project.name": "Reply with the new project name. Send Cancel or Back to leave this step.",
     "session.rename": (
-        "Reply with a name for this session. Send Skip to clear it, or Cancel to leave it.",
-        "Session name",
+        "Reply with a name for this session. Send Skip to clear it, or Cancel to leave it."
     ),
     "session.message": (
-        "Reply with the message to type into this session. Send Cancel or Back to leave it.",
-        "Message",
+        "Reply with the message to type into this session. Send Cancel or Back to leave it."
     ),
     "session.form.type": (
-        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered.",
-        "Your answer",
+        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered."
     ),
     "session.queue.replace": (
         "Reply with the message that should replace the queued one. Send Cancel or Back to "
-        "leave it queued.",
-        "Replacement message",
+        "leave it queued."
     ),
     "schedule.time": (
-        "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step.",
-        "HH:MM",
+        "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step."
     ),
     "schedule.message": (
         "Reply with the message to type when the session starts. Send Cancel or Back to leave "
-        "this step.",
-        "Message",
+        "this step."
     ),
 }
-_ENTRY_INSTRUCTIONS = {
-    "launch.search": "Reply below with a project name.",
-    "resume.search": "Reply below with a project name.",
-    "project.name": "Reply below with the new project name.",
-    "session.rename": "Reply below with a name for this session.",
-    "session.message": "Reply below with the message to type into this session.",
-    "session.form.type": "Reply below with your answer for this question.",
-    "session.queue.replace": "Reply below with the replacement message.",
-    "schedule.time": "Reply below with a time.",
-    "schedule.message": "Reply below with the message to type when the session starts.",
-}
-_SEARCH_ACTIONS = {"launch.search": "launch", "resume.search": "resume"}
+"""What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
+because Telegram keeps one reply markup per chat and any other one takes the navigation
+keyboard's place."""
+#: The last two are what a search opened before 0.90.0 is stored as.
+_SEARCH_ACTIONS = frozenset({"projects.search", "launch.search", "resume.search"})
 _TEXT_ENTRY_ACTIONS = frozenset(
     {
+        "projects.search",
         "launch.search",
         "resume.search",
         "project.area",
@@ -263,12 +248,15 @@ _TEXT_ENTRY_ACTIONS = frozenset(
         "schedule.message",
     }
 )
-"""The actions that open a guided step, and so the only ones that may leave a box open."""
+"""The actions that open a guided step, and so the only ones that leave an open one alone."""
 
 
 #: Older standing trust questions share action names with the menu. Resolve their carrier
 #: against the durable trust question before adopting an otherwise unknown screen.
 _TRUST_MESSAGE_ACTIONS = frozenset({"session.trust", "session.decline", "session.detail"})
+
+#: The actions that draw a project's screen.
+_PROJECT_READS = frozenset({"projects.show", "projects.older", "projects.newer"})
 
 _PENDING_NOTICES = {
     "graceful": "Stopping the session — waiting for the agent to exit…",
@@ -304,10 +292,12 @@ _PENDING_NOTICES = {
     "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
     # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
+    # A project's screen asks every agent for its sessions and waits up to five seconds for one.
+    **dict.fromkeys(_PROJECT_READS, "Reading the project's sessions…"),
 }
 """The actions that make the owner wait, and what to show them while they do.
 
-Each of these reaches a terminal and then polls it: a launch waits for its profile's
+All but a project's screen reach a terminal and then poll it: a launch waits for its profile's
 readiness marker, a graceful stop waits for the pane to exit, and both are bounded by the
 same startup timeout — twenty seconds in the deployed composition. Everything absent from
 this table answers from the store or from one tmux call, fast enough that a notice would
@@ -534,6 +524,7 @@ class PrivateBotBoundary:
     #: about no session and so has nothing to stay on screen for.
     _pairing_message: int | None = None
     _project_views: dict[str, tuple[CatalogProject, ...]] = field(default_factory=dict)
+    _project_place: ProjectListPlace = field(default_factory=ProjectListPlace)
     _catalogue_gap_read_at: float | None = None
     """When this process last re-read the catalogue because a session named an unknown project.
 
@@ -652,14 +643,14 @@ class PrivateBotBoundary:
         The read itself, and the ranking it applies, are `_reread_catalogue`'s — this is that
         read plus the one thing only a picker-open wants, below.
 
-        Called when a picker **opens** — `launch.open`, `resume.open`, `/launch` — and not on
-        a timer. `self.catalogue` is read by those two screens and by search, so re-reading it
+        Called when the list of projects **opens** — `projects.open`, `/projects` — and not on
+        a timer. `self.catalogue` is read by that screen and by search, so re-reading it
         where it is about to be rendered makes it fresh exactly when that matters, at a moment
         the owner is already waiting for a screen to draw. Before this it was refreshed only by
         `nav.refresh` and by the end of project creation, which left one real gap: a project
         created outside the bot stayed invisible until the owner thought to press Refresh.
 
-        Deliberately not called from `launch.page` or `resume.page`. Paging must not re-read —
+        Deliberately not called from `projects.page`. Paging must not re-read —
         this clears `_project_views` and re-ranks, so a refresh under a thumb would reshuffle
         the list being paged through. Opening is the boundary where a new order is expected.
         """
@@ -670,7 +661,7 @@ class PrivateBotBoundary:
         # the harm; `_close_catalogue_gap` re-reads on a path that is not a picker at all, and
         # would do exactly that harm if it cleared these too. A remembered view is a snapshot
         # of a message already sent, and a row in one that has since left the catalogue is
-        # caught where it is pressed -- `_resume_profiles_reply` checks membership before it
+        # caught where it is pressed -- `project_sessions` checks membership before it
         # offers anything.
         self._project_views.clear()
 
@@ -680,11 +671,10 @@ class PrivateBotBoundary:
         The registry read and development-root walk run on a thread, so refreshing never
         stalls unrelated Telegram interactions or tmux polling.
 
-        The recency ranking is applied **here**, once, rather than in either picker. Launch,
-        Resume and search all render `self.catalogue` -- the two pickers share
-        `_projects_reply` and search filters the same tuple -- so ordering it at the source
-        reaches all three without a ranking call per rendered row, and without either picker
-        knowing that a ranking exists. It is also why a session launched during the run
+        The recency ranking is applied **here**, once, rather than in the picker. The list
+        and its search both render `self.catalogue`, so ordering it at the source reaches both
+        without a ranking call per rendered row, and without the picker knowing that a ranking
+        exists. It is also why a session launched during the run
         changes the next render's order: the usage read happens on the refresh that follows it.
 
         Separated from `refresh_catalogue` so that the two things that want a fresh catalogue
@@ -706,10 +696,10 @@ class PrivateBotBoundary:
         """Re-read the catalogue when a session names a project this snapshot never had.
 
         **The same hole the console's sessions pane had, one surface over.** `self.catalogue`
-        is refreshed when a *picker* opens -- `launch.open`, `resume.open`, `/launch` -- and
+        is refreshed when the *list of projects* opens -- `projects.open`, `/projects` -- and
         the sessions list is not a picker. So a project registered while this service was
         running, whose sessions were launched from the local surface, rendered in Telegram as
-        the raw 24-character opaque id until the owner happened to open Launch. Milder than
+        the raw 24-character opaque id until the owner happened to open Projects. Milder than
         the pane's version, which could never recover at all, and the same defect.
 
         The gap test and the retry bound are `application/session_views`', shared with the
@@ -783,9 +773,7 @@ class PrivateBotBoundary:
         it, and a second check here would be a branch no test could ever reach.
         """
         bot = message.get_bot()
-        await self.view.ensure_keyboard(
-            bot, can_resume=self.backend.conversations is not None, restore=restore
-        )
+        await self.view.ensure_keyboard(bot, restore=restore)
         await self.view.render(bot, arguments, screen=self._take_drawing_screen())
         await self._release_attachment(bot, None)
         await self._release_pairing_code(bot)
@@ -810,7 +798,13 @@ class PrivateBotBoundary:
             await self._navigate(message, value)
             return
         reply = getattr(message, "reply_to_message", None)
-        if reply and entry and reply.message_id != entry.input_message_id:
+        # A quoted answer is one when it quotes the question: the live view, or the input box a
+        # step opened by 0.88.0 still has. Quoting anything else is talking about something else.
+        if (
+            reply
+            and entry
+            and reply.message_id not in (self.view.anchor(), entry.input_message_id or None)
+        ):
             return
         if entry is None or entry.suspended:
             return
@@ -829,17 +823,11 @@ class PrivateBotBoundary:
             if not projects:
                 await self._ask_again(bot, entry, message, "No projects found. Try another name.")
                 return
-            # The search returns to the flow it was opened from, so a project picked here
-            # resumes a conversation rather than silently starting a fresh session.
             await self._finish_entry(
                 bot,
                 entry,
                 message,
-                _reply_arguments(
-                    self.launch_resume._projects_reply(
-                        projects, view_id="search", flow=_SEARCH_ACTIONS[entry.action]
-                    )
-                ),
+                _reply_arguments(self.launch_resume._projects_reply(projects, view_id="search")),
             )
             return
         if entry.action == "project.name":
@@ -857,7 +845,7 @@ class PrivateBotBoundary:
             return
         if entry.action == "session.rename":
             # A host with no session use case cannot rename, and must say so rather than
-            # raise mid-step: raising here leaves the input box open and every later reply
+            # raise mid-step: raising here leaves the step open and every later reply
             # re-raising, which is exactly the failure Stage 2's Critical was. This used to
             # ask the launcher by name whether it could rename at all — a question that
             # could not distinguish that host from a composition root that forgot to wire
@@ -894,7 +882,7 @@ class PrivateBotBoundary:
             try:
                 await sessions.rename(SessionId.parse(entry.entity_id), label)
             except (SessionNotFoundError, KeyError):
-                # The session ended under the owner while the box was open. Its detail screen
+                # The session ended under the owner while the step was open. Its detail screen
                 # is gone too, so the list is the only honest place to land.
                 #
                 # Both types, and neither is redundant: `SessionService.rename` raises
@@ -936,7 +924,7 @@ class PrivateBotBoundary:
             try:
                 result = await self.message_relay.submit(SessionId.parse(entry.entity_id), value)
             except Exception:
-                # Raising here would leave the box open and every later reply raising again --
+                # Raising here would leave the step open and every later reply raising again --
                 # Stage 2's Critical, for rename. Nothing can say whether the text reached the
                 # pane (a failed queue write after a send would look the same), so the answer
                 # sends the owner to look rather than claiming either way.
@@ -1023,9 +1011,6 @@ class PrivateBotBoundary:
             # `project.name` is what the *step* is called; `project.area` is the button that
             # opens it. Abandoning the name returns to the area picker that asked for it.
             return _reply_arguments(await self.launch_resume._project_areas_reply())
-        flow = _SEARCH_ACTIONS.get(entry.action, "launch")
-        if flow == "resume":
-            return _reply_arguments(self.launch_resume._resume_projects_reply())
         return _reply_arguments(self.launch_resume._projects_reply(self.catalogue, view_id="all"))
 
     async def _finish_entry(self, bot, entry: _TextEntry, message, arguments) -> None:
@@ -1041,21 +1026,21 @@ class PrivateBotBoundary:
         await self._clear_entry(bot, entry, message)
 
     async def _ask_again(self, bot, entry: _TextEntry, message, notice: str) -> None:
-        """Refuse a value and ask again, without leaving the refusal or the old question.
+        """Refuse a value and ask again, without leaving the refused attempt in the chat.
 
-        A rejected attempt is still a consumed input — it was read, judged, and answered —
-        so it goes, and the box it replied to goes with it. What replaces them is one new
-        box, so three failed attempts cost the chat exactly what one does.
+        The live view says why and asks again, so three failed attempts cost the chat nothing.
 
-        Ask before clearing, the same order `_finish_entry` uses and for the same reason. If
-        the new box cannot be sent, the owner keeps the old one and what they typed, and can
-        try again; clearing first would leave them with no way to answer a step the service
-        still believes is open. The cost is that both boxes exist for one call, which nobody
-        can see.
+        Draw before clearing, the same order `_finish_entry` uses and for the same reason: if
+        the screen cannot be drawn, the owner keeps what they typed and the step stays open.
         """
-        asked = await self.view.send_apart(bot, self._guided_text_reply(entry.action, notice))
+        asked = replace(entry, input_message_id=0)
+        await self.view.render(
+            bot,
+            _reply_arguments(self._entry_screen(asked, notice)),
+            screen=self._take_drawing_screen(),
+        )
         await self._clear_entry(bot, entry, message)
-        self._save_entry(replace(entry, input_message_id=asked))
+        self._save_entry(asked)
 
     def _save_entry(self, entry: _TextEntry | None) -> None:
         self.anchors.save_entry(*self._entry_key, entry)
@@ -1072,28 +1057,43 @@ class PrivateBotBoundary:
                 await self.view.discard(bot, entry.input_message_id)
 
     async def _recover_entry(self, query, action: str, identity: str) -> None:
+        """Answer the step's own buttons: Cancel while it is open, and both once it is not."""
         entry = self._awaiting_text.get(self._entry_key)
-        if not entry or not entry.suspended or identity != str(entry.input_message_id):
+        if not entry or identity != _entry_identity(entry):
             return
-        if entry.schedule:
+        if entry.suspended and entry.schedule:
             self._schedule_state.restore(entry.schedule)
         if action == "entry.cancel":
+            # Closed first, since `_message` adds the step's buttons to every screen drawn while
+            # it is suspended. Put back if the screen cannot be drawn: the question is then
+            # still what the owner sees.
             self._save_entry(None)
-            await self._render(query, await self._entry_landing(entry))
+            try:
+                await self._render(query, await self._entry_landing(entry))
+            except Exception:
+                self._save_entry(entry)
+                raise
+            if entry.input_message_id and not entry.suspended:
+                await self.view.discard(query.get_bot(), entry.input_message_id)
             return
-        asked = await self.view.send_apart(query.get_bot(), self._guided_text_reply(entry.action))
-        self._save_entry(replace(entry, input_message_id=asked, suspended=False))
-        await self._render(query, _reply_arguments(self._message(_entry_instruction(entry.action))))
+        if not entry.suspended:
+            return
+        # Saved as open first, since `_message` adds "Return to input" to every screen drawn
+        # while it is not. Put back if the screen cannot be drawn, so that button still works.
+        opened = replace(entry, input_message_id=0, suspended=False)
+        self._save_entry(opened)
+        try:
+            await self._render(query, _reply_arguments(self._entry_screen(opened)))
+        except Exception:
+            self._save_entry(entry)
+            raise
 
     async def _abandon_entry(self, bot) -> None:
-        """Take an unanswered question out of the chat when the owner moves on.
+        """Close an unanswered step when the owner moves on.
 
-        The input box is the one bot message deliberately outside the live view, so it is
-        the one thing a redraw cannot replace: navigating away used to leave it sitting
-        under the new screen, still accepting input for a step nobody was in — and its only
-        record, a single slot, was then overwritten by the next step or cleared by the next
-        command, so nothing could ever remove it again. Two abandoned searches and the chat
-        is a transcript, which is the state this stage exists to remove.
+        A step has no message of its own, so the next screen replaces it. The exception is one
+        opened by 0.88.0, whose input box is still in the chat: it is deleted here, since this
+        entry is the only record of it.
         """
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
@@ -1103,16 +1103,19 @@ class PrivateBotBoundary:
             await self.view.discard(bot, entry.input_message_id)
 
     async def _clear_entry(self, bot, entry: _TextEntry, message) -> None:
-        """Take the owner's answer, and the box it replied to, back out of the chat."""
+        """Take the owner's answer back out of the chat, and a 0.88.0 step's box with it."""
         await self.view.discard(bot, message.message_id)
         if entry.input_message_id:
             await self.view.discard(bot, entry.input_message_id)
 
+    async def projects_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self._destination_command(update, "Projects")
+
     async def launch_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Launch")
+        await self._destination_command(update, "Projects")
 
     async def resume_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        await self._destination_command(update, "Resume")
+        await self._destination_command(update, "Projects")
 
     async def sessions_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self._destination_command(update, "Sessions")
@@ -1137,7 +1140,7 @@ class PrivateBotBoundary:
             await self._suspend_entry(update.effective_message.get_bot())
             await self._answer_command(
                 update.effective_message,
-                _reply_arguments(await self.settings._host_remote_control_reply()),
+                _reply_arguments(await self.settings.host_reply()),
             )
 
     def _mark_screen(self, screen: str) -> None:
@@ -1162,6 +1165,7 @@ class PrivateBotBoundary:
             _named=self._named,
             _session_name=self._session_name,
             glyphs=self.glyphs,
+            names=self.names,
             profiles=self.profiles,
             trust_dialogs=self.trust_dialogs,
             message_relay=self.message_relay,
@@ -1170,6 +1174,7 @@ class PrivateBotBoundary:
             stops=self.stops,
             ask_bindings=self.ask_bindings,
             form_progress=self.form_progress,
+            ask_told=self.notifier.ask_told,
         )
 
     @property
@@ -1182,6 +1187,8 @@ class PrivateBotBoundary:
             self._message,
             self._callback,
             _project_views=self._project_views,
+            _project_place=self._project_place,
+            glyphs=self.glyphs,
             get_catalogue=lambda: self.catalogue,
             profiles=self.profiles,
             project_page_size=self.project_page_size,
@@ -1237,10 +1244,9 @@ class PrivateBotBoundary:
         lines = [
             "<b>Remote agents</b>",
             "",
-            "<b>Launch</b> (/launch) starts a curated agent in a project.",
+            "<b>Projects</b> (/projects) opens a project on its sessions. Start a new one there"
+            + (", or resume an earlier one." if self.backend.conversations is not None else "."),
         ]
-        if self.backend.conversations is not None:
-            lines.append("<b>Resume</b> (/resume) continues a saved conversation in a new session.")
         lines.append(
             "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
             "copy an attach command, rename it, or stop it. Fresh session replaces a running "
@@ -1249,10 +1255,12 @@ class PrivateBotBoundary:
         )
         lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
         if self.backend.projects is not None:
-            lines.append("<b>Add Project</b> registers a new project to launch into.")
-        if self.backend.host_remote_control is not None:
+            lines.append("<b>Add Project</b>, under Projects, registers a new one.")
+        opened = first_profile(self.backend.host_remote_controls)
+        if opened is not None:
+            title = self.backend.host_remote_controls[opened].spec.title
             lines.append(
-                f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)}</b> (/remote) shows enrollment status "
+                f"<b>{escape(title)}</b> (/remote) shows enrollment status "
                 "and turns the relay connection on or off for the whole machine."
             )
         sections = [title for _, title, available in available_sections(self.backend) if available]
@@ -1297,6 +1305,9 @@ class PrivateBotBoundary:
         state = self.callbacks.resolve(
             query.data or "", owner_id=owner_id, chat_id=chat_id, message_id=message_id
         )
+        if state is not None and state.action in NOTICE_ANSWERS:
+            await self._answer_notice(query, state.entity_id, message_id)
+            return
         # Trust answers appear on the menu as well as on independently sent questions.
         # Older amended questions carry an ordinary session.detail token. The stored chat
         # and message identify both generations without granting a stale menu an exemption.
@@ -1337,11 +1348,9 @@ class PrivateBotBoundary:
         # Set once, before any branch below draws: inspect, a text step, the pending screen
         # and `_reply_for` all render, and a flow set inside only one of them would leave the
         # bar unmarked on the others.
-        pending = self._pending_notice(state.action)
+        pending = self._pending_notice(state.action, state.entity_id)
         await query.answer(pending)
-        await self.view.ensure_keyboard(
-            query.get_bot(), can_resume=self.backend.conversations is not None
-        )
+        await self.view.ensure_keyboard(query.get_bot())
         try:
             # Whatever this press draws, it answers "is that session still on screen". Inside
             # the try, so an unexpected failure lands on the recovery screen below rather
@@ -1355,7 +1364,7 @@ class PrivateBotBoundary:
             if (
                 apart
                 or state.action.startswith("session.fresh")
-                or (state.action, state.entity_id) in DESTINATIONS.values()
+                or as_drawn_now(state.action, state.entity_id) in DESTINATIONS.values()
             ):
                 await self._suspend_entry(query.get_bot())
             elif state.action not in _TEXT_ENTRY_ACTIONS:
@@ -1385,7 +1394,9 @@ class PrivateBotBoundary:
             # 'protect_content'` on every press and no code ever reached the owner. Found in
             # production on 2026-09-04, by the owner pressing the button.
             if state.action == "host.remote.pair":
-                await self._send_pairing_code(query, token=query.data or "", message_id=message_id)
+                await self._send_pairing_code(
+                    query, state.entity_id, token=query.data or "", message_id=message_id
+                )
                 return
             # The same shape for OpenCode's link, for the same two reasons: `protect_content`
             # is a `sendMessage` parameter, and a secret must not be edited into the message
@@ -1433,7 +1444,9 @@ class PrivateBotBoundary:
                 await self.notifier.retire_finished()
                 if self.trust_notifier is not None:
                     try:
-                        await self.trust_notifier.retire_if_finished(state.entity_id)
+                        await self.trust_notifier.retire_if_finished(
+                            _session_scope(state.entity_id)
+                        )
                     except Exception:
                         _LOG.exception("deferring cleanup of a stopped session’s trust question")
         except Exception:
@@ -1442,6 +1455,16 @@ class PrivateBotBoundary:
             # The pending screen carries no buttons, so failing after it is drawn would
             # strand the owner on a dead message. Put them back on something they can act on.
             _LOG.exception("callback action failed while its pending notice was on screen")
+            if as_drawn_now(state.action, state.entity_id)[0] in _PROJECT_READS:
+                await self._render(
+                    query,
+                    _reply_arguments(
+                        self._message(
+                            "That project could not be read.", self.launch_resume._projects_button()
+                        )
+                    ),
+                )
+                return
             await self._render(
                 query,
                 _reply_arguments(
@@ -1450,6 +1473,24 @@ class PrivateBotBoundary:
                     )
                 ),
             )
+
+    async def _answer_notice(self, query, session_value: str, message_id: int) -> None:
+        """Allow or Deny, pressed on a notice. The chat's screen is left as it is."""
+        token = query.data or ""
+        # Claimed first: a claim that fails leaves the button as good as it was.
+        if not self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            await query.answer()
+            return
+        taken = self.notifier.take_ask(session_value, token)
+        if isinstance(taken, str):
+            await query.answer(taken or None)
+            return
+        # The press is taken, and only its spinner is at stake here: the answer still goes.
+        with suppress(TelegramError):
+            await query.answer()
+        await self.notifier.answer_ask(session_value, *taken)
 
     async def _render(
         self,
@@ -1480,8 +1521,6 @@ class PrivateBotBoundary:
     async def _reply_for(
         self, action: str, entity_id: str, *, token: str = "", message_id: int = 0
     ) -> dict[str, object]:
-        if action == "resume.open" and self.backend.conversations is None:
-            return _reply_arguments(self._message("Resume is unavailable."))
         if action.startswith("pair."):
             return await self.settings.reply_for(action, entity_id, token, message_id)
         if action == "limits.page":
@@ -1497,7 +1536,7 @@ class PrivateBotBoundary:
         flow = _flow_of(action)
         if flow == "sessions":
             return await self.sessions.reply_for(action, entity_id, token, message_id)
-        if flow in {"resume", "launch"}:
+        if flow == "projects":
             return await self.launch_resume.reply_for(action, entity_id, token, message_id)
         if flow == "settings":
             return await self.settings.reply_for(action, entity_id, token, message_id)
@@ -1648,6 +1687,20 @@ class PrivateBotBoundary:
         """Hand it the application's Telegram handle, which arrives long after construction."""
         self._bot = bot
 
+    async def open_chat(self, bot: Bot) -> None:
+        """Put the navigation keyboard in the chat before the owner presses anything.
+
+        A refused or held send is not retried here and never stops the start: the keyboard's
+        flag stays unset, so the next press sends it.
+        """
+        entry = self._awaiting_text.get(self._entry_key)
+        if entry and entry.input_message_id and not entry.suspended:
+            # A step 0.88.0 left open still has its input box in the chat, and a client shows
+            # that in the keyboard's place. The box goes; the step stays open. It keeps the
+            # box's id, because a box Telegram has not deleted yet is what the answer quotes.
+            self.anchors.enqueue_cleanup(self.owner_chat_id, entry.input_message_id, "input")
+        await self.view.ensure_keyboard(bot)
+
     async def _redraw_trust_anchor(self, bot: Bot, message_id: int, revision: int) -> bool:
         if self._handling_press or self.flood.held():
             return False
@@ -1711,9 +1764,15 @@ class PrivateBotBoundary:
         # own screen with it. Found by the test below it, not by reasoning.
         revision = self.view.revision
         records = await self._listed_records()
-        key = self._page_key(records, self._session_list_state.page)
+        listing = self._session_list_state
+        key = self._page_key(records, listing.page)
+        # The one thing on this page the store does not know. Compared with what the page on
+        # screen says, whoever drew it: a press does not leave a key.
+        waiting = await waiting_sessions(
+            self.backend.waiting_reason, self.sessions.on_page(records, listing.page)
+        )
         stale = monotonic() - self._last_drawn_at >= self._REFRESH_INTERVAL_SECONDS
-        if key == self._last_drawn_key and not stale:
+        if key == self._last_drawn_key and waiting.keys() == listing.waiting and not stale:
             # Nothing this page shows has changed, so drawing it would mint a new keyboard,
             # write those tokens, and publish the very store change that scheduled this
             # redraw. That loop is the defect: it ran at the floor for eighteen hours with an
@@ -1721,7 +1780,7 @@ class PrivateBotBoundary:
             # left alone, because nothing is owed when there is nothing to say.
             return False
         rendered = await self.sessions._sessions_reply(
-            self._session_list_state.page, mark=False, records=records
+            self._session_list_state.page, mark=False, records=records, waiting=waiting
         )
         # **Both guards again, after the read.** Assembling this page is not quick -- a tmux
         # capture per unready row, an account-wide limits sweep, a Remote Control read, a
@@ -1734,6 +1793,8 @@ class PrivateBotBoundary:
             self._redraw_owed = True
             self._defer_settle(speaker, self._REDRAW_INTERVAL_SECONDS)
             return False
+        # Not on screen until the render below says so: a refused edit must be tried again.
+        listing.waiting = None
         # `_take_drawing_screen`, not the constant. `_sessions_reply` marks, and a render that
         # passed the tag literally left that mark standing -- so the next unrelated screen the
         # owner opened consumed it, `LiveView` believed a help screen was the list, and the
@@ -1749,6 +1810,7 @@ class PrivateBotBoundary:
             if message_id is None:
                 return False
             self._last_drawn_key = key
+            listing.waiting = frozenset(waiting)
             self._last_drawn_at = monotonic()
         except RetryAfter as error:
             # Telegram's own answer to "when may I speak again", and the only floor that
@@ -1765,6 +1827,23 @@ class PrivateBotBoundary:
         return True
 
     _SCHEDULES_SCREEN = "schedules"
+
+    async def redraw_while_waiting(self) -> None:
+        """Take `waiting for input` off the open sessions page once the question is answered.
+
+        An answer given in the pane writes nothing to the store, so nothing else would redraw the
+        page. Costs a flag test unless the page on screen says that a session waits, or an edit
+        that failed left it unknown what the page says."""
+        if self._session_list_state.waiting != frozenset() and self.view.showing(
+            self._SESSIONS_SCREEN
+        ):
+            try:
+                await self.redraw_sessions_if_open()
+            except (BadRequest, Forbidden):
+                # Telegram's answer to this edit, not a failure on the way to it: every later try
+                # would get the same one. The next change in the store draws the page again.
+                self._session_list_state.waiting = frozenset()
+                raise
 
     async def redraw_schedules_if_open(self, bot: Bot | None = None) -> bool:
         """Redraw the schedules list in place when the store moved and it is on screen.
@@ -1863,7 +1942,9 @@ class PrivateBotBoundary:
                 self.held_relay_notices.insert(0, text)
                 return
 
-    async def _send_pairing_code(self, query, *, token: str, message_id: int) -> None:
+    async def _send_pairing_code(
+        self, query, entity_id: str, *, token: str, message_id: int
+    ) -> None:
         """Mint one pairing code and send it once, with no keyboard under it.
 
         **Sent apart from the live view, never edited into it.** Two independent reasons, and
@@ -1892,18 +1973,22 @@ class PrivateBotBoundary:
         The token is the idempotency key, as it is for the toggle, and it is claimed after
         the capability check so a press that could never have worked does not spend it.
         """
-        control = self.backend.host_remote_control
-        if control is None:
+        profile_id = self.settings._host_profile(entity_id)
+        if profile_id is None:
             await self._render(query, _reply_arguments(self.settings._host_unavailable()))
             return
+        control = self.backend.host_remote_controls[profile_id]
+        title = control.spec.title
         # Re-read before minting, exactly as the terminal does. The button was drawn against
         # a reading that may be a screen old, and a link that has dropped since would mint a
         # live code that pairs nothing -- which reads to an owner as a broken feature rather
         # than as an action that was never available. Checked before the claim, so a press
         # that could never have worked does not spend its one-shot.
         status = await control.status()
-        if not pair_available(status):
-            await self._render(query, _reply_arguments(self.settings._host_remote_screen(status)))
+        if not pair_available(status, control.spec):
+            await self._render(
+                query, _reply_arguments(self.settings._host_remote_screen(profile_id, status))
+            )
             return
         if not self.callbacks.claim_mutation(
             token,
@@ -1925,7 +2010,7 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     self._message(
-                        f"No {escape(HOST_REMOTE_CONTROL_TITLE)} pairing code reached you. If "
+                        f"No {escape(title)} pairing code reached you. If "
                         "one was minted before the failure it expires on its own; nothing "
                         "about this machine's setting changed."
                     )
@@ -1942,13 +2027,13 @@ class PrivateBotBoundary:
         # be pressed into a second copy.
         arguments = _reply_arguments(
             render_message(
-                f"<b>{escape(HOST_REMOTE_CONTROL_TITLE)} pairing code</b>\n"
+                f"<b>{escape(title)} pairing code</b>\n"
                 f"<code>{escape(code.code)}</code>\n\n"
                 "Anyone who types this into ChatGPT gets control of this machine: it can "
                 "read the files in every project a session is open in, and run commands "
                 "there. Do not forward it.\n"
                 f"{escape(expires)}. A phone that pairs keeps its access after that — turn "
-                f"{escape(HOST_REMOTE_CONTROL_TITLE)} off to end it.\n"
+                f"{escape(title)} off to end it.\n"
                 "<b>This message removes itself</b> the next time you use this bot. Until "
                 "then Telegram keeps it here and on every device signed into this account, "
                 "so delete it yourself if you are stepping away."
@@ -1972,7 +2057,9 @@ class PrivateBotBoundary:
         )
         # The acknowledgement first, so the code is the last thing in the chat -- it is what
         # the owner is looking for, and a screen drawn after it would push it up.
-        await self._render(query, _reply_arguments(self.settings._host_remote_screen(status)))
+        await self._render(
+            query, _reply_arguments(self.settings._host_remote_screen(profile_id, status))
+        )
         # Tracked so it can take itself out of the chat again. A pairing code is read once and
         # then it is a live secret sitting in a chat history, so it is released on the owner's
         # next interaction the way a captured document is released when its session leaves the
@@ -2113,7 +2200,7 @@ class PrivateBotBoundary:
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
     async def _host_remote_block(self) -> str:
-        """This machine's reading for the sessions list, or nothing at all.
+        """This machine's readings for the sessions list, a line for each switch, or nothing at all.
 
         Placed under `Limits` and for the same reason that block sits where it does: it is
         a statement about the host rather than about any row, so it must not read as the state
@@ -2124,16 +2211,21 @@ class PrivateBotBoundary:
         this line is a decoration on the one screen that is the only way to reach a session at
         all, and no provider change may cost the owner that list.
         """
-        control = self.backend.host_remote_control
-        if control is None:
-            return ""
-        try:
-            status = await control.status()
-        except Exception:
-            _LOG.debug("host remote control read failed", exc_info=True)
-            return ""
-        reading = self.settings._host_reading(status)
-        return f"\n\n<code>{escape(HOST_REMOTE_CONTROL_TITLE)} · {reading}</code>"
+        block = ""
+        switches = tuple(self.backend.host_remote_controls.values())
+        # At once: each reading may run its agent's program, and the list waits for them all.
+        readings = await asyncio.gather(
+            *(switch.status() for switch in switches), return_exceptions=True
+        )
+        for switch, status in zip(switches, readings, strict=True):
+            if isinstance(status, Exception):
+                _LOG.debug("host remote control read failed", exc_info=status)
+                continue
+            if isinstance(status, BaseException):
+                raise status
+            reading = self.settings._host_reading(status)
+            block += f"\n\n<code>{escape(switch.spec.title)} · {reading}</code>"
+        return block
 
     async def _claude_default_block(self) -> str:
         """Claude's stored Remote Control default for the sessions list, or nothing at all.
@@ -2163,11 +2255,9 @@ class PrivateBotBoundary:
         that announced itself instead would make one block answer two ways about two absences
         that mean the same thing.
 
-        The broad `except` is `_host_remote_block`'s trade, made for the same screen and for a
-        port that promises not to need it: `read` answers `PROVIDER_DEFAULT` for every way a
-        settings file can be unreadable rather than raising. What it cannot promise about is a
-        composition wiring something else or a read cancelled under a redraw, and neither of
-        those may cost the owner the list.
+        The broad `except` is `_host_remote_block`'s trade, made for the same screen. A default
+        kept in `config.toml` raises while that file cannot be read. Its line is then left out,
+        and the owner keeps the list.
         """
         block = ""
         for setting in self.backend.remote_control_defaults.values():
@@ -2277,12 +2367,10 @@ class PrivateBotBoundary:
         return inspect_capture(captured.encode())
 
     async def _begin_guided_text_entry(self, query, action: str, entity_id: str) -> None:
-        """Ask for a value: the instruction in the live view, the input box beside it.
+        """Ask for a value, in the live view and nowhere else.
 
-        The split is not a style choice. `ForceReply` cannot be attached to a message being
-        *edited* while it carries an inline keyboard — Telegram answers `Inline keyboard
-        expected` — so the input box has to be its own message, and its id is remembered so it
-        can be taken back out once it has been answered.
+        It used to send an input box beside the live view as well. That box was a second reply
+        markup, so the client dropped the navigation keyboard for it and never brought it back.
         """
         # A str, unlike the `_TextEntry` that `entry` names everywhere else in this class.
         pending = self._awaiting_text.get(self._entry_key)
@@ -2294,14 +2382,14 @@ class PrivateBotBoundary:
         entry_action = "project.name" if action == "project.area" else action
         bot = query.get_bot()
         # A step opened while another is still open would otherwise overwrite the only
-        # record of the first one's box.
+        # record of the first one's box, if 0.88.0 opened it.
         await self._abandon_entry(bot)
-        await self._render(query, _reply_arguments(self._message(_entry_instruction(entry_action))))
-        asked = await self.view.send_apart(bot, self._guided_text_reply(entry_action))
         schedule = self._schedule_state.snapshot() if entry_action.startswith("schedule.") else None
-        self._save_entry(_TextEntry(entry_action, entity_id, asked, schedule=schedule))
+        entry = _TextEntry(entry_action, entity_id, schedule=schedule)
+        await self._render(query, _reply_arguments(self._entry_screen(entry)))
+        self._save_entry(entry)
 
-    def _pending_notice(self, action: str) -> str | None:
+    def _pending_notice(self, action: str, entity_id: str = "") -> str | None:
         """What to show while `action` runs, or None when it answers fast enough not to.
 
         A bare `force` is absent from the table on purpose: the first press only opens the
@@ -2309,7 +2397,7 @@ class PrivateBotBoundary:
         action. That used to be a lookup of remembered confirmation state; it is now readable
         from the action alone.
         """
-        return _PENDING_NOTICES.get(action)
+        return _PENDING_NOTICES.get(as_drawn_now(action, entity_id)[0])
 
     async def _records(self) -> tuple[SessionRecord, ...]:
         """The listable records, without the readiness pass.
@@ -2447,6 +2535,10 @@ class PrivateBotBoundary:
     def _provider_name(self, profile_id: str) -> str:
         return self.names.get(profile_id, "Unavailable")
 
+    def _account_name(self, account: str) -> str:
+        setting = self.backend.limit_accounts.get(AccountId(account))
+        return self._provider_name(account) if setting is None else setting.name
+
     def _message(
         self,
         text: str,
@@ -2461,7 +2553,7 @@ class PrivateBotBoundary:
             rows.append((Button(back_label, back),))
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
-            identity = str(entry.input_message_id)
+            identity = _entry_identity(entry)
             rows.append(
                 (
                     Button("Return to input", self._callback("entry.resume", identity)),
@@ -2484,22 +2576,21 @@ class PrivateBotBoundary:
             mutation=mutation,
         )
 
-    def _guided_text_reply(self, action: str, text: str | None = None) -> dict[str, object]:
-        instruction, placeholder = _GUIDED_TEXT_ENTRY.get(
-            action, ("Reply with a label, or send Skip, Cancel, or Back.", "Optional session label")
+    def _entry_screen(self, entry: _TextEntry, notice: str | None = None) -> RenderedMessage:
+        """The screen of an open step: why the last answer was refused, the question, Cancel."""
+        words = _GUIDED_TEXT_ENTRY.get(
+            entry.action, "Reply with a label, or send Skip, Cancel, or Back."
         )
-        words = text or instruction
-        if action not in {"session.form.type", "session.queue.replace"}:
+        if entry.action not in {"session.form.type", "session.queue.replace"}:
             # The literal-prefix escape belongs to the steps that read a navigation label. An
             # answer to a question is data, and telling the owner to prefix it with `=` would
             # invite them to alter the very sentence the agent is waiting for.
             words += (
                 " To enter a navigation label literally, prefix it with = (for example, =Limits)."
             )
-        return {
-            "text": words,
-            "reply_markup": ForceReply(input_field_placeholder=placeholder),
-        }
+        text = escape(words) if notice is None else f"{escape(notice)}\n\n{escape(words)}"
+        cancel = Button("Cancel", self._callback("entry.cancel", _entry_identity(entry)))
+        return self._message(text, ((cancel,),))
 
 
 def build_private_bot(
@@ -2554,9 +2645,10 @@ def build_private_bot(
             display=bot._display_for,  # noqa: SLF001 -- the cycle this factory exists to pay
             standing=bot.standing,
             finished=bot._finished_sessions,  # noqa: SLF001
+            asks=bot.backend.sessions,
         )
     )
-    if bot.backend.limits is not None:
+    if bot.backend.account_limits is not None:
         object.__setattr__(
             bot,
             "limit_reset_notifier",
@@ -2564,11 +2656,11 @@ def build_private_bot(
                 # The one argumentless read both surfaces share, handed over rather than
                 # reached for: the notifier cannot choose a source, so the owner's Settings
                 # choice and DEC-087's opt-in stay the only things that decide one.
-                limits=bot.backend.limits,
+                limits=bot.backend.account_limits,
                 view=bot.view,
                 # The existing naming site, passed in. The notifier is forbidden to spell a
                 # provider name of its own, and a test over its AST holds that.
-                name_for=bot._provider_name,  # noqa: SLF001 -- the bot's own names
+                name_for=bot._account_name,  # noqa: SLF001 -- the bot's own names
                 flood=bot.flood,
                 # The owner's choice, read on every pass: off, or how long a message stays.
                 choice=(
@@ -2668,6 +2760,7 @@ async def run_private_bot(
     # Before any handler, so nothing registered below can raise into the poll loop unanswered.
     application.add_error_handler(boundary.on_error)
     application.add_handler(CommandHandler("start", boundary.start))
+    application.add_handler(CommandHandler("projects", boundary.projects_command))
     application.add_handler(CommandHandler("launch", boundary.launch_command))
     application.add_handler(CommandHandler("resume", boundary.resume_command))
     application.add_handler(CommandHandler("sessions", boundary.sessions_command))
@@ -2726,6 +2819,7 @@ async def run_private_bot(
         webhook = await application.bot.get_webhook_info()
         if webhook.url:
             raise RuntimeError("Telegram webhook is configured; refusing concurrent polling")
+        await boundary.open_chat(application.bot)
         await application.start()
         if application.updater is None:
             raise RuntimeError("Telegram updater is unavailable")
@@ -2776,7 +2870,7 @@ async def audit_bot_metadata(bot, owner_chat_id: int) -> dict[str, object]:
     # publishes one command more, and reporting that as unhealthy would make the audit fail on
     # every machine with `codex` installed. What it still catches is the failure it was written
     # for -- a menu that has drifted from the reviewed set in any other way.
-    healthy_commands = (expected_commands, [*expected_commands, _HOST_REMOTE_COMMAND.command])
+    healthy_commands = (expected_commands, [*expected_commands, _HOST_REMOTE_COMMAND])
     report = {
         "default_commands": [command.command for command in default_commands],
         "owner_commands": [command.command for command in owner_commands],
@@ -2847,5 +2941,11 @@ def _expiry_phrase(expires_at) -> str:
     return f"Valid for about {minutes} more {unit}, until {clock}"
 
 
-def _entry_instruction(action: str) -> str:
-    return _ENTRY_INSTRUCTIONS.get(action, "Reply below with an optional session label.")
+def _entry_identity(entry: _TextEntry) -> str:
+    """What a step's own buttons name, so one drawn for another question cannot act on this one.
+
+    Asking the same question about the same thing again gives the same name; a button left from
+    the first time then does what it says to the second. A step 0.88.0 suspended is named by its
+    box's id, as the buttons it drew still say.
+    """
+    return str(entry.input_message_id or f"{entry.action}|{entry.entity_id}")

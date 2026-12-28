@@ -21,19 +21,22 @@ from remote_agents.adapters.agents.registry import (
     claude_status_line_hop_installed,
     default_settings_path,
     grok_hook_state,
+    hook_provider_that_replaced,
     install_agent_hooks,
     opencode_plugin_state,
     prepare_hook_downgrade,
     profiles_bound_by_thread,
     program_table,
     remove_agent_hooks,
+    remove_retired_hook_files,
 )
 from remote_agents.adapters.agents.thread_binding import FileThreadBindings
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.sqlite.database import (
+    StoreBelowFloorError,
     database_is_ready,
     leased_connection,
-    open_database,
+    open_domain_database,
     open_ui_database,
     restore_database,
     ui_database_path,
@@ -60,7 +63,8 @@ if TYPE_CHECKING:
     # reach the bot — naming them here would undo that.
     from remote_agents.adapters.tui.context import TuiContext
     from remote_agents.adapters.tui.model import AttachRequest
-from remote_agents.adapters.sqlite.store_split import split_stores
+    from remote_agents.domain.remote_control import HostRemoteControlStatus
+    from remote_agents.ports.host_remote_control import HostRemoteControl
 from remote_agents.agent_event import HOOK_COMMAND_PROVIDERS, run_session_id, spool_from_stdin
 from remote_agents.application.console import CloseOutcome
 from remote_agents.application.doctor import (
@@ -117,6 +121,21 @@ from remote_agents.statusline import hop_from_stdin
 
 _LOG = logging.getLogger(__name__)
 _RECONCILE_INTERVAL_SECONDS = 60.0
+
+
+def _installable_provider(name: str) -> str:
+    """The name as typed, or a refusal naming the provider that replaced a retired one.
+
+    `choices` answers every other wrong name. The retired name itself is not repeated: the
+    parser prints no word the operator typed.
+    """
+    replacement = hook_provider_that_replaced(name)
+    if replacement is not None:
+        raise argparse.ArgumentTypeError(
+            f"that agent is no longer supported and `{replacement}` replaced it: "
+            f"use --provider {replacement}"
+        )
+    return name
 
 
 def main(
@@ -177,10 +196,6 @@ def main(
     # inside the session it kills — and one that dies between "send the agent home" and "kill"
     # neither finishes nor reports.
     console_parser.add_argument("action", choices=("projects", "panes", "close"))
-    # A one-time repair for sessions launched before identity moved to the pane (DEC-038).
-    # They stayed manageable but gained no pane to exchange, so the console could not show
-    # them. Explicit rather than automatic: it writes onto a running agent's pane.
-    subcommands.add_parser("upgrade-sessions")
     agent_event_parser = subcommands.add_parser("agent-event")
     agent_event_parser.add_argument("--activity-dir", type=Path)
     agent_event_parser.add_argument("--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude")
@@ -231,7 +246,7 @@ def main(
     upgrade_parser.add_argument("--check", action="store_true")
     install_hooks_parser = subcommands.add_parser("install-agent-hooks")
     install_hooks_parser.add_argument(
-        "--provider", choices=HOOK_COMMAND_PROVIDERS, default="claude"
+        "--provider", type=_installable_provider, choices=HOOK_COMMAND_PROVIDERS, default="claude"
     )
     install_hooks_parser.add_argument("--settings", type=Path)
     install_hooks_parser.add_argument("--activity-dir", type=Path)
@@ -293,10 +308,18 @@ def main(
                     provider=arguments.provider,
                 )
             )
+            # Only beside the owner's real file: a drill names another one, with `--settings`
+            # or the provider's own root variable, and must not reach into their home.
+            real = default_settings_path(Path.home(), provider=arguments.provider, environment={})
+            retired = (
+                remove_retired_hook_files(Path.home(), provider=arguments.provider)
+                if settings_path == real
+                else ""
+            )
         except (HookInstallError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
-        print(outcome.summary)
+        print(outcome.summary + retired)
         return 0
     if arguments.command == "onboard":
         try:
@@ -414,8 +437,6 @@ def main(
         return _enter_pane(arguments.name, arguments.config)
     if arguments.command == "console":
         return _console_arrange(arguments.action)
-    if arguments.command == "upgrade-sessions":
-        return _upgrade_sessions()
     if arguments.command == "serve":
         # **Deliberately unguarded, and the leak it was blamed for is closed elsewhere.** A
         # reviewer found `serve --config=<token>` printing `FileNotFoundError: … '<token>'`
@@ -439,34 +460,21 @@ def main(
 
 
 def _open_domain_store(paths: ProductionPaths, **kwargs):
-    """Open the domain store — and split the surface tables out first, always.
+    """Open the domain store, through the opener that refuses one from before 0.42.0.
 
     **Every domain open goes through here, and that is the point.** Migration 14 drops the
-    surface's tables, and `open_database` applies pending migrations the moment it opens, so any
-    open that has not split first destroys rows nothing has copied. Worse, it destroys the split
-    itself: `split_stores` decides there is work to do by finding those tables in the domain
-    store, so once *any* path has dropped them every later call returns an empty report and does
-    nothing, silently and permanently.
-
-    That is not hypothetical — it was the shape of this code until a review found it. The split
-    lived in `_open_both_stores`, which only `serve` used, while `tui`, `pane` and `--history`
-    opened the domain store directly. An operator starting the console before the service, or a
-    pane winning the write lock first, lost the rows and disabled the split for good.
-
-    So the guard is structural rather than remembered: one function, and
-    `test_no_domain_open_bypasses_the_split` fails if a fourth call site appears.
+    tables such a store still keeps its bot rows in, and a plain `open_database` would apply it
+    and report success. `serve`, `tui`, `pane` and `--history` each open this store, so the
+    guard is structural rather than remembered: `test_no_domain_open_bypasses_the_floor` fails
+    if another call site appears.
     """
-    split_stores(paths.database_path)
-    return paths.open_database(open_database, migrations=MIGRATIONS, **kwargs)
+    return paths.open_database(open_domain_database, migrations=MIGRATIONS, **kwargs)
 
 
 def _open_both_stores(paths: ProductionPaths, wants_unit_directory: bool):
-    """Open the domain store and the surface store, in the one order that does not lose rows.
+    """Open the domain store and the surface store, the domain one first.
 
-    The ordering that makes this safe belongs to `_open_domain_store`, which every domain open
-    goes through — this function's own job is only to open the pair. An earlier version of this
-    docstring claimed the ordering here was "the whole of it", which was true of `serve` and
-    false of `tui`, `pane` and `--history`; a review found all three.
+    A domain store that is refused leaves no `ui.sqlite3` behind it.
     """
     connection = _open_domain_store(paths, include_unit_directory=wants_unit_directory)
     try:
@@ -522,7 +530,12 @@ def _serve(arguments, serve_runner) -> int:
     wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
     paths.ensure_directories(include_unit_directory=wants_unit_directory)
     paths.require_private_environment()
-    connection, ui_connection = _open_both_stores(paths, wants_unit_directory)
+    try:
+        connection, ui_connection = _open_both_stores(paths, wants_unit_directory)
+    except StoreBelowFloorError as error:
+        # One line in the journal, not a traceback above it: it names the command to run.
+        print(f"The service could not start: {error}", file=sys.stderr)
+        return 1
     # Resolved **once** and threaded into both consumers. The duplicate call this
     # replaces was harmless while the only source was `os.environ`, which cannot change
     # inside a running process: two reads were the same read. The private-file fallback is
@@ -558,6 +571,7 @@ def _serve(arguments, serve_runner) -> int:
 def _enter_console(
     *,
     environment: Mapping[str, str] | None = None,
+    console_exists: Callable[[], Awaitable[bool]] | None = None,
     ensure_console: Callable[[], Awaitable[bool]] | None = None,
     show_projects: Callable[[], Awaitable[None]] | None = None,
     show_projects_timeout: float = 5.0,
@@ -586,6 +600,11 @@ def _enter_console(
     at its own start. A move that fails is logged and the attach still happens: a cosmetic
     step never stands between the owner and the console. When `ensure_console` is injected
     and `show_projects` is not, nothing is moved, so a caller's stub never reaches real tmux.
+
+    **No console is built over a state no pane can start on.** Each pane would print its reason
+    and exit, and the console would close over all of them within a second, with exit status 0.
+    So the check every pane makes is made here first, where the owner can read the answer. Not
+    for a console already standing: its panes run, and it is the way to the sessions in it.
     """
     from remote_agents.adapters.tmux.codec import console_attach_argv
     from remote_agents.adapters.tui.attach import HostingMode, hosting_mode
@@ -612,8 +631,15 @@ def _enter_console(
     if ensure_console is None:
         composer = _console_composer()
         ensure_console = composer.ensure
+        console_exists = composer.exists
         if show_projects is None:
             show_projects = composer.show_projects
+    if (
+        console_exists is not None
+        and not asyncio.run(console_exists())
+        and _state_for_a_surface(None, "the console") is None
+    ):
+        return 1
     if not asyncio.run(ensure_console()):
         print(
             "The console could not be prepared. Check tmux on this host, or run: "
@@ -681,28 +707,26 @@ def _console_close() -> int:
     return 1
 
 
-def _upgrade_sessions() -> int:
-    """Give every session still marked under the old scheme an identity on its own pane.
-
-    Says what it did, including when there was nothing to do, because "nothing happened" is
-    the failure mode this whole repair exists to end.
-    """
-    gateway = TmuxGateway(SOCKET_NAME, AsyncTmuxRunner())
+def _state_for_a_surface(config_path: Path | None, label: str):
+    """The configuration and paths a surface runs on, or None with the reason printed."""
+    paths = ProductionPaths.for_home(Path.home())
     try:
-        upgraded = asyncio.run(gateway.upgrade_pane_identity())
-    except Exception as error:  # noqa: BLE001 - reported, never a traceback at the terminal
-        print(f"The sessions could not be upgraded: {error}", file=sys.stderr)
-        return 1
-    if not upgraded:
-        print("Every managed session already carries its identity on its own pane.")
-        return 0
-    for session_id in upgraded:
-        print(f"upgraded ra-{session_id}")
-    print(
-        f"{len(upgraded)} session(s) upgraded. The console can show them now — no restart "
-        "needed, and nothing was interrupted."
-    )
-    return 0
+        config = _private_state_config(config_path or paths.config_path, paths)
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        return None
+    wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
+    paths.ensure_directories(include_unit_directory=wants_unit_directory)
+    try:
+        # Migrates when it must, and is closed again: a surface leases its own connection.
+        _open_domain_store(paths, include_unit_directory=wants_unit_directory).close()
+    except (TimeoutError, StoreBelowFloorError) as error:
+        # The panes start together, so a stuck set-up holder or a store from before the floor
+        # stops each one: one sentence naming the cause, not a traceback per pane (v0.70.1
+        # release review).
+        print(f"{label.capitalize()} could not start: {error}", file=sys.stderr)
+        return None
+    return config, paths
 
 
 def _run_surface(
@@ -727,28 +751,17 @@ def _run_surface(
     terminal's handle exists only inside a single store operation. The README states the
     reworded guarantee.
 
-    Three pane processes start together and each runs this. They serialize on SQLite's write
-    lock under the busy timeout `open_database` sets, and a migration already applied is a
-    version read — so the concurrency is the two-writer story the bot and the surface already
-    told, at one more writer.
+    Three pane processes start together and each runs this. They take turns on the set-up lock
+    (`store_setup_lock`), and a migration already applied is a version read — so the
+    concurrency is the two-writer story the bot and the surface already told, at one more
+    writer.
     """
     from remote_agents.adapters.tui.attach import attach_to
 
-    paths = ProductionPaths.for_home(Path.home())
-    try:
-        config = _private_state_config(config_path or paths.config_path, paths)
-    except ConfigError as error:
-        print(error, file=sys.stderr)
+    ready = _state_for_a_surface(config_path, label)
+    if ready is None:
         return 1
-    wants_unit_directory = _supervisor_for_host().kind is SupervisorKind.SYSTEMD
-    paths.ensure_directories(include_unit_directory=wants_unit_directory)
-    try:
-        _open_domain_store(paths, include_unit_directory=wants_unit_directory).close()
-    except TimeoutError as error:
-        # The panes start together, so a stuck set-up holder stops each one: one sentence
-        # naming the cause, not a traceback per pane (v0.70.1 release review).
-        print(f"{label.capitalize()} could not start: {error}", file=sys.stderr)
-        return 1
+    config, paths = ready
     connection = leased_connection(config.database_path)
     request = None
     try:
@@ -930,8 +943,6 @@ def _sandbox_labels(supervisor) -> tuple[SandboxReading, ...]:
     """
     from remote_agents.adapters.agents.registry import agent_daemons
     from remote_agents.adapters.supervisor.pane_confinement import read_confinement
-    from remote_agents.adapters.tmux.gateway import TmuxGateway
-    from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
     def service() -> int | None:
         if supervisor.kind is not SupervisorKind.SYSTEMD:
@@ -1034,12 +1045,78 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         liveness_meaning=supervisor.liveness_meaning,
         release=_release_state(),
         claude_limits=_claude_limits_state(paths),
+        hooks=_hooks_lines(paths),
         grok_hook=grok_hook_state(default_settings_path(paths.home, provider="grok")),
         opencode_plugin=_opencode_plugin_state(paths),
-        limits_sources=_limits_source_lines(config),
+        limit_accounts=_limits_source_lines(config, paths),
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
+        remote_control=_remote_control_lines(paths),
     )
+
+
+def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
+    """Every curated agent that takes hooks, and how its own stand. One that cannot be read costs
+    its line and never the report."""
+    from remote_agents.adapters.agents.registry import hook_state, provider_descriptors
+    from remote_agents.application.doctor import hooks_line
+    from remote_agents.ports.hook_review import HookState
+
+    lines: dict[str, str] = {}
+    for descriptor in provider_descriptors():
+        if descriptor.hooks is None:
+            continue
+        name = str(descriptor.hooks)
+        review = None if descriptor.composer is None else descriptor.composer.hook_review
+        waiting = None
+        try:
+            state = hook_state(name, default_settings_path(paths.home, provider=name))
+        except HookInstallError as error:
+            # Only the path can be refused here, and the installer would refuse it too.
+            lines[str(descriptor.profile_id)] = f"{HookState.UNREADABLE.value} ({error})"
+            continue
+        except Exception:
+            _LOG.exception("could not read the hooks of %s", descriptor.profile_id)
+            state = HookState.UNREADABLE
+        # Asked only of hooks that are there: an agent with none of ours has none to wait for.
+        if review is not None and state is HookState.INSTALLED:
+            try:
+                waiting = asyncio.run(review.waiting(paths.home))
+            except Exception:
+                _LOG.exception("could not ask which hooks of %s wait", descriptor.profile_id)
+        lines[str(descriptor.profile_id)] = hooks_line(
+            name, state, review=None if review is None else review.title, waiting=waiting
+        )
+    return lines
+
+
+_REMOTE_CONTROL_TIMEOUT_SECONDS = 15.0
+"""Bounds one agent's reading, which runs that agent's own program."""
+
+
+def _remote_control_lines(paths: ProductionPaths) -> dict[str, str]:
+    """How Remote Control for this computer stands, for each agent that declares one. A read
+    changes nothing, and one that fails costs its own line's reading and never the report."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.doctor import remote_control_line
+
+    async def read(control: HostRemoteControl) -> HostRemoteControlStatus | None:
+        try:
+            return await asyncio.wait_for(control.status(), _REMOTE_CONTROL_TIMEOUT_SECONDS)
+        except Exception as error:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+            _LOG.warning("could not read a Remote Control: %s", type(error).__name__)
+            return None
+
+    async def read_all(controls: list[HostRemoteControl]) -> list[HostRemoteControlStatus | None]:
+        return await asyncio.gather(*map(read, controls))
+
+    declared = {
+        str(descriptor.profile_id): descriptor.remote_control.control
+        for descriptor in provider_descriptors(agy_home=paths.home)
+        if descriptor.remote_control is not None
+    }
+    read_now = asyncio.run(read_all(list(declared.values())))
+    return dict(zip(declared, map(remote_control_line, read_now), strict=True))
 
 
 def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
@@ -1054,41 +1131,47 @@ def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:
 
     try:
         descriptors = provider_descriptors()
-
-        def checkable(descriptor) -> bool:
-            """Its own program declares a check, or another program its alias may run does."""
-            others = () if descriptor.programs is None else descriptor.programs.others
-            return descriptor.screen_check is not None or any(
-                program.screens.screen_check is not None for program in others
-            )
-
         return screen_check_lines(
             JsonScreenCheckLedger(paths.state_directory / "screen-checks.json").read(),
-            checkable=tuple(str(d.profile_id) for d in descriptors if checkable(d)),
-            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if not checkable(d)},
+            checkable=tuple(str(d.profile_id) for d in descriptors if d.screen_check is not None),
+            unchecked={str(d.profile_id): NO_RECIPE for d in descriptors if d.screen_check is None},
         )
     except Exception:
         _LOG.exception("could not read the screen-check record")
         return None
 
 
-def _limits_source_lines(config) -> dict[str, str]:
+def _limits_source_lines(config, paths: ProductionPaths) -> dict[str, str]:
     """Which source each declared limits switch names, worded with its cost, by config key.
 
     One loop over the specs the verticals declare (BL-164), so a new switch is reported with no
     edit here. The value is the loaded config's, where a refused file is worth reporting; the
     sentence is the spec's own (`LimitsSourceSpec.report`), so a credential file and the host
-    it names stay spelled in the vertical that reads them.
+    it names stay spelled in the vertical that reads them. A provider account's line is under
+    `limit_accounts.<its id>`, where its switch is kept, and ends with the place its key is kept,
+    by the place's name alone.
     """
+    from remote_agents.adapters.accounts import registry as accounts
+    from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
     from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.limit_accounts import key_line
+    from remote_agents.composition.limit_accounts import key_sources, keys_held
 
     lines: dict[str, str] = {}
-    for descriptor in provider_descriptors():
+    agents = provider_descriptors(opencode_home=paths.home, pi_home=paths.home)
+    entered = EnteredKeyFile(paths.account_keys_path)
+    for descriptor in agents:
         spec = descriptor.limits_source
         if spec is None:
             continue
         value = getattr(config, spec.config_key, spec.default)
         lines[spec.config_key] = spec.report.get(value, value)
+    for account in accounts.account_descriptors():
+        spec = account.switch
+        value = config.limit_accounts.get(spec.config_key)
+        said = spec.report[value if value in spec.cycle else spec.default]
+        held = keys_held(account, key_sources(account, agents, entered))
+        lines[f"limit_accounts.{account.id}"] = f"{said} · {key_line(held)}"
     return lines
 
 
@@ -1127,6 +1210,8 @@ def _opencode_plugin_state(paths: ProductionPaths) -> str | None:
     """
     try:
         state = opencode_plugin_state(default_settings_path(paths.home, provider="opencode"))
+    except HookInstallError as error:
+        return f"OpenCode plugin could not be read: {error}"
     except Exception:
         _LOG.exception("could not read the installed OpenCode plugin")
         return "OpenCode plugin could not be read"
@@ -1294,7 +1379,11 @@ def _print_session_history(arguments) -> int:
     except (ConfigError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    connection = _open_domain_store(paths)
+    try:
+        connection = _open_domain_store(paths)
+    except StoreBelowFloorError as error:
+        print(f"The history could not be read: {error}", file=sys.stderr)
+        return 1
     try:
         store = SQLiteSessionStore(connection)
         record = asyncio.run(store.get(session_id))

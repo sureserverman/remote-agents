@@ -18,9 +18,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
@@ -28,6 +28,7 @@ from remote_agents.adapters.agents.registry import (
     adopt_templates,
     profile_composers,
     profile_trust_dialogs,
+    profiles_that_roll_over_with_a_note,
 )
 from remote_agents.adapters.sqlite.cli_generations import SQLiteCliGenerations
 from remote_agents.adapters.sqlite.database import open_database
@@ -41,7 +42,7 @@ from remote_agents.composition.service import build_rollover_pass
 from remote_agents.domain.cli_generation import GenerationSource
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId, SessionState
 from remote_agents.domain.profiles import closed_profiles
-from remote_agents.domain.rollover import RolloverState
+from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
 from remote_agents.ports.provider_descriptor import (
     ComposerScreen,
     ProviderDescriptor,
@@ -184,7 +185,7 @@ async def test_a_ready_rolls_over_to_one_successor_and_stops_only_on_accept(
     agent, mode_file = tmp_path / "fake_agent.py", tmp_path / "mode"
     agent.write_text(_AGENT, encoding="utf-8")
     mode_file.write_text(mode, encoding="utf-8")
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -300,7 +301,7 @@ async def test_a_worktree_sessions_successor_starts_in_the_same_worktree(tmp_pat
     store = SQLiteSessionStore(connection)
     worktrees = SQLiteWorktreeStore(connection)
     folders = SessionFolders({PROJECT: project}, worktrees)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -421,7 +422,7 @@ async def test_a_trust_held_successor_is_typed_once_after_the_owner_trusts_it(
     agent.write_text(_AGENT, encoding="utf-8")
     mode_file.write_text("accept", encoding="utf-8")
     ask.write_text("no", encoding="utf-8")
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -634,7 +635,7 @@ async def test_a_codex_ready_rolls_over_to_a_codex_successor_typed_the_dollar_te
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (codex_profile,) = (p for p in closed_profiles() if p.profile_id == CODEX)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -748,7 +749,8 @@ OPENCODE_TEMPLATE = f"run the executing-plans skill with --adopt-handoff {HANDOF
 #: it. Raw mode, so `Enter` arrives as `\r`. Its graceful stop is `C-c`, which leaves a mark in the
 #: exits folder named for the session, so a stop is shown to have arrived as the curated key.
 _OPENCODE_AGENT = """
-import json, os, sys, time, tty
+import json, os, re, sqlite3, sys, time, tty
+from datetime import datetime, timezone
 from pathlib import Path
 
 HANDOFF, MODE, FAIL_CODE, EXITS = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
@@ -756,6 +758,17 @@ me = os.environ["REMOTE_AGENTS_SESSION_ID"]
 handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 WIDTH = 56
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
 
 
 def envelope(event, suffix, **extra):
@@ -804,6 +817,12 @@ while True:
                     envelope("HANDOFF_ACCEPTED", "accepted")
                 else:
                     envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
         elif key == "\\x15":
             draft = ""
         elif key == "\\x7f":
@@ -814,14 +833,8 @@ while True:
 """
 
 
-@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
-async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain_text(
-    tmp_path: Path, mode: str
-) -> None:
-    """BL-123 for OpenCode: a fake OpenCode writes `ready`; the pass launches one OpenCode
-    successor and types it the OpenCode vertical's plain-text adopt request through the
-    production OpenCode composer rules; on `accepted` the predecessor gets its curated `C-c`
-    onto its idle composer, and on `failed: id-mismatch` it is left running."""
+async def _opencode_rig(tmp_path: Path, mode: str):
+    """An OpenCode predecessor over the production pass, terminal and OpenCode composer."""
     from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
 
     project = tmp_path / "opaque-editor"
@@ -832,7 +845,7 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (opencode_profile,) = (p for p in closed_profiles() if p.profile_id == OPENCODE)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -843,7 +856,11 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
             OPENCODE: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
                 (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
-                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
                 "READY",
                 opencode_profile.graceful_keys,
             )
@@ -869,7 +886,29 @@ async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain
         enabled=on,
         project_paths={PROJECT: project},
         adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
     )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_an_opencode_ready_rolls_over_to_an_opencode_successor_typed_plain_text(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-123 for OpenCode: a fake OpenCode writes `ready`; the pass launches one OpenCode
+    successor and types it the OpenCode vertical's plain-text adopt request through the
+    production OpenCode composer rules; on `accepted` the predecessor gets its curated `C-c`
+    onto its idle composer, and on `failed: id-mismatch` it is left running."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _opencode_rig(tmp_path, mode)
     rollovers = SQLiteRolloverStore(connection)
     launched: list[SessionId] = []
     try:
@@ -971,7 +1010,7 @@ async def _reported_root_run(tmp_path: Path, cue: str, passes: int):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     folders = SQLiteFolderBindings(connection, accept=acceptable_root)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -1113,7 +1152,7 @@ async def test_a_codex_successor_on_a_hook_review_is_held_and_typed_once_after_i
     hooks.write_text("no", encoding="utf-8")
     exits.mkdir()
     (codex_profile,) = (p for p in closed_profiles() if p.profile_id == CODEX)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,
@@ -1251,8 +1290,12 @@ _GROK_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "grok_migrat
 #: types, opens none. `Ctrl+D` shows Grok's `Ctrl+d:press again to quit` notice in place of the
 #: hint row (`exit_confirm_50.txt`) and a second one quits, leaving a mark in the exits folder;
 #: any other key clears the notice, so the two must arrive as Grok's curated stop sends them.
+#: A draft wider than the box shows its end under a scroll bar, as Grok's welcome screen does at
+#: 80x24 (`draft_scrolled_welcome_80.txt`). Asked for a handoff note it writes one, and told to
+#: read one it reports a finished turn as the hook drain records it.
 _GROK_AGENT = """
-import json, os, shutil, sys, time, tty
+import json, os, re, shutil, sqlite3, sys, time, tty
+from datetime import datetime, timezone
 from pathlib import Path
 
 HANDOFF, MODE, FAIL_CODE, EXITS, CAPTURE = (
@@ -1267,6 +1310,17 @@ below = recorded[recorded.index(bottom) + 1:]
 log = ["READY"]
 menu = False
 quitting = False
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
 
 
 def envelope(event, suffix, **extra):
@@ -1293,7 +1347,8 @@ def draw(draft):
                  "      /personas   Switch persona", "  " + "\\u2500" * inner]
     rows.append("  \\u256d" + "\\u2500" * (inner - 2) + "\\u256e")
     text = "\\u276f " + draft
-    assert len(text) <= inner - 3, "the fake draws one draft row"
+    if len(text) > inner - 3:
+        text = "\\u276f " + draft[-(inner - 9):].ljust(inner - 7) + "\\u2588 "
     rows.append("  \\u2502 " + text.ljust(inner - 3) + "\\u2502")
     rows.append("  \\u2570" + "\\u2500" * (inner - 3 - len(label)) + label + "\\u2500\\u256f")
     rows += ["", "  Ctrl+d:press again to quit"] if quitting else below
@@ -1328,6 +1383,12 @@ while True:
                     envelope("HANDOFF_ACCEPTED", "accepted")
                 else:
                     envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
         elif key == "\\x7f":
             draft = draft[:-1]
         elif key.isprintable():
@@ -1345,7 +1406,7 @@ async def _grok_rig(tmp_path: Path, mode: str):
     mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
     exits.mkdir()
     (cursor_profile,) = (p for p in closed_profiles() if p.profile_id == CURSOR_AGENT)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     connection = open_database(tmp_path / "sessions.sqlite3")
     generations = SQLiteCliGenerations(connection)
@@ -1366,7 +1427,11 @@ async def _grok_rig(tmp_path: Path, mode: str):
                     str(exits),
                     str(_GROK_FIXTURES / "adopt_line_pasted_50.txt"),
                 ),
-                {"PATH": os.environ["PATH"], SESSION_ID_VARIABLE: str(session_id)},
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
                 "[unified]",
                 cursor_profile.graceful_keys,
             )
@@ -1395,6 +1460,7 @@ async def _grok_rig(tmp_path: Path, mode: str):
         enabled=on,
         project_paths={PROJECT: project},
         adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
     )
     return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
 
@@ -1474,6 +1540,293 @@ async def test_a_grok_ready_rolls_over_to_a_grok_successor_typed_grok_s_line_onc
                 await gateway.destroy(session_id)
             except RuntimeError:
                 pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+async def test_a_note_rolls_a_grok_session_over_to_a_grok_successor(tmp_path: Path) -> None:
+    """BL-170 for Grok: asked once, the predecessor writes its note; the successor is typed the
+    note's path through a box that shows only its end, and its finished turn ends the predecessor
+    by `Ctrl+D` twice. On the declared profiles, so Grok's own flag is what lets it start."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _grok_rig(tmp_path, "note")
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, CURSOR_AGENT, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=CURSOR_AGENT,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].cli_generation == GROK_PROGRAM
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by Ctrl+D, twice"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+async def test_a_note_rolls_an_opencode_session_over_to_an_opencode_successor(
+    tmp_path: Path,
+) -> None:
+    """BL-170 for OpenCode, on its declared flag and its own composer: the request and the note's
+    path are each typed once over several box rows, and `Ctrl+C` ends the predecessor only after
+    the successor's finished turn."""
+    (
+        project,
+        exits,
+        socket,
+        _gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _opencode_rig(tmp_path, "note")
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, OPENCODE, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=OPENCODE,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].profile_id == OPENCODE
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by its Ctrl+C"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+# -- Pi rolls over beside the others (backlog-sweep Sub-plan 2 Task 3.2) ----------------------
+
+PI = ProfileId("pi")
+
+#: A fake Pi: it draws Pi 0.85.1's prompt box as `tests/fixtures/panes/pi/idle_quiet.txt` shows
+#: it -- a full-width rule, an empty row, a rule, the folder row and the context figure row -- and
+#: redraws the whole screen on every key, so the production Pi `ComposerScreen` reads it. Raw
+#: mode, so `Enter` arrives as `\r`. Its graceful stop is Pi's curated `C-c` then `C-d`: `C-c`
+#: empties the box, and `C-d` ends Pi from an empty box, leaving a mark in the exits folder named
+#: for the session. Asked for a handoff note it writes one, and told to read one it reports a
+#: finished turn as the activity drain records it.
+_PI_AGENT = """
+import os, re, sqlite3, sys, tty
+from datetime import datetime, timezone
+from pathlib import Path
+
+EXITS = Path(sys.argv[1])
+me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+log = ["READY"]
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def draw(draft):
+    rule = "─" * 80
+    rows = log[-10:] + ["", rule]
+    rows.append(draft if draft else "")
+    rows += [rule, "~/project", "0.0%/128k (auto)  fake-model"]
+    os.write(1, ("\\033[2J\\033[H" + "\\r\\n".join(rows)).encode())
+
+
+tty.setraw(0)
+draft = ""
+draw(draft)
+while True:
+    data = os.read(0, 1024).decode(errors="replace")
+    if not data:
+        break
+    for key in data:
+        if key == "\\x03":
+            draft = ""
+        elif key == "\\x04":
+            (EXITS / me).write_text("quit")
+            sys.exit(0)
+        elif key in "\\r\\n":
+            line, draft = draft, ""
+            log.append("GOT: " + line)
+            if ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
+        elif key == "\\x7f":
+            draft = draft[:-1]
+        elif key.isprintable():
+            draft += key
+    draw(draft)
+"""
+
+
+async def _pi_rig(tmp_path: Path):
+    """A Pi predecessor over the production pass, terminal and Pi composer."""
+    from remote_agents.adapters.agents.pi import descriptor as pi_descriptor
+
+    project = tmp_path / "opaque-editor"
+    _git_fixture(project)
+    agent, exits = tmp_path / "fake_pi.py", tmp_path / "exits"
+    agent.write_text(_PI_AGENT, encoding="utf-8")
+    exits.mkdir()
+    (pi_profile,) = (p for p in closed_profiles() if p.profile_id == PI)
+    socket = owned_socket()
+    gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
+    terminal = TmuxTerminal(
+        gateway,
+        {PROJECT: project},
+        {},
+        startup_timeout=10.0,
+        profile_factories={
+            PI: lambda session_id, _remote_control, _server: LaunchProfile(
+                sys.executable,
+                (sys.executable, str(agent), str(exits)),
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
+                "%/",
+                pi_profile.graceful_keys,
+            )
+        },
+        # Pi's own composer rules, so the guarded send and the idle stop are judged as they
+        # are on a real Pi pane.
+        composers={"pi": ProviderDescriptor(PI, "P", "Pi", composer=pi_descriptor().composer)},
+        trust_dialogs=profile_trust_dialogs(),
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    sessions = SessionService(SQLiteSessionStore(connection), terminal)
+
+    async def on() -> bool:
+        return True
+
+    rollover_pass = build_rollover_pass(
+        connection=connection,
+        sessions=sessions,
+        terminal=terminal,
+        enabled=on,
+        project_paths={PROJECT: project},
+        adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
+    )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+async def test_a_note_rolls_a_pi_session_over_to_a_pi_successor(tmp_path: Path) -> None:
+    """BL-183's note half: asked once, the fake Pi writes its note; the successor is typed the
+    note's path through Pi's production composer rules; its finished turn ends the predecessor by
+    Pi's curated `C-c` then `C-d`. On the declared profiles, so Pi's own flag lets it start."""
+    (
+        project,
+        exits,
+        socket,
+        _gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _pi_rig(tmp_path)
+    rollovers = SQLiteRolloverStore(connection)
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, PI, "pred"))).record
+        asked = await rollovers.request(
+            predecessor.session_id,
+            project_id=PROJECT,
+            profile_id=PI,
+            at=predecessor.created_at,
+            kind=RolloverKind.NOTE,
+        )
+        assert asked is not None
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            row = await rollovers.get(asked.id)
+            if row is not None and row.state in TERMINAL:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is RolloverState.COMPLETED, (
+            row,
+            await terminal.capture(predecessor.session_id),
+        )
+        successor = row.successor_session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert successor is not None and set(records) == {predecessor.session_id, successor}
+        assert records[successor].profile_id == PI
+        assert "NOTE SAYS: ochre-42" in await terminal.capture(successor)
+        assert records[predecessor.session_id].state is SessionState.ENDED
+        assert (exits / str(predecessor.session_id)).exists(), "stopped by Pi's Ctrl+D"
+        assert not (exits / str(successor)).exists()
+        assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
+    finally:
         killing = await asyncio.create_subprocess_exec(
             "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
         )

@@ -370,9 +370,10 @@ def test_a_mark_that_vetoes_the_binding_is_not_called_bound(world: World) -> Non
 
 
 async def test_a_launch_asks_before_its_pane_starts_and_a_resume_never_does(tmp_path: Path) -> None:
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.services import SessionService
 
@@ -394,9 +395,10 @@ async def test_a_launch_asks_before_its_pane_starts_and_a_resume_never_does(tmp_
 async def test_a_binding_that_cannot_be_asked_costs_the_binding_never_the_launch(
     tmp_path: Path,
 ) -> None:
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.services import SessionService
 

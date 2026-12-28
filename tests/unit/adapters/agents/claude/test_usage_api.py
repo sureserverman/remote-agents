@@ -655,6 +655,29 @@ def test_explicit_empty_and_invalid_grant_lists_differ(tmp_path, grants, total, 
     assert (inventory.total, inventory.complete) == (total, complete)
 
 
+@pytest.mark.parametrize(
+    ("reason", "grants", "total"),
+    [
+        ("surface", [], None),
+        ("surface", [{"id": "g1", "type": "weekly", "resets_left": 1, "ends_at": None}], 1),
+        (None, [], 0),
+    ],
+)
+def test_an_answer_withheld_from_this_client_is_not_a_verified_zero(
+    tmp_path, reason, grants, total
+):
+    """Measured 2026-12-22: the endpoint answers this reader with the reason `surface`."""
+    status = {"eligible": False, "ineligible_reason": reason, "grants": grants}
+    api = reader(
+        tmp_path,
+        ok_opener(cedar_ember=status),
+        environment={"CLAUDE_CODE_OAUTH_TOKEN": ENVIRONMENT_TOKEN},
+    )
+    answer = api.limits()
+    assert answer.windows == (FIVE_HOUR, WEEK)
+    assert (answer.inventory.total if answer.inventory else None) == total
+
+
 def test_switching_login_within_a_minute_invalidates_the_inventory(tmp_path):
     env = {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN}
     opener = ok_opener(cedar_ember={"eligible": True, "grants": []})

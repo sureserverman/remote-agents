@@ -41,8 +41,8 @@ from remote_agents.application.early_reset_setting import (
 from remote_agents.application.limit_resets import EarlyReset, detect
 from remote_agents.application.notification_policy import REFUSALS_BEFORE_ABANDONING
 from remote_agents.application.session_views import whole_percent
-from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
+from remote_agents.ports.limit_account import AccountLimits
 
 _LOG = logging.getLogger(__name__)
 
@@ -81,10 +81,10 @@ class LimitResetNotifier:
     on the test DEC-031 itself set: a wiped meter changes what the owner can do next.
 
     **Limits are reached through one argumentless callable and nothing else.** That is
-    `Backend.limits`, the read both surfaces already share, and it is handed in (DEC-046). The
-    consequence is the point: this class cannot choose a source, so the owner's Settings choice
-    and DEC-087's opt-in remain the only things that decide where a figure came from. It
-    imports no provider reader, and the Stage 2 gate greps for exactly that.
+    `Backend.account_limits`, the read both surfaces already share, and it is handed in (DEC-046).
+    The consequence is the point: this class cannot choose a source, so the owner's Settings choice
+    and DEC-087's opt-in remain the only things that decide where a figure came from. It imports no
+    provider reader, and the Stage 2 gate greps for exactly that.
 
     **The baseline is in memory and moves on every pass it can read**, which is what makes a
     wipe news once. Persisting it was offered to the owner and declined; the accepted cost is
@@ -104,7 +104,7 @@ class LimitResetNotifier:
     def __init__(
         self,
         *,
-        limits: Callable[[], Awaitable[Sequence[AgentLimits]]],
+        limits: Callable[[], Awaitable[Sequence[AccountLimits]]],
         view: object,
         name_for: Callable[[str], str],
         flood: FloodGate | None = None,
@@ -129,8 +129,8 @@ class LimitResetNotifier:
             view=view, kind=NOTICE_KIND, store=notices, flood=self._flood
         )
         self._bot: object | None = None
-        #: The last reading per provider, by profile id. Replaced on every readable pass.
-        self._baseline: dict[str, AgentLimits] = {}
+        #: The last reading per account, by its id. Replaced on every readable pass.
+        self._baseline: dict[str, AccountLimits] = {}
         #: A sentence detected but not yet delivered, per provider, with its refusal count.
         self._pending: dict[str, str] = {}
         self._refusals: dict[str, int] = {}
@@ -169,7 +169,7 @@ class LimitResetNotifier:
             self._pending.clear()
             self._refusals.clear()
         for reading in readings:
-            key = str(reading.profile_id)
+            key = str(reading.account)
             previous = self._baseline.get(key)
             for_this_provider = detect(previous, reading, now=now)
             if previous is None:

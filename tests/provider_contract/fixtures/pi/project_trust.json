@@ -1,0 +1,11 @@
+{
+  "event": {
+    "type": "project_trust",
+    "cwd": "/home/owner/project"
+  },
+  "context": {
+    "session_id": null,
+    "mode": "tui",
+    "idle": null
+  }
+}

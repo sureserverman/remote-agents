@@ -5,12 +5,22 @@ from __future__ import annotations
 import pytest
 
 from remote_agents.application.releases import (
+    OLDEST_RELEASE,
     is_release_tag,
     newest_release,
+    older_than_floor,
     release_order,
     release_status,
     upgrade_available,
 )
+
+
+def test_a_release_older_than_the_floor_is_recognised() -> None:
+    """DEC-185: a store below 0.80.0 cannot be opened, so an upgrade to it is refused."""
+    assert OLDEST_RELEASE == "v0.80.0"
+    assert older_than_floor("v0.79.9")
+    assert not older_than_floor("v0.80.0")
+    assert not older_than_floor("v0.80.1")
 
 
 @pytest.mark.parametrize("tag", ["v0.24.0", "v1.0.0", "v0.20.1", "v10.4.99"])

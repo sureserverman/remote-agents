@@ -8,7 +8,11 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
 
-from remote_agents.adapters.agents.catalogue import project_folders, unique_conversations
+from remote_agents.adapters.agents.catalogue import (
+    KnownConversations,
+    project_folders,
+    unique_conversations,
+)
 from remote_agents.adapters.agents.protocols import JsonRpcProcess, ProtocolError
 from remote_agents.domain.conversations import (
     ConversationCataloguePage,
@@ -81,7 +85,7 @@ class CodexSessionCatalogue:
         # project folders alone (BL-116).
         self._worktree_folders = worktree_folders
         self._client = client
-        self._resolved: dict[ConversationReference, ResolvedConversation] = {}
+        self._known = KnownConversations()
 
     async def list_conversations(
         self,
@@ -103,13 +107,13 @@ class CodexSessionCatalogue:
         except (OSError, ProtocolError):
             return ConversationCataloguePage((), page, 1, "catalogue_unavailable")
         entries = unique_conversations(entries, self._project_paths)
-        self._resolved = {entry.summary.reference: entry for entry in entries}
+        self._known.replace([key for key, _path in projects], entries)
         return _page(entries, page, page_size)
 
     async def resolve_conversation(
         self, reference: ConversationReference
     ) -> ResolvedConversation | None:
-        return self._resolved.get(reference)
+        return self._known.get(reference)
 
     async def resume_capabilities(self) -> tuple[ProfileResumeCapability, ...]:
         return (ProfileResumeCapability(ProfileId("codex"), True, True),)

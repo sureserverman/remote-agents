@@ -22,7 +22,13 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from backends import FakeHostRemoteControl, SessionUseCaseDouble, backend_for
+from backends import (
+    CODEX_HOST,
+    FakeHostRemoteControl,
+    SessionUseCaseDouble,
+    backend_for,
+    codex_host,
+)
 from fake_telegram import FakeChat, Sent
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -34,9 +40,7 @@ from remote_agents.adapters.telegram.service import (
     unmarked,
 )
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
@@ -59,7 +63,7 @@ OFF = HOST_REMOTE_CONTROL_LABELS[RemoteControlState.INACTIVE]
 
 def _bot(control: object | None, **backend: object) -> PrivateBotBoundary:
     return build_private_bot(
-        OWNER, CHAT, backend=backend_for(host_remote_control=control, **backend)
+        OWNER, CHAT, backend=backend_for(host_remote_controls=codex_host(control), **backend)
     )
 
 
@@ -80,7 +84,7 @@ async def _press(
 ) -> tuple[dict[str, object], str]:
     """One whole owner press: read the screen and press the direction. Returns the reply and
     the token pressed. One press acts (DEC-169), so there is no second half to drive."""
-    screen = await bot.settings._host_remote_control_reply()
+    screen = await bot.settings.host_reply()
     token = _token(screen, HOST_REMOTE_CONTROL_LABELS[direction])
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
@@ -100,20 +104,20 @@ async def test_the_menu_lists_the_host_toggle_only_where_it_is_wired() -> None:
     one is not, because a host with no `codex` has no relay to enrol with at all, and a menu
     entry whose only possible answer is "no" is a worse answer than no entry.
     """
-    wired = owner_commands(backend_for(host_remote_control=FakeHostRemoteControl()))
+    wired = owner_commands(backend_for(host_remote_controls=codex_host(FakeHostRemoteControl())))
     bare = owner_commands(backend_for())
 
     assert [command.command for command in bare] == [command.command for command in _OWNER_COMMANDS]
     assert [command.command for command in wired] == [
         command.command for command in _OWNER_COMMANDS
     ] + ["remote"]
-    assert wired[-1].description == HOST_REMOTE_CONTROL_TITLE
+    assert wired[-1].description == CODEX_HOST.title
 
 
 async def test_the_screen_reads_the_daemon_and_offers_the_one_open_direction() -> None:
     control = FakeHostRemoteControl(HostConnection.DISABLED)
 
-    screen = await _bot(control).settings._host_remote_control_reply()
+    screen = await _bot(control).settings.host_reply()
 
     assert ON in _labels(screen), _labels(screen)
     assert OFF not in _labels(screen), "a host already off is not offered off again"
@@ -132,7 +136,7 @@ async def test_the_daemons_name_for_this_machine_passes_the_boundary_encoder() -
     control = FakeHostRemoteControl(HostConnection.CONNECTED)
     control.server_name = "<b>Paisley</b> & sons"
 
-    screen = await _bot(control).settings._host_remote_control_reply()
+    screen = await _bot(control).settings.host_reply()
 
     assert "&lt;b&gt;Paisley&lt;/b&gt; &amp; sons" in screen.text, screen.text
     assert "<b>Paisley</b>" not in screen.text
@@ -154,10 +158,10 @@ async def test_the_screen_says_what_each_offered_direction_costs_before_the_pres
     it: the daemon restarts and running Codex sessions lose their conversation."""
     control = FakeHostRemoteControl(connection)
 
-    screen = await _bot(control).settings._host_remote_control_reply()
+    screen = await _bot(control).settings.host_reply()
 
     for direction in offered:
-        assert unmarked(HOST_DIRECTION_CAUTIONS[direction]) in unmarked(
+        assert unmarked(CODEX_HOST.cautions[direction]) in unmarked(
             screen.text.replace("&#x27;", "'")
         ), screen.text
     assert "daemon restarts" in screen.text
@@ -252,12 +256,10 @@ async def test_a_machine_that_never_answered_does_not_read_as_a_daemon_that_did(
     path fails that way. Conflating them left an owner pressing a button that could never
     explain itself, so the wording has to name the missing program.
     """
-    errored = await _bot(
-        FakeHostRemoteControl(HostConnection.ERRORED)
-    ).settings._host_remote_control_reply()
+    errored = await _bot(FakeHostRemoteControl(HostConnection.ERRORED)).settings.host_reply()
     unreachable = await _bot(
         FakeHostRemoteControl(HostConnection.UNREACHABLE)
-    ).settings._host_remote_control_reply()
+    ).settings.host_reply()
 
     assert errored.text != unreachable.text
     assert "broken" in errored.text and "broken" not in unreachable.text
@@ -284,9 +286,7 @@ async def test_each_connection_the_daemon_can_report_reads_as_its_own_word() -> 
     on by not acting.
     """
     readings = {
-        connection: _reading(
-            await _bot(FakeHostRemoteControl(connection)).settings._host_remote_control_reply()
-        )
+        connection: _reading(await _bot(FakeHostRemoteControl(connection)).settings.host_reply())
         for connection in HostConnection
     }
 
@@ -296,12 +296,11 @@ async def test_each_connection_the_daemon_can_report_reads_as_its_own_word() -> 
 async def test_a_host_that_wired_no_toggle_says_so_at_every_door() -> None:
     bot = _bot(None)
 
-    screen = await bot.settings._host_remote_control_reply()
+    screen = await bot.settings.host_reply()
     acted = await bot.settings._host_remote_control_act_reply("active", "token", 1)
 
     for text in (screen.text, acted["text"]):
-        assert "unavailable" in text, text
-        assert HOST_REMOTE_CONTROL_TITLE in text
+        assert text == "Remote Control for this machine is unavailable."
     assert ON not in _labels(screen), "nothing to press on a host that cannot do it"
 
 
@@ -351,15 +350,15 @@ async def test_the_sessions_list_reports_this_machine_under_the_plan_limits(sess
             sessions=sessions(),
             catalogue=(CatalogProject("opaque-editor", "Demo", "/dev/demo", 0),),
             limits=_one_limit,
-            host_remote_control=FakeHostRemoteControl(HostConnection.CONNECTED),
+            host_remote_controls=codex_host(FakeHostRemoteControl(HostConnection.CONNECTED)),
         ),
         profiles=(ProfileAvailability("claude", True, None),),
     )
 
     text = (await bot.sessions._sessions_reply()).text
 
-    assert f"{HOST_REMOTE_CONTROL_TITLE} · on (Paisleys-Blender)" in text
-    assert text.index("Limits") < text.index(HOST_REMOTE_CONTROL_TITLE)
+    assert f"{CODEX_HOST.title} · on (Paisleys-Blender)" in text
+    assert text.index("Limits") < text.index(CODEX_HOST.title)
 
 
 async def test_a_host_with_no_toggle_leaves_the_sessions_list_as_it_was() -> None:
@@ -369,7 +368,7 @@ async def test_a_host_with_no_toggle_leaves_the_sessions_list_as_it_was() -> Non
 
     text = (await bot.sessions._sessions_reply()).text
 
-    assert HOST_REMOTE_CONTROL_TITLE not in text
+    assert CODEX_HOST.title not in text
     assert "Limits" in text
 
 
@@ -436,7 +435,7 @@ async def _pair(bot: PrivateBotBoundary) -> Sent:
 )
 async def test_pairing_is_offered_where_there_is_a_link_to_pair_to(connection) -> None:
     bot = _bot(FakeHostRemoteControl(connection))
-    assert "Pair a phone" in _labels(await bot.settings._host_remote_control_reply())
+    assert "Pair a phone" in _labels(await bot.settings.host_reply())
 
 
 @pytest.mark.parametrize(
@@ -452,7 +451,7 @@ async def test_pairing_is_offered_where_there_is_a_link_to_pair_to(connection) -
 async def test_pairing_is_not_offered_where_a_code_would_expire_unused(connection) -> None:
     """An action that was never available must not render as one that is broken."""
     bot = _bot(FakeHostRemoteControl(connection))
-    assert "Pair a phone" not in _labels(await bot.settings._host_remote_control_reply())
+    assert "Pair a phone" not in _labels(await bot.settings.host_reply())
 
 
 async def test_the_code_is_sent_once_with_no_keyboard_under_it() -> None:
@@ -555,7 +554,7 @@ async def test_pairing_on_a_host_with_no_toggle_says_it_is_unavailable() -> None
     chat = await _remote_screen(bot)
     token = await _pair_token(bot, chat)
     anchor = chat.content_messages[0].message_id
-    bot.backend = replace(bot.backend, host_remote_control=None)
+    bot.backend = replace(bot.backend, host_remote_controls=codex_host(None))
 
     await bot.callback(chat.press(token), None)
 

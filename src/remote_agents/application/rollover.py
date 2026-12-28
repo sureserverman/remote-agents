@@ -256,10 +256,11 @@ amending DEC-099). Its only field is the note's path, built from the session's r
 rollover's own id. The root may be a folder the session reported, so it is held to `_typable`
 (printable, one line, no backtick, bounded); no byte of the text is anything an agent wrote."""
 
-NOTE_FIRST_MESSAGE = "Read `{path}` and continue the work it describes."
-"""The one text a note rollover types into its successor: the note's path, never its words
-(BL-119). With `NOTE_REQUEST`, the only two messages this kind types, both after the owner's
-press, and neither holding a byte an agent wrote."""
+NOTE_FIRST_MESSAGE = "Read {path} and continue the work it describes. Work in {folder}."
+"""The one text a note rollover types into its successor: the note's path and the folder the
+note was written for (BL-178, amending DEC-147), never its words (BL-119). With `NOTE_REQUEST`,
+the only two messages this kind types, both after the owner's press, and neither holding a byte
+an agent wrote. Each field is one code span (`_code_span`)."""
 
 #: What a booting agent shows on its way to an idle composer, so the template waits it out.
 _BOOTING = frozenset(
@@ -399,8 +400,7 @@ class RolloverPass:
         #: runs, declared in its vertical (DEC-122). An envelope supplies the id, which the
         #: reader has already held to `^h-[0-9a-f]{20}$`; it never supplies text. Keyed as a
         #: pane's controls are (`ProgramTable.controls_key`): its keys are the rollable set.
-        #: Held by the key's string, since a profile's key is its `ProfileId` and another
-        #: program's is the string `<profile>@<program>`.
+        #: Held by the key's string.
         self._declared = dict(adopt_templates)
         self._templates = {str(key): text for key, text in self._declared.items()}
         self._ready = ready
@@ -454,9 +454,9 @@ class RolloverPass:
         return dict(self._declared)
 
     def _template_of(self, record: SessionRecord) -> str | None:
-        """The adopt template of the program `record`'s pane runs, or None. A profile whose
-        alias runs several programs is keyed by the program its pane was read to run, so an
-        unverified pane has no key, and the profile alone never decides (BL-154)."""
+        """The adopt template of the program `record`'s pane runs, or None. A pane that was not
+        verified to run its profile's declared program has no key, so the profile alone never
+        decides."""
         key = controls_key(record.profile_id, record.cli_generation)
         return None if key is None else self._templates.get(key)
 
@@ -1032,9 +1032,7 @@ class RolloverPass:
         if not self._rolls(predecessor):
             key = controls_key(predecessor.profile_id, predecessor.cli_generation)
             detail = (
-                f"{predecessor.profile_id}'s program is not verified"
-                if key is None
-                else f"{key} has no adopt template"
+                program_unverified(predecessor) if key is None else f"{key} has no adopt template"
             )
             await self._fail(rollover, seen, NOT_ROLLABLE, detail)
             return
@@ -1109,7 +1107,10 @@ class RolloverPass:
             return
         if predecessor.profile_id not in self._note_rollable or self._notes is None:
             await self._fail(
-                rollover, seen, NOT_ROLLABLE, f"{predecessor.profile_id} takes no note rollover"
+                rollover,
+                seen,
+                NOT_ROLLABLE,
+                f"{predecessor.display.agent_label} takes no note rollover",
             )
             return
         root = seen.root_of(rollover)
@@ -1536,19 +1537,19 @@ class RolloverPass:
         rollover's `NOTE_FIRST_MESSAGE`. None once it landed, else why it was not typed."""
         if rollover.kind is RolloverKind.NOTE:
             root = rollover.source_root
-            path = (
-                None
-                if root is None or self._notes is None
-                else self._notes.note_path(await self._note_base(rollover, root), rollover.id)
-            )
-            if path is None or not _typable(str(path)):
+            notes = self._notes
+            base = None if root is None or notes is None else await self._note_base(rollover, root)
+            path = None if base is None or notes is None else notes.note_path(base, rollover.id)
+            if path is None or base is None or not _typable(str(path)):
                 return "the note's path cannot be typed"
             # Before the keys: its time is the line the successor's finished turn must cross. It
             # is taken before `_type_text`'s boot retries, so a turn the successor reported while
-            # still booting would count. Accepted: only Claude and Codex roll over with a note,
-            # and neither reports a finished turn it was never given (BL-119, Task 2.4 review).
+            # still booting would count. Accepted: no agent that rolls over with a note
+            # reports a finished turn it was never given. Claude's and Codex's were read for it
+            # (BL-119, Task 2.4 review); Grok's counts only an `end_turn` that names the prompt it
+            # answered (`grok_hooks._finished_turn`).
             await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
-            return await self._type_text(successor, _note_first_message(path))
+            return await self._type_text(successor, _note_first_message(path, base))
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`
         return await self._type_template(
             successor,
@@ -1598,7 +1599,7 @@ class RolloverPass:
         if record is None:
             return NO_TEMPLATE
         if controls_key(record.profile_id, record.cli_generation) is None:
-            return f"{record.profile_id}'s program is not verified"
+            return program_unverified(record)
         template = self._template_of(record)
         if template is None:
             return NO_TEMPLATE
@@ -2166,9 +2167,22 @@ def _typable(text: str) -> bool:
     )
 
 
-def _note_first_message(path: Path) -> str:
-    """`NOTE_FIRST_MESSAGE` with the note's path, the one field the service fills in."""
-    return NOTE_FIRST_MESSAGE.format(path=path)
+def _code_span(text: str) -> str:
+    """`text` as a Markdown code span that still reads as one path: a space stays inside the
+    span, and a backtick inside it gets a longer fence around both (CommonMark's rule)."""
+    longest = run = 0
+    for character in text:
+        run = run + 1 if character == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    if text.startswith("`") or text.endswith("`"):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
+
+
+def _note_first_message(path: Path, folder: Path) -> str:
+    """`NOTE_FIRST_MESSAGE` with the note's path and the folder the note was written for."""
+    return NOTE_FIRST_MESSAGE.format(path=_code_span(str(path)), folder=_code_span(str(folder)))
 
 
 def _note_request(path: Path) -> str:
@@ -2180,6 +2194,10 @@ def _span(patience: timedelta) -> str:
     """A patience as a reader says it: `10 min`, `2 h`, `24 h`."""
     minutes = int(patience.total_seconds() // 60)
     return f"{minutes // 60} h" if minutes % 60 == 0 and minutes >= 60 else f"{minutes} min"
+
+
+def program_unverified(record: SessionRecord) -> str:
+    return f"{record.display.agent_label}'s program is not verified"
 
 
 def _gone(record: SessionRecord | None, role: str) -> str:

@@ -250,7 +250,6 @@ def test_only_the_binding_pass_is_handed_the_door_past_a_shell_refusal() -> None
         if "send_binding_line" in path.read_text(encoding="utf-8")
     )
     assert found == [
-        "adapters/tmux/fake.py",
         "adapters/tmux/runtime.py",
         "composition/service.py",
         "ports/terminal.py",

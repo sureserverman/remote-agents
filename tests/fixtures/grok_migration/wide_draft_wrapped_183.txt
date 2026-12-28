@@ -1,0 +1,44 @@
+                                       │
+  + New Agent                          │  [Sidebar] /t/c/s/6/s/grokreal/wide-eba506                                                                                          0 / 256k
+                                       │
+  Projects                        [+]  │
+  ◇ Saved session 1               1mo  │
+                                       │
+  Sessions                             │
+  Today                                │
+  ◇ Saved session 2             …  4h  │
+  ◇ Saved session 3             …  5h  │
+                                       │
+  This week                            │
+  ◇ Saved session 4             …  4d  │
+  ◇ Saved session 5             …  5d  │
+  ◇ Saved session 6             …  6d  │
+                                       │
+  More                                 │
+  ◇ Saved session 7             …  6d  │
+  ◇ Saved session 8                7d  │
+  ◇ Saved session 9             …  8d  │
+  ◇ Saved session 10            …  8d  │
+  ◇ Saved session 11            …  8d  │
+  ◇ Saved session 12            …  8d  │
+  ◇ Saved session 13            …  8d  │
+  ◇ Saved session 14            …  8d  │
+  ◇ Saved session 15            …  8d  │
+  ◇ Saved session 16            …  8d  │
+  ◇ Saved session 17            …  8d  │
+  ◇ Saved session 18            …  8d  │
+  ◇ Saved session 19            …  8d  │
+  ◇ Saved session 20            …  8d  │
+  ◇ Saved session 21            …  8d  │
+  ◇ Saved session 22            …  8d  │
+  ◇ Saved session 23            …  8d  │
+  ◇ Saved session 24            …  8d  │                                                                                                              Input cleared · ctrl+z to undo
+  ◇ Saved session 25            …  8d  │
+  ◇ Saved session 26            …  8d  │  ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ◇ Saved session 27              13d  │  │ ❯ first line of a draft                                                                                                                 │
+  ◇ Saved session 28              13d  │  │   second line of a draft word word word word word word word word word word word word word word word word word word word word word word  │
+                                       │  │   word word word word word word word word word word word word word word word word word word                                             │
+               Show More               │  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+                                       │
+                                       │  Enter:send  │  Alt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                          [unified]
+                                       │

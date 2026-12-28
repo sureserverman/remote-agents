@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Run this exact shell command in the background, do not wait for it, then reply started: sleep 12
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+○ Thought for 2.7s (Request specifies background execution without waiting for completion. Dire...)
+● Running (sleep 12) (ctrl+o to expand)
+
+  started
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 5% ──
+  ● [20:34:46] sleep 12 running
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                            Gemini Helium · high · 1 task(s) · /tasks
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

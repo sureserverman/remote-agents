@@ -40,6 +40,7 @@ from agent_panes import (
 )
 from codex_home import retire_codex_home, short_codex_home
 from native_isolation import codex_command, owner_codex_login
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import install_agent_hooks
 from remote_agents.application.activity import drain_activity
@@ -198,7 +199,7 @@ def test_the_hook_payload_field_names_match_the_installed_agent() -> None:
 # inside the disposable home through the TUI's own prompts (never `--dangerously-bypass-hook-
 # trust`), a `remote-agents-test-*` tmux socket that is destroyed, and a spool made by the test.
 
-_DRILL_SOCKET = "remote-agents-test-ask-detail"
+_DRILL_SOCKET = owned_socket("ask-detail")
 _PANE_SETTLE_SECONDS = 2.0
 _PANE_TIMEOUT_SECONDS = 120.0
 

@@ -1,4 +1,4 @@
-"""Replay the two-generation terminal evidence before enabling any Grok controls."""
+"""Replay the terminal evidence Grok Build's controls were written from."""
 
 import json
 from pathlib import Path
@@ -29,25 +29,18 @@ CASES = {
 
 
 @pytest.fixture(scope="module")
-def legacy():
+def grok():
     return next(d for d in provider_descriptors() if str(d.profile_id) == "cursor-agent")
 
 
-@pytest.mark.parametrize("generation", ("cursor", "grok"))
 @pytest.mark.parametrize("size", ("normal", "narrow"))
-def test_every_terminal_case_has_evidence_or_a_hold(generation, size, legacy):
-    cases = json.loads(MATRIX.read_text())[generation][size]
+def test_every_terminal_case_has_evidence_or_a_hold(size, grok):
+    cases = json.loads(MATRIX.read_text())["grok"][size]
     assert set(cases) == CASES
-    known = {"signed_out"}
-    if generation == "grok":
-        known.update({"signed_out_idle", "signed_out_draft", "trust", "exit_confirm"})
-        # Signed in through the owner's login, bound read-only into a disposable home (DEC-145).
-        known.update(
-            {"idle", "draft", "busy", "permission", "cancel", "quoted_prompt", "plan_approval"}
-        )
-        known.add("connection_retry")
-    else:
-        known.update({"busy", "draft", "idle", "permission", "quoted_prompt", "trust"})
+    known = {"signed_out", "signed_out_idle", "signed_out_draft", "trust", "exit_confirm"}
+    # Signed in through the owner's login, bound read-only into a disposable home (DEC-145).
+    known |= {"idle", "draft", "busy", "permission", "cancel", "quoted_prompt", "plan_approval"}
+    known.add("connection_retry")
     assert known == {name for name, row in cases.items() if row["capture"] is not None}
     for case, row in cases.items():
         assert row["build"] and row["origin"] and row["action"]
@@ -59,20 +52,15 @@ def test_every_terminal_case_has_evidence_or_a_hold(generation, size, legacy):
         assert row["origin"] != "unobserved"
         screen = (FIXTURES / row["capture"]).read_text()
         for marker in row["markers"]:
-            assert marker in screen, (generation, size, case, marker)
+            assert marker in screen, (size, case, marker)
         assert row["markers"]
-        state = classify(screen, legacy)
-        if generation == "grok":
-            # An old Cursor descriptor seeing a Grok screen must never type into it.
-            assert state is not PaneState.IDLE, (case, size)
-        if "legacy_state" in row:
-            assert state.name == row["legacy_state"], (case, size)
+        assert classify(screen, grok) is not PaneState.UNKNOWN, (case, size)
 
 
-def test_a_quoted_cursor_placeholder_does_not_open_a_grok_composer(legacy):
+def test_a_quoted_cursor_placeholder_does_not_open_a_grok_composer(grok):
     screen = (FIXTURES / "grok_migration" / "signed_out_draft_50.txt").read_text()
     transcript = "Earlier output quoted this prompt marker:\n → Add a follow-up\n"
-    assert classify(transcript + screen, legacy) is not PaneState.IDLE
+    assert classify(transcript + screen, grok) is PaneState.COMPOSING
 
 
 # Signed-in lifecycle trace (Task 1.2): allowlisted fields and identity labels only.

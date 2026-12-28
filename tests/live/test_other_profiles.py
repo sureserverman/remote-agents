@@ -8,9 +8,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from cursor_generation import RUNS_GROK, cursor_agent_runs_grok, legacy_cursor
+from cursor_generation import cursor_agent_runs_grok, runs_grok
+from owned_sockets import owned_socket
 
-from remote_agents.adapters.agents.registry import profile_trust_dialogs
+from remote_agents.adapters.agents.registry import profile_composers, profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.profiles import build_launch_profile
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
@@ -38,10 +39,8 @@ async def test_other_profile_live_lifecycle(
     executable = shutil.which(definition.executable)
     if executable is None:
         pytest.skip("BLOCKED: executable_missing")
-    if profile_id == "cursor-agent" and cursor_agent_runs_grok():
-        # No generation lookup is composed here, so the terminal would use legacy Cursor's
-        # controls on a Grok pane.
-        pytest.skip(RUNS_GROK)
+    if profile_id == "cursor-agent" and not cursor_agent_runs_grok():
+        pytest.skip("BLOCKED: cursor-agent does not run Grok Build")
     session_id = SessionId.new()
     project_id = ProjectId("qualification")
     version = None
@@ -63,7 +62,7 @@ async def test_other_profile_live_lifecycle(
     if version is not None and version.startswith("opencode v2."):
         # Without it OpenCode 2 joins, or starts, the owner's own shared service.
         assert "--standalone" in profile.argv
-    socket = f"remote-agents-test-{session_id.value.hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     terminal = TmuxTerminal(
         gateway,
@@ -71,7 +70,8 @@ async def test_other_profile_live_lifecycle(
         {definition.profile_id: profile},
         startup_timeout=15,
         trust_dialogs=profile_trust_dialogs(),
-        generation_of=legacy_cursor,
+        composers=profile_composers(),
+        generation_of=runs_grok,
     )
     try:
         launched = await terminal.launch(session_id, project_id, definition.profile_id)

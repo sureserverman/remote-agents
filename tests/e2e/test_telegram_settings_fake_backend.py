@@ -16,13 +16,16 @@ from __future__ import annotations
 from dataclasses import replace
 
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_limits,
     declared_remote_defaults,
 )
 from fake_telegram import FakeChat
+from keyed_accounts import KeyedAccount
 from telegram.error import BadRequest
 
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -33,7 +36,6 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
@@ -82,7 +84,7 @@ class FakeClaudeDefault:
 
 def _boundary(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     boundary = build_private_bot(
-        7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
+        7, 11, backend=backend_for(sessions=_NoSessions(), host_remote_controls=codex_host(codex))
     )
     boundary.backend = replace(
         boundary.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
@@ -136,7 +138,7 @@ async def test_settings_opens_with_both_providers_reading_their_own_value() -> N
     assert _claude_label(screen) == (
         f"{REMOTE_CONTROL_DEFAULT_TITLE}: {REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF]}"
     )
-    assert f"{HOST_REMOTE_CONTROL_TITLE}: on" in _labels(screen), _labels(screen)
+    assert f"{CODEX_HOST.title}: on" in _labels(screen), _labels(screen)
     assert claude.writes == [], "opening the screen must not change anything"
     assert len(chat.content_messages) == 1, chat.transcript()
 
@@ -186,7 +188,7 @@ async def test_the_codex_row_hands_the_owner_to_the_host_screen_it_already_had()
     await boundary.settings_command(chat.message_update("/settings"), None)
     await boundary.callback(chat.press(_button(chat.content_messages[0], "Remote Control")), None)
     anchor = chat.content_messages[0].message_id
-    codex_row = _row(chat.messages[anchor], HOST_REMOTE_CONTROL_TITLE)
+    codex_row = _row(chat.messages[anchor], CODEX_HOST.title)
     await boundary.callback(chat.press(codex_row), None)
     assert ON in _labels(chat.messages[anchor]), _labels(chat.messages[anchor])
     assert "daemon restarts" in chat.messages[anchor].text, "the caution precedes the press"
@@ -208,7 +210,7 @@ async def test_a_host_that_wired_neither_row_is_told_rather_than_left_pressing()
     screen = chat.content_messages[0]
     assert "Remote Control is unavailable." in screen.text
     assert not any(
-        label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, HOST_REMOTE_CONTROL_TITLE))
+        label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, CODEX_HOST.title))
         for label in _labels(screen)
     ), _labels(screen)
 
@@ -247,8 +249,8 @@ async def test_settings_tab_and_command_open_the_same_screen_and_keep_one_anchor
     assert "Settings" in anchor.text
     await boundary.settings_command(chat.message_update("/settings"), None)
     assert chat.content_messages == [anchor] and anchor.text == root
-    await boundary.text(chat.message_update("Launch"), None)
-    assert "Launch" in anchor.text
+    await boundary.text(chat.message_update("Projects"), None)
+    assert "Projects" in anchor.text
 
 
 async def test_the_owner_switches_resume_after_limit_off_and_back_on_through_the_chat(
@@ -354,8 +356,8 @@ async def test_settings_tab_rebinds_buttons_after_an_uneditable_anchor() -> None
     assert current.message_id != old.message_id
     assert "Settings" in current.text
     chat.bot.edit_error = None
-    await boundary.text(chat.message_update("Launch"), None)
-    assert "Launch" in current.text
+    await boundary.text(chat.message_update("Projects"), None)
+    assert "Projects" in current.text
 
 
 async def test_two_settings_survive_recomposition_and_a_bound_button_still_works(tmp_path):
@@ -425,17 +427,23 @@ class _Switch:
 
 
 def _declared_bot(
-    claude: str = "status-line", cursor: str = "off", opencode: str = "off"
+    claude: str = "status-line", cursor: str = "off", opencode: str = "off", agy: str = "off"
 ) -> tuple[PrivateBotBoundary, dict[str, _Switch], FakeClaudeDefault]:
-    switches = {"claude": _Switch(claude), "cursor": _Switch(cursor), "opencode": _Switch(opencode)}
+    switches = {
+        "claude": _Switch(claude),
+        "cursor": _Switch(cursor),
+        "opencode": _Switch(opencode),
+        "agy": _Switch(agy),
+    }
     default = FakeClaudeDefault(RemoteControlDefault.OFF)
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=_NoSessions()))
     boundary.backend = replace(
         boundary.backend,
-        limits_sources=declared_limits(
+        limit_accounts=declared_limits(
             claude=switches["claude"],
             opencode=switches["opencode"],
             cursor_agent=switches["cursor"],
+            agy=switches["agy"],
         ),
         remote_control_defaults=declared_remote_defaults(claude=default),
     )
@@ -478,31 +486,27 @@ async def test_each_declared_limits_switch_is_one_row_with_its_vertical_s_words(
     assert rows == [f"{s.title}: {s.labels[s.default]}" for s in specs]
 
 
-async def test_every_settings_row_mints_the_action_it_minted_before() -> None:
-    """The strings v0.84.2 minted, read off its source (Stage 3 premise 2). A token is
-    answered by its action string, so a row minting another one leaves every Settings message
-    already on the owner's phone with a button that answers "no longer available". Since
-    DEC-169 a row that is off mints the write to on where it minted its question; the
-    question's `ask` string is still answered (the next test), and no row mints it now."""
-    boundary, _switches, _ = _declared_bot()
+async def test_every_limits_row_mints_one_action_with_its_account_and_the_value_shown() -> None:
+    """Red if a frontend has to name an account to give it a button. What older versions minted
+    is still answered (the next test, and `test_stored_actions_still_answer`)."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    boundary, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
     limits = _minted(boundary, await boundary.settings.limits())
     remote = _minted(boundary, await boundary.settings.remote())
 
-    assert ("settings.limits_source", "claude") in limits
-    assert ("settings.cursor_limits.set", "usage-api") in limits
-    assert ("settings.opencode_limits.set", "usage-api") in limits
-    assert not [action for action, _ in limits if action.endswith(".ask")], limits
-    assert ("settings.claude", "claude") in remote
-
-    turned_on, _switches, _ = _declared_bot(cursor="usage-api", opencode="usage-api")
-    on = _minted(turned_on, await turned_on.settings.limits())
-    assert ("settings.cursor_limits.set", "off") in on
-    # OpenCode's third value since 0.86.0 (DEC-170): the same action, the next value.
-    assert ("settings.opencode_limits.set", "ollama-cloud") in on
-
-    third, _switches, _ = _declared_bot(opencode="ollama-cloud")
-    last = _minted(third, await third.settings.limits())
-    assert ("settings.opencode_limits.set", "off") in last
+    shown = {"cursor-agent": "usage-api", "opencode": "usage-api"}
+    assert [entry for entry in limits if entry[0].startswith("settings.limits")] == [
+        (
+            "settings.limits.step",
+            f"{d.profile_id}|{shown.get(str(d.profile_id), d.limits_source.default)}",
+        )
+        for d in provider_descriptors()
+        if d.limits_source is not None
+    ]
+    # The same action since 0.96.0, now with the value it writes. The agent's name that v0.84.2
+    # put there is still answered (the next test).
+    assert ("settings.claude", "provider_default") in remote
 
 
 async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
@@ -522,7 +526,7 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
     await press("settings.limits_source", "claude")
     assert switches["claude"].writes == ["usage-api"]
 
-    for name, title in (("cursor", "Cursor limits"), ("opencode", "OpenCode limits")):
+    for name, title in (("cursor", "Grok limits"), ("opencode", "OpenCode limits")):
         asked = await press(f"settings.{name}_limits.ask", name)
         # The question is gone (DEC-169): the old button shows the group and writes nothing.
         shown = [b.text for row in asked["reply_markup"].inline_keyboard for b in row]
@@ -535,14 +539,15 @@ async def test_a_token_minted_by_the_old_code_still_does_what_it_did() -> None:
         assert "no longer available" not in landed["text"]
 
 
-async def test_one_handler_serves_every_limits_row_told_apart_by_its_profile() -> None:
+async def test_one_handler_serves_every_limits_row_told_apart_by_its_account() -> None:
     """A press on one row writes that switch and no other."""
     boundary, switches, _ = _declared_bot(cursor="usage-api")
     screen = await boundary.settings.limits()
-    token = _drawn_row(screen, "Cursor limits")
+    token = _drawn_row(screen, "Grok limits")
     boundary.callbacks.bind_pending(11, 1)
 
-    await boundary._reply_for("settings.cursor_limits.set", "off", token=token, message_id=1)
+    state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
+    await boundary._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert switches["cursor"].writes == ["off"]
     assert switches["claude"].writes == [] and switches["opencode"].writes == []
@@ -564,3 +569,27 @@ async def test_cursor_and_opencode_turn_on_with_one_press() -> None:
         state = boundary.callbacks.reread(token, owner_id=7, chat_id=11)
         await boundary._reply_for(state.action, state.entity_id, token=token, message_id=number)
         assert switches[name].writes == ["usage-api"], name
+
+
+async def test_a_message_sent_over_the_accounts_page_is_handled_as_any_other() -> None:
+    """The bot takes no key (DEC-200): one typed at it is stored nowhere and answered nothing."""
+    typed = "key-not-real-bot-000"
+    account = KeyedAccount()
+    chat = FakeChat()
+    bot = build_private_bot(7, 11, backend=account.on(backend_for(sessions=_NoSessions())))
+    await bot.sessions_command(chat.message_update("/sessions"), None)
+    anchor = chat.content_messages[0]
+    await bot.text(chat.message_update("Settings"), None)
+
+    async def left_after(text: str) -> tuple[str, int]:
+        await bot.text(chat.message_update(text), None)
+        return anchor.text, len(chat.bot_messages)
+
+    elsewhere = await left_after(typed)
+    await bot.callback(chat.press(_button(anchor, "Usage limits")), None)
+    page = anchor.text
+    assert "Ollama Cloud" in page
+
+    assert await left_after(typed) == (page, elsewhere[1])
+    assert account.keys.sets == 0
+    assert all(typed not in message.text for message in chat.bot_messages)

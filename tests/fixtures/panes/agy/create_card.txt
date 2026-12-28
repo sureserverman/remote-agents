@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your file tool to edit hello.txt so that it says welcome instead of goodbye
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Explored 1 file (hello.txt)
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+  ⎿  User declined the tool call
+
+────────────────────────────────────────────────────────────
+> Use your file tool to create the file made3.txt holding the word three
+
+● Edited 1 file (made3.txt) (ctrl+o to expand)
+
+Create file
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/tmp/a-throwaway-folder/of-one-drill/for-agy/x/project/made3.txt  +1
+  1  +  three
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                    Gemini Helium · high · ⚑ 1 needs you · alt+[ agents
+
+
+

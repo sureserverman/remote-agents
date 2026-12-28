@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId
 
@@ -11,9 +13,10 @@ from remote_agents.domain.models import ProfileId
 class PermissionPreset(StrEnum):
     """A requested session policy, independent of later native permission changes.
 
-    No preset is ever a launch argument. Codex runs a TUI started with any config override on an
-    embedded app server, off the shared daemon, which costs the session Codex Remote Control
-    (`codex-rs/tui/src/daemon_startup.rs`, 0.167).
+    How it reaches the agent is the vertical's fact: a launch argument (`LaunchPermissions`), or a
+    call to the provider's shared server after launch. Codex takes the second way alone: it runs
+    a TUI started with any config override on an embedded app server, off the shared daemon, which
+    costs the session Codex Remote Control (`codex-rs/tui/src/daemon_startup.rs`, 0.167).
     """
 
     APPROVE_FOR_ME = "approve_for_me"
@@ -24,6 +27,70 @@ class PermissionPreset(StrEnum):
 
 class ProfileError(ValueError):
     """Raised when profile data is not one of the reviewed fixed definitions."""
+
+
+_CLAUDE_AND_GROK: Mapping[PermissionPreset, tuple[str, ...]] = MappingProxyType(
+    {
+        PermissionPreset.ASK: ("--permission-mode", "default"),
+        PermissionPreset.APPROVE_FOR_ME: ("--permission-mode", "auto"),
+        PermissionPreset.FULL_ACCESS: ("--permission-mode", "bypassPermissions"),
+    }
+)
+#: What each preset adds to an agent's launch. Reviewed data, like `_EXPECTED_LAUNCHES`: a vertical
+#: declares which of its rows it supports and can spell no other.
+#:
+#: Antigravity takes the last `--settings` alone (1.6.4), so its Ask repeats the launch's own key.
+#: "Approve for me" has no row: it needs a sandbox this computer refuses, and Antigravity then asks
+#: instead without a word (1.6.3, `docs/acceptance-agy-permissions.md`).
+_PERMISSION_ARGUMENTS: Mapping[str, Mapping[PermissionPreset, tuple[str, ...]]] = MappingProxyType(
+    {
+        "claude": _CLAUDE_AND_GROK,
+        "cursor-agent": _CLAUDE_AND_GROK,
+        "agy": MappingProxyType(
+            {
+                PermissionPreset.ASK: (
+                    "--settings",
+                    '{"usageIndicators":["context"],'
+                    '"agentMode":"","toolPermission":"request-review"}',
+                ),
+                PermissionPreset.FULL_ACCESS: ("--dangerously-skip-permissions",),
+            }
+        ),
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchPermissions:
+    """The presets one agent takes at launch, and the arguments each becomes."""
+
+    profile_id: ProfileId
+    rows: Mapping[PermissionPreset, tuple[str, ...]]
+
+    def __post_init__(self) -> None:
+        reviewed = _PERMISSION_ARGUMENTS.get(str(self.profile_id), {})
+        if not self.rows or any(reviewed.get(preset) != row for preset, row in self.rows.items()):
+            raise ProfileError("permission arguments must be curated exactly")
+        object.__setattr__(self, "rows", MappingProxyType(dict(self.rows)))
+
+    @classmethod
+    def reviewed(cls, profile_id: ProfileId, *presets: PermissionPreset) -> LaunchPermissions:
+        """The reviewed rows of `presets` for this agent. One it has no row for raises."""
+        rows = _PERMISSION_ARGUMENTS.get(str(profile_id), {})
+        return cls(profile_id, {preset: rows.get(preset, ()) for preset in presets})
+
+    def arguments(self, preset: PermissionPreset | None) -> tuple[str, ...]:
+        """What a launch or resume adds for `preset`: nothing for the agent's own configuration.
+
+        A preset this agent does not take refuses the launch. Started without the argument, the
+        agent would run with whatever its own configuration allows, under the owner's choice.
+        """
+        if preset is None or preset is PermissionPreset.PROVIDER_DEFAULT:
+            return ()
+        row = self.rows.get(preset)
+        if row is None:
+            raise ProfileError("this agent takes no such permission preset at launch")
+        return row
 
 
 #: Each profile's executable, its ordinary launch argv, and the one remote-control variant
@@ -37,7 +104,13 @@ class ProfileError(ValueError):
 #: `TmuxTerminal._trust_dialogs` records having gone wrong. (DEC-002 is cited nearby for a
 #: different rule: an installed version is diagnosis, never a launch gate.)
 #:
-#: Only `claude` carries a variant. `{managed_name}` is substituted per session by
+#: `agy` runs its turns in its pane rather than on Antigravity's shared server, whose hooks would
+#: carry another pane's environment (DEC-126), and draws its context mark. `--settings` is for that
+#: session only and saves nothing (`docs/acceptance-agy-screens.md`, 1.6.3).
+#:
+#: `claude` and `agy` carry a variant. Antigravity's connects that one session, needs no daemon and
+#: leaves its settings as they were (`docs/acceptance-agy-remote-control.md` § Launch connected,
+#: 1.6.4). `{managed_name}` is substituted per session by
 #: `adapters/tmux/profiles.build_launch_profile`, and is the only substitution any argv here
 #: takes.
 _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None]] = {
@@ -45,19 +118,28 @@ _EXPECTED_LAUNCHES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...] | None
     "codex": ("codex", ("codex",), None),
     "opencode": ("opencode", ("opencode",), None),
     "cursor-agent": ("cursor-agent", ("cursor-agent",), None),
+    "pi": ("pi", ("pi",), None),
+    "agy": (
+        "agy",
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}'),
+        ("agy", "--no-server", "--settings", '{"usageIndicators":["context"]}', "--remote-control"),
+    ),
 }
 _GRACEFUL_KEYS = {
     "claude": ("/exit", "Enter"),
     "codex": ("/exit", "Enter", "Enter"),
     "opencode": ("C-c",),
-    "cursor-agent": ("/quit", "Enter", "Enter"),
-}
-#: The exit of the other program a profile's alias may run, keyed like the terminal's controls
-#: (`domain.cli_generation.controls_key`) and curated on the same authority as the table above.
-#: Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
-#: terminal sends it only from a verified idle composer (`ComposerScreen.exit_confirm`).
-GENERATION_GRACEFUL_KEYS: dict[str, tuple[str, ...]] = {
-    "cursor-agent@grok": ("C-d", "C-d"),
+    # Grok Build quits on `Ctrl+D` twice, the second after its notice (measured 2026-12-07); the
+    # terminal sends it from a verified idle composer or into a running turn, never onto a draft or
+    # a question (`ComposerScreen.exit_confirm`, `exit_ends_turn`).
+    "cursor-agent": ("C-d", "C-d"),
+    # `Ctrl+D` ends Pi from an empty box alone, and `Ctrl+C` empties it first. Sent together they
+    # ended it from an empty box, a draft, a menu, a picker and a running turn
+    # (`docs/acceptance-pi-screens.md`, 0.85.1).
+    "pi": ("C-c", "C-d"),
+    # The second after its notice, `press ctrl+d again to exit`. From an empty box, and into a
+    # running turn, which it ends; onto a draft it does nothing (1.6.3).
+    "agy": ("C-d", "C-d"),
 }
 
 
@@ -77,12 +159,12 @@ class ProfileDefinition:
     A second argv rather than a second profile. The retired `claude-remote` profile said the
     same thing as an agent of its own, which put the choice in every picker on both surfaces
     and made it a property of the session the owner happened to start. It is not: the answer
-    comes from one host-wide setting (`remoteControlAtStartup` in Claude's own settings file),
-    read at launch, so what varies between two launches of the same agent is a flag and not
-    an identity.
+    comes from one host-wide setting for that agent (`remoteControlAtStartup` in Claude's own
+    settings file, `remote_control.agy_start_connected` in ours), read at launch, so what varies
+    between two launches of the same agent is a flag and not an identity.
 
-    Defaulted to `None` because that is the correct value for four of the five profiles --
-    but **not** a value `claude` may take: `__post_init__` requires the curated variant there,
+    Defaulted to `None` because that is the correct value for every other profile --
+    but **not** a value `claude` or `agy` may take: `__post_init__` requires the curated variant,
     so a definition that simply omitted it raises rather than launching unconnected while the
     Settings row reads *on*.
     """
@@ -123,9 +205,9 @@ class ProfileCompatibility:
 
 
 def closed_profiles() -> tuple[ProfileDefinition, ...]:
-    """Return all and only the four reviewed profiles in stable UI order.
+    """Return all and only the reviewed profiles in stable UI order.
 
-    Four since 0.41.0. `claude-remote` was the fifth, and it was `claude --remote-control
+    `claude-remote` was one of them until 0.41.0, and it was `claude --remote-control
     {managed_name}` -- one launch flag modelled as an agent of its own, which put the choice in
     every picker on both surfaces and made it a property of whichever session the owner started.
     It is `ProfileDefinition.remote_control_argv` on `claude` now, chosen once per launch from

@@ -30,23 +30,25 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
+import settings_page
 from backends import (
     FakeHostPairingService,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     tui_context_for,
 )
 from fake_telegram import FakeChat
 from schedule_fakes import MemoryScheduleStore
 from stop_results import a_clean_stop
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
@@ -58,10 +60,10 @@ from remote_agents.adapters.tui.screens.confirm import ConfirmScreen, OpenCodePa
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
 from remote_agents.application.host_remote_control import PairingAction
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.pane_reconnect import ReconnectOutcome
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.provider_settings import LimitsSourceSetting
 from remote_agents.application.schedule_book import ScheduleBook
 from remote_agents.application.schedule_times import next_fire
 from remote_agents.application.session_actions import (
@@ -70,6 +72,8 @@ from remote_agents.application.session_actions import (
     FORCE,
     GRACEFUL,
     INTERRUPT,
+    INTERRUPT_ALL,
+    INTERRUPT_ALL_LABEL,
     RECONNECT,
     RECONNECT_LABEL,
     ROLLOVER_ACTION_LABELS,
@@ -85,6 +89,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.ports.limit_account import AccountId, RowLayout
 from remote_agents.ports.provider_descriptor import ComposerScreen, LimitsSourceSpec
 from remote_agents.ports.schedules import Repeat, Schedule
 from remote_agents.ports.terminal import TerminalObservation
@@ -132,9 +137,15 @@ ROWS = (
         "remote-control",
     ),
     Row(
+        "interrupt all",
+        "the Interrupt all question",
+        frozenset({"session.interrupt_all"}),
+        INTERRUPT_ALL,
+    ),
+    Row(
         "limits switch",
         "the limits switch question",
-        frozenset({"settings.limits.example_agent_limits_source.set"}),
+        frozenset({"settings.limits.step"}),
     ),
     Row(
         "host remote control",
@@ -335,6 +346,16 @@ class _Sessions(SessionUseCaseDouble):
         self.fresh_calls.append((predecessor, folder, confirmed))
         raise RuntimeError("stopped here: the count is what this test reads")
 
+    async def at_work(self, _session_id):
+        return True
+
+    async def family_at_work(self, _session_id):
+        return ("ses_family",)
+
+    async def interrupt_all(self, _session_id, *, expected=None):
+        self.acts.append("family")
+        return 3
+
     async def remote_control_state(self, _session_id):
         return RemoteControlState.INACTIVE
 
@@ -355,6 +376,7 @@ _SESSION_ACT = {
     "fresh session": ("fresh", "Fresh session"),
     "reconnect": ("reconnect", RECONNECT_LABEL),
     "pane remote control": ("remote", "Remote Control"),
+    "interrupt all": ("family", INTERRUPT_ALL_LABEL),
 }
 
 
@@ -404,9 +426,13 @@ async def _session_tui(row: Row) -> Pressed:
     act, _opener = _SESSION_ACT[row.name]
     replaced = AsyncMock()
     app.replace_with_fresh = replaced  # type: ignore[method-assign]
-    key = {"force": FORCE, "fresh": "fresh", "reconnect": RECONNECT, "remote": "remote-control"}[
-        act
-    ]
+    key = {
+        "force": FORCE,
+        "fresh": "fresh",
+        "reconnect": RECONNECT,
+        "remote": "remote-control",
+        "family": INTERRUPT_ALL,
+    }[act]
 
     def calls() -> int:
         if act == "fresh":
@@ -425,10 +451,12 @@ async def _session_tui(row: Row) -> Pressed:
 
 # --- Settings rows ---------------------------------------------------------------------------
 
-_EXAMPLE = ProfileId("example-agent")
+_EXAMPLE = AccountId("example-agent")
 _SPEC = LimitsSourceSpec(
     title="Example agent limits",
+    row="Example agent",
     labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
+    short={"off": "off", "on": "example account"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
@@ -462,12 +490,15 @@ def _settings_backend(*, switch=None, control=None, pairing=None):  # noqa: ANN0
         projects=object(),  # type: ignore[arg-type]
         catalogue=(),
         refresh_catalogue=lambda: (),
-        host_remote_control=control,
+        host_remote_controls=codex_host(control),
         host_pairing=pairing,
     )
     if switch is not None:
         backend = replace(
-            backend, limits_sources={_EXAMPLE: LimitsSourceSetting(_EXAMPLE, _SPEC, switch)}
+            backend,
+            limit_accounts={
+                _EXAMPLE: LimitAccountSetting(_EXAMPLE, "Example", RowLayout.WINDOWS, _SPEC, switch)
+            },
         )
     return backend
 
@@ -510,12 +541,7 @@ async def _limits_tui(_row: Row) -> Pressed:
     async with app.run_test() as pilot:
         await _open_settings(app, pilot)
         screen = app.screen
-        choices = screen.query_one("#choices", OptionList)
-        key = next(
-            str(option.id)
-            for option in (choices.get_option_at_index(i) for i in range(choices.option_count))
-            if str(option.prompt).startswith(_SPEC.title)
-        )
+        key = settings_page.row(app, _SPEC.title).id
         return await _console(app, pilot, lambda: screen.choose(key), lambda: len(switch.writes))
 
 
@@ -561,7 +587,10 @@ async def _host_tui(_row: Row) -> Pressed:
         screen = app.screen
         assert isinstance(screen, SettingsScreen)
         return await _console(
-            app, pilot, screen.confirm_codex_remote_control, lambda: _set_states(control)
+            app,
+            pilot,
+            partial(screen.press_host_remote_control, ProfileId("codex")),
+            lambda: _set_states(control),
         )
 
 
@@ -720,6 +749,7 @@ _DRIVERS: dict[str, dict[str, Callable[[Row], Awaitable[Pressed]]]] = {
     "fresh session": {"telegram": _session_bot, "tui": _session_tui},
     "reconnect": {"telegram": _session_bot, "tui": _session_tui},
     "pane remote control": {"telegram": _session_bot, "tui": _session_tui},
+    "interrupt all": {"telegram": _session_bot, "tui": _session_tui},
     "limits switch": {"telegram": _limits_bot, "tui": _limits_tui},
     "host remote control": {"telegram": _host_bot, "tui": _host_tui},
     "opencode pairing": {"telegram": _pairing_bot, "tui": _pairing_tui},
@@ -751,7 +781,14 @@ async def test_each_action_acts_on_one_press_or_is_still_asked(name, surface, dr
 
 
 def test_the_table_places_every_session_action() -> None:
-    compared = {*ACTION_LABELS, INTERRUPT, RECONNECT, *ROLLOVER_ACTION_LABELS, "fresh"}
+    compared = {
+        *ACTION_LABELS,
+        INTERRUPT,
+        INTERRUPT_ALL,
+        RECONNECT,
+        *ROLLOVER_ACTION_LABELS,
+        "fresh",
+    }
     compared.add("remote-control")
     placed = {row.session_action for row in ROWS if row.session_action}
     assert placed | _NEVER_ASKED == compared
@@ -837,7 +874,7 @@ async def test_fresh_names_the_folder_it_opens_in_and_its_permissions(
 
     said = await meet(sessions)
 
-    expected = fresh_sentence("claude", sessions.target, preset, sessions.record.display.rendered)
+    expected = fresh_sentence(sessions.record.display, sessions.target, preset)
     assert " ".join(expected.split()) in said, f"{surface}: {said!r}"
     assert ("is gone" in said) is (gone is not None), f"{surface}: {said!r}"
     ((_source, folder, origin),) = sessions.fresh_calls

@@ -1,0 +1,10 @@
+{
+  "event": {
+    "type": "agent_settled"
+  },
+  "context": {
+    "session_id": "01a2a331-9343-7290-b722-5fd58a1cb84c",
+    "mode": "print",
+    "idle": true
+  }
+}

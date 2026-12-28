@@ -38,9 +38,39 @@ claude_limits_source = "status-line"
 # refreshes that token. Settings on either surface writes this key.
 cursor_limits_source = "off"
 
+# Whether the service reads Antigravity's account limits at all. The default, "off", asks
+# nothing. "usage-command" lets the service and the console each run `agy usage`, at most once a
+# minute, which calls Google with your login. It spends no quota. That is an outbound call the
+# service otherwise never makes, which is why it is opt-in. Settings on either surface writes this
+# key.
+agy_limits_source = "off"
+
 # Whether an early limits reset is told in Telegram, and how long the message stays before it
 # deletes itself: "off", "1h" (the default) or "6h". Settings on either surface writes this key.
 # early_reset_notice = "1h"
+
+[limit_accounts]
+# Limits of provider accounts that no agent's own plan covers, one key per account, "off" (the
+# default) or "on". Settings on either surface writes them. Versions below 0.97.0 refuse a file
+# with this table: delete it before going back to one.
+#
+# Each is read with the key OpenCode stores for it (~/.local/share/opencode/auth.json), else the one
+# Pi stores (~/.pi/agent/auth.json), else your own (~/.config/remote-agents/account-keys.json, which
+# the console's Settings writes). No key goes in this file.
+#
+# Ollama Cloud. "on" lets the service and the console each read that key and call
+# https://ollama.com/api/balance, at most once a minute.
+ollama-cloud = "off"
+
+# OpenCode Go: the five hours, the week and the month. "on" lets the service and the console each read
+# that key and call https://opencode.ai/zen/go/v1/usage, at most once a minute. opencode.ai
+# does not document this call and may stop answering.
+opencode-go = "off"
+
+# OpenRouter: the free requests used today and the credit. "on" lets the service and the console each
+# read that key and call https://openrouter.ai/api/v1/key and https://openrouter.ai/api/v1/credits, at
+# most once a minute. Neither call sends a prompt.
+openrouter = "off"
 
 [rollover]
 # Whether the service rolls a session over on its own when the session's workflow hands off. It
@@ -52,3 +82,9 @@ auto_rollover = false
 # "context 83% - roll over?" on both surfaces. Only a mark: nothing is typed and nothing is sent.
 # Each value is an integer from 50 to 99; a profile left out is never marked. Not a Settings row.
 # mark_at = { claude = 80, codex = 85 }
+
+[remote_control]
+# Whether a new or resumed Antigravity session starts with its own Remote Control on. Then whoever
+# is signed in to your Google account can use that session from Antigravity's app or website for as
+# long as it runs. Off by default. Settings on either surface writes this key.
+agy_start_connected = false

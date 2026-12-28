@@ -11,8 +11,7 @@ started wherever the previous one happened to end. Three things vary between row
 move the boundary:
 
 * the **label** — Claude publishes `5h` and `week` (rendered `wk`), Codex derives its own from
-  `window_minutes` and can produce `day`, so the label is two or three cells depending on the
-  agent and the window;
+  `window_minutes`, so the label is two or three cells depending on the agent and the window;
 * the **percent** — `3%`, `34%` and `100%` are two, three and four cells;
 * the **reset countdown** — `↻ 2h` is present only when the provider published a reset *and*
   the reading is fresh, so one row can carry it where the row above does not.
@@ -44,9 +43,12 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for, declared_remote_defaults
+from account_rows import agent_rows
+from backends import SessionUseCaseDouble, backend_for, codex_host, declared_remote_defaults
 from textual.widgets import OptionList, Static
 
 from remote_agents.adapters.tui import rows as rows_module
@@ -70,11 +72,11 @@ from remote_agents.application.remote_control_default import UNAVAILABLE
 from remote_agents.application.session_views import (
     LimitRow,
     LimitWindow,
-    limit_rows,
 )
 from remote_agents.domain.models import ProfileId, SessionRecord
 from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+from remote_agents.ports.limit_account import RowLayout
 
 #: Wide enough that `limit_row_content` takes its one-line branch for every row here. The
 #: narrow branch is a different layout with its own contract and its own test
@@ -154,14 +156,14 @@ def _rows() -> tuple[LimitRow, ...]:
 
     Not invented: these are the shapes the two installed providers actually produce.
     `claude/usage.py` publishes `("five_hour", "5h")` and `("seven_day", "week")`;
-    `codex/usage.py` derives its label from `window_minutes` and can emit `day`. The percents
+    `codex/usage.py` derives its label from `window_minutes`. The percents
     span all three widths a whole percent can take, and only one agent's reading carries reset
     countdowns — which is the routine case, since a countdown is dropped whenever the reading
     is stale.
     """
     return (
         LimitRow(
-            profile="claude",
+            account="claude",
             windows=(
                 LimitWindow("5h", 34, "2h"),
                 LimitWindow("week", 61, "3d"),
@@ -170,10 +172,10 @@ def _rows() -> tuple[LimitRow, ...]:
             stale_for=None,
         ),
         LimitRow(
-            profile="codex",
+            account="codex",
             windows=(
                 LimitWindow("5h", 3, None),
-                LimitWindow("day", 97, None),
+                LimitWindow("week", 97, None),
             ),
             borrowed=None,
             stale_for=None,
@@ -195,17 +197,16 @@ def test_a_window_kind_begins_at_one_offset_across_the_whole_render() -> None:
     offsets = _column_offsets(header, lines)
     # Read back as drawn: the header names the week column `week` (the stacked layout's cells
     # abbreviate it to `wk`), and these assertions are about what the owner sees.
-    assert set(offsets) == {"5h", "week", "day"}, offsets
+    assert set(offsets) == {"5h", "week"}, offsets
     for label, starts in offsets.items():
         assert len(starts) == 1, (
             f"{label} is drawn at {sorted(starts)}; a column is one offset.\n" + "\n".join(lines)
         )
 
-    # And the columns are laid out in one fixed order, left to right -- `5h`, then `wk`, then
-    # any other kind by duration -- so a row's windows cannot be permuted into somebody else's
-    # columns while still "aligning".
+    # And the columns are laid out in one fixed order, left to right -- `5h`, then `wk` -- so a
+    # row's windows cannot be permuted into somebody else's columns while still "aligning".
     ordered = [label for label, _ in sorted(offsets.items(), key=lambda pair: min(pair[1]))]
-    assert ordered == ["5h", "week", "day"], ordered
+    assert ordered == ["5h", "week"], ordered
 
 
 def test_a_window_kind_ends_its_percent_at_one_offset() -> None:
@@ -271,7 +272,7 @@ def test_the_columns_are_a_property_of_the_set_not_of_the_first_row(
 def test_rows_with_different_window_counts_still_agree_on_window_zero() -> None:
     """One agent publishing one window beside another publishing three.
 
-    Every row draws every column, so the one-window row carries two dotted ones (R8); what
+    Every row draws every column, so the one-window row carries a dotted one (R8); what
     this still guards is that no row's cells move window 0 on another.
     """
     rows = (
@@ -289,9 +290,9 @@ def test_rows_with_different_window_counts_still_agree_on_window_zero() -> None:
     )
     _header, lines = _grid(rows)
     per_row = [_gauge_spans(line) for line in lines]
-    # The one-window row draws its 5h and leaves the two columns it did not publish as dotted
-    # tracks (R8), so it has one bar where the three-window row has three.
-    assert [len(spans) for spans in per_row] == [1, 3], lines
+    # The one-window row draws its 5h and leaves the week it did not publish as a dotted track
+    # (R8). The third window has no column, so its row draws no third bar (DEC-200).
+    assert [len(spans) for spans in per_row] == [1, 2], lines
 
     assert len({spans[0][0] for spans in per_row}) == 1, "window 0 misaligned:\n" + "\n".join(lines)
     assert len({_percent_ends(line)[0] for line in lines}) == 1, "\n".join(lines)
@@ -477,7 +478,8 @@ class _FakeClaudeDefault:
 
 
 def _context(*, claude_default: object | None = None, limits=None) -> TuiContext:
-    """A surface wired with the stored default, and with or without a limits reader.
+    """A surface wired with the stored default, and with or without a limits reader. Codex's
+    switch is declared and cannot be read, so its word is *unavailable*.
 
     `replace` rather than a `backend_for` parameter, for the reason `test_settings_screen.py`
     gives: the support helper mirrors `Backend`'s fields by hand and this field is not among
@@ -489,6 +491,7 @@ def _context(*, claude_default: object | None = None, limits=None) -> TuiContext
         refresh_catalogue=lambda: (_CLAUDE_ROW_PROJECT,),
         catalogue=(_CLAUDE_ROW_PROJECT,),
         limits=limits,
+        host_remote_controls=codex_host(SimpleNamespace(status=AsyncMock(side_effect=OSError))),
     )
     return TuiContext(
         backend=replace(
@@ -599,14 +602,15 @@ async def test_the_limits_region_carries_no_remote_control_line() -> None:
         assert not any("Remote Control" in text for _id, text in _drawn(app)), _drawn(app)
 
 
-async def test_an_unwired_claude_default_says_unavailable_rather_than_going_missing() -> None:
-    """A composition with no Claude provider has declared an absence (DEC-009/DEC-061).
+async def test_an_unread_claude_default_says_unavailable_rather_than_going_missing() -> None:
+    """A declared default that cannot be read keeps its word (DEC-009/DEC-061).
 
     The word is drawn, because a missing word is indistinguishable from a surface that forgot
     to draw one -- and it is the application's own, so the settings screen, the bar and this
     header cannot drift apart on how they spell it (DEC-007).
     """
-    app = RemoteAgentsTui(_context(claude_default=None))
+    unreadable = SimpleNamespace(read=AsyncMock(side_effect=OSError))
+    app = RemoteAgentsTui(_context(claude_default=unreadable))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
 
@@ -653,7 +657,7 @@ async def test_the_words_survive_a_host_that_wired_no_limits_reader() -> None:
 
 
 async def test_a_pushed_claude_reading_is_drawn_without_a_second_read() -> None:
-    """`show_claude_remote_control_default` draws a pushed reading without re-reading.
+    """`show_remote_control_default` draws a pushed reading without re-reading.
 
     **This method has no production caller**, and saying so here is the point: a green test
     over dead code is worse than no test, because it reads as proof the method is wired into a
@@ -675,7 +679,7 @@ async def test_a_pushed_claude_reading_is_drawn_without_a_second_read() -> None:
         await pilot.pause()
         reads = port.reads
 
-        app.screen.show_claude_remote_control_default(RemoteControlDefault.ON)
+        app.screen.show_remote_control_default(ProfileId("claude"), RemoteControlDefault.ON)
         await pilot.pause()
 
         assert _words(app)["claude"] == "on"
@@ -813,7 +817,7 @@ def test_a_five_hour_gauge_never_has_a_pace_tick() -> None:
     """Fed from the application, so the rule under test is the whole path's, not a fixture's."""
     soon = datetime.now(UTC) + timedelta(hours=2)
     later = datetime.now(UTC) + timedelta(days=6)
-    rows = limit_rows(
+    rows = agent_rows(
         (
             AgentLimits(
                 ProfileId("claude"),
@@ -1015,7 +1019,7 @@ def test_a_stale_row_dims_and_draws_no_countdown_and_no_tick() -> None:
 
 def test_a_full_window_says_full_in_the_percent_column() -> None:
     """R8: `full` is four cells like `100%`, so the column keeps its right edge."""
-    full, nine = _live(100, 40), replace(_live(9, 40), profile="codex")
+    full, nine = _live(100, 40), replace(_live(9, 40), account="codex")
     _header, spent, small = [c.plain for c in limit_rows_content((full, nine), WIDE)]
     assert spent.count("full") == 1 and "100%" not in spent, spent
     # Right-aligned in the four cells a `9%` ends in, so the column keeps its right edge.
@@ -1050,7 +1054,7 @@ def _cursor_row(
         LimitWindow("5h", cursor, resets_in, name="Cursor"),
         LimitWindow("week", other, resets_in, name="other"),
     )
-    return LimitRow(profile, windows, "Cursor API", stale_for)
+    return LimitRow(profile, windows, "Cursor API", stale_for, layout=RowLayout.CELLS)
 
 
 @pytest.mark.parametrize("width", [WIDE, 80])
@@ -1206,6 +1210,7 @@ def _live_rows() -> tuple[LimitRow, ...]:
             ),
             "Cursor API",
             None,
+            layout=RowLayout.CELLS,
         ),
     )
 
@@ -1228,7 +1233,7 @@ _LONG_NAME = "a-very-long-profile-name"
 def _long_name_rows() -> tuple[LimitRow, ...]:
     """Claude and Codex beside a name longer than any agent's today (BL-139)."""
     claude, codex, cursor = _live_rows()
-    return (claude, codex, replace(cursor, profile=_LONG_NAME))
+    return (claude, codex, replace(cursor, account=_LONG_NAME))
 
 
 def _name_cell(lines: list[str]) -> str:
@@ -1279,7 +1284,7 @@ def _paced_cursor_row() -> LimitRow:
         LimitWindow("5h", 29, "25d", 17, 12, name="Cursor"),
         LimitWindow("week", 2, "25d", 17, -15, name="other"),
     )
-    return LimitRow("cursor", windows, "Cursor API", None)
+    return LimitRow("cursor", windows, "Cursor API", None, layout=RowLayout.CELLS)
 
 
 @pytest.mark.parametrize("width", [WIDE, 80])
@@ -1303,7 +1308,7 @@ def test_a_cursor_row_fills_the_pace_column_from_its_cursor_pool(width: int) -> 
 async def _drawn_at(
     size: tuple[int, int], *, from_size: tuple[int, int] | None = None
 ) -> list[str]:
-    """The dashboard's limits lines for two reading agents, on a host offering all four:
+    """The dashboard's limits lines for three reading agents, on a host with every account:
     launched at `size`, or launched at `from_size` and then resized to `size`."""
     from remote_agents.ports.agent_usage import ResetGrant, ResetInventory
 
@@ -1319,6 +1324,7 @@ async def _drawn_at(
         return (
             AgentLimits(ProfileId("claude"), windows(49.0), inventory=inventory),
             AgentLimits(ProfileId("codex"), windows(61.0), inventory=inventory),
+            AgentLimits(ProfileId("opencode"), windows(20.0)),
         )
 
     agents = tuple(
@@ -1336,23 +1342,93 @@ async def _drawn_at(
         return [text for _id, text in _drawn(app)]
 
 
+@pytest.mark.parametrize(
+    "size", [(160, 45), (90, 45), (240, 20)], ids=["wide", "stacked", "compact"]
+)
+async def test_the_pane_draws_the_agents_name_and_opens_its_row_by_its_id(
+    size: tuple[int, int],
+) -> None:
+    """The owner reads `grok`; what Enter opens is still remembered as `cursor-agent` (red if
+    the open-row key follows the shown name)."""
+    later = datetime.now(UTC) + timedelta(days=3)
+
+    async def read() -> tuple[AgentLimits, ...]:
+        return (
+            AgentLimits(
+                ProfileId("cursor-agent"),
+                (UsageWindow("5h", 41.0, resets_at=later),),
+                stale_source="Cursor API",
+            ),
+        )
+
+    context = replace(
+        _context(limits=read),
+        profiles=(ProfileAvailability("cursor-agent", True),),
+        names={"cursor-agent": "Grok"},
+    )
+    app = RemoteAgentsTui(context)
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        drawn = _drawn(app)
+        named = [(key, text) for key, text in drawn if text.startswith("grok")]
+        assert len(named) == 1, drawn
+        assert named[0][0] == "limits:row:cursor-agent"
+        assert not any("cursor-agent" in text for _key, text in drawn), drawn
+
+        pane = app.screen.query_one("#limits-pane", OptionList)
+        pane.focus()
+        pane.highlighted = [key for key, _text in drawn].index("limits:row:cursor-agent")
+        await pilot.press("enter")
+        await pilot.pause()
+        opened = [text for _key, text in _drawn(app)]
+        assert any("via Cursor API" in text for text in opened), opened
+
+        # The redraw between reads builds its rows anew, so it has to be handed the names too.
+        screen = app.screen
+        screen._limit_rows = None
+        screen._tick_limit_ages()
+        await pilot.pause()
+        redrawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in redrawn), redrawn
+        assert not any("cursor-agent" in text for text in redrawn), redrawn
+
+
+async def test_a_first_read_that_fails_still_names_the_agent() -> None:
+    async def read() -> tuple[AgentLimits, ...]:
+        raise RuntimeError("the provider changed its layout under an upgrade")
+
+    context = replace(
+        _context(limits=read),
+        profiles=(ProfileAvailability("cursor-agent", True),),
+        names={"cursor-agent": "Grok"},
+    )
+    app = RemoteAgentsTui(context)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        drawn = [text for _key, text in _drawn(app)]
+        assert any(text.startswith("grok") for text in drawn), drawn
+        assert not any("cursor-agent" in text for text in drawn), drawn
+
+
 @pytest.mark.parametrize("size", [(200, 24), (240, 24), (300, 24)])
 async def test_a_wide_short_dashboard_keeps_the_wide_table(size: tuple[int, int]) -> None:
-    """The region has 9 rows and the wide table needs 8, so the table is drawn (red if it goes
-    compact because the 10 stacked rows would not fit)."""
+    """The region has 9 rows and the wide table needs 6, so the table is drawn (red if it goes
+    compact because the 11 stacked rows would not fit)."""
     drawn = await _drawn_at(size)
 
-    assert len(drawn) == 8, drawn
+    assert len(drawn) == 6, drawn
     assert "5h" in drawn[0] and "week" in drawn[0], drawn
     assert not any(line.startswith("claude    wk ") for line in drawn), drawn
 
 
 async def test_a_region_too_short_for_the_wide_table_still_goes_compact() -> None:
-    """The room is compared with the layout the width selects: wide here, and its 8 rows do not
-    fit a 20-row terminal's region either, so one line per agent."""
-    drawn = await _drawn_at((240, 20))
+    """The room is compared with the layout the width selects: wide here, and its 6 rows do not
+    fit a 16-row terminal's region either, so one line per account."""
+    drawn = await _drawn_at((240, 16))
 
-    assert len(drawn) == 4, drawn
+    assert len(drawn) == 5, drawn
     assert drawn[0].startswith("claude") and " wk " in drawn[0], drawn
 
 
@@ -1370,5 +1446,5 @@ async def test_a_size_draws_one_layout_however_the_terminal_reached_it(
     fresh = await _drawn_at((200, 22))
     resized = await _drawn_at((200, 22), from_size=from_size)
 
-    assert len(fresh) == 8, fresh
+    assert len(fresh) == 6, fresh
     assert resized == fresh, resized

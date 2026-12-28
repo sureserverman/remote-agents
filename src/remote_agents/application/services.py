@@ -14,7 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4, uuid5
 
-from remote_agents.application.ask_text import whole_request
+from remote_agents.application.ask_answers import AskAnswering, AskOutcome, AskReading
 from remote_agents.application.commands import (
     LAUNCH_WAIT_SECONDS,
     AnswerHookReviewCommand,
@@ -73,6 +73,7 @@ from remote_agents.ports.agent_control import (
     PermissionAnswer,
 )
 from remote_agents.ports.agent_server import ServerHold
+from remote_agents.ports.ask_answer import AskAnswers
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
@@ -101,6 +102,8 @@ from remote_agents.ports.terminal import (
     TerminalPort,
     TrustAnswer,
 )
+from remote_agents.ports.thread_permissions import ThreadPermissionsError
+from remote_agents.ports.turn_interrupt import TurnInterrupt
 from remote_agents.ports.worktree_store import WorktreeStore, WorktreeUnavailable
 
 _LOG = logging.getLogger(__name__)
@@ -337,7 +340,9 @@ class SessionService:
         project_paths: Mapping[ProjectId, Path] | None = None,
         after_launch: Callable[[SessionId, ProfileId], Awaitable[object]] | None = None,
         control: Mapping[ProfileId, AgentControl] | None = None,
+        interrupts: Mapping[ProfileId, TurnInterrupt] | None = None,
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
+        asks: Mapping[ProfileId, AskAnswers] | None = None,
     ) -> None:
         self._store = store
         # Ends the session's open rollover, naming the owner, before Fresh launches or finds
@@ -349,6 +354,10 @@ class SessionService:
         # agent that only draws a question in its pane, which is why a surface offers an answer
         # only where this mapping has an entry.
         self._control = dict(control or {})
+        # How a turn is ended for an agent with no such server control: over its own daemon, or
+        # with one key. Apart from `_control`, whose presence also means asks can be answered and
+        # `working` is known without the screen.
+        self._interrupts = dict(interrupts or {})
         # Asked once a launch reports its pane up, before the launch's own event is recorded,
         # so the record a launch answers with already names what the pane runs (the CLI
         # generation binder). A failure costs that answer, never the launch.
@@ -374,6 +383,9 @@ class SessionService:
         self._worktrees = worktrees
         self._terminal = terminal
         self._locks = locks or SessionLocks()
+        # The one rule for a permission ask, over the server controls and over the agents that
+        # only take an answer to one (`asks`).
+        self._asking = AskAnswering(store, self._locks, self._control, dict(asks or {}))
         # Optional, on DEC-007's widening pattern: a host that wires nothing keeps the
         # destruction contract exactly as it was. Wired, it is called immediately before a
         # pane is destroyed, so the console is never asked to lose a pane standing in its own
@@ -956,7 +968,7 @@ class SessionService:
             _LOG.exception("could not publish which sessions are live")
 
     async def _remote_control_at_launch(self, profile_id: ProfileId) -> bool:
-        """Whether this launch carries the remote-control flag, read now rather than remembered.
+        """Whether this launch or resume is to start connected, read now rather than remembered.
 
         **Read per launch, deliberately.** This service is built once and lives for the life
         of the process, while the Settings row that writes the value is pressed whenever the
@@ -965,7 +977,7 @@ class SessionService:
 
         **`is ON`, never `== ON`, and never a truthiness test.** `RemoteControlDefault` is a
         `StrEnum`, so `== "on"` is true for a bare string and every member is truthy -- which
-        would make `PROVIDER_DEFAULT` pass the flag. That third state is not an *off*; it is
+        would make `PROVIDER_DEFAULT` pass the flag. Claude's third state is not an *off*; it is
         "whatever Claude decides", and the flag overrides the file rather than deferring to it
         (`docs/acceptance-2026-09-11-surface-refresh.md` section 8 part C), so only an explicit
         `ON` may produce a `True` here. This stage has already paid for one `==` where `is` was
@@ -974,7 +986,12 @@ class SessionService:
         port = self._remote_control_defaults.get(profile_id)
         if port is None:
             return False
-        return await port.read() is RemoteControlDefault.ON
+        try:
+            return await port.read() is RemoteControlDefault.ON
+        except Exception:
+            # What cannot be read opens nothing, and never costs the launch.
+            _LOG.warning("%s's Remote Control default could not be read; off", profile_id)
+            return False
 
     async def resume(self, command: ResumeCommand) -> ResumeOutcome:
         """Create one managed identity for a server-resolved provider conversation."""
@@ -1085,12 +1102,14 @@ class SessionService:
                     folder_unavailable=bound is _Bound.REFUSED,
                     worktree_removed=bound is _Bound.GONE,
                 )
+            remote_control = await self._remote_control_at_launch(command.profile_id)
             await self.announce_sessions()
             observation = await self._terminal.resume(
                 session_id,
                 command.project_id,
                 command.profile_id,
                 command.conversation.provider_conversation_id,
+                **({"remote_control": True} if remote_control else {}),
                 **({"permissions": preset} if preset is not None else {}),
             )
             if observation.live and self._after_launch is not None:
@@ -1146,6 +1165,8 @@ class SessionService:
             options.update(fresh_origin=fresh_origin, launch_claim=launch_claim)
         if preset is not None:
             options["permissions"] = preset
+            if not self._permissions.settings.changes_live(record.profile_id):
+                options["permissions_owed"] = False
         if self._project_paths is not None:
             root = self._project_paths.get(record.project_id)
             if root is not None:
@@ -1443,8 +1464,9 @@ class SessionService:
                 # one holds work, so the press is refused rather than escalated: ending it
                 # takes the confirmed force stop, like any other running session.
                 raise StopNotPermittedError(
-                    "this session is no longer waiting on the folder-trust question; it has "
-                    "been answered already, so nothing here will end it without confirming"
+                    "the folder-trust question cannot be read on this session's screen: it has "
+                    "been answered already, or its pane is too small to show it. Nothing here "
+                    "will end the session without confirming"
                 )
             # **After the terminal, not before it -- which is `graceful_stop`'s placement and
             # not `force_stop`'s, and the difference is whether the call can fail without
@@ -1673,18 +1695,84 @@ class SessionService:
             _LOG.exception("reading whether %s has work running failed", session_id)
             return None
 
-    async def turn_started_at(self, session_id: SessionId) -> datetime | None:
-        """When the session's running turn started, when the provider records it."""
+    async def at_work(self, session_id: SessionId) -> bool | None:
+        """Whether this session or a subagent of it is running, when its control declares it.
+
+        None for a session whose agent does not declare `interrupts_subagents`, or whose state
+        is not RUNNING, and for a failed read: a surface offers Interrupt all only on True.
+        """
         record = await self._store.get(session_id)
-        if record is None:
+        if record is None or record.state is not SessionState.RUNNING:
             return None
         control = self._control.get(record.profile_id)
-        if control is None:
+        if control is None or not getattr(control, "interrupts_subagents", False):
             return None
         try:
-            return await control.turn_started_at(session_id)
+            return await control.at_work(session_id)
         except Exception:
-            _LOG.exception("reading when the turn on %s started failed", session_id)
+            _LOG.exception("reading whether %s has family work running failed", session_id)
+            return None
+
+    async def family_at_work(self, session_id: SessionId) -> tuple[str, ...] | None:
+        """The working conversations of this session's family, when its control declares it.
+
+        The surface draws an Interrupt all row from this and passes it back as `expected` on
+        the press, so a press drawn for another family is refused. None when undeclared, not
+        RUNNING or unreadable; an empty tuple is known idle.
+        """
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return None
+        control = self._control.get(record.profile_id)
+        if control is None or not getattr(control, "interrupts_subagents", False):
+            return None
+        try:
+            found = await control.family_at_work(session_id)
+        except Exception:
+            _LOG.exception("reading whether %s has family work running failed", session_id)
+            return None
+        return None if found is None else tuple(found)
+
+    async def _pane_state_for_interrupt(self, session_id: SessionId) -> str | None:
+        """The pane state an interrupt must see: `busy`, and never a dialog (BL-180)."""
+        try:
+            look = await self._terminal.pane_look(session_id)
+        except Exception:
+            _LOG.exception("looking at %s for an interrupt failed", session_id)
+            return None
+        return None if look is None else look.state
+
+    async def running_turn(self, session_id: SessionId) -> datetime | None:
+        """When the turn an interrupt would end started, or None when there is nothing to end.
+
+        None too for an agent that declares no interrupt, and when the read failed: a surface
+        offers no interrupt it cannot aim (DEC-191). An agent told over its own server is held
+        to the screen too: the pane must read busy and not show a dialog.
+        """
+        record = await self._store.get(session_id)
+        if record is None or record.state is not SessionState.RUNNING:
+            return None
+        control = self._control.get(record.profile_id)
+        interrupts = self._interrupts.get(record.profile_id)
+        try:
+            if control is not None:
+                if await control.working(session_id) is not True:
+                    return None
+                return await control.turn_started_at(session_id)
+            if interrupts is None:
+                return None
+            if (
+                interrupts is not self._terminal
+                and await self._pane_state_for_interrupt(session_id) != "busy"
+            ):
+                return None
+            return await interrupts.running_turn(session_id)
+        except ThreadPermissionsError as error:
+            # Asked on every draw of the session, and a server that is not running is ordinary.
+            _LOG.warning("the running turn of %s could not be read: %s", session_id, error)
+            return None
+        except Exception:
+            _LOG.exception("reading the running turn of %s failed", session_id)
             return None
 
     async def interrupt(
@@ -1698,10 +1786,10 @@ class SessionService:
         `None` is no answer at all, which offers nothing to interrupt.
 
         One call follows the check and nothing is retried. **The turn is bound by its start
-        time**, read from the marker its own hooks write: the provider's API carries no turn
-        identifier, so a start time is the identity available, and a press that finds a
-        different one (or none) is refused as stale rather than interrupting whatever started
-        next. The row itself is only drawn when that identity exists.
+        time**, read from the marker its own hooks write or from the agent's server: every agent
+        has one, and a press that finds a different one (or none) is refused as stale rather than
+        interrupting whatever started next. The row itself is only drawn when that identity
+        exists.
         """
         async with self._locks.for_session(session_id):
             record = await self._store.get(session_id)
@@ -1709,7 +1797,7 @@ class SessionService:
                 return InterruptOutcome.NOT_RUNNING
             control = self._control.get(record.profile_id)
             if control is None:
-                return InterruptOutcome.UNAVAILABLE
+                return await self._interrupt_without_control(record, expected_started_at)
             try:
                 working = await control.working(session_id)
             except Exception:
@@ -1732,6 +1820,61 @@ class SessionService:
                 _LOG.exception("interrupting the turn on %s failed", session_id)
                 return InterruptOutcome.UNKNOWN
             return InterruptOutcome.INTERRUPTED if confirmed else InterruptOutcome.UNAVAILABLE
+
+    async def interrupt_all(
+        self, session_id: SessionId, *, expected: tuple[str, ...] | None = None
+    ) -> int | None:
+        """End this session's turn and every running subagent, returning how many were ended.
+
+        None when the session is not RUNNING, its agent does not declare `interrupts_subagents`,
+        the family changed from the one drawn for the press, or the end was not confirmed; 0
+        when nothing was running.
+        """
+        async with self._locks.for_session(session_id):
+            record = await self._store.get(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return None
+            control = self._control.get(record.profile_id)
+            if control is None or not getattr(control, "interrupts_subagents", False):
+                return None
+            try:
+                if expected is not None:
+                    current = await control.family_at_work(session_id)
+                    if current is None:
+                        return None
+                    if set(current) != set(expected):
+                        if current == () and expected:
+                            return 0  # drawn family ended before the press; nothing was running
+                        return None
+                return await control.interrupt_all(session_id)
+            except Exception:
+                _LOG.exception("interrupting the family of %s failed", session_id)
+                return None
+
+    async def _interrupt_without_control(
+        self, record: SessionRecord, expected: datetime | None
+    ) -> InterruptOutcome:
+        """The same press for an agent of `_interrupts`, which re-checks the turn itself: with a
+        key, the look and the key have to share one hold of the pane's lock. A pane busy with a
+        dialog, or not busy, holds the interrupt as the keyed paths do."""
+        interrupts = self._interrupts.get(record.profile_id)
+        if interrupts is None:
+            return InterruptOutcome.UNAVAILABLE
+        if expected is None:
+            return InterruptOutcome.STALE
+        if interrupts is not self._terminal:
+            state = await self._pane_state_for_interrupt(record.session_id)
+            if state == "dialog":
+                return InterruptOutcome.ASKING
+            if state is None or state == "unknown":
+                return InterruptOutcome.UNKNOWN
+            if state != "busy":
+                return InterruptOutcome.ALREADY_DONE
+        try:
+            return await interrupts.interrupt_turn(record.session_id, expected)
+        except Exception:
+            _LOG.exception("interrupting the turn on %s failed", record.session_id)
+            return InterruptOutcome.UNKNOWN
 
     async def queued(self, session_id: SessionId) -> tuple[QueueEntry, ...] | None:
         """The provider's inbox for this session, or None when there is none to read.
@@ -1928,14 +2071,21 @@ class SessionService:
         *,
         expected: PendingPermission | None = None,
     ) -> bool:
-        if (
-            expected is None
-            or request_id != expected.request_id
-            or whole_request(expected.resources, 1500) is None
-            or (answer is PermissionAnswer.ALWAYS and whole_request(expected.save, 1500) is None)
-        ):
+        if expected is None or request_id != expected.request_id:
             return False
-        return await self._settle_ask(session_id, expected, answer)
+        return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED
+
+    async def waiting_ask(self, session_id: SessionId) -> AskReading:
+        """The permission ask this session waits on, for any agent that takes an answer from
+        outside its pane. `pending_permission` knows only those answered over their own server,
+        and is what the console asks: it shows the pane the others are answered in."""
+        return await self._asking.read(session_id)
+
+    async def answer_ask(
+        self, session_id: SessionId, expected: PendingPermission, answer: PermissionAnswer
+    ) -> AskOutcome:
+        """The owner's one answer to the ask they were shown."""
+        return await self._asking.answer(session_id, expected, answer)
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         """The form this session is blocked on, when its provider can be asked."""
@@ -1980,10 +2130,7 @@ class SessionService:
         return await self._settle_ask(session_id, expected, None)
 
     async def _settle_ask(
-        self,
-        session_id: SessionId,
-        expected: PendingPermission | PendingForm,
-        answer: PermissionAnswer | dict[str, str] | None,
+        self, session_id: SessionId, expected: PendingForm, answer: dict[str, str] | None
     ) -> bool:
         """Serialize decisions, claim sibling choices together and never retry a lost reply."""
         async with self._locks.for_session(session_id):
@@ -1991,24 +2138,15 @@ class SessionService:
             if control is None:
                 return False
             try:
-                permission = isinstance(expected, PendingPermission)
-                pending = (
-                    await control.pending_permission(session_id)
-                    if permission
-                    else await control.pending_form(session_id)
-                )
+                pending = await control.pending_form(session_id)
                 if pending != expected or not expected.generation:
                     return False
-                identity = expected.request_id if permission else expected.form_id
+                identity = expected.form_id
                 # Store an opaque claim only. Both frontends and every sibling decision
                 # share it, even if the provider times out after accepting a reply.
-                key = sha256(repr((permission, expected.generation, identity)).encode()).hexdigest()
+                key = sha256(repr((False, expected.generation, identity)).encode()).hexdigest()
                 if not await self._store.claim_idempotency_key("ask:" + key):
                     return False
-                if permission:
-                    return await control.answer_permission(
-                        session_id, identity, answer, expected=expected
-                    )
                 if answer is None:
                     return await control.cancel_form(session_id, identity, expected=expected)
                 return await control.answer_form(session_id, identity, answer, expected=expected)

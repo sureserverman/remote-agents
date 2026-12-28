@@ -1,0 +1,40 @@
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7
+ word8 word9 word10 word11 word12 word13 word14
+
+ Operation aborted
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4
+
+ Operation aborted
+
+
+ Fork from Message
+ Select a user message to copy the active path up
+ to that point into a new session
+
+──────────────────────────────────────────────────
+
+  hello
+  Message 1 of 4
+
+  please run a command
+  Message 2 of 4
+
+  please take your time
+  Message 3 of 4
+
+› please take your time
+  Message 4 of 4
+
+
+──────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)         stand-in-model
+
+

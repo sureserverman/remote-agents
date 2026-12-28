@@ -36,7 +36,7 @@ def _terminal(captured: list[tuple[str, ...]]) -> TmuxTerminal:
         resume_profile_factories={CODEX: _resume_profile_factory(DEFINITION, EXECUTABLE, {})},
     )
 
-    async def capture(session_id, project_id, profile_id, profile, *, resolve=None):
+    async def capture(session_id, project_id, profile_id, profile, *, resolve=None, **_more):
         if profile is None and resolve is not None:
             profile = resolve(None)
         captured.append(tuple(profile.argv))

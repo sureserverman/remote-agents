@@ -7,14 +7,13 @@ data, and `app.py` re-exports them so existing importers keep working.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.relative_time import age
 from remote_agents.application.session_views import selectable_area, session_lines, session_row
-from remote_agents.domain.conversations import ConversationSummary
-from remote_agents.domain.models import normalize_label
+from remote_agents.domain.models import ProfileId, normalize_label
 from remote_agents.domain.profiles import PermissionPreset
 
 # Re-exported rather than re-implemented. Both of these used to be defined here *and* in
@@ -27,7 +26,7 @@ __all__ = ["selectable_area", "session_lines", "session_row"]
 # Row keys for choices that are navigation rather than data. The NUL prefix is what keeps
 # them from colliding with a project id, a profile id, or a conversation reference.
 # `_NEXT` and `_PREVIOUS` lived here until DEC-050 gave the local surface a scrolling
-# conversation list. No position on this surface pages any more; the bot still does, and its
+# history. No position on this surface pages any more; the bot still does, and its
 # buttons are its own (DEC-043).
 _BACK = "\x00back"
 _CANCEL = "\x00cancel"
@@ -49,7 +48,11 @@ class LaunchSelection:
 
     project: CatalogProject | None = None
     profile: ProfileAvailability | None = None
-    permissions: PermissionPreset | None = None
+    permissions: Mapping[ProfileId, PermissionPreset] = field(default_factory=dict)
+    """What was picked for each agent for this launch: a pick for one never reaches another."""
+    shown_permission: PermissionPreset | None = None
+    """What the list said for `profile` when its row was pressed: that is what starts, though the
+    default was changed on the other surface since. None where the list had nothing to say."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,16 +106,3 @@ def label_or_error(value: str, limit: int) -> str | None:
         # The domain states the rule; this surface states it in the words its form uses, and
         # the bound quoted is the host's configured one rather than the domain ceiling.
         raise ValueError(f"use a visible label of up to {limit} characters") from error
-
-
-def conversation_row(summary: ConversationSummary) -> str:
-    """Render a conversation for selection: never a provider ID, and no filtering beyond that.
-
-    This line used to promise "never a provider ID, path, or path fragment". The first third
-    is true and enforced -- `ProviderConversationId` is not a field of `ConversationSummary`
-    and cannot reach here. The rest was never enforced anywhere: `description` is the owner's
-    own last prompt, checked for length and printability and never for content, so a path they
-    typed is rendered like any other text (BL-007, and see `ConversationSummary` itself).
-    """
-    described = summary.description or "(no description)"
-    return f"{described} · {summary.state.value} · {age(summary.updated_at)}"

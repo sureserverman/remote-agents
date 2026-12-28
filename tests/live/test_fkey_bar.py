@@ -43,6 +43,16 @@ _COMPACT_KEYS = (
     "1help 2setup 3panes 4waiting 5refresh 6fresh 7addproj 8stop 9kill 10close 12projects"
 )
 
+#: Each agent with a Remote Control, as Settings names it and as the bar does, in the bar's order.
+_IN_THE_BAR = {"Claude": "claude", "Codex": "codex", "Antigravity": "agy"}
+#: The Settings row each mark is the reading of. The limits pane names an agent on its lines too,
+#: but never with what the row is about.
+_MARKED = {
+    "Claude · new sessions": "claude",
+    "Codex · this computer": "codex",
+    "Antigravity · this computer": "agy",
+}
+
 
 @pytest.fixture(scope="module")
 def drill() -> Iterator[_Drill]:
@@ -72,13 +82,13 @@ def _fg_at(styled_row: str, text: str) -> str:
 
 
 def _remote_control_words(screen: str) -> dict[str, str]:
-    """The Remote Control lines' state words as a pane drew them (Settings, since the facelift)."""
+    """The Remote Control rows' state words as a pane drew them (Settings, since the facelift)."""
     words = {}
     for line in screen.splitlines():
         # Stops at whichever edge the pane draws: a round border's `│` or a tall one's `▎`.
-        found = re.search(r"(Claude|Codex) Remote Control · (.+?)\s*(?:[│▎▕]|$)", line)
+        found = re.search(rf"({'|'.join(_MARKED)})\s{{2,}}(.+?)\s*(?:[│▎▕]|$)", line)
         if found:
-            words[found.group(1).lower()] = found.group(2).strip()
+            words[_MARKED[found.group(1)]] = found.group(2).strip()
     return words
 
 
@@ -111,7 +121,7 @@ def _published(row: str) -> str | None:
 def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
     """The bar and Settings agree, and the limits pane no longer draws either line (R10).
 
-    Settings reads the two facts on its own path and keeps their full wording under console
+    Settings reads the same facts on its own path and keeps their full wording under console
     hosting (DEC-084/DEC-085), so it is the independent witness the limits pane was until the
     console facelift moved these lines off it.
     """
@@ -126,7 +136,7 @@ def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
 
     def settings_open() -> str | None:
         screen = drill.screen()
-        return screen if len(_remote_control_words(screen)) == 2 else None
+        return screen if len(_remote_control_words(screen)) == len(_IN_THE_BAR) else None
 
     screen = _wait(settings_open)
     assert screen, drill.screen()
@@ -134,10 +144,8 @@ def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
     bar = drill.bar()
     drill.press("Escape")
 
-    assert f"Remote Control  claude {words['claude']} · codex {words['codex']}  " in bar, (
-        bar,
-        words,
-    )
+    said = " · ".join(f"{name} {words[name]}" for name in _IN_THE_BAR.values())
+    assert f"Remote Control  {said}  " in bar, (bar, words)
     drill.resize(200, 50)
 
 

@@ -17,8 +17,6 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents.cursor.grok_conversations import GrokConversations
-from remote_agents.adapters.agents.cursor.sessions import CursorSessionCatalogue
-from remote_agents.domain.models import ProfileId
 
 ID = "14a0dfa5-4139-4c13-a3b8-acb22b9eded9"
 
@@ -213,21 +211,6 @@ def test_the_alias_answer_is_remembered_briefly(
     assert probe.alias_is_grok() is True
     assert probe.alias_is_grok() is True
     assert count.read_text(encoding="utf-8").count("x") == 1
-
-
-async def test_cursor_reopens_a_known_conversation_only_while_the_alias_runs_grok(
-    tmp_path: Path,
-) -> None:
-    """No catalogue either way: Grok lists nothing in a structured form (stage-4 Premise 4)."""
-    (on,) = await CursorSessionCatalogue(conversations(tmp_path)).resume_capabilities()
-    (off,) = await CursorSessionCatalogue(conversations(tmp_path, grok=False)).resume_capabilities()
-    (bare,) = await CursorSessionCatalogue().resume_capabilities()
-
-    assert on.profile_id == ProfileId("cursor-agent")
-    assert (on.catalogue_available, on.selected_resume_available) == (False, True)
-    assert (off.catalogue_available, off.selected_resume_available) == (False, False)
-    assert (bare.catalogue_available, bare.selected_resume_available) == (False, False)
-    assert on.reason == off.reason == "structured_catalogue_unavailable"
 
 
 def test_the_descriptor_confirms_cursor_resumes_through_grok_s_own_record(tmp_path: Path) -> None:

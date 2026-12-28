@@ -1,7 +1,7 @@
 """Which folder a session works in: the one answer every session-meaning reader asks (BL-116).
 
 A regular session works in its project's folder. A session bound to a worktree works in that
-worktree -- for its pane, its usage, its resume list and its rollover root alike -- so the
+worktree -- for its pane, its usage, its history and its rollover root alike -- so the
 question is asked here and nowhere else. Reading the project mapping directly answers it for
 a regular session and silently answers it wrongly for a worktree one.
 
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Protocol
 
 from remote_agents.application.permission_presets import permission_label
-from remote_agents.domain.models import ProjectId, SessionId
+from remote_agents.domain.models import ProjectId, SessionDisplayIdentity, SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.worktree_store import Worktree
@@ -52,6 +52,9 @@ SERVER_HOLD_SENTENCES = {
         "This conversation may still be running on another server or in another session. "
         "No pane was started."
     ),
+    ServerHold.PERMISSIONS: (
+        "This agent's server did not take the chosen permissions. No pane was started."
+    ),
 }
 """How both surfaces word a launch or resume refused with `SERVER_UNAVAILABLE`."""
 
@@ -70,7 +73,7 @@ class FreshTarget:
 
 
 def fresh_sentence(
-    profile: str, target: FreshTarget, permissions: PermissionPreset | None, original: str
+    original: SessionDisplayIdentity, target: FreshTarget, permissions: PermissionPreset | None
 ) -> str:
     """What Fresh tells the owner at the press, on both surfaces (DEC-091, DEC-169).
 
@@ -83,8 +86,9 @@ def fresh_sentence(
         else f"Its folder {target.gone} is gone, so it opens in the project folder. "
     )
     return (
-        f"{gone}Opening a fresh {profile} session in {target.folder} with "
-        f"{permission_label(permissions)} permissions. {original} closes once both are ready."
+        f"{gone}Opening a fresh {original.agent_label} session in {target.folder} with "
+        f"{permission_label(permissions)} permissions. "
+        f"{original.rendered} closes once both are ready."
     )
 
 

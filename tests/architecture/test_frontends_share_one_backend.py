@@ -107,7 +107,13 @@ _ADAPTERS = _SOURCE / "adapters"
 _APPLICATION = _SOURCE / "application"
 
 #: The modules whose public names both surfaces ask rather than restate.
-_SHARED_USE_CASE_MODULES = ("stops.py", "session_actions.py", "resume_flow.py")
+_SHARED_USE_CASE_MODULES = (
+    "stops.py",
+    "session_actions.py",
+    "session_form.py",
+    "project_sessions.py",
+    "resume_flow.py",
+)
 
 #: Commands that destroy or end a session. Named here rather than derived, because the rule
 #: is about *these* — the destructive ones — not about every command in the vocabulary.
@@ -572,7 +578,7 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # details say whether a paired phone can reach the session.
     # Thirty-four since `pane_reconnect` joined them (the same plan, Task 3.5): both details
     # offer to reopen a stuck pane.
-    # Thirty-six since `limits_sources` and `remote_control_defaults` joined them
+    # Thirty-six since the limits switches and `remote_control_defaults` joined them
     # (pluggable-frontends Sub-plan 2, Task 2.4, ARCH-10): each provider's declared settings,
     # keyed by profile id.
     # Thirty-two since the four provider-named fields they replace left (the same sub-plan,
@@ -580,8 +586,16 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # Thirty-three since `registry_error` joined them (backlog-sweep Sub-plan 1, Stage 3 gate):
     # both project lists say the registry could not be read rather than drawing an empty list,
     # and a host that wires no catalogue provider leaves it `None`, read as a field, never probed.
-    assert len(fields) == 33, (
-        f"`Backend` now declares {len(fields)} fields, not 33. That is fine — but it widens "
+    # Thirty-four since `conversation_of` joined them (project-first Sub-plan 4, Task 1.4): a
+    # project's history leaves out the conversations its open sessions are in.
+    # Thirty-five since `waiting_reason` joined them (project-first Sub-plan 5, Stage 3 gate): both
+    # surfaces say that a running session waits for the owner's input.
+    # Thirty-six since `activity_unreported` joined them (Pi, Stage 3 gate): both surfaces' rows say
+    # when nothing reports what a session does.
+    # Thirty-seven since `account_limits` joined them (DEC-200): both surfaces draw a row for each
+    # account, and the limit stops keep reading `limits` by profile.
+    assert len(fields) == 37, (
+        f"`Backend` now declares {len(fields)} fields, not 37. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
@@ -660,11 +674,22 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # outlives the session did not confirm that its turn stopped.
     # 31 -> 32 on 2026-12-18: `session_actions.remote_control_result`, what one press on the
     # pane toggle says it found and did, now that no question names the direction (DEC-169).
-    assert len(names) == 32, (
-        f"the shared use-case modules now define {len(names)} public names, not 32. Adding one "
+    # 32 -> 31 on 2026-12-22: `resume_flow.resume_capable_profiles` went with the terminal's
+    # Resume agent list, its one caller; a project's history asks every agent at once.
+    # 31 -> 30 the same day: `resume_flow.resume_capable` went with the phone's.
+    # 30 -> 39 the same day: `project_sessions.py`'s five and `session_form.py`'s four. The
+    # architecture page listed both modules as covered here while the tuple above did not.
+    # 39 -> 40 on 2026-12-27: `session_actions.interrupt_all_offered` and
+    # `interrupt_all_sentence`, the Interrupt all row's availability and its count words
+    # (DEC-203); both surfaces ask the same question and say the same thing.
+    # (The count was 38 here while that comment already said 39; 40 is the measured count
+    # after the two Interrupt all names landed.)
+    assert len(names) == 40, (
+        f"the shared use-case modules now define {len(names)} public names, not 40. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )
+    assert {"interrupt_all_offered", "interrupt_all_sentence"} <= names
     assert {"resolve_stop", "dispatch_stop", "execute_stop"} <= names
     # The 19th, noticed here as intended: declining the folder-trust question is lifecycle
     # policy both surfaces ask rather than either one deciding (DEC-029), so it belongs to
@@ -806,6 +831,7 @@ def test_the_sweep_reads_every_adapter_module() -> None:
     )
     packages = {module.split("/")[0] for module, _ in modules if "/" in module}
     assert packages == {
+        "accounts",
         "agents",
         "git",
         "projects",

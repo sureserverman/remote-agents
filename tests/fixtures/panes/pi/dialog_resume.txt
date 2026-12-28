@@ -1,0 +1,40 @@
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14
+
+ Operation aborted
+
+
+ please take your time
+
+
+ word0 word1 word2 word3 word4
+
+ Operation aborted
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Resume Session (Current Folder)                  ◉ Current Folder | ○ All  Name: All  Sort: Threaded
+tab scope · re:<pattern> regex · "phrase" exact
+ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (off) · ctrl+r rename
+
+>
+
+› hello                                                                                       11 now
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+~/project
+↑2.4k ↓160 1.0%/128k (auto)                                                           stand-in-model
+
+
+
+
+
+
+
+
+

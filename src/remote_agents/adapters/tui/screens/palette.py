@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 #: key, so the palette and the footer cannot offer different behaviour under one name.
 NAVIGATION_COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("Sessions", "Every managed session on this host", "sessions"),
-    ("Resume", "Reopen a saved conversation as a new session", "resume"),
+    ("Resume", "Choose a project to continue one of its earlier sessions", "resume"),
     ("Add project", "Register a new project directory", "add_project"),
     # The fourth, and the only entry that is not a flow jump: it pushes a detour rather than
     # unwinding to a position, so escape comes back where the owner was. It is here because

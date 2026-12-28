@@ -493,6 +493,19 @@ def test_only_a_rollover_that_failed_is_told(state: RolloverState) -> None:
 # A limit stop on a new window is news (BL-110) ------------------------------------------------
 
 
+def test_an_inferred_wordless_question_seen_again_is_not_news() -> None:
+    """The title watch guesses one from a marker it polls; a hook reports one per question."""
+    from remote_agents.application.notification_policy import unheard
+
+    def ask(minute: int, confidence: ActivityConfidence) -> AgentActivity:
+        at = datetime(2026, 12, 22, 12, minute, tzinfo=UTC)
+        return AgentActivity("s", ActivityKind.NEEDS_ANSWER, None, at, confidence)
+
+    guess, fact = ActivityConfidence.INFERRED, ActivityConfidence.REPORTED
+    assert unheard((ask(0, guess),), (ask(5, guess),)) == ()
+    assert unheard((ask(0, fact),), (ask(5, fact),)) == (ActivityKind.NEEDS_ANSWER,)
+
+
 def _stop(window: str | None, *, minute: int = 0) -> AgentActivity:
     from dataclasses import replace
 

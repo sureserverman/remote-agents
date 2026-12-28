@@ -1,7 +1,7 @@
 """Both Settings screens draw what a vertical declares, for an agent neither of them names.
 
 ARCH-10: a provider's Settings rows are declared on its descriptor and reach both surfaces
-through `Backend.limits_sources` and `Backend.remote_control_defaults`. The proof that no
+through `Backend.limit_accounts` and `Backend.remote_control_defaults`. The proof that no
 screen still lists its rows by name is a profile id no frontend has ever seen, with its own
 title and labels: each surface must offer its row, show its words, and write the next value
 to its port on one press, asking nothing first (DEC-169), then show the new value's words.
@@ -17,39 +17,49 @@ import re
 from html import unescape
 
 import pytest
+import settings_page
 from backends import SessionUseCaseDouble, backend_for
+from keyed_accounts import FakeKeys, FakeSwitch, KeyedAccount
 from surfaces import surface_pairs
-from textual.widgets import OptionList
 
+from remote_agents.adapters.accounts.registry import account_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
 from remote_agents.adapters.tui.screens.settings import SettingsScreen
+from remote_agents.application.limit_accounts import LimitAccountSetting
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
 )
 from remote_agents.application.remote_control_default import REMOTE_CONTROL_DEFAULT_LABELS
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import RemoteControlDefault
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+from remote_agents.ports.limit_account import AccountId, RowLayout
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 
 OWNER, CHAT = 7, 11
 
 #: A profile id no frontend, vertical or test fixture names anywhere else.
 UNKNOWN = ProfileId("example-agent")
+ACCOUNT = AccountId("example-agent")
 
 SPEC = LimitsSourceSpec(
     title="Example agent limits",
+    row="Example agent",
     labels={"off": "off", "on": "on (reads the Example account, calls Example)"},
+    short={"off": "off", "on": "example account"},
     cycle=("off", "on"),
     config_key="example_agent_limits_source",
     default="off",
 )
 
 REMOTE_TITLE = "Example agent Remote Control"
+REMOTE_ROW = "Example agent · new sessions"
+REMOTE_SPEC = RemoteControlDefaultSpec(
+    REMOTE_TITLE, REMOTE_ROW, port=lambda _path: _StoredDefault()
+)
 
 
 class _Switch:
@@ -97,9 +107,11 @@ def _backend(switch: _Switch, stored: _StoredDefault):
     )
     return replace(
         backend,
-        limits_sources={UNKNOWN: LimitsSourceSetting(UNKNOWN, SPEC, switch)},
+        limit_accounts={
+            ACCOUNT: LimitAccountSetting(ACCOUNT, "Example", RowLayout.WINDOWS, SPEC, switch)
+        },
         remote_control_defaults={
-            UNKNOWN: RemoteControlDefaultSetting(UNKNOWN, REMOTE_TITLE, stored)
+            UNKNOWN: RemoteControlDefaultSetting(UNKNOWN, REMOTE_SPEC, stored)
         },
     )
 
@@ -160,38 +172,33 @@ def _app(switch: _Switch, stored: _StoredDefault) -> RemoteAgentsTui:
     )
 
 
-async def _open_settings(app: RemoteAgentsTui, pilot) -> list[tuple[str, str]]:
+async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
     await pilot.pause()
     await pilot.press(SETTINGS_KEY)
     await pilot.pause()
     assert isinstance(app.screen, SettingsScreen)
-    choices = app.screen.query_one("#choices", OptionList)
-    return [
-        (str(option.id), str(option.prompt))
-        for option in (choices.get_option_at_index(i) for i in range(choices.option_count))
-    ]
 
 
 async def _tui_limits(switch: _Switch) -> tuple[str, str, str]:
     app = _app(switch, _StoredDefault())
     async with app.run_test() as pilot:
-        rows = await _open_settings(app, pilot)
-        before = "\n".join(line for _, line in rows)
-        key, row = next((key, line) for key, line in rows if line.startswith(SPEC.title))
+        await _open_settings(app, pilot)
+        before = await settings_page.read(app, pilot, SPEC.title)
+        key = settings_page.row_id(app, SPEC.title)
         await asyncio.wait_for(app.screen.choose(key), timeout=5)
         await pilot.pause()
         assert isinstance(app.screen, SettingsScreen), "the press opened something"
-        choices = app.screen.query_one("#choices", OptionList)
-        after = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-        return row, next(line for line in after if line.startswith(SPEC.title)), before
+        after = settings_page.told(app, SPEC.title)
+        # What the row holds is what is said before what Enter sets.
+        return before.split("Enter sets")[0], after.split("Enter sets")[0], before
 
 
 async def _tui_remote(stored: _StoredDefault) -> str:
     app = _app(_Switch("off"), stored)
     async with app.run_test() as pilot:
-        rows = await _open_settings(app, pilot)
-        key, row = next((key, line) for key, line in rows if line.startswith(REMOTE_TITLE))
-        await app.screen.choose(key)
+        await _open_settings(app, pilot)
+        row = await settings_page.read(app, pilot, REMOTE_TITLE)
+        await app.screen.choose(settings_page.row_id(app, REMOTE_TITLE))
         await pilot.pause()
         return row
 
@@ -237,7 +244,7 @@ async def test_a_stored_default_no_frontend_names_gets_its_row_and_its_press(
     assert stored.writes == [RemoteControlDefault.PROVIDER_DEFAULT], f"{surface}: {stored.writes}"
 
 
-# --- A switch with three values: OpenCode's, since 0.86.0 (DEC-170) ---------------------------
+# --- A real switch from end to end of its cycle: OpenCode's -----------------------------------
 
 
 def _opencode_spec() -> LimitsSourceSpec:
@@ -248,16 +255,17 @@ def _opencode_spec() -> LimitsSourceSpec:
 
 @pytest.mark.parametrize("start", _opencode_spec().cycle)
 @pytest.mark.parametrize(("surface", "drive"), LIMITS, ids=[name for name, _ in LIMITS])
-async def test_opencode_s_three_values_each_move_on_one_press_to_the_next(
+async def test_opencode_s_values_each_move_on_one_press_to_the_next(
     surface, drive, start: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red if a surface still walks two values: from `usage-api` it would write `off`."""
+    """Red if a surface walks a value the switch no longer has: Ollama Cloud was its third until
+    0.98.0 (DEC-200)."""
     import sys
 
     from remote_agents.application.provider_settings import next_choice
 
     spec = _opencode_spec()
-    assert len(spec.cycle) == 3, spec.cycle
+    assert spec.cycle == ("off", "usage-api")
     monkeypatch.setattr(sys.modules[__name__], "SPEC", spec)
     switch = _Switch(start)
 
@@ -268,3 +276,53 @@ async def test_opencode_s_three_values_each_move_on_one_press_to_the_next(
     assert switch.writes == [expected], f"{surface} wrote {switch.writes} from {start!r}"
     assert spec.labels[expected] in after, f"{surface}: {after!r}"
     assert spec.labels[expected] in before or expected == "off", f"{surface}: {before!r}"
+
+
+# --- An account that takes a key: the same short value, and where a key is entered -------------
+
+
+async def _telegram_word(account: KeyedAccount) -> str:
+    bot = build_private_bot(
+        OWNER, CHAT, backend=account.on(_backend(_Switch("off"), _StoredDefault()))
+    )
+    screen = await bot.settings.limits()
+    title = account.setting.spec.title
+    labels = [unmarked(unpadded(b.text)) for row in screen.keyboard for b in row]
+    said = _plain(screen.text)
+    assert f"entered in the console: Settings, Usage limits, {account.setting.name}." in said
+    return next(label for label in labels if label.startswith(title)).removeprefix(f"{title}: ")
+
+
+async def _tui_word(account: KeyedAccount) -> str:
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=account.on(_backend(_Switch("off"), _StoredDefault())),
+            profiles=(),
+            attach_argv=lambda session_id: ("tmux",),
+        )
+    )
+    async with app.run_test() as pilot:
+        await _open_settings(app, pilot)
+        return settings_page.row(app, account.setting.spec.title).word
+
+
+KEYED = surface_pairs(telegram=_telegram_word, tui=_tui_word)
+
+
+@pytest.mark.parametrize(("surface", "drive"), KEYED, ids=[name for name, _ in KEYED])
+@pytest.mark.parametrize("id", [str(account.id) for account in account_descriptors()])
+@pytest.mark.parametrize(
+    ("switch", "agents", "own", "word"),
+    [
+        ("off", ("Pi's key",), False, "off"),
+        ("on", ("Pi's key",), True, "on · Pi's key"),
+        ("on", (), True, "on · own key"),
+        ("on", (), False, "on · no key"),
+    ],
+)
+async def test_both_surfaces_say_whose_key_an_account_uses(
+    surface, drive, id: str, switch: str, agents: tuple[str, ...], own: bool, word: str
+) -> None:
+    keys = FakeKeys({id: "k"} if own else {})
+    account = KeyedAccount(id, FakeSwitch(switch), keys, agents)
+    assert await drive(account) == word, surface

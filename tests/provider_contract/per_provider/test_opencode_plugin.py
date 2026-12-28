@@ -498,6 +498,37 @@ def test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation(tmp_pa
     ]
 
 
+def _model(name: str, provider: str = "opencode-go", **more: str) -> dict:
+    return {"id": name, "providerID": provider} | more
+
+
+@pytest.mark.parametrize(
+    ("previous", "model", "said"),
+    [
+        (_model("deepseek"), _model("kimi", variant="high"), "deepseek \u2192 kimi"),
+        # The same model of another provider is another bill, so then both are named.
+        (
+            _model("deepseek", "opencode"),
+            _model("deepseek"),
+            "opencode/deepseek \u2192 opencode-go/deepseek",
+        ),
+        (None, _model("kimi"), "kimi"),
+        # Only its effort changed.
+        (_model("kimi", variant="high"), _model("kimi"), None),
+        (_model("kimi"), None, None),
+        (_model("kimi"), {"id": 7}, None),
+    ],
+)
+def test_v2_says_which_model_a_session_went_to(tmp_path: Path, previous, model, said) -> None:
+    named = {"model": model, "previous": previous}
+    change = _wire("session.model.selected", **{k: v for k, v in named.items() if v is not None})
+
+    delivered = _v2(tmp_path, [change, _wire("session.model.selected", "ses_owner", **named)])
+
+    record = {"hook_event_name": change["type"], "session_id": "ses_root", "detail": said}
+    assert delivered == ([] if said is None else [record | {"event_id": change["id"]}])
+
+
 def test_v2_one_copy_sends_each_event_when_a_service_loads_several(tmp_path: Path) -> None:
     """A send blocks the whole service, so the other copies' sends would stall every session."""
     turns = [*_turn("ses_root", "first"), *_turn("ses_root", "second")]

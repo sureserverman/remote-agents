@@ -6,29 +6,40 @@ qualification remains an independent final gate.
 
 ## WF-CONT-001 — Default and one-session override
 
-- **Entry:** Telegram Settings tab or `/settings` → Codex launch permissions → `SettingsScreens._settings_permissions_reply` and
-  launch/resume selectors in `adapters/telegram/launch_resume.py`; terminal Settings →
-  `SettingsScreen.choose_permissions`, `ProfilesScreen` and `ResumeConversationsScreen`.
+- **Entry:** Telegram Settings tab or `/settings` → Launch permissions → the agent → `SettingsScreens._settings_permissions_reply` and
+  the agent choice in `adapters/telegram/launch_resume.py`; terminal Settings →
+  `SettingsScreen.choose_permissions` and `ProfilesScreen`.
 - **Preconditions:** A descriptor declares the provider's permission capability; the persisted
   setting can be read. The four values are `approve_for_me`, `ask`, `full_access` and
   `provider_default`.
 - **Steps:**
-  1. Read the default on open, refresh or return. An absent key means `approve_for_me`.
-  2. Settings presents all four shared labels and explanations. Saving uses
+  1. Read the agent's default on open, refresh or return. An absent key means `approve_for_me` for
+     Codex and `provider_default` for any other agent.
+  2. Settings presents one row per agent, and that agent's choices. A choice it has no equivalent
+     for is not drawn, and the row names it. Saving uses
      `PermissionSettings.set` → `ConfigPermissionSetting` → the atomic config writer,
      serialized with cooperating writers; re-read the result. A refused save reports failure.
-  3. Launch/resume offers an optional picker without a new required confirmation step.
-     Cancel leaves the flow unchanged; an explicit choice overrides only the next new process.
+  3. A launch offers an optional picker without a new required confirmation step. A project's
+     history offers none: a resume takes the current default (WF-CONT-002).
+     Cancel leaves the flow unchanged; an explicit choice overrides only the next new process
+     of the agent it was picked for, and never reaches another agent. Each agent keeps its own pick.
   4. Keep a terminal override on its flow object; keep a Telegram override in opaque durable
      callback state. Re-check provider capability before acting; stale/unavailable choices
      receive a named refusal. A claimed mutation cannot launch twice on redelivery.
   5. `SessionService` resolves the choice, then saves the session, its launch snapshot and a
      pending `session_permission_state` row in one SQLite transaction before starting a pane.
-     The builder adds no permission argument: any Codex config override runs the TUI on an
+     For Claude, Grok and Antigravity the builder adds the arguments their vertical declares
+     (`LaunchPermissions`), and no state row is written: nothing would confirm it. For
+     OpenCode the rules are set on its server and read back before the pane opens
+     (`ServerPermissions`), again with no state row; a mismatch holds the launch. For Codex it
+     adds none: any Codex config override runs the TUI on an
      embedded app server, off the shared daemon and out of Remote Control's reach. The
      `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with
-     `thread/settings/update` once the thread is bound; `provider_default` sends nothing.
-- **Postconditions:** A new managed Codex process has one inspectable requested preset.
+     `thread/settings/update` once the thread is bound; `provider_default` sends nothing. For Codex
+     the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
+     `/resume` thread is given the preset once, even when the row already says applied for the old
+     thread; a mark that cannot be trusted sets nothing.
+- **Postconditions:** A new managed process of an agent with presets has one inspectable requested preset.
   Its default is unchanged by an override. Failed validation starts no pane; failed saves are
   visible. Existing sessions retain their launch metadata. Automatic work (rollover template,
   schedule prompt, restart nudge) waits for the apply; a failed apply holds it and both
@@ -37,9 +48,14 @@ qualification remains an independent final gate.
   idempotency and permission records, then creates its owned terminal pane.
 - **Invariants:** Full access is a deliberate named choice. No raw launch arguments,
   model/provider change, installed-profile edit or hook-trust change comes from this control.
-  Session inspection reports the stored launch request, not unobserved native in-pane edits.
-- **Last verified:** 2026-10-27 against commit `9e86563a`; 163 task tests passed, and disabling
-  override forwarding produced four expected failures. Native qualification is not claimed.
+  Session inspection reports the stored launch request, not unobserved native in-pane edits, except
+  that the Codex pass follows a trusted mark to the conversation the pane runs now (DEC-202).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  Codex pass follows a trusted mark within its two bounds, by
+  `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-10-27 against commit
+  `9e86563a`; 163 task tests passed, and disabling override forwarding produced four expected
+  failures. Native qualification is not claimed.
 
 ## WF-CONT-002 — Continuation inherits its source preset
 
@@ -85,7 +101,7 @@ qualification remains an independent final gate.
 - **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, or a `cursor-agent`
   one whose pane was read to run Grok Build, an enabled rollover setting, and a supported
   `planning-handoff` envelope. Which program rolls over is the program's own declaration (its
-  adopt command), keyed as the pane's controls are: legacy Cursor declares none, and a
+  adopt command), keyed as the pane's controls are: a
   `cursor-agent` session whose program was never read is unverified and is never rolled over
   or typed into -- an owner's request on one fails `not-rollable`, naming it. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
@@ -202,7 +218,7 @@ qualification remains an independent final gate.
 
 ## WF-CONT-004 — Resume in the surviving recorded folder
 
-- **Entry:** Both Resume catalogues → `ConversationService`/`SessionFolders` and
+- **Entry:** A project's history on either surface → `ConversationService`/`SessionFolders` and
   `SessionService.resume`; service startup → `InterruptedResumePass`.
 - **Preconditions:** A provider-catalogued conversation or attributable interrupted
   session, a surviving unambiguous folder and the relevant provider capability.
@@ -213,7 +229,7 @@ qualification remains an independent final gate.
   2. Resolve the selected conversation to its exact project and folder. Revalidate the
      canonical registered-root snapshot and folder ownership. A removed worktree cannot be
      revived through an outside-folder row; root moves and symlink retargets refuse.
-  3. Resolve the preset using WF-CONT-002 (the current default unless the owner picks one).
+  3. Resolve the preset using WF-CONT-002 (the current default).
      Save the new session, immutable registered
      root, folder and preset atomically before its pane starts.
   4. If the conversation already has a managed session, verify pane liveness/preservation
@@ -296,19 +312,20 @@ qualification remains an independent final gate.
   `SessionScreens._live_permissions_question` / `_live_permissions_reply`; terminal session
   detail → `Permissions` row → `SessionDetailScreen.show_permissions` → `PermissionsScreen`.
   Both call `Backend.change_session_permissions` → `SessionPermissions.change`.
-- **Preconditions:** A RUNNING session of a provider that declares permission presets, with a
+- **Preconditions:** A RUNNING session of a provider that can be told after launch (Codex), with a
   `session_permission_state` row (launched from v0.70.0), launched with an explicit mode.
 - **Steps:**
   1. Offer `LIVE_CHOICES` (Approve for me, Ask me, Full access; OD-3) with the current request
-     marked. "Use Codex configuration" is launch-only.
+     marked. "Agent's own configuration" is launch-only.
   2. On a pick, refuse by name: a target outside `LIVE_CHOICES`; a provider without presets; a
      session ended or not running; a v0.69.0 session ("launched with flags; relaunch to change
-     permissions"); a session on "Use Codex configuration" (OD-12); a session whose earlier
+     permissions"); a session on "Agent's own configuration" (OD-12); a session whose earlier
      apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
      re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
-  3. Set `requested`; the `serve` pass applies it with `thread/settings/update`. Wait up to
-     10 s for `applied == requested` or a recorded failure.
+  3. Set `requested`; the `serve` pass applies it with `thread/settings/update` to the
+     conversation the pane runs now (DEC-202). Wait up to 10 s for `applied == requested` or a
+     recorded failure.
   4. On a failure or no outcome, restore the earlier request with a compare-and-set and clear
      what the daemon confirmed, so the pass applies the earlier mode afresh.
 - **Postconditions:** The surface says the shared sentence: "now <mode>" or
@@ -318,10 +335,15 @@ qualification remains an independent final gate.
   `thread/settings/update` call from `serve`. The Settings default is unchanged.
 - **Invariants:** Nothing is typed into the pane. A late confirmation or failure of an
   abandoned request is never recorded against the current one. A failed change never leaves a
-  stored mode the daemon was not asked to hold. No global key is added on the console.
-- **Last verified:** 2026-11-12 on branch `codex-permissions-daemon` (Stage 3): unit tests of
-  the use case, the bot and the console action, each proven by breaking it. Native turns
-  under a changed mode are Stage 4's drill.
+  stored mode the daemon was not asked to hold. No global key is added on the console. For Codex a
+  trusted mark moves the apply to the conversation the pane runs now; a mark that cannot be trusted
+  sets nothing and records the reason on the session's page (DEC-202).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
+  pass follows a trusted mark to the conversation the pane runs now, by
+  `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
+  `codex-permissions-daemon` (Stage 3): unit tests of the use case, the bot and the console action,
+  each proven by breaking it. Native turns under a changed mode are Stage 4's drill.
 
 
 ## WF-CONT-007 — Roll over a session that runs no plan
@@ -330,7 +352,7 @@ qualification remains an independent final gate.
   claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok, OpenCode, Pi), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -346,11 +368,17 @@ qualification remains an independent final gate.
   3. When `note.md` in that folder is a regular file of this user's, reached without a link, of
      1 byte to 32 KiB, and the pane is IDLE again, the row moves to HANDOFF_READY.
   4. A successor starts where the session works (same project, profile and folder), through the
-     trust hold, the thread binding and the permission wait. It is typed
-     `NOTE_FIRST_MESSAGE` holding the note's path, once; `first message typed` is recorded
-     before the keys.
+     trust hold, the thread binding and the permission wait. It is typed `NOTE_FIRST_MESSAGE`:
+     *Read `<path>` and continue the work it describes. Work in `<folder>`.* — holding the
+     note's path and then the folder the note was written for (the recorded note folder, never
+     the successor's own launch folder), once; `first message typed` is recorded before the
+     keys.
   5. A finished turn the successor reports at or after that record is its adoption:
-     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session.
+     SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session. For an agent
+     whose hooks are filed by payload thread (Codex), only a turn of the successor's own
+     thread counts — one whose thread is bound to the session or is its resume source; a turn
+     the folder-and-time fallback filed under it is not its own and does not adopt (DEC-147
+     as amended 2026-12-26, BL-169). Every other agent counts any reported finished turn.
 - **Postconditions:** COMPLETED; the rows show the lineage (`continued as #N`); the note's
   folder is gone. Short of it: `predecessor-not-idle` (not idle within 10 minutes of the press, or a note
   written by a session that never went idle again), `request-stale` (a press, or a written note,
@@ -364,15 +392,37 @@ qualification remains an independent final gate.
   terminal state and again on each later pass while the session runs (only its own names: a
   folder the agent left more in keeps the rest and its `.gitignore`); one successor session on
   success. Never `request.json`, and nothing under `.claude/`.
-- **Invariants:** The service types only its two fixed sentences, whose one field is the note's
-  path (the session's root, held printable, one line, without a backtick and at most 512
-  characters, and the rollover's id) — the note's words, or anything else an agent wrote, are
-  never typed. Nothing is typed into a
+- **Invariants:** The service types only its two fixed sentences: `NOTE_REQUEST` holds the
+  note's path, and `NOTE_FIRST_MESSAGE` holds the note's path and then the folder the note was
+  written for (the recorded note folder, never the successor's own launch folder), each made
+  of the folder and the rollover's id, held printable, one line, without a backtick and at
+  most 512 characters — the note's words, or anything else an agent wrote, are never typed.
+  Nothing is typed into a
   pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
-  stopped before its successor's finished turn.
-- **Last verified:** 2026-12-20 on branch `backlog-sweep` (backlog-sweep Sub-plan 4 Stage 2,
-  Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
+  stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
+  its own exact finished turn (BL-169).
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):
+  Pi's note rollover — its record `docs/acceptance-pi-note-rollover.md` says
+  `Verdict: note is followed`, a real Pi 1.11.0 successor on a stand-in model read the note
+  from its folder and its finished turn adopted the rollover
+  (`tests/live/test_note_rollover_live.py::test_rollover_with_a_note_on_a_real_pi`), and a fake
+  Pi runs the flow on real tmux (`tests/e2e/test_terminal_rollover.py`). Antigravity is not
+  declared this sweep (owner, 2026-12-27: "Skip Antigravity this sweep"; BL-186). Was: 2026-12-26 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 2.3):
+  one live real Codex note rollover with the thread binder wired
+  (`docs/acceptance-codex-note-rollover-thread.md`): the predecessor stayed running while the
+  successor's first turn ran and was stopped after its own exact turn; unit and integration
+  tests cover the late fallback-filed turn and the unbound timeout. Was: 2026-12-26 on branch
+  `backlog-sweep` (backlog-sweep Sub-plan 2, Task 1.2):
+  unit tests of the two-field first message and the note folder below the repository's top, and
+  `tests/e2e/test_note_rollover.py` and `tests/e2e/test_terminal_rollover.py` on real tmux with
+  fake agents. Was: 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Task 3.3): one
+  live rollover on OpenCode 2.6.4 with a stand-in model, one real turn following a note
+  (`docs/acceptance-2026-12-21-opencode-note-rollover.md`), and the same flow with a fake OpenCode on
+  real tmux. Was: 2026-12-22 on branch `grok-parity` (project-first Sub-plan 5, Task 3.3): one
+  live rollover on Grok Build 2.0.25 (`docs/acceptance-2026-12-21-grok-note-rollover.md`) and the same
+  flow with a fake Grok on real tmux. Was: 2026-12-20 on branch `backlog-sweep` (backlog-sweep
+  Sub-plan 4 Stage 2, Task 2.2): step 2's note folder below the repository's top, by unit tests of the pass and
   `tests/e2e/test_note_rollover.py` on real tmux with fake agents; no live rollover was run
   for this change. Was: 2026-11-20 (Sub-plan 5 Task 2.6): unit tests of the pass and the note
   folder, the whole flow on real tmux with fake agents, and one live rollover each on Claude

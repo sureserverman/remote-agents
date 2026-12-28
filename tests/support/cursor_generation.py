@@ -1,23 +1,14 @@
-"""Which program the owner's `cursor-agent` alias runs, for live tests written for one of them.
-
-Since the Grok switch (remote-agents 0.80.0, `cursor-agent update --channel grok`) the alias
-may run Grok Build. A live test that drives legacy Cursor's screens or keys (its `/quit`
-menu, its `Workspace Trust Required` dialog, its `.cursor` hook and trust files) then meets
-Grok's screens instead, and fails on a host that is working as intended.
-"""
+"""The program a `cursor-agent` pane was verified to run, for tests that compose a terminal."""
 
 from __future__ import annotations
 
 import shutil
 import subprocess
 
-#: The skip a legacy-Cursor live test gives when the alias runs Grok Build.
-RUNS_GROK = "BLOCKED: cursor-agent runs Grok Build; this check is for legacy Cursor"
-
 
 def cursor_agent_runs_grok() -> bool:
-    """Whether `cursor-agent` on PATH is Grok Build (`grok 2.0.15 (…)`), not legacy Cursor
-    (`2026.12.04-3564be9`). False when it is missing or says nothing."""
+    """Whether `cursor-agent` on PATH is Grok Build (`grok 2.0.15 (…)`), the one program the
+    profile drives. False when it is missing or says nothing."""
     executable = shutil.which("cursor-agent")
     if executable is None:
         return False
@@ -27,12 +18,12 @@ def cursor_agent_runs_grok() -> bool:
     return found.stdout.strip().lower().startswith("grok")
 
 
-async def legacy_cursor(_session_id) -> object:
-    """A `generation_of` lookup saying every `cursor-agent` pane runs legacy Cursor.
+async def runs_grok(_session_id) -> object:
+    """A `generation_of` lookup saying every `cursor-agent` pane was verified to run Grok.
 
     A terminal composed with no lookup leaves such a pane unverified and types nothing into
-    it (BL-151), so a test that drives legacy Cursor's screens says which program it drives.
+    it (BL-151), so a test that drives Grok's screens says so.
     """
-    from remote_agents.adapters.agents.cursor.generation import CURSOR
+    from remote_agents.adapters.agents.cursor.generation import GROK
 
-    return CURSOR
+    return GROK

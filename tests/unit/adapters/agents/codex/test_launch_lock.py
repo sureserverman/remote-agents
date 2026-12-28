@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from backends import host_spec
 
 from remote_agents.adapters.agents.codex.launch_lock import CodexLaunchLock
 from remote_agents.application.commands import (
@@ -164,7 +165,7 @@ async def test_an_enable_waits_for_a_codex_launch_in_flight(
     terminal.release = asyncio.Event()
     sessions = _sessions(Store(), terminal, lock)
     toggles = HostRemoteControlService(
-        Control(terminal.events), Store(), SessionLocks(), guard=lock
+        host_spec(Control(terminal.events)), Store(), SessionLocks(), guard=lock
     )
 
     launching = asyncio.create_task(sessions.launch(LaunchCommand(PROJECT, CODEX, "launch-1")))
@@ -182,7 +183,7 @@ async def test_an_enable_waits_for_a_launch_in_the_other_process(tmp_path: Path)
     path = tmp_path / "codex-launch.lock"
     events: list[str] = []
     toggles = HostRemoteControlService(
-        Control(events), Store(), SessionLocks(), guard=CodexLaunchLock(path)
+        host_spec(Control(events)), Store(), SessionLocks(), guard=CodexLaunchLock(path)
     )
     with _HeldElsewhere(path, seconds=1.0, by="launch"):
         started = time.monotonic()

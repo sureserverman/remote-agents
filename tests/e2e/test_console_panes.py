@@ -18,10 +18,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import uuid
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import console_target
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -36,7 +36,7 @@ WINDOW_HEIGHT = 44
 @pytest.fixture
 async def console(tmp_path):
     """A four-pane console window on a throwaway server, in the shape the real one has."""
-    socket = f"remote-agents-test-panes-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("panes")
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner)
     session = console_target().rstrip(":")
@@ -370,8 +370,8 @@ async def console_with_surfaces(tmp_path):
     which the unit tests already do; they would not prove the key.
     """
     home = _fabricated_home(tmp_path)
-    console_socket = f"remote-agents-test-panes-{uuid.uuid4().hex[:8]}"
-    host_socket = f"remote-agents-test-host-{uuid.uuid4().hex[:8]}"
+    console_socket = owned_socket("panes")
+    host_socket = owned_socket("host")
     gateway = TmuxGateway(console_socket, AsyncTmuxRunner())
     composer = ConsoleComposer(
         gateway,
@@ -716,6 +716,7 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
                     projects=object(),
                     catalogue=cat,
                     refresh_catalogue=lambda: cat,
+                    waiting_reason=terminal.waiting_reason,
                 ),
                 profiles=(),
                 attach_argv=lambda _: (),
@@ -724,7 +725,6 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
                 console_present_overlay=partial(view.present_overlay, surface.pane_id),
                 console_displayed_session=view.displayed_session,
                 console_focus_session=view.focus_session,
-                waiting_reason=terminal.waiting_reason,
                 pane_idle=terminal.pane_idle,
             )
         )

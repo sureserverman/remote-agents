@@ -192,13 +192,50 @@ def open_ui_database(path: Path, *, busy_timeout_ms: int = 1_000) -> sqlite3.Con
     return connection
 
 
-def open_database(
+FIRST_SPLIT_VERSION = 14
+"""The first domain schema without the bot's own tables (0.42.0).
+
+Migration 14 drops them. The code that copied their rows into `ui.sqlite3` first left with the
+0.80.0 floor, so a store below this version must never reach that migration here."""
+
+
+class StoreBelowFloorError(ValueError):
+    """A domain store from before 0.42.0. The message is the owner's way through, whole."""
+
+
+def open_domain_database(
     path: Path,
     *,
     migrations: Iterable[tuple[int, str]] = MIGRATIONS,
     busy_timeout_ms: int = 1_000,
 ) -> sqlite3.Connection:
-    """Open a metadata database and apply pending migrations with a prior backup."""
+    """Open the domain store, refusing one whose rows migration 14 would drop.
+
+    The one opener production uses for this store: `bootstrap._open_domain_store` is its only
+    caller, and `test_no_domain_open_bypasses_the_floor` holds that.
+    """
+    return open_database(
+        path,
+        migrations=migrations,
+        busy_timeout_ms=busy_timeout_ms,
+        oldest_version=FIRST_SPLIT_VERSION,
+    )
+
+
+def open_database(
+    path: Path,
+    *,
+    migrations: Iterable[tuple[int, str]] = MIGRATIONS,
+    busy_timeout_ms: int = 1_000,
+    oldest_version: int = 0,
+) -> sqlite3.Connection:
+    """Open a metadata database and apply pending migrations with a prior backup.
+
+    A database that exists below `oldest_version` is refused with `StoreBelowFloorError`, under
+    the set-up lock and before the backup, so neither the database nor its backup is written;
+    the lock file is all that may be new. Version 0 is a database nothing has set up yet, and
+    is created as always.
+    """
     if busy_timeout_ms < 0:
         raise ValueError("database busy timeout cannot be negative")
     # Through the guard rather than a bare mkdir, so this function is safe called on its own
@@ -213,6 +250,12 @@ def open_database(
         connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         try:
             before = current_version(connection)
+            if 0 < before < oldest_version:
+                raise StoreBelowFloorError(
+                    "the session store was last opened by a version before 0.42.0 and this "
+                    "version cannot read it: run `remote-agents upgrade --version v0.80.0`, let "
+                    "it start once, then upgrade again; nothing was changed"
+                )
             migrations = tuple(migrations)
             if any(version > before for version, _ in migrations) and needs_backup:
                 _backup_connection(connection, backup_path(path))
@@ -235,7 +278,7 @@ _SETUP_LOCK_POLL_SECONDS = 0.01
 def store_setup_lock(
     path: Path, *, timeout_seconds: float = SETUP_LOCK_TIMEOUT_SECONDS
 ) -> Iterator[None]:
-    """Hold the one lock under which a store is created, backed up, split or migrated.
+    """Hold the one lock under which a store is created, backed up or migrated.
 
     Processes that start together each set the store up, and SQLite's write lock does not
     serialize that: the version is read before a migration's transaction begins, so a second
@@ -313,8 +356,8 @@ def restore_database(path: Path, backup: Path | None = None) -> None:
     # One schema behind is accepted and migrated forward (BL-129): the default `.bak` is the
     # snapshot `open_database` took just before a migration, so on the release that wrote it
     # it is exactly one behind. Two behind is refused rather than walked further, because a
-    # long walk could run domain migration 14, which drops the UI tables and is only safe
-    # after `split_stores` copied them out.
+    # long walk could run domain migration 14, which drops the UI tables with their rows
+    # (`FIRST_SPLIT_VERSION`).
     version = _schema_version(source)
     if 0 < version < head - 1:
         raise ValueError(

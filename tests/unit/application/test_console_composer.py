@@ -1714,3 +1714,18 @@ async def test_show_settings_presses_nothing_without_a_settings_key() -> None:
     await composer.show_settings()
 
     assert named(console, "press_in_console_pane") == []
+
+
+@pytest.mark.parametrize("standing", (True, False))
+async def test_exists_answers_what_the_console_port_reads(standing: bool) -> None:
+    assert await _composer(RecordingConsole(exists=standing)).exists() is standing
+
+
+async def test_a_console_that_cannot_be_read_counts_as_absent() -> None:
+    """`ensure` then meets the same fault and says so; a raise here would be a traceback."""
+
+    class Unreadable(RecordingConsole):
+        async def console_exists(self) -> bool:
+            raise RuntimeError("tmux did not answer")
+
+    assert await _composer(Unreadable()).exists() is False

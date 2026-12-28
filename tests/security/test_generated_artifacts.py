@@ -23,12 +23,14 @@ from __future__ import annotations
 
 import os
 import plistlib
+import sys
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import unescape
 
 import pytest
 
+from remote_agents.adapters.agents.pi.extension import extension_source
 from remote_agents.adapters.supervisor import SUPERVISOR_FACTORIES, registered_supervisors
 from remote_agents.config import TELEGRAM_SECRET_VARIABLES
 from remote_agents.ports.service_supervisor import SupervisorArtifact, SupervisorKind
@@ -241,6 +243,14 @@ def test_no_generated_artifact_path_carries_the_credential() -> None:
     ]
 
     assert offenders == []
+
+
+def test_the_extension_pi_loads_carries_no_credential() -> None:
+    """Pi runs it in every session on the host, and it lies in the owner's own folder."""
+    source = extension_source([sys.executable, "-m", "remote_agents", "agent-event"])
+
+    assert sys.executable in source
+    assert _leaks_in(source) == []
 
 
 def test_the_detector_fires_on_a_deliberately_poisoned_renderer() -> None:

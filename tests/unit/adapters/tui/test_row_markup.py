@@ -221,9 +221,8 @@ async def test_a_conversation_description_containing_markup_is_shown_literally()
     app = RemoteAgentsTui(_context(project=project, description=_MARKUP_DESCRIPTION))
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await app.action_resume()
         await app.screen.choose("opaque-existing")
-        await app.screen.choose("claude")
+        await app.workers.wait_for_complete()
         await pilot.pause()
         screen = _rendered(app)
         assert _MARKUP_DESCRIPTION in screen, (

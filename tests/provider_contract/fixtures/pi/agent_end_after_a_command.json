@@ -1,0 +1,102 @@
+{
+  "event": {
+    "type": "agent_end",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "please run a command"
+          }
+        ],
+        "timestamp": 1798035115518
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "stand-in-call",
+            "name": "bash",
+            "arguments": {
+              "command": "echo begun; sleep 1"
+            }
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 1200,
+          "output": 80,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1280,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "toolUse",
+        "timestamp": 1798035115519,
+        "responseId": "chatcmpl-stand-in",
+        "rawStopReason": "tool_calls"
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "stand-in-call",
+        "toolName": "bash",
+        "content": [
+          {
+            "type": "text",
+            "text": "begun\n"
+          }
+        ],
+        "isError": false,
+        "timestamp": 1798035116534
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "The stand-in model answered."
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "stand-in",
+        "model": "stand-in-model",
+        "usage": {
+          "input": 1200,
+          "output": 80,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 1280,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": 1798035116534,
+        "responseId": "chatcmpl-stand-in",
+        "rawStopReason": "stop"
+      }
+    ]
+  },
+  "context": {
+    "session_id": "01a2a33e-7c63-7711-a131-d7756313a5aa",
+    "mode": "tui",
+    "idle": false,
+    "aborted": false
+  }
+}

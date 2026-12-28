@@ -32,6 +32,7 @@ from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens import (
     ALL_SCREENS,
+    AccountKeyScreen,
     AreasScreen,
     DashboardScreen,
     FeedScreen,
@@ -42,14 +43,11 @@ from remote_agents.adapters.tui.screens import (
     NameScreen,
     PermissionsScreen,
     ProfilesScreen,
-    ProjectChooserScreen,
     ProjectReviewScreen,
+    ProjectSessionsScreen,
     ProjectsPaneScreen,
     QueueReplaceScreen,
     RenameScreen,
-    ResumeConversationsScreen,
-    ResumeProfilesScreen,
-    ResumeProjectsScreen,
     ScheduleScreen,
     SchedulesScreen,
     SessionDetailScreen,
@@ -79,6 +77,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
+from remote_agents.ports.limit_account import AccountId
 
 _PROJECT = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 _SESSION_ID = SessionId.new()
@@ -160,12 +159,6 @@ async def _captured() -> str:
     return "some output"
 
 
-_CAPABLE = (
-    ProfileResumeCapability(
-        ProfileId("claude"), catalogue_available=True, selected_resume_available=True
-    ),
-)
-_PAGE = ConversationCataloguePage((_summary(),), 1, 1)
 _RESOLVED = ResolvedConversation(_summary(), None)  # type: ignore[arg-type]
 
 
@@ -199,7 +192,7 @@ def _one_field_form() -> PendingForm:
 _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     ProfilesScreen: ProfilesScreen,
     LaunchModeScreen: LaunchModeScreen,
-    ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+    ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
     ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
     SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
     AreasScreen: AreasScreen,
@@ -224,13 +217,11 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     # every row renders its absent capability as a reading (DEC-061), so the back path is
     # driven against the host this file already builds.
     SettingsScreen: SettingsScreen,
+    AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     PermissionsScreen: lambda: PermissionsScreen(None, _save_permission, allow_inherit=True),
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
     QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),
-    ResumeProjectsScreen: ResumeProjectsScreen,
-    ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, _CAPABLE),
-    ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", _PAGE),
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
 }
 
@@ -296,7 +287,7 @@ async def test_escape_reaches_the_resting_position_without_emptying_the_stack(
 async def test_the_error_path_back_row_goes_back_from_any_screen_it_lands_on() -> None:
     """BL-020, decided once instead of per screen.
 
-    `report_store_failure` and `fetch_page` both render a lone `_BACK`-keyed row onto
+    `report_store_failure` and a failed read both render a lone `_BACK`-keyed row onto
     *whichever* position's read failed, and that can be any of them. Six screens had grown a
     matching branch in `choose` and three had not, so on those three the row was treated as
     data: the sessions list asked the store for a session called `\\x00back`, the project list
@@ -338,7 +329,7 @@ async def test_the_error_path_back_row_goes_back_from_any_screen_it_lands_on() -
         depth_after = len(app.screen_stack)
         position_after = app.screen.position
 
-    assert position_before == "PROJECT_CHOOSER"
+    assert position_before == "PROJECT_SESSIONS"
     assert depth_after == depth_before - 1, (
         f"choosing the error-path Back row did not pop the screen: {position_after}"
     )

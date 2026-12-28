@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -25,12 +25,12 @@ PERMISSION_CHOICES = (
     PermissionChoice(
         PermissionPreset.APPROVE_FOR_ME,
         "Approve for me",
-        "Workspace write with automatic approval review.",
+        "Work in the project, with automatic approval review.",
     ),
     PermissionChoice(
         PermissionPreset.ASK,
         "Ask me",
-        "Workspace write with approval requests reviewed by you.",
+        "Work in the project, with approval requests reviewed by you.",
     ),
     PermissionChoice(
         PermissionPreset.FULL_ACCESS,
@@ -39,8 +39,8 @@ PERMISSION_CHOICES = (
     ),
     PermissionChoice(
         PermissionPreset.PROVIDER_DEFAULT,
-        "Use Codex configuration",
-        "Send no mode; Codex uses its own configuration.",
+        "Agent's own configuration",
+        "Send no mode; the agent uses its own configuration.",
     ),
 )
 #: What a running session can be changed to (OD-3). The provider's own configuration is a launch
@@ -51,7 +51,7 @@ LIVE_CHOICES = tuple(
 #: How long a live change waits for the service's apply pass to report.
 CHANGE_WAIT_SECONDS = 10.0
 _CHANGE_POLL_SECONDS = 0.5
-PERMISSION_TITLE = "Codex launch permissions"
+PERMISSION_TITLE = "Launch permissions"
 PERMISSION_EFFECT = (
     "Applies to future managed sessions. Existing sessions keep their launch preset."
 )
@@ -63,6 +63,13 @@ def permission_label(value: PermissionPreset | None) -> str:
     if value is None:
         return PERMISSION_INHERIT_LABEL
     return next(choice.label for choice in PERMISSION_CHOICES if choice.value == value)
+
+
+def permission_word(value: PermissionPreset | None) -> str:
+    """The choice in at most 24 cells, where the row has one line."""
+    if value is PermissionPreset.PROVIDER_DEFAULT:
+        return "agent's own"
+    return permission_label(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,20 +103,84 @@ class PermissionSettings:
         setting: PermissionSettingPort,
         *,
         profiles: Mapping[ProfileId, tuple[PermissionPreset, ...]] | None = None,
+        names: Mapping[ProfileId, str] | None = None,
+        launch_only: Collection[ProfileId] = (),
+        limits: Mapping[ProfileId, str] | None = None,
     ) -> None:
+        """`profiles` are the presets each agent takes and `names` what it is called. `launch_only`
+        are the agents told at launch, whose running sessions cannot be changed. `limits` is what
+        an agent's vertical says about its own choices."""
         self._setting = setting
         self.profiles = MappingProxyType(dict(profiles or {}))
+        self._names = dict(names or {})
+        self._launch_only = frozenset(launch_only)
+        self._limits = dict(limits or {})
 
-    async def read(self) -> PermissionPreset:
-        return await self._setting.read()
+    def changes_live(self, profile_id: ProfileId) -> bool:
+        """Whether a running session of this agent can be given another preset."""
+        return profile_id in self.profiles and profile_id not in self._launch_only
 
-    async def set(self, value: PermissionPreset | str) -> None:
+    def title(self, profile_id: ProfileId) -> str:
+        """What both surfaces call one agent's row, such as "Codex launch permissions"."""
+        return f"{self._name(profile_id)} {PERMISSION_TITLE.lower()}"
+
+    def row(self, profile_id: ProfileId) -> str:
+        """What the row is called under the heading Launch permissions: the agent alone."""
+        return self._name(profile_id)
+
+    def word(self, profile_id: ProfileId, value: PermissionPreset | None) -> str:
+        """The value of that row: the preset, or "none" for an agent that takes none."""
+        return permission_word(value) if profile_id in self.profiles else "none"
+
+    def value_label(self, profile_id: ProfileId, value: PermissionPreset | None) -> str:
+        """The preset a row shows, and the choices its agent has no equivalent for."""
+        lacking = self._lacking(profile_id)
+        return permission_label(value) + (f" (no {', '.join(lacking)})" if lacking else "")
+
+    def choices(self, profile_id: ProfileId) -> tuple[PermissionChoice, ...]:
+        """The choices this agent can be started with, in the shared order."""
+        supported = self.profiles.get(profile_id, ())
+        return tuple(choice for choice in PERMISSION_CHOICES if choice.value in supported)
+
+    def lacks(self, profile_id: ProfileId) -> str | None:
+        """What is not offered for this agent and what its choices do not do, or None."""
+        lacking = self._lacking(profile_id)
+        said = [f"{self._name(profile_id)} has no {' or '.join(lacking)}."] if lacking else []
+        said += [self._limits[profile_id]] if profile_id in self._limits else []
+        return " ".join(said) or None
+
+    @property
+    def unoffered(self) -> dict[ProfileId, str]:
+        """Each named agent that takes no preset, and what both surfaces say of it."""
+        return {
+            profile_id: f"{name} has no permissions to choose here. "
+            f"It {self._as_it_is(profile_id)}."
+            for profile_id, name in self._names.items()
+            if profile_id not in self.profiles
+        }
+
+    def _as_it_is(self, profile_id: ProfileId) -> str:
+        return f"runs with the access {self._name(profile_id)} gives"
+
+    def _lacking(self, profile_id: ProfileId) -> tuple[str, ...]:
+        supported = self.profiles.get(profile_id, ())
+        return tuple(c.label for c in PERMISSION_CHOICES if c.value not in supported)
+
+    def _name(self, profile_id: ProfileId) -> str:
+        return self._names.get(profile_id, str(profile_id))
+
+    async def read(self, profile_id: ProfileId) -> PermissionPreset:
+        return await self._setting.read(profile_id)
+
+    async def set(self, profile_id: ProfileId, value: PermissionPreset | str) -> None:
         try:
             preset = PermissionPreset(value)
         except (TypeError, ValueError):
             raise ValueError("unknown permission preset") from None
-        await self._setting.write(preset)
-        if await self._setting.read() != preset:
+        if preset not in self.profiles.get(profile_id, ()):
+            raise ValueError("permission preset is unavailable for this provider")
+        await self._setting.write(profile_id, preset)
+        if await self._setting.read(profile_id) != preset:
             raise ValueError("could not save permission preset; reopen Settings and retry")
 
 
@@ -172,9 +243,9 @@ class SessionPermissions:
                 # A failure stands, possibly for a pick about to be undone: the launch choice.
                 preset = await self.bindings.for_session(inherit) or state.requested
             if preset is None:
-                preset = await self.settings.read()
+                preset = await self.settings.read(profile_id)
         else:
-            preset = await self.settings.read()
+            preset = await self.settings.read(profile_id)
         if preset not in supported:
             raise ValueError("permission preset is unavailable for this provider")
         return preset
@@ -191,7 +262,9 @@ class SessionPermissions:
         if record is None or record.state is SessionState.ENDED:
             return "the session has ended"
         if record.profile_id not in self.settings.profiles:
-            return f"{record.profile_id} sessions have no permission presets"
+            return f"{record.display.agent_label} sessions have no permission presets"
+        if not self.settings.changes_live(record.profile_id):
+            return f"{record.display.agent_label} takes them only when it starts"
         if record.state is not SessionState.RUNNING:
             return "the session is not running"
         state = await self.bindings.state(session_id)
@@ -205,7 +278,7 @@ class SessionPermissions:
             # OD-12: the server was never sent anything for it, and nothing can be sent that
             # means "the provider's own configuration" again. A failed change could then not
             # be undone while the surface said "not changed".
-            return "uses Codex's own configuration; relaunch with a mode to change it live"
+            return "uses the agent's own configuration; relaunch with a mode to change it live"
         return None
 
     async def change(self, session_id: SessionId, preset: PermissionPreset) -> PermissionChange:

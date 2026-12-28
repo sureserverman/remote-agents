@@ -13,12 +13,16 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.registry import (
+    connected_resumes,
+    launch_permissions,
     profile_composers,
+    profile_names,
     profile_pairing,
     profile_servers,
     profile_trust_dialogs,
     program_table,
     provider_descriptors,
+    server_permissions,
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -169,11 +173,11 @@ def _local_runtime(
     owner's sessions (DEC-144). Surfaces leave it None and get `_surface_socket()`.
 
     `generation_of` is which program each `cursor-agent` pane was verified to run (Stage 2):
-    the terminal types into a pane only with that program's controls. Every production
-    caller passes the store's lookup. None leaves a pane of a profile that runs several
-    programs unverified, so it gets no key (BL-151); a one-program profile reads as before.
+    the terminal types only into a verified pane. Every production caller passes the store's
+    lookup. None leaves every pane of a profile that declares a program unverified, so it gets
+    no key (BL-151); any other profile reads as before.
     """
-    # Which programs each profile's alias may run (BL-154), from the same descriptor set, and
+    # Which program each profile's panes must be verified to run, from the same descriptors, and
     # declared for the views and launch lists that render a record and are handed nothing else.
     programs = program_table(descriptors)
     declare_programs(programs)
@@ -254,6 +258,9 @@ def _local_runtime(
         # them now is `test_every_production_composition_builds_one_descriptor_set`.
         servers=servers,
         trust_dialogs=profile_trust_dialogs(descriptors),
+        launch_permissions=launch_permissions(descriptors),
+        connected_resumes=connected_resumes(descriptors),
+        server_permissions=server_permissions(descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
         composers=profile_composers(descriptors),
@@ -297,17 +304,17 @@ def _projects_command() -> tuple[str, ...]:
     from whatever interpreter the owner installed this into, and a root binding that assumed
     a console script on `PATH` would work on the developer's host and fail on a pipx install.
     """
-    return (sys.executable, "-m", "remote_agents", "console", "projects")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "projects")
 
 
 def _panes_command() -> tuple[str, ...]:
     """The argv the fold key runs, built the same way and for the same pipx reason."""
-    return (sys.executable, "-m", "remote_agents", "console", "panes")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "panes")
 
 
 def _close_command() -> tuple[str, ...]:
     """The argv `quit` runs under console hosting, built the same way and for the same reason."""
-    return (sys.executable, "-m", "remote_agents", "console", "close")
+    return (sys.executable, "-I", "-m", "remote_agents", "console", "close")
 
 
 async def _launch_console_close() -> None:
@@ -365,7 +372,7 @@ def _console_composer(gateway=None, home: Path | None = None):
 
     return ConsoleComposer(
         gateway if gateway is not None else TmuxGateway(_surface_socket(), AsyncTmuxRunner()),
-        (sys.executable, "-m", "remote_agents", "tui"),
+        (sys.executable, "-I", "-m", "remote_agents", "tui"),
         home if home is not None else Path.home(),
         projects_command=_projects_command(),
         panes_command=_panes_command(),
@@ -392,7 +399,7 @@ def _console_composer(gateway=None, home: Path | None = None):
         # and the themes are Textual's.
         status_bar=partial(_status_bar, home if home is not None else Path.home()),
         pane_commands={
-            slot: (sys.executable, "-m", "remote_agents", "pane", name)
+            slot: (sys.executable, "-I", "-m", "remote_agents", "pane", name)
             for slot, name in (
                 (ConsolePaneSlot.PROJECTS, "projects"),
                 (ConsolePaneSlot.SESSIONS, "sessions"),
@@ -491,6 +498,8 @@ def local_context(config, connection, paths: ProductionPaths):
         # The Cursor CLI's own login, read only when the owner switched Cursor's limits on.
         cursor_home=paths.home,
         opencode_home=paths.home,
+        pi_home=paths.home,
+        agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046). Built before
     # the runtime because the terminal asks it where each pane starts.
@@ -625,6 +634,8 @@ def local_context(config, connection, paths: ProductionPaths):
         ),
     )
     return TuiContext(
+        # What each agent is called, from the one descriptor set built above.
+        names=profile_names(descriptors),
         # The whole backend, as `compose_service` hands the bot the same object. What used
         # to be eight arguments taken out of it one at a time -- launcher, creator,
         # refresh_catalogue, catalogue, capture, conversations, activity_feed,
@@ -658,7 +669,6 @@ def local_context(config, connection, paths: ProductionPaths):
         console_focus_session=composer.focus_session if console_hosted else None,
         console_toggle_panes=composer.toggle_panes if console_hosted else None,
         console_displayed_session=composer.displayed_session if console_hosted else None,
-        waiting_reason=runtime.terminal.waiting_reason,
         pane_idle=runtime.terminal.pane_idle,
         open_in_console=open_in_console,
         console_sync=console_sync,

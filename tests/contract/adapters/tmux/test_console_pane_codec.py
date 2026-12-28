@@ -12,6 +12,7 @@ substring assertion would pass on `-t` naming the window while `-x` moved somebo
 from __future__ import annotations
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import (
     console_option_args,
@@ -135,12 +136,11 @@ def test_the_option_name_is_namespaced_to_this_project() -> None:
 
 async def test_the_hidden_option_round_trips_on_a_real_console_window(tmp_path) -> None:
     """Write it, read it back, and confirm it is a *window* option rather than a pane one."""
-    import uuid
 
     from remote_agents.adapters.tmux.gateway import TmuxGateway
     from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
-    socket = f"remote-agents-test-codec-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("codec")
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner)
     try:
@@ -184,12 +184,11 @@ async def test_the_hidden_option_round_trips_on_a_real_console_window(tmp_path) 
 
 async def test_the_geometry_read_answers_a_real_window_with_its_width(tmp_path) -> None:
     """The parse is pinned above; this is that the format string is one tmux accepts."""
-    import uuid
 
     from remote_agents.adapters.tmux.gateway import TmuxGateway
     from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner
 
-    socket = f"remote-agents-test-geom-{uuid.uuid4().hex[:8]}"
+    socket = owned_socket("geom")
     runner = AsyncTmuxRunner()
     gateway = TmuxGateway(socket, runner)
     try:

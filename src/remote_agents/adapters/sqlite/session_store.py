@@ -51,6 +51,7 @@ class SQLiteSessionStore:
         record: SessionRecord,
         *,
         permissions: PermissionPreset | None = None,
+        permissions_owed: bool = True,
         project_root: Path | None = None,
         fresh_origin: FreshOrigin | None = None,
         launch_claim: str | None = None,
@@ -93,7 +94,9 @@ class SQLiteSessionStore:
                     "INSERT INTO session_permissions(session_id, preset) VALUES (?, ?)",
                     (str(record.session_id), preset),
                 )
-                # Pending until the daemon confirms it: `applied` stays NULL.
+            if permissions is not None and permissions_owed:
+                # Pending until the daemon confirms it: `applied` stays NULL. Not written for an
+                # agent told at launch: nothing would ever confirm it.
                 self._connection.execute(
                     "INSERT INTO session_permission_state(session_id, requested, updated_at)"
                     " VALUES (?, ?, ?)",

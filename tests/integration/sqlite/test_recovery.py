@@ -8,9 +8,9 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.sqlite import database as database_module
 from remote_agents.adapters.sqlite.database import (
@@ -156,7 +156,7 @@ def _terminal(tmp_path: Path) -> tuple[TmuxTerminal, TmuxGateway]:
     # outlive the test body. At 1s a loaded run watched the pane die underneath it.
     agent.write_text("import time\nprint('READY', flush=True)\ntime.sleep(30)\n", encoding="utf-8")
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -482,10 +482,10 @@ def test_a_restored_store_is_never_world_readable(tmp_path: Path, kind: str) -> 
     assert path.stat().st_mode & 0o077 == 0, "the restored store"
 
 
-def test_the_forward_migration_never_crosses_the_store_split(
+def test_a_restore_never_runs_migration_fourteen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Migration 14 drops the UI tables and may only run after `split_stores` copied them.
+    """Migration 14 drops the UI tables, with the rows a store from before 0.42.0 keeps there.
 
     Pinned through `restore_database` itself, not by re-deriving its window: a one-behind
     restore runs the head migration alone, and a backup from before the split is refused

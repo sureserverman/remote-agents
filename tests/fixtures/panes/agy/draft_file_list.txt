@@ -1,0 +1,24 @@
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/pxx
+  ▄▀▀      ▀▀▄
+
+> /diff
+  ⎿  Exited /diff command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some
+     requests may fail. Run /logout to sign in again.
+
+────────────────────────────────────────────────────────────────────────────────
+> look at @he
+────────────────────────────────────────────────────────────────────── ctx 0% ──
+> hello.txt  File        /tmp/a-throwaway-folder/of-one-drill/for-agy/x/pxxxxxxx
+
+
+
+
+
+
+
+  ↑/↓ Navigate · enter Select · tab Complete
+                                                            Gemini Helium · high

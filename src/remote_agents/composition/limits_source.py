@@ -15,13 +15,15 @@ So the rule it observes is DEC-015's, not a workaround of it: composition is whe
 and an adapter are allowed to meet, and the `composition` package is an enumerated member of
 the closed set that may do it.
 
-**Total on both verbs, which is the port's contract and not a courtesy.** `write_limits_key`
-refuses in more shapes than any other writer in this project -- a file that does not parse, a
-missing `[limits]` table, a value outside the closed set, a file changed since it was read, a
-`[limits]` value whose continuation lines cannot be re-scanned -- and every one of those is
-something an owner can produce by hand-editing their own config. None of them may reach a
-screen as a traceback. The Settings row finds out the same way it finds out about a refused
-Claude write: it reads back, and its intention is not there.
+**A refused write is a log line, which is the port's contract and not a courtesy.** A read of a file
+that cannot be read raises, and the row says so, where it would otherwise state a default nobody
+chose. Where the read answers that default all the same, the write raises (`_raise_if_unreadable`).
+`write_limits_key` refuses in more shapes than any other writer in this project -- a file that
+does not parse, a missing `[limits]` table, a value outside the closed set, a file changed since
+it was read, a `[limits]` value whose continuation lines cannot be re-scanned -- and every one of
+those is something an owner can produce by hand-editing their own config. None of them may reach a
+screen as a traceback. The Settings row finds out the same way it finds out about a refused Claude
+write: it reads back, and its intention is not there.
 
 **Both verbs go through `asyncio.to_thread`.** The read is a small parse, but the write is a
 read, a re-parse of its own output, an fsync and a rename, and neither surface may block its
@@ -36,65 +38,107 @@ import logging
 from collections.abc import Callable, Collection
 from functools import partial
 from pathlib import Path
+from typing import Concatenate
 
 from remote_agents.config import (
     ConfigError,
+    permission_key,
     read_auto_rollover,
-    read_codex_permissions,
     read_early_reset_notice,
     read_limits_choice,
+    read_permission_default,
     read_resume_after_limit,
     read_resume_interrupted,
+    read_start_connected,
+    require_readable,
     write_config_key,
     write_limits_key,
 )
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 _LOG = logging.getLogger(__name__)
 
 
 class ConfigPermissionSetting:
-    """The launch default through the existing atomic config writer."""
+    """Each agent's launch default through the existing atomic config writer."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    async def read(self) -> PermissionPreset:
-        return PermissionPreset(await asyncio.to_thread(read_codex_permissions, self._path))
-
-    async def write(self, value: PermissionPreset) -> None:
-        await asyncio.to_thread(
-            write_config_key, self._path, "codex", "default_permissions", value.value
+    async def read(self, profile_id: ProfileId) -> PermissionPreset:
+        return PermissionPreset(
+            await asyncio.to_thread(read_permission_default, self._path, str(profile_id))
         )
 
+    async def write(self, profile_id: ProfileId, value: PermissionPreset) -> None:
+        table, key = permission_key(str(profile_id))
+        await asyncio.to_thread(write_config_key, self._path, table, key, value.value)
 
-def limits_switch_from_config(path: Path) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
+
+def _stated[**P, T](
+    path: Path, read: Callable[Concatenate[Path, P], T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """What the file says, or `ConfigError` where it cannot be read: no default is stated for it."""
+    require_readable(path)
+    return read(path, *args, **kwargs)
+
+
+async def _raise_if_unreadable(path: Path) -> None:
+    """After a refused write: over a file that cannot be read, the refusal is the answer."""
+    await asyncio.to_thread(require_readable, path)
+
+
+def limits_switch_from_config(
+    path: Path, table: str = "limits"
+) -> Callable[[LimitsSourceSpec], Callable[[], str]]:
     """The factory the registry builds every declared limits switch with (BL-164, ARCH-10).
 
     Given a vertical's spec, it answers the switch that reads that spec's key from `path` on
-    each call, total, through `read_limits_choice`. The registry cannot take the path itself:
-    `adapters/agents` may not import `remote_agents.config`, so the reading half stays here,
-    and no composition module names a provider's switch.
+    each call. It raises where the file cannot be read, so that a row does not say "off" for a
+    switch nobody could read; each vertical takes that for no permission to ask. The registry
+    cannot take the path itself: `adapters/agents` may not import `remote_agents.config`, so the
+    reading half stays here, and no composition module names a provider's switch. A provider
+    account's switch is read the same way from a `table` of its own.
     """
 
     def switch_for(spec: LimitsSourceSpec) -> Callable[[], str]:
-        return partial(read_limits_choice, path, spec.config_key, spec.cycle, spec.default)
+        return partial(
+            _stated,
+            path,
+            read_limits_choice,
+            spec.config_key,
+            spec.cycle,
+            spec.default,
+            table=table,
+        )
 
     return switch_for
 
 
 class ConfigChoiceSetting:
-    """`ports.limits_source.LimitsSourcePort` over one `[limits]` key of the operator's
-    `config.toml` (DEC-088): every limits switch a vertical declares, by its key, its closed
-    set and its default (ARCH-10).
+    """`ports.limits_source.LimitsSourcePort` over one key of the operator's `config.toml`
+    (DEC-088): every limits switch a vertical declares, by its key, its closed set and its
+    default (ARCH-10). An agent's key is in `[limits]`, a provider account's in
+    `[limit_accounts]` (DEC-200).
 
     One class for the three switches that were three near-identical classes; what told them
     apart was data, and the data is now the vertical's `LimitsSourceSpec`.
     """
 
-    def __init__(self, path: Path, key: str, allowed: Collection[str], default: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        key: str,
+        allowed: Collection[str],
+        default: str,
+        *,
+        table: str = "limits",
+    ) -> None:
         self._path = path
+        self._table = table
         self._key = key
         self._allowed = tuple(allowed)
         self._default = default
@@ -108,7 +152,13 @@ class ConfigChoiceSetting:
         selector will actually consult on its next account read.
         """
         return await asyncio.to_thread(
-            read_limits_choice, self._path, self._key, self._allowed, self._default
+            _stated,
+            self._path,
+            read_limits_choice,
+            self._key,
+            self._allowed,
+            self._default,
+            table=self._table,
         )
 
     async def write(self, value: str) -> None:
@@ -122,12 +172,15 @@ class ConfigChoiceSetting:
         (a path that became a directory, a full disk); those are debug, because the row is
         already about to tell the owner by reading back.
         """
+        name = f"{self._table}.{self._key}"
         try:
-            await asyncio.to_thread(write_limits_key, self._path, self._key, value)
+            if value not in self._allowed:
+                raise ConfigError(f"{name} has no such value")
+            await asyncio.to_thread(write_config_key, self._path, self._table, self._key, value)
         except ConfigError as error:
-            _LOG.warning("limits.%s could not be written to %s: %s", self._key, self._path, error)
+            _LOG.warning("%s could not be written to %s: %s", name, self._path, error)
         except Exception:
-            _LOG.debug("limits.%s could not be written", self._key, exc_info=True)
+            _LOG.debug("%s could not be written", name, exc_info=True)
 
 
 class ConfigResumeSetting:
@@ -146,7 +199,7 @@ class ConfigResumeSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_resume_after_limit, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_resume_after_limit)
 
     async def write(self, value: bool) -> None:
         """Record the choice, or log why it could not be recorded. Never raises."""
@@ -163,7 +216,8 @@ class ConfigEarlyResetSetting:
 
     `ConfigResumeSetting`'s twin for `limits.early_reset_notice`, in this module for its
     reason, and through the same one writer. Read afresh on every call: it is the Settings
-    rows' read and the limits watch's, which asks it on every pass.
+    rows' read and the limits watch's, which asks it on every pass and takes a file that cannot
+    be read for the default.
     """
 
     _KEY = "early_reset_notice"
@@ -172,16 +226,17 @@ class ConfigEarlyResetSetting:
         self._path = path
 
     async def read(self) -> str:
-        return await asyncio.to_thread(read_early_reset_notice, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_early_reset_notice)
 
     async def write(self, value: str) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
+        """Record the choice, or log why not. Raises only where the file cannot be read."""
         try:
             await asyncio.to_thread(write_limits_key, self._path, self._KEY, value)
         except ConfigError as error:
             _LOG.warning(
                 "the early-reset notice choice could not be written to %s: %s", self._path, error
             )
+            await _raise_if_unreadable(self._path)
         except Exception:
             _LOG.debug("the early-reset notice choice could not be written", exc_info=True)
 
@@ -190,9 +245,9 @@ class ConfigRolloverSetting:
     """`ports.rollover_setting.RolloverSettingPort` over the operator's `config.toml`.
 
     `ConfigResumeSetting`'s twin for `rollover.auto_rollover`, in this module for its reason,
-    and through the same one writer. Read afresh on every call: it is the Settings rows' read
-    and the rollover pass's, which asks it on every run. Off is both the default and the answer
-    to every doubt, so one read serves both.
+    and through the same one writer. Read afresh on every call. It is the Settings rows' read;
+    the rollover pass reads the switch itself (`composition.service._rollover_switch`), where off
+    is the answer to every doubt.
     """
 
     _TABLE = "rollover"
@@ -202,14 +257,15 @@ class ConfigRolloverSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_auto_rollover, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_auto_rollover)
 
     async def write(self, value: bool) -> None:
-        """Record the choice, or log why it could not be recorded. Never raises."""
+        """Record the choice, or log why not. Raises only where the file cannot be read."""
         try:
             await asyncio.to_thread(write_config_key, self._path, self._TABLE, self._KEY, value)
         except ConfigError as error:
             _LOG.warning("the rollover switch could not be written to %s: %s", self._path, error)
+            await _raise_if_unreadable(self._path)
         except Exception:
             _LOG.debug("the rollover switch could not be written", exc_info=True)
 
@@ -230,7 +286,7 @@ class ConfigRestartResumeSetting:
         self._path = path
 
     async def read(self) -> bool:
-        return await asyncio.to_thread(read_resume_interrupted, self._path)
+        return await asyncio.to_thread(_stated, self._path, read_resume_interrupted)
 
     async def write(self, value: bool) -> None:
         """Record the choice, or log why it could not be recorded. Never raises."""
@@ -242,3 +298,48 @@ class ConfigRestartResumeSetting:
             )
         except Exception:
             _LOG.debug("the restart-resume switch could not be written", exc_info=True)
+
+
+class ConfigRemoteControlDefault:
+    """`ports.remote_control_default.RemoteControlDefaultPort` over the operator's `config.toml`.
+
+    For an agent with no setting of its own to keep it in (`RemoteControlDefaultSpec.config_key`).
+    The launch and the Settings rows read the one instance. A file that cannot be read raises:
+    the row says so, and the launch starts nothing connected.
+    """
+
+    _TABLE = "remote_control"
+
+    def __init__(self, path: Path, key: str) -> None:
+        self._path = path
+        self._key = key
+
+    async def read(self) -> RemoteControlDefault:
+        stored = await asyncio.to_thread(_stated, self._path, read_start_connected, self._key)
+        return RemoteControlDefault.ON if stored else RemoteControlDefault.OFF
+
+    async def write(self, value: RemoteControlDefault) -> None:
+        """Record the choice, or log why it could not be recorded.
+
+        A refusal is raised where the read-back would tell it wrong: over a file that cannot be
+        read, and where a refused file reads as the value that was asked for.
+        """
+        if value not in (RemoteControlDefault.ON, RemoteControlDefault.OFF):
+            raise ValueError(f"{self._TABLE}.{self._key} is on or off, not {value!r}")
+        try:
+            await asyncio.to_thread(
+                write_config_key,
+                self._path,
+                self._TABLE,
+                self._key,
+                value is RemoteControlDefault.ON,
+            )
+        except ConfigError as error:
+            _LOG.warning(
+                "%s.%s could not be written to %s: %s", self._TABLE, self._key, self._path, error
+            )
+            await _raise_if_unreadable(self._path)
+            if await self.read() is value:
+                raise
+        except Exception:
+            _LOG.debug("%s.%s could not be written", self._TABLE, self._key, exc_info=True)

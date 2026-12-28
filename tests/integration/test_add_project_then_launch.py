@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from backends import backend_for
 from fake_telegram import LoneMessageBot
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -19,7 +20,6 @@ from remote_agents.adapters.telegram.service import (
     _TextEntry,
     build_private_bot,
 )
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
 from remote_agents.application.services import SessionService
@@ -145,12 +145,12 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
         assert "Project created" in str(created["text"])
         assert (dev_root / "infra" / "brand-new").is_dir()
 
-        projects = await boundary._reply_for("launch.open", "projects")
+        projects = await boundary._reply_for("projects.open", "projects")
         opaque = next(
             project.opaque_id for project in boundary.catalogue if project.name == "brand-new"
         )
         assert any(data == _callback_for(projects, "brand-new") for _, data in _buttons(projects))
-        profiles = await boundary._reply_for("launch.project", opaque)
+        profiles = await boundary._reply_for("launch.agents", opaque)
         # The agent button carries the mutation now: pressing it is the launch, with no
         # review screen in between.
         launched = await boundary._reply_for(

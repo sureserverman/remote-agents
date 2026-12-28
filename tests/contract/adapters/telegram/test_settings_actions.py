@@ -6,13 +6,16 @@ from html import escape as escape_html
 
 import pytest
 from backends import (
+    CODEX_HOST,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_limits,
     declared_remote_defaults,
 )
 from fake_telegram import FakeChat
+from keyed_accounts import FakeSwitch, KeyedAccount
 
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
@@ -23,18 +26,19 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
 )
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_LABELS,
     REMOTE_CONTROL_DEFAULT_TITLE,
     next_remote_control_default,
 )
+from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
     RemoteControlDefault,
     RemoteControlState,
 )
+from remote_agents.ports.limit_account import KeyFileFault
 
 OWNER = 7
 CHAT = 11
@@ -93,7 +97,9 @@ def _bot(claude: object | None, codex: object | None) -> PrivateBotBoundary:
     parameter.
     """
     bot = build_private_bot(
-        OWNER, CHAT, backend=backend_for(sessions=_NoSessions(), host_remote_control=codex)
+        OWNER,
+        CHAT,
+        backend=backend_for(sessions=_NoSessions(), host_remote_controls=codex_host(codex)),
     )
     bot.backend = replace(
         bot.backend, remote_control_defaults=declared_remote_defaults(claude=claude)
@@ -176,7 +182,7 @@ async def test_both_rows_read_the_value_they_currently_have() -> None:
     assert _row_label(screen, REMOTE_CONTROL_DEFAULT_TITLE) == (
         f"{REMOTE_CONTROL_DEFAULT_TITLE}: {REMOTE_CONTROL_DEFAULT_LABELS[RemoteControlDefault.OFF]}"
     )
-    assert _row_label(screen, HOST_REMOTE_CONTROL_TITLE) == f"{HOST_REMOTE_CONTROL_TITLE}: on"
+    assert _row_label(screen, CODEX_HOST.title) == f"{CODEX_HOST.title}: on"
     assert claude.calls == ["read"], "drawing the screen reads; it must not write"
     assert codex.calls == ["status"], "and it asks the daemon nothing else"
 
@@ -215,7 +221,9 @@ async def test_pressing_the_claude_row_writes_the_next_state_and_reads_it_back()
 
     advanced = next_remote_control_default(RemoteControlDefault.ON)
     assert claude.value is advanced
-    assert claude.calls == ["read", "read", f"write:{advanced.value}", "read"], claude.calls
+    # Written as the button was drawn, with no read between: the other surface may have moved the
+    # value, and the step from there is not the one the owner pressed.
+    assert claude.calls == ["read", f"write:{advanced.value}", "read"], claude.calls
     labels = [
         unmarked(unpadded(button.text))
         for row in result["reply_markup"].inline_keyboard
@@ -277,7 +285,7 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
 
     bot.callbacks.bind_pending(CHAT, 1)
     row = bot.callbacks.resolve(
-        _token(settings, _row_label(settings, HOST_REMOTE_CONTROL_TITLE)),
+        _token(settings, _row_label(settings, CODEX_HOST.title)),
         owner_id=OWNER,
         chat_id=CHAT,
         message_id=1,
@@ -296,7 +304,7 @@ async def test_the_codex_row_reaches_the_daemon_and_leaves_claude_alone() -> Non
     assert state is not None and state.action == "host.remote.set"
     await bot.settings._host_remote_control_act_reply(state.entity_id, direction_token, 1)
 
-    assert HOST_REMOTE_CONTROL_TITLE in host["text"], "the row led to the host's own screen"
+    assert CODEX_HOST.title in host["text"], "the row led to the host's own screen"
     assert codex.calls == ["status", "status", "set_state:active", "status"], codex.calls
     assert codex.connection is HostConnection.CONNECTED
     assert claude.calls == claude_calls_before, "the Codex journey touched Claude's setting"
@@ -315,16 +323,16 @@ async def test_a_host_that_declared_no_stored_default_draws_no_row_for_one() -> 
     assert not any(label.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for label in _labels(screen)), (
         _labels(screen)
     )
-    assert any(label.startswith(HOST_REMOTE_CONTROL_TITLE) for label in _labels(screen)), (
+    assert any(label.startswith(CODEX_HOST.title) for label in _labels(screen)), (
         "the other row is unaffected by its sibling's absence"
     )
 
 
-async def test_a_composition_with_no_codex_control_says_so_rather_than_hiding_the_row() -> None:
+async def test_a_host_that_declares_no_switch_draws_no_row_and_no_word_for_one() -> None:
     screen = await _bot(FakeClaudeDefault(), None).settings.remote()
 
-    assert f"{HOST_REMOTE_CONTROL_TITLE} is unavailable." in screen.text, screen.text
-    assert not any(label.startswith(HOST_REMOTE_CONTROL_TITLE) for label in _labels(screen))
+    assert "Codex" not in screen.text and "unavailable" not in screen.text, screen.text
+    assert not any(label.startswith(CODEX_HOST.title) for label in _labels(screen))
     assert any(label.startswith(REMOTE_CONTROL_DEFAULT_TITLE) for label in _labels(screen))
 
 
@@ -332,7 +340,8 @@ async def test_a_host_that_wired_neither_row_still_draws_a_screen() -> None:
     screen = await _bot(None, None).settings.remote()
 
     assert REMOTE_CONTROL_DEFAULT_TITLE not in screen.text
-    assert f"{HOST_REMOTE_CONTROL_TITLE} is unavailable." in screen.text
+    assert screen.text
+    assert "unavailable" not in screen.text
 
 
 @pytest.mark.parametrize("current", list(RemoteControlDefault), ids=lambda state: state.value)
@@ -389,7 +398,7 @@ async def test_a_refused_write_says_so_rather_than_redrawing_an_unchanged_row() 
     result = await _press_claude(bot, screen)
 
     refused = next_remote_control_default(RemoteControlDefault.ON)
-    assert claude.calls == ["read", "read", f"write:{refused.value}", "read"], claude.calls
+    assert claude.calls == ["read", f"write:{refused.value}", "read"], claude.calls
     assert claude.value is RemoteControlDefault.ON, "the fake refused, so the state is unchanged"
     text = str(result["text"])
     assert "could not be changed" in text, text
@@ -433,7 +442,7 @@ def _bot_with_limits_source(
     claude: object | None, codex: object | None, source: object | None
 ) -> PrivateBotBoundary:
     bot = _bot(claude, codex)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(claude=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(claude=source))
     return bot
 
 
@@ -445,7 +454,7 @@ async def _press_limits_source(bot: PrivateBotBoundary, screen) -> dict[str, obj
     token = _token(screen, _row_label(screen, LIMITS_SOURCE_TITLE))
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
-    assert state is not None and state.action == "settings.limits_source"
+    assert state is not None and state.action == "settings.limits.step"
     return await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
 
@@ -545,7 +554,7 @@ async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_un
 
 
 async def test_a_host_that_declared_no_limits_switch_draws_no_row_for_one() -> None:
-    """ARCH-10: an empty `limits_sources` is a host where no provider declares a switch, as
+    """ARCH-10: an empty `limit_accounts` is a host where no provider declares a switch, as
     Codex never has; the group draws no row and no "unavailable" line for it."""
     from limits_words import LIMITS_SOURCE_TITLE
 
@@ -743,12 +752,12 @@ async def test_a_composition_with_no_resume_setting_says_so_rather_than_hiding_t
     assert not any(label.startswith(RESUME_TITLE) for label in _labels(screen))
 
 
-# --- The Cursor limits row --------------------------------------------------------------------
+# --- The Grok limits row ----------------------------------------------------------------------
 
 
 def _bot_with_cursor_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(cursor_agent=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(cursor_agent=source))
     return bot
 
 
@@ -799,11 +808,11 @@ async def test_turning_cursor_limits_on_is_one_press_that_writes_and_reads_it_ba
     source.calls.clear()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     assert source.value == "usage-api"
-    assert source.calls[:2] == ["write:usage-api", "read"], source.calls
+    assert source.calls[:3] == ["read", "write:usage-api", "read"], source.calls
     assert f"{CURSOR_LIMITS_SOURCE_TITLE}: {CURSOR_LIMITS_SOURCE_LABELS['usage-api']}" in _labels(
         _Screen(result)
     )
@@ -859,7 +868,7 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
     screen = await bot.settings.limits()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     assert source.value == "off"
@@ -868,9 +877,9 @@ async def test_turning_cursor_limits_off_is_one_press_and_asks_nothing() -> None
     )
 
 
-async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -> None:
+async def test_a_stale_cursor_limits_press_changes_nothing_and_says_so() -> None:
     """A token outlives its screen (DEC-011). A stale "turn off" pressed after the terminal
-    already turned it off writes off again; it never turns the credential read on."""
+    already turned it off writes nothing; it never turns the credential read on."""
     from limits_words import CURSOR_LIMITS_SOURCE_TITLE
 
     source = FakeLimitsSource("usage-api")
@@ -878,12 +887,12 @@ async def test_a_cursor_limits_press_carries_its_direction_and_never_toggles() -
     screen = await bot.settings.limits()
     source.value = "off"  # the terminal's Settings screen got there first
 
-    await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+    reply = await _press(
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
-    assert source.value == "off"
-    assert "write:usage-api" not in source.calls
+    assert not [call for call in source.calls if call.startswith("write")], source.calls
+    assert "Nothing was changed" in str(reply["text"]), reply["text"]
 
 
 async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> None:
@@ -897,7 +906,7 @@ async def test_a_cursor_limits_direction_outside_the_set_writes_nothing() -> Non
     )
 
     assert not [call for call in source.calls if call.startswith("write")]
-    assert "incomplete" in str(reply["text"])
+    assert "<b>Usage limits</b>" in str(reply["text"]), "the page, whose rows act"
 
 
 async def test_a_refused_cursor_limits_write_says_so() -> None:
@@ -911,7 +920,7 @@ async def test_a_refused_cursor_limits_write_says_so() -> None:
     screen = await bot.settings.limits()
 
     result = await _press(
-        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.cursor_limits.set"
+        bot, screen, _row_label(screen, CURSOR_LIMITS_SOURCE_TITLE), "settings.limits.step"
     )
 
     said = str(result["text"])
@@ -942,7 +951,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
 
 def _bot_with_opencode_limits(source: object | None) -> PrivateBotBoundary:
     bot = _bot(None, None)
-    bot.backend = replace(bot.backend, limits_sources=declared_limits(opencode=source))
+    bot.backend = replace(bot.backend, limit_accounts=declared_limits(opencode=source))
     return bot
 
 
@@ -964,11 +973,11 @@ async def test_opencode_limits_turns_on_with_one_press_and_reads_usage_api_back(
         bot,
         screen,
         _row_label(screen, OPENCODE_LIMITS_SOURCE_TITLE),
-        "settings.opencode_limits.set",
+        "settings.limits.step",
     )
 
     assert source.value == "usage-api"
-    assert source.calls[:2] == ["write:usage-api", "read"]
+    assert source.calls[:3] == ["read", "write:usage-api", "read"]
     assert f"{OPENCODE_LIMITS_SOURCE_TITLE}: {OPENCODE_LIMITS_SOURCE_LABELS['usage-api']}" in (
         _labels(_Screen(result))
     )
@@ -1283,6 +1292,7 @@ _DECLARED_LIMITS = {
     "claude_limits_source": "claude",
     "cursor_limits_source": "cursor_agent",
     "opencode_limits_source": "opencode",
+    "agy_limits_source": "agy",
 }
 
 
@@ -1297,8 +1307,17 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
     limits = {
         _DECLARED_LIMITS[name]: port for name, port in ports.items() if name in _DECLARED_LIMITS
     }
+    if "permission_presets" in ports:
+        from remote_agents.application.permission_presets import PermissionSettings
+        from remote_agents.domain.profiles import PermissionPreset
+
+        fields["permission_presets"] = PermissionSettings(
+            ports["permission_presets"], profiles={ProfileId("codex"): tuple(PermissionPreset)}
+        )
     if limits:
-        fields["limits_sources"] = declared_limits(**limits)
+        fields["limit_accounts"] = declared_limits(**limits)
+    if "host_remote_control" in ports:
+        fields["host_remote_controls"] = {ProfileId("codex"): fields.pop("host_remote_control")}
     if "claude_remote_control_default" in ports:
         fields["remote_control_defaults"] = declared_remote_defaults(
             claude=ports["claude_remote_control_default"]
@@ -1314,11 +1333,12 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
         ("claude_limits_source", "Usage limits"),
         ("cursor_limits_source", "Usage limits"),
         ("opencode_limits_source", "Usage limits"),
+        ("agy_limits_source", "Usage limits"),
         ("early_reset_notice", "Usage limits"),
         ("resume_after_limit", "Recovery"),
         ("resume_interrupted", "Recovery"),
         ("auto_rollover", "Recovery"),
-        ("permission_presets", "Codex launch permissions"),
+        ("permission_presets", "Launch permissions"),
     ],
 )
 def test_each_capability_has_one_root_destination_without_reading_it(capability, entry):
@@ -1354,20 +1374,22 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
 
     groups = {
         "Remote Control": ("claude_remote_control_default", "host_remote_control"),
+        PERMISSION_TITLE: ("permission_presets",),
         "Usage limits": (
             "claude_limits_source",
             "cursor_limits_source",
             "opencode_limits_source",
+            "agy_limits_source",
             "early_reset_notice",
         ),
         "Recovery": ("resume_after_limit", "resume_interrupted", "auto_rollover"),
-        PERMISSION_TITLE: ("permission_presets",),
     }
     values = {
         "claude_remote_control_default": RemoteControlDefault.OFF,
         "claude_limits_source": "off",
         "cursor_limits_source": "off",
         "opencode_limits_source": "off",
+        "agy_limits_source": "off",
         "early_reset_notice": "1h",
         "resume_after_limit": True,
         "resume_interrupted": False,
@@ -1382,7 +1404,9 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
     readers = {name: port.read for name, port in ports.items()}
     readers["host_remote_control"] = host.status
     bot = build_private_bot(
-        OWNER, CHAT, backend=replace(backend_for(host_remote_control=host), **_wiring(ports))
+        OWNER,
+        CHAT,
+        backend=replace(backend_for(host_remote_controls=codex_host(host)), **_wiring(ports)),
     )
     chat = FakeChat()
 
@@ -1400,3 +1424,123 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
         }
         for reader in readers.values():
             reader.reset_mock()
+
+
+# --- A button on an old message ----------------------------------------------------------------
+
+#: Each switch whose button steps on from what is stored: its page, its fake, what the button
+#: showed, and what the console has stored since.
+_STEPPED = pytest.mark.parametrize(
+    ("field", "group", "action", "shown", "since"),
+    [
+        ("claude", "limits", "settings.limits.step", "status-line", "usage-api"),
+        ("cursor_agent", "limits", "settings.limits.step", "usage-api", "off"),
+        ("opencode", "limits", "settings.limits.step", "off", "usage-api"),
+        ("early_reset_notice", "limits", "settings.early_reset", "off", "1h"),
+        ("resume_after_limit", "recovery", "settings.resume_after_limit", False, True),
+        ("resume_interrupted", "recovery", "settings.resume_interrupted", True, False),
+        ("auto_rollover", "recovery", "settings.auto_rollover", False, True),
+    ],
+)
+
+
+def _bot_with(field: str, value: object) -> tuple[PrivateBotBoundary, object]:
+    setting = FakeLimitsSource(value) if isinstance(value, str) else FakeResumeSetting(value)
+    bot = _bot(None, None)
+    account = field in ("claude", "cursor_agent", "opencode")
+    wired = {"limit_accounts": declared_limits(**{field: setting})} if account else {field: setting}
+    bot.backend = replace(bot.backend, **wired)
+    return bot, setting
+
+
+async def _press_the_only_switch(bot: PrivateBotBoundary, screen, action: str):
+    bot.callbacks.bind_pending(CHAT, 1)
+    for row in screen.keyboard:
+        for button in row:
+            state = bot.callbacks.resolve(
+                button.callback_data, owner_id=OWNER, chat_id=CHAT, message_id=1
+            )
+            if state is not None and state.action == action:
+                return await bot._reply_for(
+                    action, state.entity_id, token=button.callback_data, message_id=1
+                )
+    raise AssertionError(f"no button for {action}")
+
+
+@_STEPPED
+async def test_a_button_that_is_out_of_date_changes_nothing(
+    field, group, action, shown, since
+) -> None:
+    """An old message says "off", the console has turned it on: the press is not to turn it off."""
+    bot, setting = _bot_with(field, shown)
+    old = await getattr(bot.settings, group)()
+    setting.value = since
+    now = await getattr(bot.settings, group)()
+
+    result = await _press_the_only_switch(bot, old, action)
+
+    assert setting.value == since
+    assert not [call for call in setting.calls if call.startswith("write")]
+    assert "Nothing was changed" in result["text"]
+    drawn = [
+        unmarked(unpadded(b.text)) for row in result["reply_markup"].inline_keyboard for b in row
+    ]
+    assert drawn[0] == _rows(now)[0][0] != _rows(old)[0][0]
+
+
+@_STEPPED
+async def test_a_button_that_shows_what_is_stored_acts(field, group, action, shown, since) -> None:
+    bot, setting = _bot_with(field, shown)
+    result = await _press_the_only_switch(bot, await getattr(bot.settings, group)(), action)
+    assert len([call for call in setting.calls if call.startswith("write")]) == 1
+    assert setting.value != shown
+    assert "Nothing was changed" not in result["text"]
+
+
+@_STEPPED
+async def test_a_button_an_older_bot_sent_still_steps_on(
+    field, group, action, shown, since
+) -> None:
+    """It names no value to compare: the agent, the value to write, or neither."""
+    bot, setting = _bot_with(field, shown)
+    action, entity = {
+        "claude": ("settings.limits_source", "claude"),
+        "cursor_agent": ("settings.cursor_limits.set", "off"),
+        "opencode": ("settings.opencode_limits.set", "usage-api"),
+    }.get(field, (action, "service"))
+    token = bot.callbacks.create(action, entity, OWNER, CHAT, 1, mutation=True)
+    await bot._reply_for(action, entity, token=token, message_id=1)
+    assert setting.value != shown
+
+
+# --- An account that takes a key (DEC-200) ----------------------------------------------------
+
+
+async def test_an_accounts_row_turns_it_on_and_off_and_takes_no_key() -> None:
+    """Every button of the page is pressed: red if one of them reaches the owner's keys."""
+    account = KeyedAccount(agents=("Pi's key",))
+    bot = _bot(None, None)
+    bot.backend = account.on(bot.backend)
+    drawn = []
+    for _ in range(2):
+        screen = await bot.settings.limits()
+        drawn += [label for row in _rows(screen) for label in row if "Ollama" in label]
+        await _press_token(bot, _token(screen, drawn[-1]))
+
+    assert drawn == ["Ollama Cloud limits: off", "Ollama Cloud limits: on · Pi's key"]
+    assert account.switch.writes == ["on", "off"]
+    assert account.keys.sets == 0 and account.keys.kept == {}
+
+
+async def test_a_key_file_that_is_not_private_is_said_on_the_page() -> None:
+    account = KeyedAccount(switch=FakeSwitch("on"), fault=KeyFileFault.LINK)
+    bot = _bot(None, None)
+    bot.backend = account.on(bot.backend)
+
+    assert "Key: none found; the key file is a link." in (await bot.settings.limits()).text
+
+
+async def _press_token(bot: PrivateBotBoundary, token: str) -> None:
+    bot.callbacks.bind_pending(CHAT, 1)
+    state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
+    await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)

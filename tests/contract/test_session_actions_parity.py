@@ -45,7 +45,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from backends import SessionUseCaseDouble, backend_for
+from backends import CODEX_HOST, SessionUseCaseDouble, backend_for, codex_host
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
@@ -295,8 +295,8 @@ async def _telegram_host_offer(status) -> tuple[frozenset[str], bool]:
     from remote_agents.adapters.telegram.presenters import unpadded
 
     control = FakeHostRemoteControl(status.connection)
-    bot = build_private_bot(7, 11, backend=backend_for(host_remote_control=control))
-    screen = await bot.settings._host_remote_control_reply()
+    bot = build_private_bot(7, 11, backend=backend_for(host_remote_controls=codex_host(control)))
+    screen = await bot.settings.host_reply()
     labels = [unmarked(unpadded(button.text)) for row in screen.keyboard for button in row]
     words = frozenset(_HOST_LABELS.values())
     offered = frozenset(label for label in labels if label in words)
@@ -316,14 +316,14 @@ class _HostLauncher(SessionUseCaseDouble):
 async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
     """What the terminal offers for this reading, observed by driving the real flow.
 
-    **Deliberately not `screen.host_directions_offered(status)`.** That accessor returns the
-    policy, so a surface that consulted it and then declined to act would still report the
-    full set -- which is exactly what happened: an early `return` after the call passed every
+    **Deliberately not a question to the screen.** An accessor that returned the policy stood
+    here once, and a surface that consulted it and then declined to act still reported the
+    full set: an early `return` after the call passed every
     assertion in this file while the terminal offered nothing. A parity test that asks a
     surface what it would do, rather than watching what it does, cannot see the divergence it
     exists to catch.
 
-    So this drives the Settings Codex row's press, `confirm_codex_remote_control` -- the one
+    So this drives the Settings Codex row's press, `press_host_remote_control` -- the one
     terminal press that sets the host toggle; the dashboard's `h` key opens that row -- and
     reads what actually happens: one open direction acts on the press (DEC-169), so the daemon
     is asked for it; several open the chooser, whose rows are read; neither means none were
@@ -349,7 +349,7 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
                 sessions=_HostLauncher(),
                 projects=object(),
                 refresh_catalogue=tuple,
-                host_remote_control=control,
+                host_remote_controls=codex_host(control),
             ),
             profiles=(ProfileAvailability("codex", True),),
             attach_argv=lambda session_id: ("tmux",),
@@ -363,7 +363,7 @@ async def _tui_host_offer(status) -> tuple[frozenset[str], bool]:
         await app.workers.wait_for_complete()
         settings = app.screen
 
-        asking = asyncio.create_task(settings.confirm_codex_remote_control())
+        asking = asyncio.create_task(settings.press_host_remote_control(ProfileId("codex")))
         offered: frozenset[str] = frozenset()
         try:
             for _ in range(60):
@@ -449,7 +449,7 @@ async def test_both_surfaces_offer_pairing_under_the_same_predicate(
 ) -> None:
     status = HostRemoteControlStatus.observed(connection, server_name=None)
     _, pairing = await offer(status)
-    assert pairing is pair_available(status), (
+    assert pairing is pair_available(status, CODEX_HOST), (
         f"{surface_name} offers pairing where the policy does not, on {connection}"
     )
 
@@ -775,7 +775,9 @@ async def test_rollover_with_a_note_writes_one_requested_note_row_and_stops_noth
 # an `ACTION_LABELS` entry, so these two renderers read it directly instead of decoding it.
 
 from remote_agents.application.session_actions import (  # noqa: E402
+    INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
+    interrupt_all_offered,
     interrupt_offered,
 )
 
@@ -783,9 +785,12 @@ from remote_agents.application.session_actions import (  # noqa: E402
 class _WorkingLauncher(SessionUseCaseDouble):
     """The detail's reads, with a provider that answers the turn question."""
 
-    def __init__(self, record: SessionRecord, working: bool | None) -> None:
+    def __init__(
+        self, record: SessionRecord, working: bool | None, family: bool | None = None
+    ) -> None:
         self.record = record
         self.working_value = working
+        self.family_value = family
 
     async def list_sessions(self):
         return (self.record,)
@@ -799,8 +804,16 @@ class _WorkingLauncher(SessionUseCaseDouble):
     async def working(self, _session_id):
         return self.working_value
 
-    async def turn_started_at(self, _session_id):
+    async def running_turn(self, _session_id):
         return datetime(2026, 12, 16, 12, 0, tzinfo=UTC) if self.working_value is True else None
+
+    async def at_work(self, _session_id):
+        return self.family_value
+
+    async def family_at_work(self, _session_id):
+        if self.family_value is True:
+            return ("ses_family",)
+        return () if self.family_value is False else None
 
 
 async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
@@ -861,14 +874,85 @@ async def test_both_surfaces_offer_interrupt_only_for_a_verified_running_turn(
     )
 
 
+async def _telegram_offers_interrupt_all(
+    record: SessionRecord, working: bool | None, family: bool | None
+) -> tuple[bool, bool]:
+    boundary = build_private_bot(
+        7,
+        11,
+        backend=backend_for(
+            sessions=_WorkingLauncher(record, working, family)  # type: ignore[arg-type]
+        ),
+    )
+    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    labels = [unmarked(button.text) for row in detail.keyboard for button in row]
+    return INTERRUPT_LABEL in labels, INTERRUPT_ALL_LABEL in labels
+
+
+async def _tui_offers_interrupt_all(
+    record: SessionRecord, working: bool | None, family: bool | None
+) -> tuple[bool, bool]:
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.application.profiles import ProfileAvailability
+
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend_for(
+                sessions=_WorkingLauncher(record, working, family),  # type: ignore[arg-type]
+                projects=object(),  # type: ignore[arg-type]
+                refresh_catalogue=tuple,
+            ),
+            profiles=(ProfileAvailability("claude", True),),
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+        )
+    )
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        rows = [
+            str(option.prompt) for option in app.screen.query_one("#choices", OptionList).options
+        ]
+    return INTERRUPT_LABEL in rows, INTERRUPT_ALL_LABEL in rows
+
+
+INTERRUPT_ALL_SURFACES = surface_pairs(
+    telegram=_telegram_offers_interrupt_all, tui=_tui_offers_interrupt_all
+)
+
+
+@pytest.mark.parametrize("surface_name,offers", INTERRUPT_ALL_SURFACES)
+@pytest.mark.parametrize("working", [True, False, None])
+@pytest.mark.parametrize("family", [True, False, None])
+@pytest.mark.parametrize("state", [SessionState.RUNNING, SessionState.PRESERVED])
+async def test_both_surfaces_offer_interrupt_all_exactly_while_the_family_works(
+    surface_name: str, offers, state: SessionState, working: bool | None, family: bool | None
+) -> None:
+    record = _record(state)
+    expected = interrupt_all_offered(state, family)
+    plain, all_offered = await offers(record, working, family)
+    assert all_offered is expected, (
+        f"{surface_name} offered Interrupt all={not expected} at {state.value} "
+        f"with family={family!r}"
+    )
+    assert plain is interrupt_offered(
+        state,
+        working is True,
+        None if working is not True else datetime(2026, 12, 16, 12, 0, tzinfo=UTC),
+    )
+    if expected and not plain:
+        assert all_offered, "Interrupt all must not be offered only beside Interrupt"
+
+
 # --- R10: an owner's Stop on either surface cancels the open rollover first --------------
 
 
 async def _stopping_service(tmp_path):
     """A real session service over a real store, its rollover book wired as composition wires
     it, a launched session, and its "Rollover now" request still open."""
+    from fake_tmux import FakeTerminal
+
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.adapters.tmux.fake import FakeTerminal
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.services import SessionService
 

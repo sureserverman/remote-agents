@@ -24,6 +24,15 @@ def status(app) -> str:
     return str(app.screen.query_one("#status").content)
 
 
+def drawn(app, selector: str = "#status") -> str:
+    """The words of one region that reached the screen, wrapped lines joined: what `status` cannot
+    say, since a region's content is whole however few of its rows are drawn."""
+    region = app.screen.query_one(selector).content_region
+    rows = app.screen._compositor.render_strips()[region.y : region.bottom]
+    text = " ".join("".join(segment.text for segment in row) for row in rows)
+    return " ".join(text.split())
+
+
 def breadcrumb(app) -> str:
     """The trail in the header, which is what `Header` renders as the sub-title."""
     return app.screen.sub_title or ""

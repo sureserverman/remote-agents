@@ -32,6 +32,7 @@ from remote_agents.application.activity import drain_activity
 from remote_agents.ports.provider_descriptor import HookLicence
 
 _SENTINEL = "zq-sentinel-7c1e5b-never-persist"
+_ANTIGRAVITY = Path(__file__).parents[1] / "provider_contract" / "fixtures" / "agy"
 
 #: As Claude Code 2.1.282 sends it (hooks reference; measured 2026-09-24), with the sentinel as
 #: the owner's prompt. Codex 0.155.1 sends the same event name and a `prompt` field.
@@ -154,3 +155,27 @@ def test_the_sentinel_detector_can_fire(tmp_path: Path) -> None:
     (directory / "planted.json").write_text(json.dumps(_SUBMIT), encoding="utf-8")
 
     assert _SENTINEL.encode() in _every_byte_under(directory)
+
+
+@pytest.mark.parametrize("path", sorted(_ANTIGRAVITY.glob("*.json")), ids=lambda path: path.stem)
+def test_antigravity_sends_the_prompt_with_every_event_and_none_of_it_is_kept(
+    path: Path, tmp_path: Path
+) -> None:
+    """Its `lastUserInput` comes with each event, not with one that submits."""
+    payload = json.loads(path.read_text("utf-8"))
+    if "lastUserInput" not in payload:
+        pytest.skip("not an event")
+    directory = _spool(tmp_path)
+
+    answer = spool_agent_event(
+        io.BytesIO(json.dumps(payload | {"lastUserInput": _SENTINEL}).encode("utf-8")),
+        activity_directory=directory,
+        hook_name="agy",
+        environment={SESSION_ID_VARIABLE: "s-42"},
+        now=lambda: datetime(2026, 12, 24, tzinfo=UTC),
+        licence=lambda: _licence("agy"),
+    )
+
+    assert answer == 0
+    assert _SENTINEL.encode() not in _every_byte_under(directory)
+    assert _SENTINEL not in repr(drain_activity(directory))

@@ -25,8 +25,6 @@ session_views.py`'s. This module only places and colours what it is handed (DEC-
 
 from __future__ import annotations
 
-import math
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -34,9 +32,11 @@ from datetime import UTC, datetime, timedelta
 from rich.cells import cell_len
 from textual.content import Content
 
+from remote_agents.application.project_sessions import HistoryRow
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
     SUMMARY_SHORTEST_NAME,
+    LimitAmount,
     LimitRow,
     LimitWindow,
     SessionRowParts,
@@ -46,6 +46,7 @@ from remote_agents.application.session_views import (
     is_pooled,
     pace_cell,
     percent_gauge,
+    row_cells,
     stacked_label,
     summary_fit,
     summary_label,
@@ -54,6 +55,7 @@ from remote_agents.application.session_views import (
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.ports.limit_account import RowLayout
 
 MUTED = "$text-muted"
 TEXT = "$foreground"
@@ -94,6 +96,7 @@ KIND_GLYPH: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "⊘",
     ActivityKind.LIMIT_REACHED: "!",
     ActivityKind.OUTPUT_LIMIT: "!",
+    ActivityKind.MODEL_CHANGED: "⇄",
 }
 
 KIND_STYLE: dict[ActivityKind, str] = {
@@ -102,6 +105,7 @@ KIND_STYLE: dict[ActivityKind, str] = {
     ActivityKind.INTERRUPTED: "$warning",
     ActivityKind.LIMIT_REACHED: "$warning",
     ActivityKind.OUTPUT_LIMIT: "$warning",
+    ActivityKind.MODEL_CHANGED: "$warning",
 }
 
 #: A feed row older than this is drawn entirely muted: it is history, and the eye should land
@@ -196,16 +200,19 @@ def session_glyph(group: StateGroup) -> Content:
 
 
 def gauge_content(gauge: str | None) -> Content:
-    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; or an
-    em dash, dim, where `session_row_parts` decided no bar is drawn."""
+    """The bar with its fill in `$primary` and its track in `$secondary`, then the share; the
+    count alone, uncoloured, where no window is known; or an
+    em dash, dim, where `session_row_parts` has no reading to draw."""
     if gauge is None:
         return text(NO_GAUGE, DIM)
     bar, _space, share = gauge.partition(" ")
+    if not share:  # a bare count: no window is known, so nothing here is a bar
+        return text(f"{gauge} ")
     filled = bar.rstrip("░")
     empty = bar[len(filled) :]
     # Right-aligned, as the limits pane's percents are: a column of figures is compared down
-    # its right edge (BL-047). A bare count carries no share and is drawn as it always was.
-    tail = f" {share:>{SHARE_CELLS}}" if share else " "
+    # its right edge (BL-047).
+    tail = f" {share:>{SHARE_CELLS}}"
     return Content.assemble((filled, "$primary"), (empty, "$secondary"), (tail, None))
 
 
@@ -304,6 +311,27 @@ def session_contents(
     ]
 
 
+def history_contents(rows: Sequence[HistoryRow], width: int | None) -> list[Content]:
+    """A project's earlier conversations as `agent  age  description`, the first two columns
+    aligned across the rows and the description cut to what is left."""
+    if not rows:
+        return []
+    agent_width = max(len(row.agent) for row in rows)
+    age_width = max(len(row.age) for row in rows)
+    return [
+        columns(
+            [
+                (text(row.agent), agent_width),
+                (text(row.age, MUTED), age_width),
+                (text(row.described, None if row.summary.description else MUTED), None),
+            ],
+            width,
+            flexible=2,
+        )
+        for row in rows
+    ]
+
+
 def session_counts_content(records: Sequence[SessionRecord]) -> Content:
     """`● 2 running · ● 1 starting · ● 2 attention · ○ 1 preserved`, empty buckets omitted.
 
@@ -363,11 +391,15 @@ def project_row_content(
 
 # --- limits -------------------------------------------------------------------------------
 #
-# The limits pane, in three layouts (SPEC R6, R13, R14): **wide**, one line per agent, where the
-# table fits the pane with its eight-cell week bar; **stacked**, a line for the agent and one per
-# window, where it does not; and **compact**, one line per agent, for the dashboard's region when
+# The limits pane, in three layouts (SPEC R6, R13, R14): **wide**, one line per account, where the
+# table fits the pane with its eight-cell week bar; **stacked**, a line for the account and one per
+# window, where it does not; and **compact**, one line per account, for the dashboard's region when
 # it is too short for the stacked rows. Which of the first two is decided once per render, from
-# the column set and the width, so no reading can flip it as it ages.
+# the fixed columns and the width, so no reading can flip it as it ages.
+#
+# The rows arrive in the order they are drawn in (`limit_rows`): the fixed grid, then the rows of
+# named cells. No layout moves one, and each says in a row only what is about its figures: a
+# note, the banked resets and the source are in the opened row (Enter).
 #
 # Every line is first built as `(text, style)` segments, because three things have to be done to
 # a line as a whole -- cut with an ellipsis, wrapped under a hanging indent, trimmed of trailing
@@ -375,35 +407,6 @@ def project_row_content(
 # to answer. The segments become a `Content` at the end (`_content`).
 
 _Segments = list[tuple[str, str | None]]
-
-LIMIT_COLUMNS = FIXED_LIMIT_WINDOWS
-"""The window kinds every limits row draws, in this order, whatever any row published.
-
-Fixed rather than collected from the readings (0.46.0). Collected first-seen, one row's state
-reordered another's: Claude's row is read first, so when its five-hour window lapsed the
-columns became `[week, 5h]` and Codex was drawn week-first. A kind outside this pair (Codex
-can derive `day` from `window_minutes`) follows it, ordered by duration.
-"""
-
-_LABEL_MINUTES = {"m": 1, "h": 60, "d": 1440, "w": 10080}
-_NAMED_MINUTES = {"day": 1440, "week": 10080}
-
-
-def _label_minutes(label: str) -> float:
-    """How long a window labelled `label` is, for ordering kinds outside `LIMIT_COLUMNS`."""
-    if label in _NAMED_MINUTES:
-        return _NAMED_MINUTES[label]
-    match = re.fullmatch(r"(\d+)([mhdw])", label)
-    if match is None:
-        return math.inf
-    return int(match.group(1)) * _LABEL_MINUTES[match.group(2)]
-
-
-def _column_labels(seen: Iterable[str]) -> tuple[str, ...]:
-    """`LIMIT_COLUMNS`, then any other published kind by duration -- never by first sight."""
-    extra = {label for label in seen if label not in LIMIT_COLUMNS}
-    return LIMIT_COLUMNS + tuple(sorted(extra, key=lambda label: (_label_minutes(label), label)))
-
 
 #: How many cells `percent_gauge` draws, asked of it rather than written down again. The
 #: number is `session_views._GAUGE_CELLS`' to own (DEC-043), and a second copy here would be a
@@ -613,18 +616,30 @@ def _window_gauge(
     return _gauge(window.percent, cells, window.expected_percent if tick else None)
 
 
-def _slot(row: LimitRow) -> _Segments:
-    """R9: the one slot after a row's bars. A stale date, else a hit limit, else today's pace.
+def _slot(row: LimitRow, *, nearer: bool = True) -> _Segments:
+    """R9: the one slot after a row's bars. A stale date, else a hit limit, else a window no
+    column holds that is nearer its limit (`month 71%`), else today's pace.
 
     Words and a glyph in every case, so each state is told in monochrome (DEC-010). A row
-    with no windows has nothing to say here: its absence phrase is its line.
+    with no figure has nothing to say here: its absence phrase is its line. `nearer` is off
+    where the layout gives every window a line of its own.
+
+    `■ at limit` is about a window the row shows as `full`: a spent one no column holds is named
+    instead (`month full`), and a dated row with nothing in its columns says its figure too.
     """
-    if not row.windows:
+    if row.silent:
         return []
+    shown = [cell for cell in row_cells(row) if cell is not None]
+    beside = row.nearer if nearer else None
+    named = "" if beside is None else f"{beside.name or beside.label} {_percent_text(beside)}"
     if row.stale_for is not None:
-        return [(f"as of {row.stale_for}", MUTED)]
-    if any(window.percent >= 100 for window in row.windows):
+        dated = f"as of {row.stale_for}"
+        return [(dated if shown or not named else f"{named} {dated}", MUTED)]
+    drawn = [cell for cell in shown if isinstance(cell, LimitWindow)] if nearer else row.windows
+    if any(window.percent >= 100 for window in drawn):
         return [("■ at limit", "$error")]
+    if beside is not None:
+        return [(named, _percent_style(beside.percent))]
     paced = pace_cell(row)
     return [] if paced is None else [(pace_text(paced.pace_delta), pace_style(paced.pace_delta))]
 
@@ -635,15 +650,16 @@ def _window_label(window: LimitWindow) -> str:
 
 
 def _name(row: LimitRow, room: int) -> str:
-    """The profile, ellipsised into `room` cells when the name is what does not fit."""
-    if cell_len(row.profile) <= room:
-        return row.profile
-    return row.profile[: max(room - 1, 0)] + "…"
+    """The agent's name, ellipsised into `room` cells when the name is what does not fit."""
+    if cell_len(row.shown) <= room:
+        return row.shown
+    return row.shown[: max(room - 1, 0)] + "…"
 
 
 def openable(row: LimitRow) -> bool:
-    """Whether Enter has anything to open on this row: a reading or an inventory (R12)."""
-    return bool(row.windows) or row.banked is not None
+    """Whether Enter has anything to open on this row: a reading or an inventory (R12), or the
+    switch that would give it one."""
+    return not row.silent or row.banked is not None or row.switch is not None
 
 
 # --- the column set -----------------------------------------------------------------------
@@ -663,41 +679,43 @@ class _LimitColumns:
     profile: int
     reset: int
     """The countdown column: the widest countdown in the render, three cells at least."""
-    labels: tuple[str, ...] = LIMIT_COLUMNS
-    """Which window kinds the table has a column for, left to right: `_column_labels`.
-
-    A column is a *window kind*, not a position (BL-046): an agent that published only a weekly
-    window is drawn in the week's column, never the one its neighbour uses for five hours.
-    Cursor's two pools are placed in the fixed columns by `limit_rows`.
-    """
     week_gauge: int = _GAUGE_WIDTH
     """How many cells the week column's bar is drawn in: `_WIDE_WEEK_GAUGE` where the table fits."""
     slot: int = 0
     """The slot after the bars: the widest of `vs pace` and every row's words, 0 if none."""
 
-    def cells(self, label: str) -> int:
-        return self.week_gauge if label == "week" else _GAUGE_WIDTH
+    def cells(self, column: int) -> int:
+        """A column's bar: the week's may be doubled, and a row of named cells borrows both."""
+        return self.week_gauge if FIXED_LIMIT_WINDOWS[column] == "week" else _GAUGE_WIDTH
 
-    def cell(self, label: str) -> int:
+    def cell(self, column: int) -> int:
         """One window's cell: bar, one space, the percent, two spaces, the countdown."""
-        return self.cells(label) + 1 + _PERCENT_CELLS + 2 + self.reset
+        return self.cells(column) + 1 + _PERCENT_CELLS + 2 + self.reset
 
 
 def _table_width(columns: _LimitColumns) -> int:
-    """How wide the table is: the profile and every column, at their widths, and the slot."""
-    windows = sum(_GROUP_GUTTER + columns.cell(label) for label in columns.labels)
+    """How wide the table is: the profile and both columns, at their widths, and the slot."""
+    windows = sum(_GROUP_GUTTER + columns.cell(at) for at in range(len(FIXED_LIMIT_WINDOWS)))
     return columns.profile + windows + ((_GROUP_GUTTER + columns.slot) if columns.slot else 0)
 
 
 def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _LimitColumns:
     """The column widths, measured across every row, with the profile narrowed to fit."""
-    windows = [(row, window) for row in rows for window in row.windows]
-    labels = _column_labels(window.label for _row, window in windows)
-    reset = max([3, *(len(_reset(row, window)) for row, window in windows)])
-    profile = max((len(row.profile) for row in rows), default=0)
+    reset = max(
+        [
+            3,
+            *(
+                len(_reset(row, window))
+                for row in rows
+                for window in row_cells(row)
+                if isinstance(window, LimitWindow)
+            ),
+        ]
+    )
+    profile = max((len(row.shown) for row in rows), default=0)
     slot = max((_width(_slot(row)) for row in rows), default=0)
     columns = _LimitColumns(
-        profile=0, reset=reset, labels=labels, slot=max(slot, len(_PACE_HEADING)) if slot else 0
+        profile=0, reset=reset, slot=max(slot, len(_PACE_HEADING)) if slot else 0
     )
     # **The doubled bar never costs a name its room.** Where the table fits at eight cells with
     # every name whole but not at sixteen, doubling only ellipsised the names: `cursor-agent`
@@ -712,11 +730,12 @@ def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _Limit
         if fits_wide or plain_stacks:
             columns = wide
     # **A long name gives way before the table stacks.** The profile column is the widest name,
-    # and `cursor-agent` is twice `claude`: its six extra cells took a 76-cell pane from one
-    # line per agent to three. So where the table would fit with a narrower name column, the
-    # column narrows to what fits, never below `SUMMARY_SHORTEST_NAME`, and a longer name is
-    # ellipsised into it. From the names and the width alone, never from which rows have a
-    # reading, so the layout cannot flip as a reading ages.
+    # and `cursor-agent`, drawn until 0.88.1, was twice `claude`: its six extra cells took a
+    # 76-cell pane from one line per agent to three. So where the table would fit with a
+    # narrower name column, the column narrows to what fits, never below
+    # `SUMMARY_SHORTEST_NAME`, and a longer name is ellipsised into it. From the names and the
+    # width alone, never from which rows have a reading, so the layout cannot flip as a reading
+    # ages.
     rest = _table_width(columns)
     if width is not None and SUMMARY_SHORTEST_NAME + rest <= width < profile + rest:
         profile = width - rest
@@ -727,98 +746,75 @@ def _fits_wide(rows: Sequence[LimitRow], columns: _LimitColumns, width: int) -> 
     """Whether the wide table fits `width`: from the columns and the names, not from a reading.
 
     A silent row is a name and a phrase, and a phrase too long for the pane stacks it too
-    (`sign in to cursor-agent` is the one that does at 70).
+    (`sign in to` and a long name is the one that did at 70).
     """
-    if not any(row.windows for row in rows):
+    if all(row.silent for row in rows):
         return False
     silent = max(
         (
             columns.profile + _GROUP_GUTTER + cell_len(row.absence or "")
             for row in rows
-            if not row.windows
+            if row.silent
         ),
         default=0,
     )
     return max(_table_width(columns), silent) <= width
 
 
-# --- banked resets: the summary (R11) and the opened row (R12) ----------------------------
-
-
-def _banked_lines(rows: Sequence[LimitRow], width: int, expanded: str | None) -> list[_Segments]:
-    """R11: one line per agent that holds resets or whose inventory could not be read.
-
-    An opened row says it in full, so it has no summary line, and a verified zero is said only
-    there and on `/limits`. A line sheds its last part until it fits the pane, and wraps under
-    a two-cell indent only when its shortest form still does not.
-    """
-    lines: list[_Segments] = []
-    for row in rows:
-        banked = row.banked
-        if banked is None or row.profile == expanded or banked.total == 0:
-            continue
-        name: tuple[str, str | None] = (row.profile, TEXT)
-        if banked.unavailable:
-            forms = [
-                [name, (" · banked resets unavailable", MUTED)],
-                [name, (" · resets unavailable", MUTED)],
-            ]
-        elif banked.total is None:
-            forms = [
-                [name, (" · banked resets · total unknown", MUTED)],
-                [name, (" · resets · total unknown", MUTED)],
-            ]
-        else:
-            plural = "" if banked.total == 1 else "s"
-            long = (f" · {banked.total} banked reset{plural}", MUTED)
-            short = (f" · {banked.total} reset{plural}", MUTED)
-            nxt = [(f" · next expires in {banked.next_in}", MUTED)] if banked.next_in else []
-            nxt_short = [(f" · next {banked.next_in}", MUTED)] if banked.next_in else []
-            bad = [(f" · {banked.unusable} unusable", "$warning")] if banked.unusable else []
-            forms = [
-                [name, long, *nxt, *bad],
-                [name, long, *nxt],
-                [name, short, *nxt_short],
-                [name, short],
-            ]
-        fitting = next((form for form in forms if _width(form) <= width), None)
-        lines += [fitting] if fitting else _wrap(forms[-1], width, 2)
-    return lines
+# --- the opened row (R12) -----------------------------------------------------------------
 
 
 def _opened(row: LimitRow, width: int) -> list[_Segments]:
-    """The opened row (R12): the facts the resting pane no longer says, wrapped to the pane.
+    """The opened row (R12): every window, and the facts the resting pane does not say.
 
-    Every line wraps at a space under a hanging indent: ten cells for a fact, and the kind's
-    own column for a banked reset. Labels are muted; pace words and `unusable now` keep their
-    own colours.
+    A window is its share used, its pace in full where it has one, and its reset. After them,
+    the switch that would fill a silent row, the reading's age and source, and the banked
+    resets.
+
+    Every line wraps at a space under a hanging indent: ten cells for a fact, more where a label
+    of the row is longer, and the kind's own column for a banked reset. Labels are muted; pace
+    words and `unusable now` keep their own colours.
     """
     lines: list[tuple[_Segments, int]] = []
+    labels = [window.label for window in row.windows if window.counted]
+    labels += [amount.label for amount in row.amounts]
+    label_w = max(_FACT_INDENT - 4, *map(cell_len, labels), 0)
 
     def fact(label: str, *segments: tuple[str, str | None]) -> None:
-        lines.append(([(f"  {label:<6}  ", MUTED), *segments], _FACT_INDENT))
+        lines.append(([(f"  {label:<{label_w}}  ", MUTED), *segments], label_w + 4))
 
-    paced = pace_cell(row)
-    if paced is not None:
-        pooled = is_pooled(row)
-        span = "month" if pooled else paced.label
-        delta = paced.pace_delta
-        words = (
-            "on pace with an even spend"
-            if delta == 0
-            else f"{abs(delta)} points {'over' if delta > 0 else 'under'} an even spend"
-        )
-        fact(
-            _window_label(paced) if pooled else paced.label,
-            (f"{paced.percent}% used · {paced.expected_percent}% of the {span} gone · ", None),
-            (words, pace_style(delta)),
-        )
-    if row.read or row.borrowed:
+    pooled = is_pooled(row)
+    for window in row.windows:
+        said: _Segments = [(window.counted or f"{_percent_text(window)} used", None)]
+        delta = window.pace_delta
+        if delta is not None and row.stale_for is None:
+            span = "month" if pooled else window.label
+            words = (
+                "on pace with an even spend"
+                if delta == 0
+                else f"{abs(delta)} points {'over' if delta > 0 else 'under'} an even spend"
+            )
+            said += [
+                (f" · {window.expected_percent}% of the {span} gone · ", None),
+                (words, pace_style(delta)),
+            ]
+        left = _reset(row, window)
+        if left:
+            said.append((f" · resets in {left}", None))
+        fact(window.name or window.label, *said)
+    for amount in row.amounts:
+        fact(amount.label, (amount.full, None))
+    if row.switch is not None:
+        fact("switch", (f"{row.switch.title}, in Settings, can be:", None))
+        for label in row.switch.others:
+            fact("", (label, None))
+    if row.read or row.borrowed or row.key:
         said = " · ".join(
             part
             for part in (
                 f"{row.read} ago" if row.read else None,
                 f"via {row.borrowed}" if row.borrowed else None,
+                row.key,
             )
             if part
         )
@@ -882,25 +878,25 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
 class LimitLine:
     """One drawn line of the limits pane, and what Enter on it opens.
 
-    `profile` is set on an agent's first line when there is something to open (R12). `block` is
+    `account` is set on an account's first line when there is something to open (R12). `block` is
     set on every line of an opened row's block, naming the row it belongs to: those lines are
     reachable so a long inventory can be scrolled to in a pane tmux cannot grow, and Enter on
     one closes the row. Every other line is None in both, and drawn disabled.
     """
 
     content: Content
-    profile: str | None = None
+    account: str | None = None
     block: str | None = None
 
 
 class _Sheet:
-    """Lines under construction, each with the profile Enter on it would open, if any."""
+    """Lines under construction, each with the account Enter on it would open, if any."""
 
     def __init__(self) -> None:
         self.lines: list[tuple[_Segments, str | None, str | None]] = []
 
     def add(self, line: _Segments, row: LimitRow | None = None) -> None:
-        key = row.profile if row is not None and openable(row) else None
+        key = row.account if row is not None and openable(row) else None
         self.lines.append((line, key, None))
 
     def extend(self, lines: Iterable[_Segments], block: str | None = None) -> None:
@@ -910,112 +906,128 @@ class _Sheet:
         return [LimitLine(_content(line), key, block) for line, key, block in self.lines]
 
 
+def _cell_titles(row: LimitRow) -> tuple[str, ...]:
+    """What a row of named cells calls each column: its pools, else its windows' own labels."""
+    return tuple(
+        ""
+        if cell is None
+        else f"{cell.name} pool"
+        if isinstance(cell, LimitWindow) and cell.name
+        else cell.label
+        for cell in row_cells(row)
+    )
+
+
+def _amount(
+    row: LimitRow, amount: LimitAmount, columns: _LimitColumns, at: int, *, slot: bool
+) -> tuple[str, str | None]:
+    """Dollars in a column's cell. They may run on under the slot where the row has nothing there,
+    and leave the total out where they still do not fit, so an amount never widens the table."""
+    cell = columns.cell(at)
+    room = cell if slot or not columns.slot else cell + _GROUP_GUTTER + columns.slot
+    text = amount.text if cell_len(amount.text) <= room else amount.short
+    return text.ljust(cell), MUTED if row.stale_for is not None else None
+
+
 def _wide(
     rows: Sequence[LimitRow], columns: _LimitColumns, width: int, expanded: str | None
 ) -> _Sheet:
-    """R6-R8: the table. Name, then a cell per window kind, then the slot."""
+    """R6-R8: the table. Name, then the two columns, then the slot.
+
+    One header names the fixed grid, and it is drawn once: every such row comes first. A row of
+    named cells borrows the columns under a small header that names what it put in them.
+    """
     sheet = _Sheet()
     name_w = columns.profile
-    headed: tuple[bool, tuple[str, ...]] | None = None
 
-    def header(titles: tuple[str, ...], pooled: bool) -> _Segments:
+    def header(row: LimitRow | None) -> _Segments:
+        """The fixed grid's header, or for a row its own cells'."""
+        titles = FIXED_LIMIT_WINDOWS if row is None else _cell_titles(row)
         line: _Segments = [(" " * (name_w + _GROUP_GUTTER), None)]
-        for index, (label, title) in enumerate(zip(columns.labels, titles, strict=True)):
-            if index:
+        for at, title in enumerate(titles):
+            if at:
                 line.append((" " * _GROUP_GUTTER, None))
             # The `↻` is drawn once, over the countdown column; a pooled row's one countdown is
             # in its second cell only, so the header marks only that one.
-            mark = "↻" if not pooled or index == 1 else ""
-            line.append(
-                (
-                    title.ljust(columns.cell(label) - columns.reset) + mark.rjust(columns.reset),
-                    MUTED,
-                )
-            )
-        if columns.slot and not pooled:
+            # An amount has no countdown at all.
+            words = row is not None and isinstance(row_cells(row)[at], LimitAmount)
+            marked = title and not words and (row is None or not is_pooled(row) or at == 1)
+            mark = "↻" if marked else ""
+            room = columns.cell(at) - columns.reset
+            line.append((title[: room - 1].ljust(room) + mark.rjust(columns.reset), MUTED))
+        if columns.slot and row is None:
             line.append((" " * _GROUP_GUTTER + _PACE_HEADING, MUTED))
         return line
 
-    def titles_of(row: LimitRow) -> tuple[bool, tuple[str, ...]]:
-        pooled = is_pooled(row)
-        published = {window.label: window for window in row.windows}
-        return pooled, tuple(
-            (
-                f"{published[label].name} pool"
-                if label in published and published[label].name
-                else ""
-            )
-            if pooled
-            else label
-            for label in columns.labels
-        )
-
-    # The first header goes above every row, silent ones included: a silent agent that happens
+    # The fixed header goes above every row, silent ones included: a silent agent that happens
     # to be first (Claude's cache aged out) must not leave the columns to be named under it.
-    first = next((row for row in rows if row.windows), None)
-    if first is not None:
-        headed = titles_of(first)
-        sheet.add(header(headed[1], headed[0]))
+    headed: tuple[str, ...] | None = None
+    if any(row.windows and row.layout is RowLayout.WINDOWS for row in rows):
+        headed = FIXED_LIMIT_WINDOWS
+        sheet.add(header(None))
     for row in rows:
-        if not row.windows:  # R8: a phrase, not two empty bars
+        if row.silent:  # R8: a phrase, not two empty bars
             name = _name(row, name_w).ljust(name_w + _GROUP_GUTTER)
             sheet.add([(name, MUTED), (row.absence or "", MUTED)], row)
-            if expanded == row.profile:
-                sheet.extend(_opened(row, width), row.profile)
+            if expanded == row.account:
+                sheet.extend(_opened(row, width), row.account)
             continue
-        pooled, titles = titles_of(row)
-        published = {window.label: window for window in row.windows}
-        if headed != (pooled, titles):  # R7: a header whenever the columns change meaning
-            headed = (pooled, titles)
-            sheet.add(header(titles, pooled))
+        fixed = row.layout is RowLayout.WINDOWS
+        titles = FIXED_LIMIT_WINDOWS if fixed else _cell_titles(row)
+        if headed != titles:  # R7: a header whenever the columns change meaning
+            headed = titles
+            sheet.add(header(None if fixed else row))
+        pooled = is_pooled(row)
         stale = row.stale_for is not None
         line: _Segments = [(_name(row, name_w).ljust(name_w + _GROUP_GUTTER), None)]
-        for index, label in enumerate(columns.labels):
-            window = published.get(label)
-            if index:
+        slot = _slot(row)
+        for at, window in enumerate(row_cells(row)):
+            if at:
                 line.append((" " * _GROUP_GUTTER, None))
-            if window is None:  # R8: no data is not zero
-                cells = columns.cells(label)
+            cells = columns.cells(at)
+            if isinstance(window, LimitAmount):
+                line.append(_amount(row, window, columns, at, slot=bool(slot)))
+                continue
+            if window is None:  # R8: no data is not zero, and a cell nobody named is blank
                 line += [
-                    (_NO_DATA * cells, DIM),
+                    ((_NO_DATA if fixed else " ") * cells, DIM),
                     (" " * (1 + _PERCENT_CELLS + 2 + columns.reset), None),
                 ]
                 continue
-            line += _window_gauge(row, window, columns.cells(label))
+            line += _window_gauge(row, window, cells)
             line.append(
                 (" " + _percent_text(window).rjust(_PERCENT_CELLS), MUTED if stale else None)
             )
-            left = "" if pooled and index != 1 else _reset(row, window)
+            left = "" if pooled and at != 1 else _reset(row, window)
             line.append((" " * _GROUP_GUTTER + left.rjust(columns.reset), MUTED))
-        slot = _slot(row)
         if slot:
             line += [(" " * _GROUP_GUTTER, None), *slot]
         sheet.add(line, row)
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
-    summary = _banked_lines(rows, width, expanded)
-    if summary:
-        sheet.extend([[], *summary])
+        if expanded == row.account:
+            sheet.extend(_opened(row, width), row.account)
     return sheet
 
 
 def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
-    """R13: a line for the agent, with the slot right-aligned, and a line per published window."""
+    """R13: a line for the account, its slot right-aligned, and a line per published window and
+    for the amount its row draws."""
     sheet = _Sheet()
     for row in rows:
-        slot = _slot(row) if row.windows else [(row.absence or "", MUTED)]
-        style = None if row.windows else MUTED
-        name = row.profile
+        slot = [(row.absence or "", MUTED)] if row.silent else _slot(row, nearer=False)
+        style = MUTED if row.silent else None
+        name = row.shown
         if cell_len(name) + 1 + _width(slot) <= width:
             gap = width - cell_len(name) - _width(slot)
             sheet.add([(name, style), (" " * gap, None), *slot], row)
-        elif row.windows:  # a long name gives way to the slot, never the other way round
+        elif not row.silent:  # a long name gives way to the slot, never the other way round
             sheet.add([*_cut([(name, style)], width - 1 - _width(slot)), (" ", None), *slot], row)
         else:  # a phrase too long to sit beside the name takes the next line
             sheet.add(_cut([(name, style)], width), row)
             sheet.extend(_wrap([("  ", None), *slot], width, 2))
         labels = [_window_label(window) for window in row.windows]
-        label_w = max((cell_len(label) for label in labels), default=0)  # within the agent
+        amounts = row.amounts[:1]
+        named = [*labels, *(amount.label for amount in amounts)]
+        label_w = max(map(cell_len, named), default=0)  # within the agent
         pooled = is_pooled(row)
         stale = row.stale_for is not None
         for index, (label, window) in enumerate(zip(labels, row.windows, strict=True)):
@@ -1026,12 +1038,19 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
             ]
             left = _reset(row, window) if (not pooled or index == len(labels) - 1) else ""
             if left:  # a pooled row's one reset ends its last pool line
-                pad = "  " if _width(line) + 4 + len(left) <= width else " "
-                line.append((f"{pad}↻ {left}", MUTED))
+                room = width - _width(line) - len(left)
+                gap = next((gap for gap in ("  ↻ ", " ↻ ") if len(gap) <= room), " ")
+                line.append((gap + left, MUTED))
+                if room < 1:  # beside a scroll bar at 80 columns: the indent gives its cells
+                    line[0] = (line[0][0][min(2, 1 - room) :], MUTED)
             sheet.extend([line])
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
-    sheet.extend(_banked_lines(rows, width, expanded))
+        for amount in amounts:
+            label = "  " + amount.label.ljust(label_w) + " "
+            fits = cell_len(label + amount.text) <= width
+            said = amount.text if fits else amount.short
+            sheet.extend([[(label, MUTED), (said, MUTED if stale else TEXT)]])
+        if expanded == row.account:
+            sheet.extend(_opened(row, width), row.account)
     return sheet
 
 
@@ -1044,57 +1063,64 @@ def _short_pace(row: LimitRow, shown: LimitWindow) -> tuple[str, str] | None:
 
 
 def _compact(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
-    """R14: one line per agent. A live reading is a bar; a stale one or a silence is words,
+    """R14: one line per account. A live reading is a bar; a stale one or a silence is words,
     because a bar is a picture of the present. To fit, a render sheds its countdown column
     first and its window label second, for every line at once."""
     sheet = _Sheet()
     live = [row for row in rows if row.windows and row.stale_for is None]
     shown = {
-        row.profile: window
+        row.account: window
         for row in rows
         if row.windows and (window := summary_window(row)) is not None
     }
-    marks = {row.profile: _short_pace(row, shown[row.profile]) for row in live}
-    resets = {row.profile: _reset(row, shown[row.profile]) for row in live}
+    marks = {row.account: _short_pace(row, shown[row.account]) for row in live}
+    resets = {row.account: _reset(row, shown[row.account]) for row in live}
     mark_w = max([0, *(len(mark[0]) for mark in marks.values() if mark)])
     reset_w = max([0, *(len(text) for text in resets.values())])
-    pct_w = max([0, *(len(_percent_text(shown[row.profile])) for row in live)])
-    longest = max([0, *(len(row.profile) for row in rows)])
+    pct_w = max([0, *(len(_percent_text(shown[row.account])) for row in live)])
+    label_w = max([2, *(len(summary_label(row, shown[row.account])) for row in live)])
+    longest = max([0, *(len(row.shown) for row in rows)])
     fit = summary_fit(
         longest=longest,
-        fixed=2 + 3 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        fixed=2 + _GAUGE_WIDTH + 1 + pct_w + (1 + mark_w if mark_w else 0),
+        label=label_w + 1,
         reset=1 + reset_w if reset_w else 0,
         width=width,
     )
     name_w, show_reset, show_label = fit.name_width, fit.show_reset, fit.show_label
     for row in rows:
-        name = row.profile if len(row.profile) <= name_w else row.profile[: name_w - 1] + "…"
+        name = row.shown if len(row.shown) <= name_w else row.shown[: name_w - 1] + "…"
         name = name.ljust(name_w) + "  "
-        if not row.windows:
-            sheet.add(_cut([(name + (row.absence or ""), MUTED)], width), row)
+        if row.silent:
+            sheet.add(_cut([(name + row.absence_beside_name, MUTED)], width), row)
+        elif row.account not in shown:  # dollars and no bar
+            dated = f" as of {row.stale_for}" if row.stale_for else ""
+            style = MUTED if dated else None
+            sheet.add(_cut([(name + row.amounts[0].short + dated, style)], width), row)
         else:
-            window = shown[row.profile]
+            window = shown[row.account]
             label = summary_label(row, window)
             if row.stale_for is not None:
-                said = f"{name}{label} {_percent_text(window)} as of {row.stale_for}"
+                figure = f"{label} {_percent_text(window)}".lstrip()
+                said = f"{name}{figure} as of {row.stale_for}"
                 sheet.add(_cut([(said, MUTED)], width), row)
             else:
                 line: _Segments = [(name, None)]
                 if show_label:
-                    line.append((label.ljust(2) + " ", MUTED))
+                    line.append((label.ljust(label_w) + " ", MUTED))
                 line += [
                     *_window_gauge(row, window, _GAUGE_WIDTH),
                     (" " + _percent_text(window).rjust(pct_w), None),
                 ]
-                left, mark = resets[row.profile], marks[row.profile]
+                left, mark = resets[row.account], marks[row.account]
                 if show_reset and (left or mark):
                     body = left.ljust(reset_w)
                     line.append((" " + (body if mark else body.rstrip()), MUTED))
                 if mark:
                     line.append((" " + mark[0], mark[1]))
                 sheet.add(line, row)
-        if expanded == row.profile:
-            sheet.extend(_opened(row, width), row.profile)
+        if expanded == row.account:
+            sheet.extend(_opened(row, width), row.account)
     return sheet
 
 
@@ -1108,10 +1134,10 @@ def limit_rows_lines(
     """Every agent's limits as drawn lines: wide where the table fits, stacked where it does
     not, compact when the caller says its region is too short for the stacked rows (R14).
 
-    `expanded` is the profile whose row is open (R12). **Decided once, for the whole render**:
+    `expanded` is the account whose row is open (R12). **Decided once, for the whole render**:
     asking each row whether it fits produced a band of widths where a short row stayed on one
     line while a longer one stacked, so the layout is a property of the table and not of a row.
-    Made from the column set and the width alone (`_fits_wide`), so no row's data can flip it.
+    Made from the columns and the width alone (`_fits_wide`), so no row's data can flip it.
     A `width` of None is a pane not laid out yet: the wide table, nothing cut or wrapped.
     """
     if not rows:

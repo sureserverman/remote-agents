@@ -168,7 +168,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/provider_contract/per_provider/test_opencode_activity_spool.py::test_a_start_and_a_failure_move_the_marker_and_write_no_record",
-            "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant",
+            "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_events_mean_what_the_drain_said_they_meant",
             "tests/unit/adapters/agents/opencode/test_limit_evidence.py::test_opencode_claims_no_inferred_limit_stop_and_has_no_measured_limit_screen",
             "tests/unit/adapters/telegram/test_notifications.py::test_every_kind_says_something_distinct",
         ),
@@ -176,7 +176,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_delivers_each_licensed_event_with_its_id_and_its_conversation",
             "tests/provider_contract/per_provider/test_opencode_plugin.py::test_v2_spawns_nothing_for_a_conversation_that_is_not_managed",
             "tests/provider_contract/per_provider/test_opencode_activity_spool.py::test_a_start_and_a_failure_move_the_marker_and_write_no_record",
-            "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_and_cursor_events_mean_what_the_drain_said_they_meant",
+            "tests/provider_contract/per_provider/test_event_meanings.py::test_opencode_events_mean_what_the_drain_said_they_meant",
             "tests/unit/adapters/agents/opencode/test_limit_evidence.py::test_opencode_claims_no_inferred_limit_stop_and_has_no_measured_limit_screen",
         ),
     },
@@ -309,7 +309,7 @@ CASE_TESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "actions.relay": {
         "telegram": (
             SESSION_CONTROLS,
-            "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_the_reply_reaches_the_relay_and_the_box_is_removed",
+            "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_the_reply_reaches_the_relay_and_the_step_closes",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_second_message_replacing_the_waiting_one_says_so",
             "tests/unit/adapters/telegram/test_prompt_relay_flow.py::test_a_delivered_waiting_message_is_announced",
             f"{TG_E2E}::test_relay_queue_then_finished_sends",

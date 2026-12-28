@@ -13,13 +13,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.agents.registry import profiles_with_finished_events
+from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.sqlite.database import open_database, open_ui_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.application.prompt_relay import PromptRelay
 from remote_agents.domain.models import (
     ProfileId,
@@ -194,6 +195,34 @@ def test_an_unconfirmed_delivery_is_never_retried(world) -> None:
 
     assert result.outcome is RelayOutcome.UNCONFIRMED
     assert world.relay.pending(session) is None
+
+
+def test_waiting_sessions_lists_every_session_with_a_queued_message(world) -> None:
+    assert world.relay.waiting_sessions() == ()
+    first, second = world.session(), world.session()
+    world.arm(_BUSY, _BUSY)
+    asyncio.run(world.relay.submit(first, "one"))
+    asyncio.run(world.relay.submit(second, "two"))
+
+    assert set(world.relay.waiting_sessions()) == {first, second}
+
+
+def test_waiting_sessions_skips_a_malformed_stored_row(world) -> None:
+    first = world.session()
+    world.arm(_BUSY)
+    asyncio.run(world.relay.submit(first, "one"))
+    world.ui.execute(
+        "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
+        "VALUES ('not-a-uuid', 'bad', '2026-12-26T00:00:00+00:00', NULL)"
+    )
+    world.ui.execute(
+        "INSERT INTO queued_prompts(session_id, text, queued_at, claimed_at) "
+        "VALUES ('bad-stamp', 'bad', 'not-a-date', NULL)"
+    )
+    world.ui.commit()
+
+    assert world.relay.waiting_sessions() == (first,)
+    asyncio.run(world.relay.sweep())
 
 
 def test_a_retry_with_nothing_waiting_asks_nothing(world) -> None:
@@ -515,3 +544,45 @@ def test_the_screen_decides_when_the_server_has_no_running_answer(world, answer)
 
     assert world.terminal.prompts == [(session, "hello")]
     assert result.outcome is RelayOutcome.SENT
+
+
+def _relay_only_in_a_turn(world: World, markers: FileTurnMarkers) -> PromptRelay:
+    """An agent whose screen also reads busy over work that is no turn."""
+    return PromptRelay(
+        world.terminal,
+        world.queue,
+        world.sessions,
+        queues_for=lambda _profile: True,
+        turn_markers=markers,
+        busy_outside_a_turn=lambda profile: str(profile) == "pi",
+    )
+
+
+@pytest.mark.parametrize("reason", [PromptReason.BUSY_ON_SCREEN, PromptReason.DIALOG])
+def test_work_that_is_no_turn_refuses_since_nothing_would_send_the_message(
+    tmp_path: Path, reason: PromptReason
+) -> None:
+    world = World(tmp_path)
+    session_id = world.session("pi")
+    relay = _relay_only_in_a_turn(world, FileTurnMarkers(tmp_path / "spool"))
+    world.arm(PromptDelivery(PromptOutcome.REFUSED, reason))
+
+    result = asyncio.run(relay.submit(session_id, "hello"))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.REFUSED, reason)
+    assert relay.pending(session_id) is None
+
+
+@pytest.mark.parametrize("profile, marked", [("pi", True), ("claude", False)])
+def test_a_turn_on_record_or_an_agent_busy_only_in_its_turns_queues(
+    tmp_path: Path, profile: str, marked: bool
+) -> None:
+    world = World(tmp_path)
+    session_id = world.session(profile)
+    markers = FileTurnMarkers(tmp_path / "spool")
+    if marked:
+        markers.start(str(session_id))
+    relay = _relay_only_in_a_turn(world, markers)
+    world.arm(PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY_ON_SCREEN))
+
+    assert asyncio.run(relay.submit(session_id, "hello")).outcome is RelayOutcome.QUEUED

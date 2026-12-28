@@ -65,9 +65,9 @@ class ConversationSummary:
     weaker claim and is now written as one: it is the owner's own last prompt or generated
     title (`adapters/agents/claude/sessions.py` `_resume_description`), checked below only
     for length and printability and never for content, so it can carry a filesystem path
-    the owner typed. Neither surface filters it: the terminal renders the whole string
-    (`adapters/tui/model.py` `conversation_row`) and Telegram a 48-character prefix
-    (`adapters/telegram/service.py` `_resume_button_text`) -- shorter, but not screened.
+    the owner typed. Neither surface filters it: the terminal renders as much as fits
+    (`adapters/tui/rows.py` `history_contents`) and Telegram a 48-character prefix
+    (`adapters/telegram/launch_resume.py` `_history_button_text`) -- shorter, but not screened.
     Filtering was considered and declined -- "path-shaped" has no clean definition, and a
     picker row redacted into ambiguity is worse at the one job the list has (BL-007).
     """
@@ -95,11 +95,16 @@ def display_description(value: object) -> str | None:
 
     "Owner-approved" was the old wording and it overstated the case: nothing approves this
     text. It is whatever the owner last typed at the agent, read back out of the provider's
-    own transcript. Bounding and whitespace collapsing are the whole of what happens to it.
+    own transcript. It is bounded, its whitespace is collapsed, and characters that do not print
+    are dropped (the joiner inside an emoji, a byte-order mark, an escape): `ConversationSummary`
+    refuses them, and one such title would cost its agent's whole list.
     """
     if not isinstance(value, str):
         return None
-    normalized = " ".join(value.split())
+    printed = "".join(
+        character for character in value if character.isprintable() or character.isspace()
+    )
+    normalized = " ".join(printed.split())
     if not normalized:
         return None
     return normalized[:_MAX_DISPLAY_DESCRIPTION]
@@ -128,6 +133,8 @@ class ConversationCataloguePage:
     page: int
     page_count: int
     unavailable_reason: str | None = None
+    unanswered: tuple[ProfileId, ...] = ()
+    """The agents a query for every agent got no answer from; the rest are still listed."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or self.page_count < 1 or self.page > self.page_count:

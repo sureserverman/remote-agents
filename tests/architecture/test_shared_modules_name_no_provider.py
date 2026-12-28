@@ -20,7 +20,7 @@ The shapes, read from the AST so prose that *discusses* a provider is never a fi
   or a dict key, seen through one wrapping call -- since that is how a module says "this
   profile is special" and is then compared *through*: `GENERATIONAL_PROFILES =
   frozenset({"cursor-agent"})` and `PROFILE_LAUNCH_TOKENS = {"cursor-agent": "grok"}` were
-  (BL-154). A declared program's name (`ProviderDescriptor.programs`) is a name too.
+  (BL-154). A declared program's name (`ProviderDescriptor.program`) is a name too.
 
 Not caught, and said so rather than implied: a name bound to a module constant *inside a
 function* or on a class and compared through it, a constant built by an expression this
@@ -32,7 +32,8 @@ curated tables by profile, and DEC-070 kept those tables where they are; this ru
 deciding behaviour by comparing a name, not about naming a row.
 
 The names come from the registry rather than a word list, so a fifth provider is covered the day
-its descriptor lands.
+its descriptor lands. A provider account's id is a name by the same rule, from the accounts'
+registry (DEC-200), and its package is the one place that may compare it.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ import ast
 import pathlib
 
 _SOURCE = pathlib.Path(__file__).resolve().parents[2] / "src" / "remote_agents"
-_VERTICALS = ("claude", "codex", "opencode", "cursor")
+_VERTICALS = ("claude", "codex", "opencode", "cursor", "pi", "agy")
 
 #: Module, assigned name: the one place a list of provider names is the point. `HOOK_PROVIDERS`
 #: is the `--provider` choices, spelled in `agent_event.py` so the hook stays importable without
@@ -54,18 +55,21 @@ _VERTICALS = ("claude", "codex", "opencode", "cursor")
 #: checked against.
 #: `_TOP_LEVEL_KEYS` and `_OPTIONAL_TOP_LEVEL_KEYS` are the config file's section names, and
 #: `[codex]` is one: a key `load_config` checks the file against, not a provider decision.
+#: `_MOVED_TO_ACCOUNT` is the one switch value a file from before 0.98.0 may hold that is an
+#: account now: read as that account, which only the loader can do.
 #: The three `adapters/tmux/profiles.py` entries are rows of DEC-070's curated launch tables
 #: (ARCH-02), keyed by profile like `_READINESS_MARKERS` beside them, and each has one row
 #: today: OpenCode's private session, Claude's pre-trust line, Codex's handshake marker.
 #: Allowed by name, so a new one-row table there is a finding and is moved or listed here
 #: with its reason -- as Grok's banner and launch variable were moved into the cursor
-#: vertical's `programs` declaration (BL-154).
+#: vertical's `program` declaration (BL-154).
 _ALLOWED = frozenset(
     {
         ("agent_event.py", "HOOK_PROVIDERS"),
         ("config.py", "MARK_AT_PROFILES"),
         ("config.py", "_TOP_LEVEL_KEYS"),
         ("config.py", "_OPTIONAL_TOP_LEVEL_KEYS"),
+        ("config.py", "_MOVED_TO_ACCOUNT"),
         ("adapters/tmux/profiles.py", "_PRIVATE_SESSIONS"),
         ("adapters/tmux/profiles.py", "_PRE_TRUST_SCREENS"),
         ("adapters/tmux/profiles.py", "_HANDSHAKE_MARKERS"),
@@ -88,25 +92,24 @@ _ALLOWED_FUNCTIONS = frozenset(
 
 
 def _provider_names() -> frozenset[str]:
+    from remote_agents.adapters.accounts.registry import account_descriptors
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    names: set[str] = set()
+    names: set[str] = {str(account.id) for account in account_descriptors()}
     for descriptor in provider_descriptors():
         names.add(str(descriptor.profile_id))
         if isinstance(descriptor.hooks, str):
             names.add(descriptor.hooks)
-        if descriptor.programs is not None:
-            names.add(descriptor.programs.own)
-            for program in descriptor.programs.others:
-                names.add(program.name)
-                if program.hook is not None:
-                    names.add(program.hook)
+        if descriptor.program is not None:
+            names.add(descriptor.program.name)
     return frozenset(names)
 
 
 def _is_vertical(relative: pathlib.Path) -> bool:
     parts = relative.parts
-    return len(parts) > 3 and parts[:2] == ("adapters", "agents") and parts[2] in _VERTICALS
+    if len(parts) <= 3 or parts[0] != "adapters":
+        return False
+    return parts[1] == "accounts" or (parts[1] == "agents" and parts[2] in _VERTICALS)
 
 
 def _allowed_nodes(relative: str, tree: ast.Module) -> set[int]:
@@ -128,8 +131,10 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
     """Every comparison with, or collection of, provider names outside the verticals."""
 
     def named(node: ast.AST) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names:
-            return node.value
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # `--provider=agy` names it too.
+            said = node.value.rpartition("=")[2]
+            return said if said in names else None
         call = isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         if call and node.func.id == "ProfileId" and len(node.args) == 1:
             return named(node.args[0])
@@ -177,9 +182,9 @@ def provider_name_branches(source: pathlib.Path, names: frozenset[str]) -> list[
             if isinstance(node, ast.Compare):
                 operands = [node.left, *node.comparators]
                 hits = [hit for hit in map(named, operands) if hit]
-                hits += [hit for operand in node.comparators for hit in collected(operand)]
+                hits += [hit for operand in operands for hit in collected(operand)]
                 # Reported as the comparison; the collection itself is not a second finding.
-                allowed |= {id(operand) for operand in node.comparators}
+                allowed |= {id(operand) for operand in operands}
                 if hits:
                     offenders.append(f"{relative}:{node.lineno}: compares {hits}")
             elif isinstance(node, ast.MatchValue) and named(node.value):
@@ -194,9 +199,9 @@ def test_no_shared_module_compares_or_lists_provider_names() -> None:
 
 
 def test_the_names_cover_every_hook_name_and_profile_id() -> None:
-    """Cursor's hook is `cursor` and its profile `cursor-agent`; both spellings are names."""
+    """Grok's hook is `grok` and its profile `cursor-agent`; both spellings are names."""
     names = _provider_names()
-    assert {"claude", "codex", "opencode", "cursor", "cursor-agent"} <= names
+    assert {"claude", "codex", "opencode", "grok", "cursor-agent", "pi", "agy"} <= names
 
 
 def test_the_allowed_tuple_is_still_there_to_allow() -> None:
@@ -241,7 +246,9 @@ def test_the_shapes_a_review_found_unseen_are_reported(tmp_path: pathlib.Path) -
         '    c = record.profile_id != ProfileId("claude")\n'
         "    match p:\n"
         '        case "opencode":\n'
-        "            pass\n",
+        "            pass\n"
+        '    d = "--provider=agy" in p\n'
+        '    e = ("--provider", "agy") in p\n',
         encoding="utf-8",
     )
 
@@ -251,6 +258,8 @@ def test_the_shapes_a_review_found_unseen_are_reported(tmp_path: pathlib.Path) -
         "application/shapes.py:2: compares ['claude', 'codex']",
         "application/shapes.py:3: compares ['codex']",
         "application/shapes.py:4: compares ['claude']",
+        "application/shapes.py:8: compares ['agy']",
+        "application/shapes.py:9: compares ['agy']",
         "application/shapes.py:6: matches ['opencode']",
     ]
 
@@ -312,8 +321,8 @@ def test_a_module_constant_naming_one_provider_or_program_is_reported(
 
 
 def test_the_names_cover_every_declared_program() -> None:
-    """Grok Build is no profile and no profile's hook, but `cursor-agent` declares it."""
-    assert {"grok", "cursor"} <= _provider_names()
+    """Grok Build is no profile, but `cursor-agent` declares it."""
+    assert "grok" in _provider_names()
 
 
 def test_the_sweep_fails_when_it_parsed_no_file(tmp_path: pathlib.Path) -> None:

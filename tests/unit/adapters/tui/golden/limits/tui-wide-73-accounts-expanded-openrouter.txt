@@ -1,0 +1,16 @@
+              5h               ↻  week                     ↻  vs pace
+claude        ██░░░░░░  16%   2h  ████┃░░░░░░░░░░░  25%   5d  ▲ 2 over
+codex         ░░░░░░░░   0%   4h  ┃░░░░░░░░░░░░░░░   0%   6d  on pace
+antigravity   ········            █████┃░░░░░░░░░░  28%   4d  ▼ 2 under
+ollama cloud  ░░░░░░░░   0%   3h  ███████████┃░░░░  68%   2d  ▼ 3 under
+opencode go   ███░░░░░  34%   1h  ████████░┃░░░░░░  48%   3d  month 71%
+              Cursor pool         other pool               ↻
+grok          ██████┃░  76%       ░░░░░░░░░░░░┃░░░   0%   6d  ▼ 1 under
+              free today       ↻  credit
+openrouter    ███░░░░░  31%   4h  $7.60 left of $10
+  free today  312 of 1,000 free requests used today · 688 left · resets
+              in 4h
+  credit      $7.60 left of $10 · $2.40 spent
+  today       $0.12 spent
+  month       $1.90 spent
+  read        12s ago · via OpenRouter API · Pi's key

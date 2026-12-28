@@ -86,6 +86,7 @@ from remote_agents.domain.remote_control import (
     PairingCode,
     RemoteControlState,
 )
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.terminal_text import encodable_text, sanitize_terminal_text
 
 #: Every `codex` invocation this project will ever make about Remote Control, by name.
@@ -629,9 +630,12 @@ class AsyncCommandRunner:
         try:
             stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
         except TimeoutError:
-            process.kill()
-            await process.wait()
             raise ProtocolError("codex did not answer in time") from None
+        finally:
+            # A caller's own deadline cancels this wait first, and the child must not outlive it.
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
         return CommandResult(
             returncode=process.returncode or 0,
             stdout=stdout.decode("utf-8", errors="replace"),
@@ -685,3 +689,36 @@ class CodexHomeSettings:
             configured = os.environ.get("CODEX_HOME")
             home = Path(configured).expanduser() if configured else Path.home() / ".codex"
         return home.joinpath(*_SETTINGS_RELATIVE_PATH)
+
+
+def host_remote_control() -> HostRemoteControlSpec:
+    """Codex's switch for this computer, in the words both surfaces draw (DEC-167).
+
+    The title names the agent because the subject is the host: a bare "Remote Control" would
+    read as Claude's pane toggle. The cautions are the only warning there is, since the toggle
+    acts on one press (DEC-169). The off wording was measured on 2026-09-03: the daemon is
+    replaced, an attached pane is not killed, and what it loses is the conversation (DEC-071).
+    The on wording follows codex-cli 0.162.1 restarting the daemon on every toggle (BL-037).
+    """
+    return HostRemoteControlSpec(
+        control=CodexRemoteControl(),
+        title="Codex Remote Control",
+        row="Codex · this computer",
+        summary="Codex controls enrollment for the whole machine.",
+        cautions=MappingProxyType(
+            {
+                RemoteControlState.ACTIVE: (
+                    "Turning it on enrols the whole machine with the relay. The Codex daemon "
+                    "restarts, so Codex sessions already running reconnect but lose the "
+                    "conversation they are in. Restart one your phone cannot reach afterwards."
+                ),
+                RemoteControlState.INACTIVE: (
+                    "Turning it off unenrols the whole machine, so a paired phone stops reaching "
+                    "any Codex session on it. The daemon restarts, so an attached Codex session "
+                    "loses the conversation it is in; the pane itself survives."
+                ),
+            }
+        ),
+        pairs=True,
+        launches_share_daemon=True,
+    )

@@ -20,8 +20,12 @@ from pathlib import Path
 
 from kit import drive_or_skip
 
+from remote_agents.domain.models import SessionId
+from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_usage import AgentUsage, UsageQuery
+from remote_agents.ports.ask_answer import AskAnswerContext, AskUnreadable
 from remote_agents.ports.provider_descriptor import TurnEdge
+from remote_agents.ports.turn_interrupt import InterruptKey
 
 
 def test_sessions_contract(descriptor, tmp_path: Path) -> None:
@@ -145,6 +149,7 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
             or event.kinds_by_reason
             or event.turn is not None
             or event.means_nothing
+            or event.notes_ask
         ), f"{descriptor.profile_id}'s {name!r} declares no meaning"
         assert not (event.kind is not None and event.kinds_by_reason), (
             f"{descriptor.profile_id}'s {name!r} declares a kind and a table by reason"
@@ -153,11 +158,15 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
             f"{descriptor.profile_id}'s {name!r} leads a detail for a reason that means nothing"
         )
         assert not (event.means_nothing and (event.kind or event.kinds_by_reason or event.turn))
+        assert not (event.notes_ask and (event.kind or event.kinds_by_reason or event.turn))
     # A turn that starts must be able to end, or the marker never clears (DEC-104).
     edges = {event.turn for event in licence.events.values()} - {None}
     assert edges in (set(), {TurnEdge.STARTS, TurnEdge.ENDS}), (
         f"{descriptor.profile_id} marks only {sorted(e.value for e in edges)} of a turn"
     )
+    # A note is of use only to a watcher that can hold it against the agent's screen.
+    notes = any(event.notes_ask for event in licence.events.values())
+    assert notes == (licence.ask_card is not None)
     # Every kind it can write is one it says it reports.
     written = {event.kind for event in licence.events.values()} - {None}
     for event in licence.events.values():
@@ -223,7 +232,7 @@ def test_action_required_title_contract(descriptor) -> None:
 
 
 def test_remote_control_contract(descriptor) -> None:
-    """The host-level toggle answers three verbs and offers no way to tear the daemon down.
+    """The host-level toggle answers three verbs, and states every word both surfaces draw.
 
     Behavior, not address: the contract is that a provider declaring `remote_control` can be
     asked to read, to flip, and to mint a pairing code. Driving `status()` for real would
@@ -232,7 +241,14 @@ def test_remote_control_contract(descriptor) -> None:
     """
     import inspect
 
-    control = drive_or_skip(descriptor, "remote_control")
+    spec = drive_or_skip(descriptor, "remote_control")
+    where = descriptor.profile_id
+    assert spec.title.strip() and spec.summary.strip(), f"{where}'s switch has no words"
+    assert set(spec.cautions) == set(RemoteControlState) - {RemoteControlState.UNKNOWN}, (
+        f"{where} does not say what each direction does before the press"
+    )
+    assert all(caution.strip() for caution in spec.cautions.values())
+    control = spec.control
     for verb in ("status", "set_state", "pair"):
         method = getattr(control, verb, None)
         assert inspect.iscoroutinefunction(method), (
@@ -268,12 +284,70 @@ def test_limits_source_contract(descriptor) -> None:
 
 async def test_remote_control_default_contract(descriptor, tmp_path: Path) -> None:
     """A provider declaring a stored Remote Control default gives its row a title and a port
-    factory; the port built over a settings file that does not exist yet answers a state
+    factory, or the key of `config.toml` that keeps it where the provider has no setting; the
+    port built over a settings file that does not exist yet answers a state
     rather than raising (DEC-085). A throwaway path, so the host's own file is never read."""
     from remote_agents.domain.remote_control import RemoteControlDefault
 
     spec = drive_or_skip(descriptor, "remote_control_default")
     assert spec.title.strip(), f"{descriptor.profile_id}'s default has no title"
-    port = spec.port(tmp_path / "absent" / "settings.json")
+    if spec.port is None:
+        # Kept in this project's own file: the key is one its schema writes and reads back.
+        from remote_agents.composition.limits_source import ConfigRemoteControlDefault
+
+        port = ConfigRemoteControlDefault(tmp_path / "absent" / "config.toml", spec.config_key)
+        stored = tmp_path / "config.toml"
+        stored.write_text("[limits]\n")
+        for state in spec.states:
+            await ConfigRemoteControlDefault(stored, spec.config_key).write(state)
+            assert await ConfigRemoteControlDefault(stored, spec.config_key).read() is state
+    else:
+        port = spec.port(tmp_path / "absent" / "settings.json")
     assert isinstance(await port.read(), RemoteControlDefault)
     assert not (tmp_path / "absent").exists(), "a read created the settings file"
+
+
+async def test_ask_answers_contract(descriptor, tmp_path) -> None:
+    """One way to answer an ask per provider, and a session nothing is known of has no ask."""
+    declared = drive_or_skip(descriptor, "ask_answers")
+    assert descriptor.runtime is None or descriptor.runtime.control is None
+    assert descriptor.activity is not None, "the owner is told of an ask by the agent's hook"
+
+    class Pane:
+        async def shows_dialog(self, _session_id) -> None:
+            return None
+
+        async def screen(self, _session_id) -> None:
+            return None
+
+        async def press_when(self, *_args) -> bool:
+            raise AssertionError("reading an ask pressed a key")
+
+        async def settle_turn(self, _session_id) -> None:
+            return None
+
+    async def nothing(_value) -> None:
+        return None
+
+    built = declared(AskAnswerContext(tmp_path, nothing, Pane(), nothing))
+    session = SessionId.new()
+    try:
+        assert await built.pending_permission(session) is None
+    except AskUnreadable:
+        pass
+
+
+def test_turn_interrupt_contract(descriptor, tmp_path) -> None:
+    """One way to end a turn per provider: a key onto a screen it declares, or its own server."""
+    declared = drive_or_skip(descriptor, "turn_interrupt")
+    assert descriptor.runtime is None or descriptor.runtime.control is None
+    if isinstance(declared, InterruptKey):
+        assert descriptor.composer is not None, "a key is sent only onto a screen that is read"
+        assert descriptor.activity is not None, "the turn is named by its hook's marker"
+        return
+
+    async def resumed_from(_session_id) -> None:
+        return None
+
+    built = declared(tmp_path, resumed_from)
+    assert callable(built.running_turn) and callable(built.interrupt_turn)

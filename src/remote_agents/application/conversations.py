@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from remote_agents.domain.conversations import (
@@ -24,10 +25,18 @@ class ConversationCatalogueQuery:
     page_size: int
     profile_id: ProfileId | None = None
     project_id: ProjectId | None = None
+    held: frozenset[tuple[ProfileId, str]] = frozenset()
+    """Conversations to leave out, each by its agent and that agent's own id for it: the ones a
+    listed session is in. Only a query for every agent takes them."""
+    whole: bool = False
+    """Every row in one page, whatever `page_size` says. Only for every agent: that answer is cut
+    from all the rows whichever page is asked for, so the whole costs what one page does."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or not 1 <= self.page_size <= 50:
             raise ValueError("conversation catalogue page bounds are invalid")
+        if self.whole and self.profile_id is not None:
+            raise ValueError("only a query for every agent may ask for the whole")
 
 
 class ConversationService:
@@ -40,8 +49,10 @@ class ConversationService:
         return await self._catalog.list_conversations(
             profile_id=query.profile_id,
             project_id=query.project_id,
-            page=query.page,
-            page_size=query.page_size,
+            page=1 if query.whole else query.page,
+            page_size=sys.maxsize if query.whole else query.page_size,
+            # The merged catalogue's own filter; one agent's catalogue has no such argument.
+            **({"held": query.held} if query.held else {}),
         )
 
     async def resolve_for_resume(

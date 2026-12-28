@@ -1,0 +1,146 @@
+# Agent controls
+
+Contracts for three controls: an agent's permissions at launch, which Pi does not have; Interrupt,
+which every agent has; and a `/` command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+still required before these become canonical.
+
+## WF-CTRL-001 — Choose an agent's permissions
+
+- **Entry:** Settings → Launch permissions → the agent, for its default. The agent choice behind
+  `New session`, for one launch. Both on the bot and on the terminal.
+- **Preconditions:** The agent's descriptor declares `permission_presets` and exactly one way to say
+  them: `launch_permissions`, `server_permissions` or `thread_permissions`.
+- **Steps:**
+  1. Settings draws one row per agent with its default. A choice the agent has no equivalent for is
+     not drawn, and the row names it (OpenCode and Antigravity have no "Approve for me"). An agent with no permission
+     modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
+     with the access Pi gives.
+  2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
+     agent only. No pick means the default that the list shows, also when it was changed since.
+  3. The choice is saved with the session before anything starts.
+  4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
+     gets its rules from the server, which are read back before the pane opens. Codex's thread is set
+     on its daemon once the session is known; the preset follows the conversation the pane runs now
+     (DEC-202): a trusted hook mark within its two bounds, else the resumed conversation, else the
+     bound thread.
+- **Postconditions:** The session's detail names the choice it was started with. The default is as it
+  was.
+- **Side effects:** One write to `config.toml` for a default. The session's own record for a launch.
+- **Invariants:**
+  - Full access is picked by name, never reached by stepping through another setting.
+  - A pick for one agent never reaches another.
+  - OpenCode rules that do not read back as sent open no pane.
+  - Codex is given no permission argument at launch (DEC-139).
+  - An agent with no permission modes is never drawn with a choice, and a pick for it is refused.
+  - The detail says what was asked for at launch. A change made inside the agent is not seen,
+    except a `/new` or `/resume` conversation a trusted hook mark addresses, which the pass follows
+    (DEC-202).
+  - A mark that cannot be trusted sets nothing and records why on the session's page.
+- **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
+  running Codex session, DEC-191, DEC-193, DEC-202.
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4):
+  the Codex permission pass follows a trusted mark on the conversation the pane runs now, within its
+  two bounds, by `tests/unit/application/test_permission_apply.py` and
+  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
+  `agent-controls` (project-first Sub-plan 6, Stages 1 and 4), by the tests of both surfaces and the
+  records it cites: `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on
+  branch `pi-agent`, by the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`,
+  by the same tests and `tests/integration/test_launch_permission_arguments.py`.
+
+## WF-CTRL-002 — Interrupt a running turn
+
+- **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt` and, for a
+  control that declares `interrupts_subagents`, `Interrupt all` beside it, above the stops.
+- **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
+  known. Otherwise the button is not drawn. For Codex both come from its daemon and the pane must
+  read busy, not a dialog: the turn is looked up in the conversation the pane runs now (DEC-202), a
+  trusted hook mark within its two bounds, else the conversation it resumed, else its bound thread.
+  For the others the start comes from the agent's hook (OpenCode's plugin), so without their hooks
+  installed there is no button. `Interrupt all` is drawn only for a RUNNING session whose agent's
+  control declares `interrupts_subagents` and whose family is at work (`at_work`: the session or a
+  subagent of it), even when the session's own turn has ended.
+- **Steps:**
+  1. The button is bound to the turn it was drawn for.
+  2. A press reads the turn again. Another turn, or none, is refused.
+  3. One key (`Esc` for Claude, Pi and Antigravity, `Ctrl+C` for Grok) or one request (Codex, OpenCode) is sent.
+  4. Claude, Grok, Pi and Antigravity are watched until the screen or the hook shows that the turn
+     ended. Antigravity's hook says nothing of a cancelled turn, so its screen alone shows it. Codex's daemon
+     and OpenCode's server answer for themselves. The answer says what happened.
+  5. `Interrupt all` is a second action beside `Interrupt` for such a control (DEC-203). One press
+     ends the session's turn and every running descendant by `parentID` — never a same-folder
+     sibling — and reports how many conversations ended, or that nothing was running. The press
+     is bound to the family its row showed; if another family is at work it is refused. Its
+     shared label names the cost: it drops queued messages.
+- **Postconditions:** The turn has ended and the session is open, or the answer says why nothing was
+  sent, or that it was sent and not confirmed. After `Interrupt all`, the session and every subagent
+  have ended and the answer gives the count or says nothing was running.
+- **Side effects:** Claude starts a message queued in it at once. Claude interrupted before its first
+  output puts your message back in its input. OpenCode's `Interrupt` ends the turn of the session's own
+  conversation and leaves its queue waiting; a subagent it started may work on. `Interrupt all` ends
+  that turn and every subagent of it too and reports the count; its label warns that queued messages
+  are dropped: a steering message or a message that starts a turn is lost, while a `queue` item behind
+  a running parent turn stays in the inbox (DEC-203). A permission question that Codex or OpenCode was waiting
+  on ends with the turn. Messages waiting in Pi or Antigravity go back into the box, unsent. A command
+  that Antigravity runs in the background goes on. A press while Pi waits
+  to try the model again, or shortens the conversation by itself, ends that wait; a message
+  the owner had typed into Pi behind it is then sent.
+- **Invariants:**
+  - Sent once, never repeated.
+  - A press whose turn's start time has changed since the button was drawn is refused. A message queued
+    in Claude that starts under the same time cannot be told apart.
+  - No key is sent to a pane whose program is not verified, onto a question or the Remote Control
+    menu, or over a draft the key would delete. A `/` menu open in Pi, and a list of
+    commands or files or shell mode in Antigravity, count as such a menu. One open in Claude is not looked for: the key is expected to go to it, and the press is
+    then answered "not confirmed".
+  - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so. A press
+    that ended a wait of Pi's own is answered "not confirmed".
+  - For Codex the turn is addressed in the conversation the pane runs now; a mark that cannot be
+    trusted offers no Interrupt, and the owner acts in the pane.
+  - `Interrupt all` is offered only for a declaring control with family work, is bound to the
+    family it drew and refuses another, leaves a same-folder sibling alone, and is a separate
+    action: plain `Interrupt` keeps its one-conversation behaviour and queue (DEC-203).
+- **See also:** DEC-177, DEC-191, DEC-202, DEC-203; the runbook's "Interrupting a turn".
+- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 2.4):
+  `Interrupt all` and its label, count and queue cost, by
+  `tests/unit/adapters/agents/opencode/test_control.py`,
+  `tests/unit/application/test_session_interrupt.py`,
+  `tests/frontend_contract/test_interrupt_surfaces.py`,
+  `tests/frontend_contract/test_one_press_acts.py`, both surfaces' interrupt unit tests and
+  `docs/acceptance-opencode-interrupt-all.md`. Before that: 2026-12-27 on branch `backlog-sweep`
+  (Task 1.4): the Codex conversation the pane runs now and its two mark bounds, by
+  `tests/unit/adapters/agents/codex/test_turn_interrupt.py`,
+  `tests/unit/application/test_session_interrupt.py`, `tests/live/test_codex_present_conversation.py`
+  and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
+  `agent-controls` (project-first Sub-plan 6, Stage 2):
+  `docs/acceptance-2026-12-21-claude-interrupt.md`, `docs/acceptance-2026-12-21-grok-interrupt.md` and
+  `docs/acceptance-2026-12-21-codex-interrupt.md`, and the tests of both surfaces. Pi: 2026-12-23 on
+  branch `pi-agent`, `docs/acceptance-pi-screens.md` § Interrupt. Antigravity: 2026-12-24 on branch
+  `agy-agent`, `docs/acceptance-agy-screens.md` § Interrupt.
+
+## WF-CTRL-003 — Send a `/` command
+
+- **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
+- **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
+  command menu that can be read (Claude, Codex, Grok, Antigravity), or that a pasted command opens
+  none (Pi).
+  OpenCode declares neither and refuses before anything is typed.
+- **Steps:**
+  1. The text is pasted into the agent's input, whole.
+  2. The screen is read. `Enter` is pressed only when the menu's marked entry is exactly the command
+     that was typed, or when a command with arguments has closed the menu. Codex opens a second menu
+     for some arguments; its marked value has to be the one typed.
+     In Pi it is pressed only when no menu is drawn.
+  3. Otherwise nothing is run, and the answer says that the text is waiting in the session's input.
+- **Postconditions:** The command ran as typed, or it did not run.
+- **Side effects:** A command that opens a panel, such as Codex's `/status`, runs and is answered "not
+  confirmed". The panel stays open until `Esc` is pressed in the session.
+- **Invariants:**
+  - `Enter` never runs an entry the owner did not type.
+  - A menu that cannot be read counts as one that disagrees.
+  - A bare command with more lines under it is not run in Codex, which would drop those lines.
+  - A message that starts with `!` is always refused.
+- **See also:** DEC-099, DEC-103, DEC-176.
+- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
+  private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
+  `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
+  `agy-agent`, `docs/acceptance-agy-screens.md` § Command menu, and by the relay tests.

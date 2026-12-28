@@ -21,9 +21,9 @@ import pty
 import subprocess
 import time
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, console_binding_args
 from remote_agents.ports.console import ConsoleBindingAction, ConsoleKeyTable, ConsolePaneSlot
@@ -43,7 +43,7 @@ class _Server:
     """A disposable tmux server with a console session and panes we can mark and watch."""
 
     def __init__(self, tmp_path: Path) -> None:
-        self.socket = f"remote-agents-test-fkey-{uuid4().hex}"
+        self.socket = owned_socket("fkey")
         self.tmp = tmp_path
         self._clients: list[int] = []
 

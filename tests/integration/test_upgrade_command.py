@@ -129,11 +129,30 @@ def test_an_explicit_older_version_is_installed_rather_than_refused(
     monkeypatch: pytest.MonkeyPatch, ran: list[tuple[str, ...]]
 ) -> None:
     """Naming a tag is a deliberate act, including to roll back off a bad release."""
-    monkeypatch.setattr(onboarding, "__version__", "0.24.0")
+    monkeypatch.setattr(onboarding, "__version__", "0.81.0")
 
-    assert main(["upgrade", "--version", "v0.23.0"]) == 0
+    assert main(["upgrade", "--version", "v0.80.0"]) == 0
 
-    assert ran[0][-1].endswith("@v0.23.0")
+    assert ran[0][-1].endswith("@v0.80.0")
+
+
+def test_an_explicit_version_older_than_the_floor_is_refused(
+    monkeypatch: pytest.MonkeyPatch, ran: list[tuple[str, ...]], capsys: pytest.CaptureFixture
+) -> None:
+    """DEC-185: installing below 0.80.0 gives a store this tool cannot open."""
+    assert main(["upgrade", "--version", "v0.79.9"]) == 2
+
+    assert ran == []
+    assert "v0.80.0" in capsys.readouterr().err
+
+
+def test_a_check_against_an_older_version_is_refused_the_same_way(
+    monkeypatch: pytest.MonkeyPatch, ran: list[tuple[str, ...]], capsys: pytest.CaptureFixture
+) -> None:
+    assert main(["upgrade", "--check", "--version", "v0.79.9"]) == 2
+
+    assert ran == []
+    assert "v0.80.0" in capsys.readouterr().err
 
 
 def test_the_release_check_is_bounded_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -178,30 +197,6 @@ def test_an_upgrade_whose_restart_could_not_be_verified_exits_non_zero(
     _offering(monkeypatch, "v0.23.0", "v0.24.0")
 
     assert main(["upgrade"]) != 0
-
-
-def test_a_rollback_to_a_release_that_does_not_restart_says_so_and_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, ran: list[tuple[str, ...]], capsys: pytest.CaptureFixture
-) -> None:
-    """Rolling back runs the *target's* onboarding, and before 0.48.0 that never restarted.
-
-    So the old process keeps serving, and "restarts it if running" would be the same false
-    promise BL-104 was about. Found by the close-out evaluator.
-    """
-
-    class Supervisor:
-        def restart_command(self) -> tuple[str, ...]:
-            return ("systemctl", "--user", "restart", "remote-agents.service")
-
-    monkeypatch.setattr(onboarding, "__version__", "0.48.0")
-    monkeypatch.setattr(onboarding, "_supervisor_for_host", Supervisor)
-
-    assert main(["upgrade", "--version", "v0.47.3"]) == 0
-
-    out = capsys.readouterr().out
-    assert "restarts it if running" not in out
-    assert "does not restart" in out
-    assert "systemctl --user restart remote-agents.service" in out
 
 
 def test_the_onboard_child_is_not_cut_off_by_a_bound_of_its_own(

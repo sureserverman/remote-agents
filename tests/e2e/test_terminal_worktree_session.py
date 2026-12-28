@@ -18,9 +18,9 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 from test_terminal_rollover import _AGENT, _COMPOSER, HANDOFF, PROTOCOL, _type
 
 from remote_agents.adapters.agents.registry import adopt_templates
@@ -98,7 +98,7 @@ async def test_a_worktree_session_launches_resumes_and_rolls_over_in_its_worktre
     store = SQLiteSessionStore(connection)
     worktrees = SQLiteWorktreeStore(connection)
     folders = SessionFolders({PROJECT: project}, worktrees)
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=intents)
 
     def profile(session_id: SessionId, *_ignored: object) -> LaunchProfile:

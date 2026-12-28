@@ -147,3 +147,13 @@ def test_no_report_ever_carries_a_credential_value(tmp_path: Path, body: str) ->
     rendered = repr(state)
     for secret in _SECRET_VALUES:
         assert secret not in rendered, rendered
+
+
+def test_the_owners_keys_beside_it_change_nothing_it_says(tmp_path: Path) -> None:
+    """`account-keys.json` is another file in the same folder, with a state of its own."""
+    paths = _paths_with(tmp_path, _VALID)
+    paths.account_keys_path.write_text('{"one": "key-not-real"}', encoding="utf-8")
+    paths.account_keys_path.chmod(0o644)
+
+    assert _credential_file_state(paths) == {"readable": True, "names_resolved": True}
+    assert paths.account_keys_path.parent == paths.environment_path.parent

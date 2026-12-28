@@ -43,7 +43,7 @@ _SESSION = SessionId(UUID(int=1))
 
 
 class _Setting:
-    async def read(self) -> PermissionPreset:
+    async def read(self, profile_id) -> PermissionPreset:
         return PermissionPreset.APPROVE_FOR_ME
 
     async def write(self, preset: PermissionPreset) -> None:
@@ -233,7 +233,8 @@ async def test_a_session_on_the_providers_configuration_is_refused_with_the_od12
         anchor = await _picker(chat, boundary)
         await boundary.callback(chat.press(_token(chat.messages[anchor], "Full access")), None)
         assert unescape(chat.messages[anchor].text) == (
-            "not changed: uses Codex's own configuration; relaunch with a mode to change it live"
+            "not changed: uses the agent's own configuration; "
+            "relaunch with a mode to change it live"
         )
     finally:
         connection.close()
@@ -269,7 +270,7 @@ async def test_a_session_that_can_never_change_is_refused_before_any_mode_is_off
         anchor = await _picker(chat, boundary)
         message = chat.messages[anchor]
         assert unescape(message.text) == (
-            "cannot change permissions: uses Codex's own configuration; relaunch with a mode "
+            "cannot change permissions: uses the agent's own configuration; relaunch with a mode "
             "to change it live"
         )
         assert not {"Approve for me", "Ask me", "Full access"} & set(_labels(message))

@@ -12,16 +12,18 @@ import dataclasses
 import pytest
 
 from remote_agents.application.provider_settings import (
-    LimitsSourceSetting,
     RemoteControlDefaultSetting,
     next_choice,
 )
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.provider_descriptor import LimitsSourceSpec
+from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.provider_descriptor import LimitsSourceSpec, RemoteControlDefaultSpec
 
 _SPEC = LimitsSourceSpec(
     title="Example limits",
+    row="Example",
     labels={"off": "off", "on": "on (reads a login, calls out)"},
+    short={"off": "off", "on": "on"},
     cycle=("off", "on"),
     config_key="example_limits_source",
     default="off",
@@ -50,15 +52,20 @@ def test_next_choice_never_answers_the_value_it_was_given_in_a_cycle_of_two_or_m
         assert all(next_choice(cycle, value) != value for value in cycle)
 
 
-def test_the_settings_are_frozen_records_carrying_the_profile_and_the_port() -> None:
+def test_a_stored_default_is_a_frozen_record_carrying_the_profile_and_the_port() -> None:
     port = object()
-    limits = LimitsSourceSetting(ProfileId("example"), _SPEC, port)  # type: ignore[arg-type]
-    default = RemoteControlDefaultSetting(ProfileId("example"), "Example RC", port)  # type: ignore[arg-type]
+    spec = RemoteControlDefaultSpec(
+        "Example RC",
+        "Example · new sessions",
+        config_key="example",
+        states=(RemoteControlDefault.ON, RemoteControlDefault.OFF),
+    )
+    default = RemoteControlDefaultSetting(ProfileId("example"), spec, port)  # type: ignore[arg-type]
     example = ProfileId("example")
-    assert (limits.profile_id, limits.spec, limits.port) == (example, _SPEC, port)
-    assert (default.profile_id, default.title, default.port) == (example, "Example RC", port)
+    assert (default.profile_id, default.spec, default.port) == (example, spec, port)
+    assert default.title == "Example RC"
     with pytest.raises(dataclasses.FrozenInstanceError):
-        limits.port = None  # type: ignore[misc]
+        default.port = None  # type: ignore[misc]
 
 
 def test_a_spec_declares_no_question() -> None:

@@ -20,21 +20,21 @@ and the Textual side still hands its rows to a widget.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
 from math import ceil
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short, until
 from remote_agents.application.session_actions import state_word
-from remote_agents.domain.cli_generation import generation_label
+from remote_agents.domain.cli_generation import generation_label, launch_token
 from remote_agents.domain.models import (
     OrphanProvenance,
-    ProfileId,
     SessionId,
     SessionRecord,
     SessionState,
@@ -42,7 +42,6 @@ from remote_agents.domain.models import (
 from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
 from remote_agents.ports.agent_usage import (
-    AgentLimits,
     AgentUsage,
     ContextWindow,
     LimitsAbsence,
@@ -51,6 +50,7 @@ from remote_agents.ports.agent_usage import (
     UsageWindow,
 )
 from remote_agents.ports.git_checkout import GitSummary
+from remote_agents.ports.limit_account import AccountLimits, Count, KeyFileFault, Money, RowLayout
 from remote_agents.ports.rollover_store import (
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
@@ -67,6 +67,10 @@ from remote_agents.ports.rollover_store import (
     retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
+
+if TYPE_CHECKING:
+    from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 _LOG = logging.getLogger(__name__)
 
@@ -186,8 +190,8 @@ def session_identity(record: SessionRecord) -> str:
     """
     display = record.display
     named = f"{display.project_slug} · {display.agent_label}"
-    # `cursor-agent` names two programs since the vendor's channel switch; which one this
-    # pane runs is said beside it on both surfaces, and an unread one says so (Stage 2).
+    # A `cursor-agent` pane not yet verified to run Grok says so beside its name, on both
+    # surfaces (DEC-177).
     generation = _generation_label(record)
     if generation is not None:
         named = f"{named} ({generation})"
@@ -550,6 +554,11 @@ class SessionRowParts:
     note, and the first thing a row drops at its narrow width (`with_token`)."""
 
 
+UNREPORTED_NOTE = "activity not reported"
+"""On a running row whose agent has none of this project's hooks in its settings: no "finished"
+notice will come. `doctor` names the command that installs them."""
+
+
 def context_mark(context: ContextWindow | None, threshold: int | None) -> str | None:
     """`context N% - roll over?` when the shown percentage is at or over the owner's figure.
 
@@ -583,8 +592,8 @@ def _generation_label(record: SessionRecord) -> str | None:
 
 
 def rendered_with_generation(record: SessionRecord) -> str:
-    """`display.rendered` with the program a `cursor-agent` session runs beside its agent, as
-    every list row draws it -- for a message that names the session where the owner decides
+    """`display.rendered` with `unverified` beside the agent of a pane not yet read, as every
+    list row draws it -- for a message that names the session where the owner decides
     something about it, such as a trust question."""
     rendered = record.display.rendered
     generation = _generation_label(record)
@@ -601,14 +610,15 @@ def session_row_parts(
     git: GitSummary | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
+    unreported: bool = False,
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
-    **A gauge is drawn only for a RUNNING session with a known ceiling.** The ceiling rule is
-    `context_gauge`'s (a bar with no denominator is DEC-061's forbidden inference drawn instead of
-    written); the state rule is new and is the redesign's: a preserved or failed session's context
-    is history, and a bar beside `failed` reads as a live figure. A ceilingless reading renders no
-    bar here and no count either -- the count belongs to the detail, where `usage_lines` words it.
+    **A gauge is drawn only for a RUNNING session.** That rule is the redesign's: a preserved or
+    failed session's context is history, and a bar beside `failed` reads as a live figure. What it
+    draws is `context_gauge`'s: a bar and a share where the ceiling is known, else the count alone
+    (a bar with no denominator is DEC-061's forbidden inference drawn instead of written).
 
     Raises on ENDED rather than inventing a group for it, because no list is allowed to hand one
     in (`listed_in_sessions`), and a row quietly filed under "preserved" would hide exactly the
@@ -618,18 +628,15 @@ def session_row_parts(
     `ADOPTED_NOTE`) first, then the session's rollover (`rollover_note`: where it stands, then
     its lineage), each joined by ` · `. `rollover` is handed in, never read here; None draws
     the row exactly as it was before rollovers existed. Last, the owner's threshold mark
-    (`context_mark`, with `mark_at` the figure for this session's profile), on a RUNNING row
-    only -- the same rule the gauge keeps.
+    (`context_mark`, with `mark_at` the figure for this session's profile), then
+    `activity not reported` where nothing would tell the owner a turn ended (`unreported`), both
+    on a RUNNING row only -- the same rule the gauge keeps.
     """
     group = state_group(record.state)
     if group is None:
         raise ValueError("an ENDED session has no row; filter with `only_listed` first")
     gauge = None
-    if (
-        record.state is SessionState.RUNNING
-        and context is not None
-        and context.used_fraction is not None
-    ):
+    if record.state is SessionState.RUNNING and context is not None:
         gauge = context_gauge(context)
     note = (
         ADOPTED_NOTE
@@ -643,11 +650,13 @@ def session_row_parts(
     marked = context_mark(context, mark_at) if record.state is SessionState.RUNNING else None
     if marked is not None:
         note = marked if note is None else f"{note} · {marked}"
+    if unreported and record.state is SessionState.RUNNING:
+        note = UNREPORTED_NOTE if note is None else f"{note} · {UNREPORTED_NOTE}"
     return SessionRowParts(
         identity=session_identity(record),
         sequence=record.display.sequence,
         group=group,
-        state=state_word(record.state, record.orphan_provenance),
+        state=state_word(record.state, record.orphan_provenance, waiting=waiting),
         age=age_short(record.created_at),
         gauge=gauge,
         note=note,
@@ -661,6 +670,8 @@ def session_lines(
     rollover: RolloverMark | None = None,
     *,
     mark_at: int | None = None,
+    waiting: bool = False,
+    unreported: bool = False,
 ) -> tuple[str, str]:
     """The two-line row: `identity #n` over `state · age[ · gauge][ · note]`.
 
@@ -669,9 +680,45 @@ def session_lines(
     Plain strings, no markup -- the bot bolds the identity and leaves the sequence outside the
     bold, and that is its `escape()`-then-compose business (DEC-014), not this module's.
     """
-    parts = session_row_parts(record, context, rollover, mark_at=mark_at)
+    parts = session_row_parts(
+        record, context, rollover, mark_at=mark_at, waiting=waiting, unreported=unreported
+    )
     tail = " · ".join(piece for piece in (parts.state, parts.age, parts.gauge, parts.note) if piece)
     return f"{parts.identity} #{parts.sequence}", tail
+
+
+#: How long one pane may hold up a list for its word, and how many are read at once.
+WAITING_READ_SECONDS = 2.0
+_WAITING_READS = 4
+
+
+async def waiting_sessions(
+    read: Callable[[SessionId], Awaitable[str | None]] | None,
+    records: Iterable[SessionRecord],
+    *,
+    states: Collection[SessionState] = (SessionState.RUNNING,),
+) -> dict[str, str]:
+    """What the pane of each session in one of `states` asks the owner now, by session id.
+
+    Read off the pane and never stored, so the word ends with the question. A few at a time, each
+    bounded: a pane that fails or hangs costs its row the word, never the list."""
+    if read is None:
+        return {}
+    turns = asyncio.Semaphore(_WAITING_READS)
+
+    async def one(session_id: SessionId) -> str | None:
+        async with turns:
+            try:
+                return await asyncio.wait_for(read(session_id), WAITING_READ_SECONDS)
+            except Exception:
+                _LOG.debug("a session's question could not be read", exc_info=True)
+                return None
+
+    asked = [record.session_id for record in records if record.state in states]
+    reasons = await asyncio.gather(*(one(session_id) for session_id in asked))
+    return {
+        str(session_id): reason for session_id, reason in zip(asked, reasons, strict=True) if reason
+    }
 
 
 def with_project_names(
@@ -938,12 +985,13 @@ async def agent_said(last_words: _LastWords | None, session_ids: Sequence[str]) 
 def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """Render what a session has spent, or say plainly why there is nothing to render.
 
-    Three outcomes, and keeping them distinct is the whole reason this returns a tuple rather
+    Four outcomes, and keeping them distinct is the whole reason this returns a tuple rather
     than a string:
 
     - **`None`** — the reader could not match this session to a provider conversation. Usually
       temporary: an agent that has not written its first turn yet has no file to find, so the
       line says *yet* and the owner can reopen the screen.
+    - **awaiting its screen** — the agent draws its figures and none has been seen yet.
     - **empty** — the provider matched and publishes nothing. Permanent, and said so, because
       an owner told "not yet" about cursor-agent would wait for a number that is never coming.
     - **anything else** — the context window, and only that.
@@ -956,7 +1004,7 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     **The plan's rate-limit windows used to render here too, and moving them out is the whole
     of Task 2.1.** They are the account's: both providers that publish one publish it for the
     plan, so the same figure was appearing under whichever session happened to be open and
-    reading as that session's spend. `limit_lines` renders them once per agent instead. A
+    reading as that session's spend. `limit_rows` lays them out once per account instead. A
     reading may still *carry* windows — the reader is free to — and this function ignores them.
 
     A percentage is shown only where the ceiling is *known*, and there are two ways for it to
@@ -970,6 +1018,8 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
     """
     if usage is None:
         return ("no conversation matched yet",)
+    if usage.awaits_screen:
+        return ("not seen on its screen yet",)
     if usage.is_empty:
         return ("not reported by this agent",)
     if usage.context is None:
@@ -1036,16 +1086,58 @@ class LimitWindow:
     `5h` and is not a five-hour figure, so a stacked line or the bot's block says `Cursor`
     where it would have said `5h`. None everywhere else, and the column's own word is used.
     """
+    counted: str | None = None
+    """What the percent is of where the provider states a count: `312 of 1,000 free requests used
+    today · 688 left`. None for a window that is published as a percent."""
+
+
+@dataclass(frozen=True, slots=True)
+class LimitAmount:
+    """Dollars as a surface draws them, where a window would be a bar: `$7.60 left of $10`, or
+    `$2.40 spent` where the provider states no total."""
+
+    label: str
+    text: str
+    short: str
+    """`text` without the total, for a cell that is too narrow for it."""
+    full: str
+    """`text`, and what was spent where `text` does not say it."""
 
 
 FIXED_LIMIT_WINDOWS = ("5h", "week")
-"""The window kinds every row with a reading draws, in this order, whatever it published
-(DEC-100). A rule both surfaces follow, so it is spelled once; how a kind is labelled and laid
-out stays each surface's."""
+"""The window kinds every row laid out as `RowLayout.WINDOWS` draws, in this order, whatever it
+published (DEC-100). A rule both surfaces follow, so it is spelled once; how a kind is labelled
+and laid out stays each surface's."""
+
+
+def column_cells(
+    layout: RowLayout, windows: tuple[LimitWindow, ...]
+) -> tuple[LimitWindow | None, ...]:
+    """The window each of a table's two columns holds for a row, or None for an empty one.
+
+    By kind on the fixed grid, by position in a row of named cells. A window in neither column
+    is not drawn there: `LimitRow.nearer` names it when it is the one to watch, and the opened
+    row lists every window.
+    """
+    if layout is RowLayout.CELLS:
+        first = windows[: len(FIXED_LIMIT_WINDOWS)]
+        return first + (None,) * (len(FIXED_LIMIT_WINDOWS) - len(first))
+    published = {window.label: window for window in windows}
+    return tuple(published.get(kind) for kind in FIXED_LIMIT_WINDOWS)
+
+
+def _nearer(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
+    """The window outside the columns that is nearer its limit than every one in them."""
+    drawn = [window for window in column_cells(layout, windows) if window is not None]
+    rest = [window for window in windows if window not in drawn]
+    fullest = max(rest, key=lambda window: window.percent, default=None)
+    if fullest is None or any(window.percent >= fullest.percent for window in drawn):
+        return None
+    return fullest
 
 
 def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
-    """A row's windows with a pooled one taken apart into the fixed columns, one pool per column.
+    """A named-cell row's windows with a pooled one taken apart, one pool per column.
 
     The owner's layout (2026-10-01): the first pool is drawn under `5h` and the second under
     `week`, each a cell like any other -- its own percent, the window's one reset, the window's
@@ -1076,11 +1168,22 @@ def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
     )
 
 
+def row_cells(row: LimitRow) -> tuple[LimitWindow | LimitAmount | None, ...]:
+    """What each of a table's two columns holds for a row: a window, or in the last column the
+    row's first amount where no window took it.
+
+    An amount is never in the first column, so the same account keeps it in one place whether or
+    not its count was answered. The other amounts are for the opened row.
+    """
+    cells = column_cells(row.layout, row.windows)
+    return (*cells[:-1], row.amounts[0]) if row.amounts and cells[-1] is None else cells
+
+
 def is_pooled(row: LimitRow) -> bool:
     """Whether `limit_rows` placed this row's cells as the pools of one window.
 
-    Only `_placed` names a cell, so a named cell is the mark. Spelled once here, because both
-    the pace slot (`pace_cell`) and the bot's layout (its shared reset on the stamp line) ask.
+    Only `_placed` names a cell, so a named cell is the mark. Spelled once here, because the
+    pace slot (`pace_cell`) and both surfaces' layouts (the one reset the pools share) ask.
     """
     return any(window.name is not None for window in row.windows)
 
@@ -1129,8 +1232,8 @@ _SHORT_LABELS = {"week": "wk", "day": "1d"}
 #: The console's stacked lines shorten `week` alone; they have room for `day`.
 _STACKED_LABELS = {"week": "wk"}
 
-#: A pooled row's summary label: Cursor's `mo`nth.
-SUMMARY_POOLED_LABEL = "mo"
+#: A month's summary label, pooled as Cursor's or plain as Grok's.
+SUMMARY_MONTH_LABEL = "mo"
 
 
 def short_label(kind: str) -> str:
@@ -1144,8 +1247,15 @@ def stacked_label(kind: str) -> str:
 
 
 def summary_label(row: LimitRow, window: LimitWindow) -> str:
-    """The label a one-line summary puts before its bar: `mo` for a pooled row, else short."""
-    return SUMMARY_POOLED_LABEL if is_pooled(row) else short_label(window.label)
+    """The label a one-line summary puts before its bar: `mo` for a month, else short.
+
+    None for a count, whose words have no short form: a label as long as `free today` would take
+    the countdown from every line, and the account has no other bar to be told from.
+    """
+    if window.counted is not None:
+        return ""
+    month = is_pooled(row) or window.label in ("month", "monthly")
+    return SUMMARY_MONTH_LABEL if month else short_label(window.label)
 
 
 def summary_mark(row: LimitRow, shown: LimitWindow) -> str | None:
@@ -1175,13 +1285,16 @@ class SummaryFit:
     show_label: bool
 
 
-def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryFit:
+def summary_fit(*, longest: int, fixed: int, label: int, reset: int, width: int) -> SummaryFit:
     """The shed order both one-line summaries keep, for every line at once.
 
-    `fixed` is a line's cells besides the name and the countdown, its label included;
+    `fixed` is a line's cells besides the name, the label and the countdown; `label` is the
+    widest window label's cells and its gap;
     `reset` is the countdown column's cells, 0 when no line has one. The name is squeezed
-    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label.
+    first, down to `SUMMARY_SHORTEST_NAME`; then the countdown goes; then the label; and a line
+    still too wide takes the rest from the name.
     """
+    fixed += label
     name_width = min(SUMMARY_LONGEST_NAME, longest)
     show_reset = reset > 0
     if name_width + fixed + reset > width:
@@ -1189,7 +1302,10 @@ def summary_fit(*, longest: int, fixed: int, reset: int, width: int) -> SummaryF
     if name_width + fixed + reset > width:
         show_reset = False
         name_width = max(SUMMARY_SHORTEST_NAME, min(SUMMARY_LONGEST_NAME, width - fixed, longest))
-    return SummaryFit(name_width, show_reset, name_width + fixed <= width)
+    show_label = name_width + fixed <= width
+    if not show_label:  # the last cell comes from the name, never from the figure or its mark
+        name_width = max(1, min(name_width, width - fixed + label))
+    return SummaryFit(name_width, show_reset, show_label)
 
 
 def countdown(row: LimitRow, window: LimitWindow) -> str | None:
@@ -1238,20 +1354,31 @@ def _pace(window: UsageWindow, percent: int, live: bool) -> tuple[int | None, in
 
 
 @dataclass(frozen=True, slots=True)
+class SwitchView:
+    """The Settings switch a silent row is waiting on, for the view that opens the row."""
+
+    title: str
+    others: tuple[str, ...]
+    """The labels of the values it is not on now. Each says what it reads and whom it calls."""
+
+
+@dataclass(frozen=True, slots=True)
 class LimitRow:
-    """One agent's account-wide windows, taken apart for a surface to lay out.
+    """One account's windows, taken apart for a surface to lay out.
 
     `stale_for` is how long ago the figure was read, rendered by `age_short`, and only once that
     is old enough to be news -- `_dated`'s bound. `borrowed` is DEC-061's disclosure, the name
     of the file another program maintains, when the figure came from one.
     """
 
-    profile: str
+    account: str
+    """The account's id: what an open row is remembered by."""
     windows: tuple[LimitWindow, ...]
+    """Every window the account published, drawn in a column or not."""
     borrowed: str | None
     stale_for: str | None
     absence: str | None = None
-    """The word for why `windows` is empty, or None when it is not.
+    """The word for why the row has no figure, or None when it has one (`silent`).
 
     Defaulted so the many fixtures that build a populated row positionally keep working, and
     because a populated row genuinely has nothing to say here -- the two are exclusive.
@@ -1266,6 +1393,43 @@ class LimitRow:
     `stale_for` still decides everything staleness decides; this is the age a detail view
     states for a live reading too.
     """
+
+    name: str | None = None
+    """What the account is called, lower-cased; None shows its id."""
+
+    switch: SwitchView | None = None
+    """The Settings switch that would end `absence`; None when no switch would."""
+
+    layout: RowLayout = RowLayout.WINDOWS
+    """How the row is laid out: on the fixed grid, or under a header of its own."""
+
+    nearer: LimitWindow | None = None
+    """A window no column holds that is nearer its limit than those in one (`_nearer`)."""
+
+    amounts: tuple[LimitAmount, ...] = ()
+    """The dollars the account states, the first of them the one its row draws."""
+
+    key: str | None = None
+    """Whose key was read for it, as "Pi's key"; None for an account that takes none."""
+
+    @property
+    def silent(self) -> bool:
+        """Whether there is no figure to draw, so that `absence` is what the row says."""
+        return not self.windows and not self.amounts
+
+    @property
+    def shown(self) -> str:
+        """What a surface calls the account, whose id need not be what the owner calls it:
+        `cursor-agent` runs Grok.
+        """
+        return self.name or self.account
+
+    @property
+    def absence_beside_name(self) -> str:
+        """`absence` for a one-line summary, which cuts the end: without the switch's title, whose
+        agent the line already names, so that "off" is not what is cut."""
+        said = self.absence or ""
+        return said.removeprefix(f"{self.switch.title}: ") if self.switch else said
 
 
 @dataclass(frozen=True, slots=True)
@@ -1358,19 +1522,12 @@ def _banked(inventory: ResetInventory | None, supported: bool) -> BankedView | N
 
 
 NOT_REPORTED = "never reported"
-"""What `LimitsAbsence.NOT_REPORTED` *would* read as: the provider publishes no limits at all.
+"""What `LimitsAbsence.NOT_REPORTED` would read as: the account publishes no limits at all.
 
-**No surface draws it since 2026-09-09.** That member now decides something stronger than a
-phrase: an agent that publishes no limits ever has no row on the grid at all, so the word has
-no cell to sit in. It is kept because the member is load-bearing -- `limit_rows` filters on it
--- and because a rendering for it must exist and be distinct the moment any surface chooses to
-show one, rather than being invented then.
-
-*never*, not *not*. The word has to carry the permanence, because the row beside it says
-*no reading yet* and the difference between them is exactly whether waiting will help. "not
-reported" reads as "not reported *this time*", which is the wait-for-a-figure-that-is-never-
-coming failure DEC-061 exists to prevent -- the reader was supplying the permanence from the
-row's position, not from what it said.
+No surface draws it: `limit_rows` gives such an account no row. The word is kept so that the
+absence has a rendering, distinct from the others, the moment a surface chooses to show one.
+*Never*, not *not*: the row beside it says *no reading yet*, and the difference between them is
+whether waiting will help (DEC-061).
 """
 
 NO_READING = "no reading yet"
@@ -1390,6 +1547,8 @@ _ABSENCE_WORDS: dict[LimitsAbsence, str] = {
 }
 """The word for each silence, chosen here once and rendered verbatim by both surfaces.
 
+One a Settings switch would end names the switch instead (`_absence_phrase`).
+
 DEC-043's split: the port decides *which* absence a reading is, presentation decides what it
 is called. Two surfaces choosing their own phrases would be two vocabularies for one
 condition, which is the failure `session_views` exists to prevent. DEC-010 is the other half:
@@ -1398,173 +1557,166 @@ colour is only ever a second signal.
 """
 
 
-OFF_IN_SETTINGS = "off in Settings"
-"""What `LimitsNote.OFF` reads as: the read exists, and the owner has not switched it on."""
+_SIGN_IN = "sign in to {name}"
+"""What `LimitsNote.SIGN_IN` puts in place of its absence's word, on both surfaces.
 
-_NOTE_WORDS: dict[LimitsNote, str] = {
-    LimitsNote.OFF: OFF_IN_SETTINGS,
-    LimitsNote.SIGN_IN: "sign in to {profile}",
-}
-"""The phrase a note puts in place of its absence's word, chosen once for both surfaces.
-
-In place of, not beside: the note is the more useful half. "unreadable" says a read failed and
-"sign in to cursor-agent" says which command ends it, and a row has room for one phrase.
+In place of, not beside: "unreadable" says a read failed and "sign in to grok" says whose login
+ends it, and a row has room for one phrase. `LimitsNote.OFF` has no phrase: it has no row.
 """
 
 
-def _absence_phrase(entry: AgentLimits | None, profile: str) -> str:
-    """Why a row has no windows, in the words that say what would change it."""
+_NO_KEY = "no key found, set one in Settings"
+_KEY_REFUSED = "{label} was refused"
+_KEY_FILE_UNREADABLE = "the key file cannot be read"
+_KEY_FILE_NOT_PRIVATE = "the key file is not private"
+"""What a provider account's row says when no key could be used. Which way the file is not private
+is for `doctor` and the key's own step in Settings, which have the room."""
+
+
+WITHHELD_IN_SETTINGS = "withheld, see Settings"
+"""What `UNQUALIFIED` reads as beside its switch's title: another of its values may answer."""
+
+
+def _switch(entry: AccountLimits | None, spec: LimitsSourceSpec | None) -> SwitchView | None:
+    """The switch that would fill this row: one on a value whose answer is withheld."""
+    if entry is None or spec is None or entry.absence is not LimitsAbsence.UNQUALIFIED:
+        return None
+    current = entry.setting or spec.default
+    return SwitchView(
+        spec.title, tuple(spec.labels[value] for value in spec.cycle if value != current)
+    )
+
+
+def _absence_phrase(entry: AccountLimits | None, name: str, switch: SwitchView | None) -> str:
+    """Why a row has no figure, in the words that say what would change it.
+
+    A one-line summary leaves the switch's title out (`LimitRow.absence_beside_name`).
+    """
     if entry is None or entry.absence is None:
         return NO_READING
-    if entry.note is not None:
-        return _NOTE_WORDS[entry.note].format(profile=profile)
+    if switch is not None:
+        return f"{switch.title}: {WITHHELD_IN_SETTINGS}"
+    if entry.note is LimitsNote.SIGN_IN:
+        return _SIGN_IN.format(name=entry.login or name)
+    if entry.note is LimitsNote.NO_KEY:
+        return _NO_KEY
+    if entry.note is LimitsNote.KEY_REFUSED:
+        return _KEY_REFUSED.format(label=entry.key_label or "the key")
+    if entry.key_fault is not None:
+        unreadable = entry.key_fault is KeyFileFault.UNREADABLE
+        return _KEY_FILE_UNREADABLE if unreadable else _KEY_FILE_NOT_PRIVATE
     return _ABSENCE_WORDS[entry.absence]
 
 
-def _never_reports(entry: AgentLimits) -> bool:
-    """Whether a provider publishes no limits and nothing the owner can do would change that.
+def _has_no_row(entry: AccountLimits | None) -> bool:
+    """Whether the account's switch is off, or it says it never publishes limits.
 
-    `NOT_REPORTED` with `LimitsNote.OFF` is the other case: a switch away from a reading, so it
-    keeps its row and the row says where the switch is.
+    Told from the reading alone, which is where the switch was read: a surface that asked the
+    port again could disagree with the figures beside it. Any other silence keeps its row.
     """
-    return entry.absence is LimitsAbsence.NOT_REPORTED and entry.note is not LimitsNote.OFF
+    return entry is not None and (
+        entry.note is LimitsNote.OFF or entry.absence is LimitsAbsence.NOT_REPORTED
+    )
 
 
 def limit_rows(
-    limits: Iterable[AgentLimits], profiles: Iterable[ProfileId] = ()
+    readings: Iterable[AccountLimits], accounts: Iterable[LimitAccountSetting]
 ) -> tuple[LimitRow, ...]:
-    """Each agent's windows as parts -- the decision half, shared by both surfaces.
+    """Each account's windows as parts -- the decision half, shared by both surfaces.
 
-    `limit_lines` below joins these into the one-line sentence; the redesigned surfaces lay the
-    same parts out as a grid (the local surface) and a padded monospace block (the bot), so the
-    parts are what both read. Which agents contribute a row, how a percent is rounded, and when a
-    reading is old enough to be dated are all decided here once (DEC-043).
+    The local surface lays the parts out as a grid and the bot as a padded monospace block.
+    Which accounts have a row, in what order, how a percent is rounded, and when a reading is
+    old enough to be dated are all decided here once (DEC-043).
 
-    **`profiles` decides the row set, and its absence keeps the old answer.** Given one, the
-    result is one row per profile in that order, windows possibly empty and the silence named --
-    a grid whose shape is a property of the host rather than of what the providers happened to
-    publish this minute. Both surfaces pass theirs. Given none, only agents that answered
-    contribute, which is what `limit_lines` reads.
+    **`accounts` decides the rows and their order**, which is `Backend.limit_accounts`: the
+    fixed grid first and rows of named cells after it, each in the order given (DEC-200). So
+    the order never follows a reading, and an account that answered nothing keeps its place and
+    says which silence it is. One whose switch is off has no row (`_has_no_row`).
 
-    A profile the readings do not mention at all is `NO_READING`: nothing was read for it. That
-    is the same answer a reader gives when it looked and found nothing, and it is deliberately
-    not `NOT_REPORTED`, which is a claim about the provider that only the provider's own reader
-    is in a position to make.
+    An account no reading mentions is `NO_READING`: nothing was read for it. That is
+    deliberately not `NOT_REPORTED`, which is a claim only the account's own reader can make.
     """
-    # Keyed by profile, which makes "one reading per profile" the contract where it used to be
-    # "one row per reading". Every registered reader files under a distinct `limits_profile`, so
-    # nothing collides today -- guaranteed by each reader naming the one profile its answer is
-    # labelled with rather than by the set of profiles it serves. (Until 0.41.0 that mattered
-    # most for `claude`/`claude-remote`, one account under two curated ids, which is the case
-    # `limits_profile` was introduced for.) A future reader that forgot to give itself a
-    # distinct one would silently lose a row here rather than drawing a duplicate line, which
-    # is the trade.
-    entries = {str(entry.profile_id): entry for entry in limits}
-    if profiles:
-        # **One row per provider that publishes rate limits at all**, in the profile set's
-        # order. Narrowed here on 2026-09-09, from a row per curated profile, at the owner's
-        # instruction: two of the four providers publish no limits ever and say so with
-        # `NOT_REPORTED`, and `claude-remote` -- retired in 0.41.0 -- had no reading of its own,
-        # being the same account as `claude`. Both produced a permanent line of screen saying
-        # nothing would ever appear there, and in `claude-remote`'s case saying it in the words
-        # that mean *this may resolve*.
-        #
-        # A rule rather than a pair, so nothing has to be re-decided: a provider that starts
-        # publishing limits gets a row the day it does, and one that never will has none. A
-        # provider one Settings switch away from publishing them keeps its row and says so
-        # (`_never_reports`).
-        wanted = [
-            name
-            for name in (str(profile) for profile in profiles)
-            if name not in entries or not _never_reports(entries[name])
-        ]
-        # A reading is never dropped for want of a matching profile. The profile set decides
-        # the grid's *shape*; it does not get to silence an agent that answered -- a host
-        # whose narrowing and whose readers disagree is a wiring question, and hiding a real
-        # figure to keep the table tidy would answer it by lying.
-        wanted += [
-            name
-            for name, entry in entries.items()
-            if (entry.windows or entry.inventory) and name not in wanted
-        ]
-    else:
-        wanted = [
-            name
-            for name, entry in entries.items()
-            if entry.windows or entry.inventory or entry.reports_reset_inventory
-        ]
+    entries = {entry.account: entry for entry in readings}
     rows = []
-    for name in wanted:
-        entry = entries.get(name)
-        windows = entry.windows if entry is not None else ()
-        absence = None if windows else _absence_phrase(entry, name)
+    for setting in sorted(accounts, key=lambda setting: setting.layout is RowLayout.CELLS):
+        entry = entries.get(setting.account)
+        if _has_no_row(entry):
+            continue
+        name = setting.name.lower()
         stale_for = _stale_for(entry.observed_at) if entry is not None else None
+        windows = tuple(
+            LimitWindow(
+                window.label,
+                percent,
+                None if window.resets_at is None else until(window.resets_at),
+                *_pace(window, percent, live=stale_for is None),
+                parts=tuple(
+                    LimitPart(part.label, whole_percent(part.used_percent), part.title)
+                    for part in window.parts
+                ),
+            )
+            for window in (entry.windows if entry is not None else ())
+            for percent in (whole_percent(window.used_percent),)
+        )
+        if setting.layout is RowLayout.CELLS:
+            windows = _placed(windows)
+        figures = entry.figures if entry is not None else ()
+        windows += tuple(_counted(figure) for figure in figures if isinstance(figure, Count))
+        amounts = tuple(_amount(figure) for figure in figures if isinstance(figure, Money))
+        read = bool(windows or amounts)
+        switch = None if read else _switch(entry, setting.spec)
         rows.append(
             LimitRow(
-                profile=name,
-                windows=_placed(
-                    tuple(
-                        LimitWindow(
-                            window.label,
-                            percent,
-                            None if window.resets_at is None else until(window.resets_at),
-                            *_pace(window, percent, live=stale_for is None),
-                            parts=tuple(
-                                LimitPart(part.label, whole_percent(part.used_percent), part.title)
-                                for part in window.parts
-                            ),
-                        )
-                        for window in windows
-                        for percent in (whole_percent(window.used_percent),)
-                    )
-                ),
+                account=str(setting.account),
+                windows=windows,
                 borrowed=entry.stale_source if entry is not None else None,
                 stale_for=stale_for,
-                absence=absence,
+                absence=None if read else _absence_phrase(entry, name, switch),
                 banked=_banked(entry.inventory, entry.reports_reset_inventory) if entry else None,
                 read=age_short(entry.observed_at)
                 if entry is not None and entry.observed_at is not None
                 else None,
+                name=name,
+                switch=switch,
+                layout=setting.layout,
+                nearer=_nearer(setting.layout, windows),
+                amounts=amounts,
+                key=entry.key_label if entry is not None and read else None,
             )
         )
     return tuple(rows)
 
 
-def limit_lines(limits: Iterable[AgentLimits]) -> tuple[str, ...]:
-    """Render each agent's account-wide rate-limit windows, one line per agent that has any.
+def _counted(count: Count) -> LimitWindow:
+    """A count as a window: its share of the limit, and the sentence that says it in full.
 
-    The move the owner asked for on 2026-08-29 is mostly this function existing. The same
-    windows used to render inside `usage_lines`, under a session's context line, where they
-    read as that session's spend — and they never were: both providers that publish a window
-    publish it for the whole plan. Naming the agent is what makes the line true, which is why
-    `AgentLimits` carries a profile at all.
-
-    **An agent with no windows contributes no line rather than an empty one.** `opencode` is
-    permanently in that state, and `cursor-agent` is until the owner switches its read on,
-    and a bare name with nothing after it is
-    noise; a Claude whose borrowed cache went stale is temporarily in it, and a line that said
-    so would be reporting on this project's plumbing rather than on the owner's plan. The
-    surfaces are told the difference by there being nothing to draw.
-
-    Returns strings and nothing else (DEC-043). Whether an empty result means a hidden block,
-    a heading over a sentence, or an untouched pane is a layout question, and each adapter
-    answers it — as each does its own escaping (DEC-014). Built on `limit_rows`, so the one-line
-    form and the laid-out forms cannot disagree about which agents appear or what a percent is.
+    A hundred percent is said of a spent limit alone: 999 of 1,000 has one left to use.
     """
-    lines = []
-    for row in limit_rows(limits):
-        rendered = " · ".join(_window_phrase_of(window) for window in row.windows)
-        borrowed = "" if row.borrowed is None else f" — via {row.borrowed}"
-        dated = "" if row.stale_for is None else f" — as of {row.stale_for} ago"
-        lines.append(f"{row.profile}: {rendered}{borrowed}{dated}")
-    return tuple(lines)
+    percent = whole_percent(100 * count.used / count.limit)
+    return LimitWindow(
+        count.label,
+        percent if count.used == count.limit else min(percent, 99),
+        None if count.resets_at is None else until(count.resets_at),
+        counted=f"{count.used:,} of {count.limit:,} {count.title or count.label}"
+        f" · {count.limit - count.used:,} left",
+    )
 
 
-def _window_phrase_of(window: LimitWindow) -> str:
-    spent = f"{window.name or window.label} {window.percent}%"
-    if window.resets_in is None:
-        return spent
-    return f"{spent} (resets in {window.resets_in})"
+def _amount(money: Money) -> LimitAmount:
+    """Dollars in words. What is left of a total never reads below zero: `full` has what was
+    spent beside it, so a total that is overdrawn is still told."""
+    spent = f"{dollars(money.spent)} spent"
+    if money.total is None:
+        return LimitAmount(money.label, spent, spent, spent)
+    left = f"{dollars(max(0.0, money.total - money.spent))} left"
+    whole = float(money.total).is_integer()
+    text = f"{left} of {f'${money.total:,.0f}' if whole else dollars(money.total)}"
+    return LimitAmount(money.label, text, left, f"{text} · {spent}")
+
+
+def dollars(amount: float) -> str:
+    """`$7.60`, and `$1,234` from a hundred up, where the cents are noise."""
+    return f"${amount:,.2f}" if round(amount, 2) < 100 else f"${amount:,.0f}"
 
 
 def _stale_for(observed_at: datetime | None) -> str | None:
@@ -1651,11 +1803,24 @@ def context_gauge(context: ContextWindow) -> str:
     """
     fraction = context.used_fraction
     if fraction is None:
+        assert context.used_tokens is not None, "a reading with no share has a count"
         return _tokens(context.used_tokens)
     # Rounded up (in `_cells`), so any use at all shows one cell: a session that has taken a
     # turn is not in the same state as one that has not, and a bar that reads empty for both
     # hides the difference the gauge exists to show.
     return f"{_cells(fraction)} {round(fraction * 100)}%"
+
+
+def screen_reading_line(context: ContextWindow | None) -> str | None:
+    """The context a detail must disclose as read off the agent's screen, else None (DEC-107).
+
+    For a detail that draws no context of its own, because the row above it already does: the
+    bar cannot say where its figure came from, and this line does, in the bot's words."""
+    return None if context is None or context.seen_at is None else _context_phrase(context)
+
+
+SCREEN_READING = "read from the screen"
+"""What a detail says of a context the agent drew and never reported (DEC-107), before its age."""
 
 
 def _context_phrase(context: ContextWindow) -> str:
@@ -1670,20 +1835,17 @@ def _context_phrase(context: ContextWindow) -> str:
     third of a narrow terminal wide, and the detail is where a reader goes to check.
 
     Gauge first, then `used / limit`: the bar is what a reader takes in, the counts are what
-    they check it against, and the order follows the reading.
+    they check it against, and the order follows the reading. An agent that states its share alone
+    has the bar alone.
     """
+    seen = "" if context.seen_at is None else f" · {SCREEN_READING} {age(context.seen_at)}"
+    if context.used_tokens is None:
+        return f"{context_gauge(context)}{seen}"
     used = _tokens(context.used_tokens)
     if context.limit_tokens is None or context.used_fraction is None:
         return used
     declared = " declared" if context.limit_declared else ""
-    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}"
-
-
-def _window_phrase(window: UsageWindow) -> str:
-    spent = f"{window.label} {_percent(window.used_percent)}"
-    if window.resets_at is None:
-        return spent
-    return f"{spent} (resets in {until(window.resets_at)})"
+    return f"{context_gauge(context)} · {used} / {_tokens(context.limit_tokens)}{declared}{seen}"
 
 
 def whole_percent(value: float) -> int:
@@ -1696,11 +1858,6 @@ def whole_percent(value: float) -> int:
     away. Two opinions about one number is what DEC-043 forbids, so the number has one.
     """
     return round(value)
-
-
-def _percent(value: float) -> str:
-    """Whole percent, because no decision a reader makes here turns on a tenth of one."""
-    return f"{whole_percent(value)}%"
 
 
 def _tokens(count: int) -> str:
@@ -1783,7 +1940,7 @@ def schedule_lines(
         else:
             state = "next " + fire_words(schedule.next_fire_at, zone, now)
         project = project_name(str(schedule.project_id), projects)
-        facts = f"{schedule.profile_id} · {project} · {when} · {state}"
+        facts = f"{launch_token(str(schedule.profile_id))} · {project} · {when} · {state}"
         first = " ".join(schedule.prompt.split())
         if len(first) > SCHEDULE_PREVIEW_WIDTH:
             first = first[: SCHEDULE_PREVIEW_WIDTH - 1] + "…"

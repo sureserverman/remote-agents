@@ -6,18 +6,21 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
-from remote_agents.adapters.agents.opencode.ollama_usage import OllamaCloudBalanceReader
+from remote_agents.adapters.agents.opencode.permissions import OpenCodeSessionRules
 from remote_agents.adapters.agents.opencode.sessions import (
     OpenCodeCliRunner,
     OpenCodeSessionCatalogue,
 )
 from remote_agents.adapters.agents.opencode.usage import (
+    ModelWindows,
     OpenCodeAccountLimitsReader,
     OpenCodeLimitsSource,
     OpenCodeUsageReader,
 )
 from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.provider_descriptor import (
@@ -97,16 +100,15 @@ def _runtime() -> ProviderRuntime:
 def _usage(
     limits_switch: Callable[[], str] | None, home: Path | None
 ) -> OpenCodeUsageReader | OpenCodeLimitsSource:
-    """The local reader alone, or the owner's opt-in account readers in front of it."""
-    constant = OpenCodeUsageReader()
+    """The local reader alone, or the owner's opt-in account reader in front of it.
+
+    A caller that names no home gets no model windows: the reader would otherwise ask the
+    service of whoever runs it.
+    """
+    constant = OpenCodeUsageReader(windows=None if home is None else ModelWindows(home=home))
     if limits_switch is None:
         return constant
-    return OpenCodeLimitsSource(
-        limits_switch,
-        OpenCodeAccountLimitsReader(home=home),
-        constant,
-        ollama=OllamaCloudBalanceReader(home=home),
-    )
+    return OpenCodeLimitsSource(limits_switch, OpenCodeAccountLimitsReader(home=home), constant)
 
 
 def descriptor(
@@ -136,14 +138,13 @@ def descriptor(
     because four other artifacts describe this vertical as *declaring* the absence and a reader
     who came looking found nothing to read (DEC-009).
 
-    `reserved_keys` is the one non-empty reservation among the four providers, and it is a
-    reading of this agent's own keybinds rather than a policy: OpenCode binds `F2` to
-    `model_cycle_recent` (opencode.ai/docs/keybinds, read 2026-09-13; Shift+F2 cycles the other
-    way and the leader is Ctrl+X). The F-key console binds its function keys as tmux *root*
-    bindings, which take a key from every pane on the socket, so without this declaration an
-    owner pressing F2 at an OpenCode pane would get the console instead of the model switch the
-    agent binds -- and nothing would report it. Only plain `F2` belongs in the set: Shift+F2 is
-    a different tmux key name and the console binds no shifted function key.
+    `reserved_keys` is a reading of this agent's own keybinds rather than a policy: OpenCode
+    binds `F2` to `model_cycle_recent` (opencode.ai/docs/keybinds, read 2026-09-13; Shift+F2
+    cycles the other way and the leader is Ctrl+X). The F-key console binds its function keys as
+    tmux *root* bindings, which take a key from every pane on the socket. This declaration is
+    what lets the prefix followed by F2 reach the model switch (DEC-178); without it nothing
+    would. Only plain `F2` belongs in the set: Shift+F2 is a different tmux key name and the
+    console binds no shifted function key.
     """
     return ProviderDescriptor(
         ProfileId("opencode"),
@@ -157,14 +158,22 @@ def descriptor(
         # colour is only the second signal (DEC-010).
         glyph="🔺",
         name="OpenCode",
+        # No `APPROVE_FOR_ME`: OpenCode has nothing that reviews a request for the owner.
+        permission_presets=(
+            PermissionPreset.ASK,
+            PermissionPreset.FULL_ACCESS,
+            PermissionPreset.PROVIDER_DEFAULT,
+        ),
+        server_permissions=OpenCodeSessionRules(),
         sessions=_sessions,
         usage=_usage(limits_switch, home),
         hooks="opencode",
         runtime=_runtime(),
         activity=HOOK_LICENCE,
+        limits_source=LIMITS_SOURCE,
+        key_store=OpenCodeKeyStore(home if home is not None else Path.home()),
         # tmux's spelling, not Textual's: this set is handed to `tmux bind-key`/`send-keys`,
         # which knows `F2` and not `f2`.
-        limits_source=LIMITS_SOURCE,
         reserved_keys=frozenset({"F2"}),
         # Measured on 1.18.30 and 1.18.32 (`docs/acceptance-2026-09-22-composer-states.md`,
         # captures in `tests/fixtures/panes/opencode/`). The composer is the `┃` box closed by
@@ -219,8 +228,9 @@ def descriptor(
         # no command menu, so the guarded send refuses a text starting with `/` (DEC-099), and
         # OpenCode starts a skill named in plain text: the template names it in plain text.
         adopt_template="run the executing-plans skill with --adopt-handoff {handoff_id}",
-        # Never measured writing a handoff note where asked (BL-119), so not offered.
-        note_rollover=False,
+        # A fresh OpenCode 2.6.4 carried on from the note it was pointed at
+        # (`docs/acceptance-2026-12-21-opencode-note-rollover.md`).
+        note_rollover=True,
         # Measured 2026-12-06 on 1.19.3: it reaches its composer with no login at all. Its
         # shell mode was never measured (`composer.shell` is None), so only the draft is read.
         # `--standalone` since 2.4.5 (measured 2026-12-08): by default the client starts or

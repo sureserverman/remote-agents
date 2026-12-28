@@ -35,10 +35,16 @@ _RESUME_ARGUMENTS = {
     "claude": ("--resume",),
     "codex": ("resume",),
     # Grok Build, once the channel switch points the alias at it: `--resume <uuid>` reopens that
-    # session in its own recorded folder (2.0.13, measured 2026-12-08). Reached only by a
-    # restart resume `GrokConversations.holds` confirmed; no picker offers this profile.
+    # session in its own recorded folder (2.0.13, measured 2026-12-08). Reached by a restart
+    # resume `GrokConversations.holds` confirmed, or by a session its catalogue listed.
     "cursor-agent": ("--resume",),
     "opencode": ("--session",),
+    # From the folder the conversation was held in: from another one Pi asks whether to fork it,
+    # and an id with no file ends it at once (`docs/acceptance-pi-events.md`, 0.85.1).
+    "pi": ("--session",),
+    # From any folder. An id that is not there opens a new, empty conversation
+    # (`docs/acceptance-agy-files.md`, 1.6.3).
+    "agy": ("--conversation",),
 }
 
 
@@ -85,11 +91,17 @@ _READINESS_MARKERS = {
     # Matched on the words alone so a vendor's choice between an ellipsis character and three
     # dots — or a change of the prompt that follows — costs nothing.
     "opencode": "Ask anything",
-    "cursor-agent": "Cursor",
+    "cursor-agent": "Grok Build",
+    # The context figure on the last row, `0.0%/128k`, drawn with the prompt box. Not the version
+    # line, which `quietStartup` hides, and not `0.0%/`, which only a fresh session shows
+    # (`docs/acceptance-pi-screens.md`, 0.85.1).
+    "pi": "%/",
+    # The last row, under the empty box, and never on the trust question or a first-run page
+    # (`docs/acceptance-agy-screens.md`, 1.6.3).
+    "agy": "? for shortcuts",
 }
-#: The banners another program draws where a profile's own draws its readiness marker, and the
-#: fixed variables a profile's launch adds for the programs it may run, are declared by the
-#: profile's vertical (`ProfilePrograms`, BL-154) and read from the declared program table.
+#: The fixed variables a profile's launch adds for the program it declares are the vertical's
+#: (`VerifiedProgram.environment`), read from the declared program table.
 #: The one readiness blocker: claude's *pre-trust* line, spelled here as a readiness fact.
 #:
 #: A readiness blocker is a string whose presence alone **answers** the launch: an agent that
@@ -130,8 +142,8 @@ _PRE_TRUST_SCREENS = {
 #: repos (2026-10-09), and 13 of them returned ready over a pane that then drew the dialog.
 #: 0.75 s is the owner's ruling, about 1.6x the worst gap measured, and was re-measured
 #: against the same drill (`docs/acceptance-2026-10-09-codex-trust-settle.md`). **Launches
-#: only:** a resume has no readiness marker, so its window opens at the first live pane rather
-#: than at a banner, and no resume was measured.
+#: only:** a resume has no readiness marker, so its window opens at the first thing its pane
+#: draws rather than at a banner, and no resume was measured.
 #:
 #: `claude` is 0.0 because ten launches produced **no dialog at all** on this host, which makes
 #: its gap *undefined* rather than zero. The number is a floor chosen in the absence of the
@@ -139,14 +151,18 @@ _PRE_TRUST_SCREENS = {
 #: the dialog is where to re-measure. (The measurement covered `claude-remote` too, which was
 #: the same binary under a second curated id and is retired as of 0.41.0.)
 #:
-#: `cursor-agent` **measured 2026-12-08 on Cursor 2026.12.04**: the first launch after its
-#: one-time `hasShownAgentCommandTip` flag is unset prints `Tip: You can start the Cursor CLI
-#: with \`agent\`...` -- which holds the `Cursor` marker -- 0.155-0.186 s before the trust
-#: dialog (16 bare launches into fresh git repos; `grok_migration/legacy_tip_before_trust_100.txt`)
-#: and 0.22 s once inside the live migration harness, which recorded that launch RUNNING over
-#: the question. Every other launch drew the dialog first (30 of 30). 0.35 s is Codex's rule,
-#: about 1.6x the worst gap. Grok Build, which the alias may run, raised no trust question in
-#: the copy measured, so its gap is unmeasured; the window covers both programs.
+#: `cursor-agent` runs Grok Build, which raised no trust question in the copy measured, so its
+#: gap is unmeasured. 0.35 s is kept from the program the alias ran before (0.22 s measured
+#: 2026-12-08, times about 1.6, Codex's rule): it costs a launch a third of a second, and a
+#: window too short would record a launch RUNNING over a question.
+#:
+#: `pi` asks before it draws its ready sign, 0.23 s after the launch (six launches, 0.85.1,
+#: 2026-12-23), so a launch has no gap. A resume has no ready sign and opens its window at the
+#: first thing drawn, which is the question itself. 0.23 s times about 1.6, Codex's rule.
+#:
+#: `agy` asks before it draws its ready sign too. Its logo comes first: the question followed it by
+#: 0.03-0.11 s in 18 of 22 starts and by 1.00-1.15 s in the other 4 (1.6.3, 2026-12-23, alone and
+#: five at once), and a resume opens its window at that logo. 1.15 s times about 1.6.
 #:
 #: `opencode` is absent rather than zero, because an unmeasured agent and an agent measured at
 #: zero are different things and the `.get` default is where the first belongs.
@@ -154,6 +170,8 @@ _TRUST_SETTLE_SECONDS = {
     "claude": 0.0,
     "codex": 0.75,
     "cursor-agent": 0.35,
+    "pi": 0.4,
+    "agy": 1.8,
 }
 
 #: What each agent draws only after its shared daemon has answered, for an agent whose daemon a
@@ -243,9 +261,8 @@ def build_launch_profile(
     """Resolve a reviewed definition into a fixed tmux profile for one opaque session.
 
     `remote_control` selects between the definition's two curated argvs. An agent with no
-    reviewed variant **ignores** it rather than refusing: the answer comes from one host-wide
-    setting read once per launch, not per agent, so launching codex while the Claude row reads
-    *on* is the ordinary case and not an error to report to the owner.
+    reviewed variant **ignores** it rather than refusing: the answer comes from that agent's own
+    stored default, read at each launch, and an agent with no variant has none to read.
     """
     if not executable.is_absolute():
         raise ValueError("profile executable must be absolute")
@@ -276,7 +293,6 @@ def build_launch_profile(
         _PRE_TRUST_SCREENS.get(str(definition.profile_id), ()),
         _TRUST_SETTLE_SECONDS.get(str(definition.profile_id), 0.0),
         _HANDSHAKE_MARKERS.get(str(definition.profile_id)),
-        declared_programs().other_banners(definition.profile_id),
     )
 
 
@@ -418,7 +434,7 @@ def build_resume_profile(
     arguments = _RESUME_ARGUMENTS.get(str(definition.profile_id))
     if arguments is None:
         raise ProfileError("profile has no qualified selected-resume command")
-    argv = (str(executable), *arguments, source_id.value)
+    argv = (str(executable), *definition.launch_argv[1:], *arguments, source_id.value)
     argv, environment = private_session_launch(
         definition.profile_id,
         version,

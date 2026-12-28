@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from remote_agents.ports.agent_activity import (
+    FEED_ONLY,
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
@@ -33,6 +34,10 @@ _OVERFETCH = 8
 #: point — there genuinely are not that many readable observations within reach.
 _MAXIMUM_SCAN = 500
 
+#: What a query passes over when it asks for a session's newest news.
+FEED_ONLY_VALUES = tuple(sorted(kind.value for kind in FEED_ONLY))
+FEED_ONLY_MARKS = ",".join("?" * len(FEED_ONLY_VALUES))
+
 
 class SQLiteActivityStore:
     """Append observations and read the newest few; nothing here is ever updated."""
@@ -46,9 +51,9 @@ class SQLiteActivityStore:
                 """
                 INSERT INTO agent_activity(
                     session_id, kind, detail, confidence, observed_at, ask,
-                    limit_window, limit_resets_at
+                    limit_window, limit_resets_at, exact
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     activity.session_id,
@@ -69,6 +74,9 @@ class SQLiteActivityStore:
                     # A provider's window label and instant, never its words (migration 15).
                     None if activity.limit is None else activity.limit.window,
                     _stored_instant(None if activity.limit is None else activity.limit.resets_at),
+                    # NULL is "no claim": an agent not filed by thread, or a row from before
+                    # migration 30. Only a boolean the hook wrote is stored (BL-169).
+                    None if activity.exact is None else int(activity.exact),
                 ),
             )
 
@@ -101,7 +109,7 @@ class SQLiteActivityStore:
                 rows = self._connection.execute(
                     """
                     SELECT activity_id, session_id, kind, detail, confidence, observed_at, ask,
-                        limit_window, limit_resets_at
+                        limit_window, limit_resets_at, exact
                     FROM agent_activity ORDER BY activity_id DESC LIMIT ?
                     """,
                     (batch,),
@@ -110,7 +118,7 @@ class SQLiteActivityStore:
                 rows = self._connection.execute(
                     """
                     SELECT activity_id, session_id, kind, detail, confidence, observed_at, ask,
-                        limit_window, limit_resets_at
+                        limit_window, limit_resets_at, exact
                     FROM agent_activity WHERE activity_id < ?
                     ORDER BY activity_id DESC LIMIT ?
                     """,
@@ -137,6 +145,9 @@ class SQLiteActivityStore:
                             # about.
                             row[6],
                             limit=_limit(ActivityKind(row[2]), row[7], row[8]),
+                            # NULL reads as not exact: an old row or an agent not filed by
+                            # thread carries no claim about whose thread this turn was.
+                            exact=_exact_flag(row[9]),
                         )
                     )
                 except ValueError:
@@ -152,15 +163,21 @@ class SQLiteActivityStore:
         A row in a vocabulary this build no longer speaks also answers `None`: it says nothing
         about what the session is doing now.
         """
+        report = await self.newest(session_id)
+        return None if report is None else report[0]
+
+    async def newest(self, session_id: str) -> tuple[ActivityKind, int] | None:
+        """`newest_kind` with the row's own id, which a later row's exceeds. A `FEED_ONLY` row
+        is passed over: it is no word on what the session is doing."""
         row = self._connection.execute(
-            "SELECT kind FROM agent_activity WHERE session_id = ?"
-            " ORDER BY activity_id DESC LIMIT 1",
-            (session_id,),
+            "SELECT kind, activity_id FROM agent_activity WHERE session_id = ?"
+            f" AND kind NOT IN ({FEED_ONLY_MARKS}) ORDER BY activity_id DESC LIMIT 1",
+            (session_id, *FEED_ONLY_VALUES),
         ).fetchone()
         if row is None:
             return None
         try:
-            return ActivityKind(row[0])
+            return ActivityKind(row[0]), row[1]
         except ValueError:
             return None
 
@@ -199,12 +216,16 @@ class SQLiteActivityStore:
 
         A note rollover's adoption (BL-119): the successor finished the turn its first message
         began. Only `REPORTED` `COMPLETED` rows count -- the record's own meaning (DEC-143), never
-        this service's guess. Compared as instants, not as text: the stored form drops a zero
+        this service's guess. For an agent whose hooks are filed by thread, only an exact turn
+        counts (BL-169): one the folder-and-time fallback placed here is not the session's own.
+        A row with no claim (`exact` NULL: another agent, or a row from before migration 30)
+        counts as before. Compared as instants, not as text: the stored form drops a zero
         microsecond part. The newest rows are the ones after a typing, so a bounded few are read.
         """
         rows = self._connection.execute(
             "SELECT observed_at FROM agent_activity WHERE session_id = ? AND kind = ?"
-            " AND confidence = ? ORDER BY activity_id DESC LIMIT 20",
+            " AND confidence = ? AND (exact IS NULL OR exact = 1)"
+            " ORDER BY activity_id DESC LIMIT 20",
             (session_id, ActivityKind.COMPLETED.value, ActivityConfidence.REPORTED.value),
         ).fetchall()
         for (observed_at,) in rows:
@@ -247,6 +268,11 @@ class SQLiteActivityStore:
 def _instant(value: str) -> datetime:
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _exact_flag(value: object) -> bool | None:
+    """NULL is no claim: not exact, and a finished turn that counts as before (BL-169)."""
+    return None if value is None else bool(value)
 
 
 def _stored_instant(value: datetime | None) -> str | None:

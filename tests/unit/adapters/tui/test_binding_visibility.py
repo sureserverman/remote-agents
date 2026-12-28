@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 from console_selection import SelectionConsole
+from keyed_accounts import KeyedAccount
 from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static
 from tui_feedback import announcements
@@ -149,13 +150,15 @@ class _Conversations:
 
 def _context(*, conversations: bool = True) -> TuiContext:
     return TuiContext(
-        backend=backend_for(
-            sessions=_Launcher(),  # type: ignore[arg-type]
-            projects=_Creator(),  # type: ignore[arg-type]
-            refresh_catalogue=lambda: (_PROJECT,),
-            catalogue=(_PROJECT,),
-            capture=lambda _session_id: _captured(),
-            conversations=_Conversations() if conversations else None,  # type: ignore[arg-type]
+        backend=KeyedAccount().on(
+            backend_for(
+                sessions=_Launcher(),  # type: ignore[arg-type]
+                projects=_Creator(),  # type: ignore[arg-type]
+                refresh_catalogue=lambda: (_PROJECT,),
+                catalogue=(_PROJECT,),
+                capture=lambda _session_id: _captured(),
+                conversations=_Conversations() if conversations else None,  # type: ignore[arg-type]
+            )
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -180,6 +183,7 @@ def _footer_keys(app: RemoteAgentsTui) -> set[str]:
 # for the same reason: a screen that cannot be built without the state it renders is the point.
 def _arrangements():
     from remote_agents.adapters.tui.screens import (
+        AccountKeyScreen,
         AreasScreen,
         DashboardScreen,
         FeedScreen,
@@ -190,14 +194,11 @@ def _arrangements():
         NameScreen,
         PermissionsScreen,
         ProfilesScreen,
-        ProjectChooserScreen,
         ProjectReviewScreen,
+        ProjectSessionsScreen,
         ProjectsPaneScreen,
         QueueReplaceScreen,
         RenameScreen,
-        ResumeConversationsScreen,
-        ResumeProfilesScreen,
-        ResumeProjectsScreen,
         ScheduleScreen,
         SchedulesScreen,
         SessionDetailScreen,
@@ -206,13 +207,6 @@ def _arrangements():
         SessionsScreen,
         SettingsScreen,
     )
-
-    capable = (
-        ProfileResumeCapability(
-            ProfileId("claude"), catalogue_available=True, selected_resume_available=True
-        ),
-    )
-    page = ConversationCataloguePage((_summary(),), 1, 1)
 
     async def save_permission(_value) -> None:
         pass
@@ -223,7 +217,7 @@ def _arrangements():
         DashboardScreen: None,  # the resting position, already on the stack
         ProfilesScreen: ProfilesScreen,
         LaunchModeScreen: LaunchModeScreen,
-        ProjectChooserScreen: lambda: ProjectChooserScreen(_PROJECT),
+        ProjectSessionsScreen: lambda: ProjectSessionsScreen(_PROJECT),
         ScheduleScreen: lambda: ScheduleScreen(_PROJECT, "claude"),
         SchedulesScreen: lambda: SchedulesScreen(_PROJECT),
         AreasScreen: AreasScreen,
@@ -248,10 +242,8 @@ def _arrangements():
         # file or a daemon outside this process -- so it is also the newest case the Refresh
         # sweep has to get right.
         SettingsScreen: SettingsScreen,
+        AccountKeyScreen: lambda: AccountKeyScreen(KeyedAccount().account),
         PermissionsScreen: lambda: PermissionsScreen(None, save_permission, allow_inherit=True),
-        ResumeProjectsScreen: ResumeProjectsScreen,
-        ResumeProfilesScreen: lambda: ResumeProfilesScreen(_PROJECT, capable),
-        ResumeConversationsScreen: lambda: ResumeConversationsScreen(_PROJECT, "claude", page),
         ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     }
 
@@ -275,6 +267,10 @@ async def _arrange(app: RemoteAgentsTui, pilot, screen_type: type[Screen]) -> No
         return
     await app.push_screen(build())
     await pilot.pause()
+    if screen_type.__name__ == "AccountKeyScreen":
+        # It opens on a list, and has something to lose once its field is open.
+        await app.screen.choose("enter")
+        await pilot.pause()
 
 
 @pytest.mark.parametrize("screen_type", ALL_SCREENS, ids=lambda c: c.__name__)
@@ -342,9 +338,6 @@ async def test_the_footer_offers_the_reorder_key_exactly_where_the_action_exists
     hand-maintained list, so a position that inherits `ProjectsScreen` tomorrow is covered on
     the same commit. Raised as an overclaim by this stage's goal evaluator, which was right.
 
-    `ResumeProjectsScreen` draws the same catalogue and takes whatever order is in force
-    without offering the switch: one place chooses, everything that renders the catalogue
-    follows.
     """
     app = RemoteAgentsTui(_context())
     async with app.run_test(size=(100, 30)) as pilot:
@@ -576,12 +569,14 @@ async def test_a_flow_jump_still_works_when_the_entry_is_a_filter(flow: str) -> 
         assert entry.value == "exist"
         assert app.screen.position == "DASHBOARD"
 
+        assert app.check_action(flow, ()) is True, (
+            f"{flow} was refused on the project filter, where the text is disposable"
+        )
         await app.run_action(flow)
         await pilot.pause()
 
-        assert app.screen.position != "DASHBOARD", (
-            f"{flow} was refused on the project filter, where the text is disposable"
-        )
+        # Resume leads to the projects, which is where this already stands.
+        assert (app.screen.position == "DASHBOARD") is (flow == "resume")
 
 
 @pytest.mark.parametrize("flow", _FLOW_JUMP_ACTIONS)
@@ -706,6 +701,8 @@ _PROTECTS_WORK = {
     # Types the message that replaces a queued one; the same kind of work, for the same reason.
     "QueueReplaceScreen",
     "ProjectReviewScreen",
+    # Takes an account's key, which the owner may have nowhere else to hand.
+    "AccountKeyScreen",
     # Gathers a typed time and the message to send, carried to a review step (DEC-114).
     "ScheduleScreen",
 }
@@ -798,7 +795,7 @@ async def test_a_flow_jump_at_the_agent_list_leaves_and_the_cost_is_one_reselect
         )
 
         # And the leg a Tier-2 review asked for: walk the recovery to its end rather than
-        # stopping at "the list is still there". `ProjectsScreen.choose` builds a *fresh*
+        # stopping at "the list is still there". `New session` builds a *fresh*
         # `LaunchSelection` rather than patching the old one, so nothing from the abandoned
         # pass can survive into the new one — provable from the source, and now demonstrated
         # on the field that still exists to carry it.

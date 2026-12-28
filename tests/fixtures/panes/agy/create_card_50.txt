@@ -1,0 +1,40 @@
+
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someonexx@example.com (Antigravity Starter Quota
+  Gemini Helium (High)
+  /tmp/a-throwaway-folder/of-one-drill/for-agy/x/p
+
+───────────────────────────────────────────────
+> Use your file tool to create the file made2.txt
+  holding the word two
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are
+     now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Edited 1 file (made2.txt) (ctrl+o to expand)
+
+Create file
+──────────────────────────────────────────────────
+
+/tmp/a-throwaway-folder/of-one-drill/for-agy/x/pro
+  1  +  two
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel         ⚑ 1 needs you · alt+[ agents
+
+
+
+
+

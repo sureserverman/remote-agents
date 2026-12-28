@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from backends import backend_for
+from fake_tmux import FakeTerminal
 from tui_filter import settle_filter
 from tui_positions import position
 
@@ -14,7 +15,6 @@ from remote_agents.adapters.projects.registry_writer import RegistryProjectRecor
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-from remote_agents.adapters.tmux.fake import FakeTerminal
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.application.profiles import ProfileAvailability
@@ -91,7 +91,7 @@ async def test_the_terminal_creates_picks_and_launches_one_project(
             for character in "brand-new":
                 await pilot.press(character)
             await settle_filter(pilot)
-            # Filter -> rows -> project -> chooser (resting on Launch) -> the agent list,
+            # Filter -> rows -> project -> its sessions (resting on New session) -> the agent list,
             # which is the commit position: choosing an agent here *is* the launch.
             await pilot.press("enter")
             await pilot.pause()

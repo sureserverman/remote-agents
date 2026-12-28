@@ -1,0 +1,13 @@
+{
+  "event": {
+    "type": "ui_prompt_start",
+    "reason": "ui_prompt",
+    "kind": "select",
+    "title": "Pick one"
+  },
+  "context": {
+    "session_id": "01a2a331-7a70-73bc-823f-1c5421a4f697",
+    "mode": "tui",
+    "idle": true
+  }
+}

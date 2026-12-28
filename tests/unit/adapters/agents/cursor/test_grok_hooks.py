@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents import registry
+from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
 from remote_agents.bootstrap import main
 
 
@@ -176,26 +177,22 @@ def test_a_grouped_providers_own_entry_with_a_hand_added_timeout_is_still_ours(t
     assert "agent-event" not in path.read_text()
 
 
-def test_grok_install_and_removal_preserve_claude_and_keep_legacy_cursor_working(tmp_path):
-    """A home holding Claude, flat Cursor and a foreign Grok hook keeps all three byte for byte."""
-    import shlex
-    import subprocess
-
+def test_grok_install_and_removal_preserve_claude_and_a_foreign_grok_hook(tmp_path):
+    """A home holding Claude's hooks and a foreign Grok hook keeps both byte for byte."""
     home = tmp_path / "home with spaces"
     paths = {
         p: registry.default_settings_path(home, provider=p, environment={})
-        for p in ("claude", "cursor", "grok")
+        for p in ("claude", "grok")
     }
-    for provider in ("claude", "cursor"):
-        paths[provider].parent.mkdir(parents=True, exist_ok=True)
-        registry.install_agent_hooks(paths[provider], provider=provider)
+    paths["claude"].parent.mkdir(parents=True, exist_ok=True)
+    registry.install_agent_hooks(paths["claude"], provider="claude")
     foreign = paths["grok"].parent / "owner.json"
     foreign.parent.mkdir(parents=True)
     foreign.write_text('{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}')
-    paths["cursor"].chmod(0o640)
+    paths["claude"].chmod(0o640)
 
     def kept():
-        files = (paths["claude"], paths["cursor"], foreign)
+        files = (paths["claude"], foreign)
         return [(f.read_bytes(), stat.S_IMODE(f.stat().st_mode)) for f in files]
 
     before = kept()
@@ -208,18 +205,6 @@ def test_grok_install_and_removal_preserve_claude_and_keep_legacy_cursor_working
         registry.remove_agent_hooks(paths["grok"], provider="grok")
     assert registry.grok_hook_state(paths["grok"]) == "missing"
     assert kept() == before
-    # Legacy still works: the flat Cursor entry, run as written, records a completed stop.
-    spool = tmp_path / "activity"
-    [entry] = json.loads(paths["cursor"].read_text())["hooks"]["stop"]
-    result = subprocess.run(
-        [*shlex.split(entry["command"]), "--activity-dir", str(spool)],
-        input=b'{"hook_event_name":"stop","status":"completed","conversation_id":"c"}',
-        capture_output=True,
-        env={**os.environ, "REMOTE_AGENTS_SESSION_ID": "legacy-root"},
-        timeout=5,
-    )
-    assert result.returncode == 0, result.stderr
-    assert [json.loads(p.read_text())["kind"] for p in spool.glob("*.json")] == ["completed"]
 
 
 def test_the_installed_grok_hook_sends_every_event_its_licence_reads(tmp_path):
@@ -234,3 +219,23 @@ def test_the_installed_grok_hook_sends_every_event_its_licence_reads(tmp_path):
     del installed["UserPromptSubmit"]
     path.write_text(json.dumps({"hooks": installed}))
     assert registry.grok_hook_state(path) == "unusable"
+
+
+_EVENTS = {
+    "SessionStart",
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "StopCancelled",
+    "Notification",
+}
+
+
+def test_every_installed_event_is_licensed_and_remove_takes_all_of_them(tmp_path):
+    """An installed event with no licence would run a hook on every turn and record nothing."""
+    (tmp_path / ".grok").mkdir()
+    path = registry.default_settings_path(tmp_path, provider="grok", environment={})
+    registry.install_agent_hooks(path, provider="grok")
+    assert set(json.loads(path.read_text())["hooks"]) == _EVENTS == set(HOOK_LICENCE.events)
+    registry.remove_agent_hooks(path, provider="grok")
+    assert not path.exists() or not json.loads(path.read_text()).get("hooks")

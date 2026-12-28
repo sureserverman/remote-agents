@@ -561,8 +561,8 @@ def test_the_function_key_script_is_byte_stable_across_builds() -> None:
     rebuild a diff, and makes a byte comparison useless as a way of asking whether the installed
     bindings are the ones this version emits.
 
-    **Driven with two providers reserving one key, which today's registry does not have.** The
-    first version of this test used the real table, where only OpenCode reserves F2 — so the
+    **Driven with two providers reserving one key, whatever the registry holds.** The first
+    version of this test used the real table when only OpenCode reserved F2 — so the
     script had one name in it, every ordering produced the same string, and dropping the `sorted`
     left the test green. A test that cannot fail is worse than no test, so the population here is
     the one where order is observable rather than the one that happens to ship.

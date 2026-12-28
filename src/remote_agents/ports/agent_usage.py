@@ -42,7 +42,10 @@ class ContextWindow:
     from a model name, which would be wrong the first time the owner switched models.
     """
 
-    used_tokens: int
+    used_tokens: int | None
+    """The count in use, or None for an agent that states its share alone (Antigravity draws
+    `ctx 5%` and no count): then `reported_percent` is set, and no count is made up from it."""
+
     limit_tokens: int | None = None
     limit_declared: bool = False
     """Whether the ceiling was *stated* by the owner rather than published by the provider.
@@ -67,8 +70,18 @@ class ContextWindow:
     it, rather than a re-division of tokens derived from it.
     """
 
+    seen_at: datetime | None = None
+    """When this was read off the agent's own screen, or `None` for a figure it wrote down.
+
+    A screen reading is inferred (DEC-107): the agent drew the figures and never reported them,
+    and a screen that stops drawing them leaves the last ones standing. So it carries the moment
+    it was seen, and presentation says both.
+    """
+
     def __post_init__(self) -> None:
-        if self.used_tokens < 0:
+        if self.used_tokens is None and self.reported_percent is None:
+            raise ValueError("a context reading states a count, a share, or both")
+        if self.used_tokens is not None and self.used_tokens < 0:
             raise ValueError("a context window cannot have used negative tokens")
         if self.limit_tokens is not None and self.limit_tokens < 1:
             raise ValueError("a context limit must be positive when it is known")
@@ -85,7 +98,9 @@ class ContextWindow:
         """The share of the window in use, or None when the ceiling is not known."""
         if self.reported_percent is not None:
             return self.reported_percent / 100
-        return None if self.limit_tokens is None else self.used_tokens / self.limit_tokens
+        if self.limit_tokens is None or self.used_tokens is None:
+            return None
+        return self.used_tokens / self.limit_tokens
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +188,12 @@ class AgentUsage:
     moment it was asked for must not be shown as though the service had just measured it.
     """
 
+    awaits_screen: bool = False
+    """The agent draws its figures on its screen, and none has been seen for this conversation.
+
+    Not `None`, which says no conversation was matched, and not an empty answer, which says the
+    agent publishes nothing: the figures come with a screen that draws them."""
+
     @property
     def is_empty(self) -> bool:
         """Whether this carries nothing worth rendering a line for."""
@@ -231,6 +252,12 @@ class LimitsNote(Enum):
     OFF = "off"
     """The read is one the owner has to switch on, and the switch is off. Beside
     `NOT_REPORTED` it separates "nothing to read without your say" from "nothing, ever"."""
+
+    NO_KEY = "no_key"
+    """No place the account's key may be kept holds one, so nothing was asked (DEC-200)."""
+
+    KEY_REFUSED = "key_refused"
+    """The provider refused the account's key. `AccountLimits.key_label` says where it is kept."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +344,9 @@ class AgentLimits:
     would take out the pane of a host whose provider merely changed its file format.
     """
 
+    login: str | None = None
+    """Whose login `LimitsNote.SIGN_IN` means, where it is not the agent's own account."""
+
     stale_source: str | None = None
     """Where these came from when they did not come from the provider's own accounting.
 
@@ -333,6 +363,10 @@ class AgentLimits:
 
     note: LimitsNote | None = None
     """What would mend `absence`, or `None` when the reader has nothing to add."""
+
+    setting: str | None = None
+    """The value of the provider's limits switch this answer was read under, where the reader
+    is not on the switch's default; the row lists the others when the switch could fill it."""
 
     live: bool = False
     """Whether a rule may treat these figures as measured at `observed_at`.

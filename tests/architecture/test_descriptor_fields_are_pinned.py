@@ -94,9 +94,38 @@ import typing
 #: (Task 1.1, BL-154), which grew the capability half: `programs` declares the programs a
 #: profile's alias may run when it runs more than one, so shared code stops naming
 #: `cursor-agent` and Grok. A real `None`: a profile whose alias runs one program.
+#: It did not move on 2026-12-22 (`2026-12-21-project-first-and-parity-sub-03-leftovers-plan.md`
+#: Task 1.2): `programs` became `program`, the one program a pane must be verified to run.
+#: It moved 24 -> 25 on 2026-12-22 by the plan
+#: `2026-12-21-project-first-and-parity-sub-05-grok-parity-plan.md` (Task 2.2), which grew the
+#: capability half: `context_screen` reads a session's context off the pane of an agent that
+#: draws the figures and writes them nowhere this project reads. A real `None`: an agent with
+#: files of its own is never captured for them.
+#: It moved 25 -> 27 on 2026-12-22 by the plan
+#: `2026-12-21-project-first-and-parity-sub-06-agent-controls-plan.md` (Task 1.1), which grew the
+#: capability half: `launch_permissions` is the argument each preset becomes at launch. A real
+#: `None`: Codex takes its preset on its daemon, after launch (`thread_permissions`), and OpenCode
+#: on its server, before its pane (`server_permissions`, Task 1.3, the 27th).
+#: It moved 27 -> 28 on 2026-12-22 by the same plan (Task 2.1): `turn_interrupt` is how a running
+#: turn is ended with its session kept. A real `None`: OpenCode's `runtime` control does it.
+#: It moved 28 -> 29 on 2026-12-23 by the plan
+#: `2026-12-21-project-first-and-parity-sub-07-bot-answers-plan.md` (Task 2.1), which grew the
+#: capability half: `ask_answers` reads and answers an agent's permission asks from outside its
+#: pane. A real `None`: OpenCode's `runtime` control does it.
+#: It moved 29 -> 30 on 2026-12-23 by the plan `2026-12-23-pi-and-antigravity-sub-01-pi-plan.md`
+#: (Stage 3 gate), which grew the flags: `marks_unreported` says whether a row tells the owner that
+#: none of our hooks are in the agent's settings. Pi's does, and no other agent's yet.
+#: It moved 31 -> 32 on 2026-12-26 by the plan
+#: `2026-12-26-settings-and-limits-redesign-sub-02-limit-accounts-plan.md` (Task 3.2), which grew
+#: the capability half: `key_store` reads one provider's key from the agent's own login store, for
+#: the accounts the composition hands it to. A real `None`: an agent whose store holds no such key.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
+    "launch_permissions",
+    "server_permissions",
+    "turn_interrupt",
+    "ask_answers",
     "sessions",
     "usage",
     "hooks",
@@ -105,6 +134,7 @@ _CAPABILITY_FIELDS = (
     "trust_dialog",
     "composer",
     "limit_screen",
+    "context_screen",
     "adopt_template",
     "thread_permissions",
     "daemon",
@@ -113,11 +143,15 @@ _CAPABILITY_FIELDS = (
     "confirm_resume",
     "runtime",
     "limits_source",
+    "key_store",
     "remote_control_default",
-    "programs",
+    "program",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
-_FLAG_FIELDS = ("note_rollover",)
+_FLAG_FIELDS = ("note_rollover", "marks_unreported")
+#: `limits_layout` answers for an agent that says nothing (the fixed grid), and `None` is another
+#: answer: an agent that publishes no account limits has no row to lay out (DEC-200).
+_DEFAULTED_FIELDS = ("limits_layout",)
 
 
 def _descriptor_fields() -> tuple[str, ...]:
@@ -138,6 +172,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         + len(_CAPABILITY_FIELDS)
         + len(_RESERVATION_FIELDS)
         + len(_FLAG_FIELDS)
+        + len(_DEFAULTED_FIELDS)
     )
     assert len(fields) == expected, (
         f"`ProviderDescriptor` now declares {len(fields)} fields, not {expected}. That may "
@@ -150,7 +185,7 @@ def test_the_descriptor_field_set_is_read_from_the_dataclass() -> None:
         "required field declared after a defaulted one is a dataclass the interpreter refuses"
     )
     assert set(fields[len(_IDENTITY_FIELDS) :]) == set(
-        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS
+        _CAPABILITY_FIELDS + _RESERVATION_FIELDS + _FLAG_FIELDS + _DEFAULTED_FIELDS
     )
 
 

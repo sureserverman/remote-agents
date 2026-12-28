@@ -27,7 +27,7 @@ What this file pins, in the order the owner meets it:
   that refuses a repeat: a reused key would make the second press unretryable, which is the
   cost `HostRemoteControlService.set_state` documents burning on a failed attempt.
 * **Every direction word on screen comes from `application/`.** Asserted against
-  `HOST_REMOTE_CONTROL_LABELS` and `HOST_REMOTE_CONTROL_TITLE` rather than against string
+  `HOST_REMOTE_CONTROL_LABELS` and `HostRemoteControlSpec.title` rather than against string
   literals, so a surface that re-spelled either would fail here rather than drift quietly
   (DEC-007's reason for the shared table).
 """
@@ -40,11 +40,14 @@ from datetime import UTC, datetime
 
 import pytest
 import segno
+import settings_page
 from backends import (
+    CODEX_HOST,
     FakeHostPairingService,
     FakeHostRemoteControl,
     SessionUseCaseDouble,
     backend_for,
+    codex_host,
     declared_remote_defaults,
     fake_pairing_reading,
 )
@@ -57,6 +60,7 @@ from tui_feedback import status as _status
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens import settings as settings_screen
 from remote_agents.adapters.tui.screens.confirm import (
     ALL_CONFIRMS,
     ConfirmScreen,
@@ -74,9 +78,7 @@ from remote_agents.adapters.tui.screens.dashboard import (
 )
 from remote_agents.application import host_remote_control as host_remote_control_module
 from remote_agents.application.host_remote_control import (
-    HOST_DIRECTION_CAUTIONS,
     HOST_REMOTE_CONTROL_LABELS,
-    HOST_REMOTE_CONTROL_TITLE,
     OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
@@ -151,7 +153,7 @@ def _context(host_remote_control: object | None = None) -> TuiContext:
             projects=object(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_PROJECT,),
             catalogue=(_PROJECT,),
-            host_remote_control=host_remote_control,
+            host_remote_controls=codex_host(host_remote_control),
         ),
         profiles=(ProfileAvailability("claude", True),),
         attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
@@ -165,14 +167,14 @@ def _header_words(app: RemoteAgentsTui) -> dict[str, str]:
     first where the line is too narrow for it, so it is found by the providers, not the title.
     """
     text = _status(app)
-    match = re.search(r"(?:Remote Control\s+)?claude (.+?) · codex (.+?)\s*$", text)
+    match = re.search(r"(?:Remote Control\s+)?(?:claude (.+?) · )?codex (.+?)\s*$", text)
     assert match, f"no Remote Control words in the header: {text!r}"
     return {"claude": match.group(1), "codex": match.group(2)}
 
 
 def _host_row(app: RemoteAgentsTui) -> str:
     """The host reading as the dashboard header drew it, in the line's own wording."""
-    return f"{HOST_REMOTE_CONTROL_TITLE} · {_header_words(app)['codex']}"
+    return f"{CODEX_HOST.title} · {_header_words(app)['codex']}"
 
 
 def _limit_pane_lines(app: RemoteAgentsTui) -> list[str]:
@@ -185,23 +187,24 @@ def _limit_pane_lines(app: RemoteAgentsTui) -> list[str]:
 
 def test_the_line_names_the_fact_from_the_application_s_own_title() -> None:
     line = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None),
+        CODEX_HOST.title,
     )
-    assert line.startswith(HOST_REMOTE_CONTROL_TITLE)
-    assert line == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+    assert line.startswith(CODEX_HOST.title)
+    assert line == f"{CODEX_HOST.title} · off"
 
 
 def test_an_absent_capability_renders_unavailable_rather_than_nothing() -> None:
     """DEC-009/DEC-061: a declared absence is a reading, and the pane states it."""
-    assert host_remote_control_line(None) == f"{HOST_REMOTE_CONTROL_TITLE} · unavailable"
+    assert host_remote_control_line(None, CODEX_HOST.title) == f"{CODEX_HOST.title} · unavailable"
 
 
 @pytest.mark.parametrize("connection", list(HostConnection), ids=lambda c: c.value)
 def test_every_connection_renders_a_line_that_says_something(connection: HostConnection) -> None:
     status = HostRemoteControlStatus.observed(connection, server_name=None)
-    line = host_remote_control_line(status)
-    assert line.startswith(f"{HOST_REMOTE_CONTROL_TITLE} · ")
-    assert line.removeprefix(f"{HOST_REMOTE_CONTROL_TITLE} · ").strip()
+    line = host_remote_control_line(status, CODEX_HOST.title)
+    assert line.startswith(f"{CODEX_HOST.title} · ")
+    assert line.removeprefix(f"{CODEX_HOST.title} · ").strip()
 
 
 def test_no_two_connections_render_alike() -> None:
@@ -214,7 +217,7 @@ def test_no_two_connections_render_alike() -> None:
     """
     rendered = {
         connection: host_remote_control_line(
-            HostRemoteControlStatus.observed(connection, server_name=None)
+            HostRemoteControlStatus.observed(connection, server_name=None), CODEX_HOST.title
         )
         for connection in HostConnection
     }
@@ -232,10 +235,12 @@ def test_a_stopped_daemon_is_not_reported_as_off() -> None:
     on by not acting.
     """
     absent = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DAEMON_ABSENT, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DAEMON_ABSENT, server_name=None),
+        CODEX_HOST.title,
     )
     off = host_remote_control_line(
-        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None)
+        HostRemoteControlStatus.observed(HostConnection.DISABLED, server_name=None),
+        CODEX_HOST.title,
     )
     assert absent != off
     assert not absent.endswith("· off")
@@ -246,7 +251,7 @@ async def test_the_dashboard_header_draws_the_line() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         assert isinstance(app.screen, DashboardScreen)
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · off"
+        assert _host_row(app) == f"{CODEX_HOST.title} · off"
 
 
 async def test_the_console_limits_pane_no_longer_draws_the_line() -> None:
@@ -258,11 +263,11 @@ async def test_the_console_limits_pane_no_longer_draws_the_line() -> None:
         assert not any("Remote Control" in line for line in _limit_pane_lines(app))
 
 
-async def test_a_host_with_no_toggle_wired_still_draws_the_line() -> None:
+async def test_a_host_that_declares_no_switch_draws_no_word_for_one() -> None:
     app = RemoteAgentsTui(_context(None))
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert _host_row(app) == f"{HOST_REMOTE_CONTROL_TITLE} · unavailable"
+        assert _status(app).strip() == "● 1 running"
 
 
 async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
@@ -293,13 +298,18 @@ async def test_the_header_is_redrawn_by_the_reload_the_timer_drives() -> None:
 # suspended screen is waiting for the thing under test to stop being true.
 #
 # The behavioural cases therefore drive the Settings Codex row's press,
-# `confirm_codex_remote_control`, as a task of the test's own, exactly as
+# `press_host_remote_control`, as a task of the test's own, exactly as
 # `test_tui_force_stop.py`'s `_open_the_confirm` does, and answer any chooser with keys. The
 # dashboard's `h` key no longer acts (DEC-169): it opens Settings on that row, which says what
 # each direction costs before the press. A task of the test's own runs on the test's task, so
 # it cannot observe which pump a real keypress arrives on, which is precisely the seam DEC-068
 # was written about. `test_the_real_key_leaves_the_surface_answering` is what covers that, by
 # pressing the real key and requiring the app to still answer.
+
+
+def _shown(app: RemoteAgentsTui, kind: type) -> bool:
+    """Whether a `kind` is on top and drawn. A screen is on the stack before its widgets exist."""
+    return isinstance(app.screen, kind) and app.screen.is_mounted
 
 
 async def _until(condition, *, timeout: float = 5.0, why: str = "") -> None:
@@ -322,7 +332,7 @@ async def _asking(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
         await _settle(app, pilot)
     screen = app.screen
     assert isinstance(screen, SettingsScreen)
-    task = asyncio.create_task(screen.confirm_codex_remote_control())
+    task = asyncio.create_task(screen.press_host_remote_control(ProfileId("codex")))
     await pilot.pause()
     return task
 
@@ -391,8 +401,7 @@ async def test_one_press_acts_in_the_one_open_direction() -> None:
         await _act(app, pilot)
         assert _set_calls(control) == ["set_state:active"], control.calls
         assert _is_settings(app), "no question was put in front of it"
-        firsts = [row.splitlines()[0] for row in _settings_rows(app)]
-        assert f"{HOST_REMOTE_CONTROL_TITLE} · on" in firsts, firsts
+        assert settings_page.reading(app, CODEX_HOST.title) == f"{CODEX_HOST.title} · on"
 
 
 async def test_the_real_key_leaves_the_surface_answering() -> None:
@@ -434,8 +443,8 @@ async def test_the_real_key_leaves_the_surface_answering() -> None:
 )
 async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, offered) -> None:
     """The dashboard has no room for the warning, so the key acts on nothing there: it opens
-    Settings with the cursor on the Codex row, whose lines say what each direction costs, and
-    the press is made there (DEC-169)."""
+    Settings with the cursor on the Codex row, where the strip says what each direction costs,
+    and the press is made there (DEC-169)."""
     control = FakeHostRemoteControl(connection)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test(size=(120, 40)) as pilot:
@@ -443,12 +452,9 @@ async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, 
         await pilot.press(HOST_REMOTE_CONTROL_KEY)
         await _settle(app, pilot)
         assert _is_settings(app)
-        choices = app.screen.query_one("#choices", OptionList)
-        assert choices.highlighted is not None
-        row = str(choices.get_option_at_index(choices.highlighted).prompt)
-        assert row.startswith(HOST_REMOTE_CONTROL_TITLE), row
+        told = settings_page.told(app, CODEX_HOST.title)
         for direction in offered:
-            assert HOST_DIRECTION_CAUTIONS[direction] in row, row
+            assert CODEX_HOST.cautions[direction] in told, told
         assert not _set_calls(control), "opening the row acts on nothing"
 
         await pilot.press("enter")
@@ -456,13 +462,14 @@ async def test_the_key_opens_the_row_that_says_what_the_press_costs(connection, 
         assert len(_set_calls(control)) == 1, control.calls
 
 
-async def test_each_press_mints_a_fresh_idempotency_key() -> None:
+async def test_each_press_mints_a_fresh_idempotency_key(monkeypatch) -> None:
     """Two toggles, two keys — the fake refuses a repeat, exactly as the store does.
 
     A failed toggle burns its key, so a surface that reused one would make the owner's retry
     impossible: the second press would be answered "already handled" for something that
     demonstrably did not happen.
     """
+    monkeypatch.setattr(settings_screen, "HOST_SETTLE_SECONDS", 0)
     control = FakeHostRemoteControl(HostConnection.DISABLED)
     app = RemoteAgentsTui(_context(control))
     async with app.run_test() as pilot:
@@ -573,7 +580,7 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the key to ask which direction",
             )
             options = app.screen.query_one("#choices", OptionList)
@@ -595,7 +602,10 @@ async def test_a_reading_that_opens_two_directions_asks_which_rather_than_guessi
         )
         said = announcements(app)
         assert said, "the reading and its remedy are still what the owner needs"
-        assert any(host_remote_control_line(control_status(control)) in one for one in said)
+        assert any(
+            host_remote_control_line(control_status(control), CODEX_HOST.title) in one
+            for one in said
+        )
 
 
 @pytest.mark.parametrize(
@@ -610,7 +620,7 @@ async def test_the_chosen_row_acts_with_no_further_press(desired: RemoteControlS
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the key to ask which direction",
             )
             options = app.screen.query_one("#choices", OptionList)
@@ -670,6 +680,19 @@ async def test_pairing_is_offered_only_where_there_is_a_link_to_pair_to() -> Non
             assert "pair" not in control.calls, connection
 
 
+async def test_pairing_waits_for_a_slow_reading_and_goes_by_it() -> None:
+    """The bot turned it off since the line was drawn: a code minted then pairs with nothing."""
+    control = FakeHostRemoteControl(HostConnection.CONNECTED)
+    app = RemoteAgentsTui(_context(control))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        control.connection = HostConnection.DISABLED
+        control.slow = 1.0
+        await app.screen.confirm_host_pair()
+        await pilot.pause()
+        assert "pair" not in control.calls
+
+
 async def test_pairing_shows_the_code_and_when_it_expires() -> None:
     control = FakeHostRemoteControl(HostConnection.CONNECTED)
     app = RemoteAgentsTui(_context(control))
@@ -678,7 +701,7 @@ async def test_pairing_shows_the_code_and_when_it_expires() -> None:
         pairing = asyncio.create_task(app.screen.confirm_host_pair())
         try:
             await _until(
-                lambda: isinstance(app.screen, HostPairingCodeModal),
+                lambda: _shown(app, HostPairingCodeModal),
                 why="the pairing code to be shown",
             )
             rendered = app.screen.rendered_code()
@@ -686,7 +709,7 @@ async def test_pairing_shows_the_code_and_when_it_expires() -> None:
             assert "expires" in rendered.lower()
             await pilot.press("escape")
             await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
+                lambda: _shown(app, DashboardScreen),
                 why="any key to dismiss the code",
             )
         finally:
@@ -703,12 +726,12 @@ async def test_the_code_modal_dismisses_on_any_key_not_only_on_escape() -> None:
         pairing = asyncio.create_task(app.screen.confirm_host_pair())
         try:
             await _until(
-                lambda: isinstance(app.screen, HostPairingCodeModal),
+                lambda: _shown(app, HostPairingCodeModal),
                 why="the pairing code to be shown",
             )
             await pilot.press("j")
             await _until(
-                lambda: isinstance(app.screen, DashboardScreen),
+                lambda: _shown(app, DashboardScreen),
                 why="an ordinary key to dismiss the code",
             )
         finally:
@@ -741,11 +764,9 @@ async def test_the_real_pairing_key_shows_the_code_and_returns_cleanly() -> None
 
         app.screen.confirm_host_pair = watched  # type: ignore[method-assign]
         await pilot.press(HOST_PAIR_KEY)
-        await _until(
-            lambda: isinstance(app.screen, HostPairingCodeModal), why="the code to be shown"
-        )
+        await _until(lambda: _shown(app, HostPairingCodeModal), why="the code to be shown")
         await pilot.press("j")
-        await _until(lambda: isinstance(app.screen, DashboardScreen), why="the code to go")
+        await _until(lambda: _shown(app, DashboardScreen), why="the code to go")
         for _ in range(5):
             await pilot.pause()
     assert not raised, raised
@@ -762,12 +783,12 @@ async def test_each_pairing_press_mints_a_fresh_idempotency_key() -> None:
             pairing = asyncio.create_task(app.screen.confirm_host_pair())
             try:
                 await _until(
-                    lambda: isinstance(app.screen, HostPairingCodeModal),
+                    lambda: _shown(app, HostPairingCodeModal),
                     why="the pairing code to be shown",
                 )
                 await pilot.press("escape")
                 await _until(
-                    lambda: isinstance(app.screen, DashboardScreen),
+                    lambda: _shown(app, DashboardScreen),
                     why="the code to be dismissed",
                 )
             finally:
@@ -825,7 +846,7 @@ async def test_no_two_readings_paint_alike_at_any_width_we_support(width: int) -
     from remote_agents.adapters.tui.screens.dashboard import _HOST_CONNECTION_WORDS
 
     # 23 columns of title and separator, and one column for the ellipsis itself.
-    budget = width - 52 - 1 - len(f"{HOST_REMOTE_CONTROL_TITLE} · ")
+    budget = width - 52 - 1 - len(f"{CODEX_HOST.title} · ")
     painted: dict[str, HostConnection] = {}
     for connection, word in _HOST_CONNECTION_WORDS.items():
         visible = word if len(word) <= budget else word[:budget]
@@ -874,7 +895,7 @@ async def test_the_chooser_says_what_the_daemon_actually_reported() -> None:
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the chooser to open",
             )
             # `Static.render()` is what the widget hands the compositor, so this asserts on
@@ -904,12 +925,12 @@ async def test_the_chooser_says_what_each_direction_costs_before_the_press() -> 
         asking = await _asking(app, pilot)
         try:
             await _until(
-                lambda: isinstance(app.screen, HostRemoteControlDirectionModal),
+                lambda: _shown(app, HostRemoteControlDirectionModal),
                 why="the chooser to open",
             )
             shown = " ".join(str(app.screen.query_one("#status", Static).render()).split())
             for direction in (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE):
-                assert " ".join(HOST_DIRECTION_CAUTIONS[direction].split()) in shown, shown
+                assert " ".join(CODEX_HOST.cautions[direction].split()) in shown, shown
             assert "restarts" in shown and "lose the conversation" in shown
             await pilot.press("escape")
             await _until(lambda: _is_settings(app), why="cancelling")
@@ -963,7 +984,7 @@ def _bar_context(control, stored, bar: _BarWords) -> TuiContext:
             projects=object(),  # type: ignore[arg-type]
             refresh_catalogue=lambda: (_PROJECT,),
             catalogue=(_PROJECT,),
-            host_remote_control=control,
+            host_remote_controls=codex_host(control),
             remote_control_defaults=declared_remote_defaults(claude=stored),
         ),
         profiles=(ProfileAvailability("claude", True),),
@@ -1027,9 +1048,7 @@ async def test_the_limits_pane_publishes_the_words_it_draws_for_every_reading() 
     assert [m.provider for m in seen[0][2]] == ["claude", "codex"], "the design's order"
 
 
-async def test_an_unwired_capability_publishes_unavailable_as_unknown() -> None:
-    from remote_agents.ports.console import RemoteControlTone
-
+async def test_a_host_that_declares_neither_publishes_no_mark() -> None:
     bar = _BarWords()
     app = RemoteAgentsTui(_bar_context(None, None, bar))
     async with app.run_test() as pilot:
@@ -1037,10 +1056,7 @@ async def test_an_unwired_capability_publishes_unavailable_as_unknown() -> None:
         await _settle(app, pilot)
         marks, _ = bar.published[-1]
 
-    assert {m.provider: (m.word, m.tone) for m in marks} == {
-        "claude": ("unavailable", RemoteControlTone.UNKNOWN),
-        "codex": ("unavailable", RemoteControlTone.UNKNOWN),
-    }
+    assert marks == ()
 
 
 async def test_leaving_the_limits_pane_publishes_the_unset() -> None:
@@ -1138,15 +1154,10 @@ async def test_settings_keeps_the_full_remote_control_wording_under_console_host
     async with app.run_test(size=(120, 30)) as pilot:
         await app.push_screen(SettingsScreen())
         await _settle(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        rows = [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-    # Settings keeps both lines whole under console hosting (DEC-084/DEC-085): the limits pane
-    # gave them up to the bar, so this is where the full wording lives.
-    # The Codex row's own line is its first; the lines under it say what its press costs
-    # (DEC-169), which `test_the_settings_codex_row_says_what_its_press_costs` pins.
-    firsts = [row.splitlines()[0] for row in rows]
-    assert "Claude Remote Control · on" in firsts, rows
-    assert "Codex Remote Control · on" in firsts, rows
+        # Settings keeps both whole under console hosting (DEC-084/DEC-085): the limits pane gave
+        # them up to the bar, so this is where the full wording lives.
+        for title in ("Claude Remote Control", CODEX_HOST.title):
+            assert f"{title} · on" in await settings_page.read(app, pilot, title)
 
 
 @pytest.mark.parametrize(
@@ -1159,7 +1170,7 @@ async def test_settings_keeps_the_full_remote_control_wording_under_console_host
     ids=lambda value: getattr(value, "value", None),
 )
 async def test_the_settings_codex_row_says_what_its_press_costs(connection, offered) -> None:
-    """One press acts (DEC-169, OD-19), so the row carries the warning before the press: for
+    """One press acts (DEC-169, OD-19), so the strip has the warning before the press: for
     each direction the reading opens, the shared sentence (DEC-091), and no other."""
     from remote_agents.adapters.tui.screens.settings import SettingsScreen
 
@@ -1168,9 +1179,9 @@ async def test_the_settings_codex_row_says_what_its_press_costs(connection, offe
     async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(SettingsScreen())
         await _settle(app, pilot)
-        row = next(row for row in _settings_rows(app) if row.startswith(HOST_REMOTE_CONTROL_TITLE))
+        row = await settings_page.read(app, pilot, CODEX_HOST.title)
     for direction in RemoteControlState.ACTIVE, RemoteControlState.INACTIVE:
-        said = HOST_DIRECTION_CAUTIONS[direction] in row
+        said = CODEX_HOST.cautions[direction] in row
         assert said is (direction in offered), (direction, row)
     assert not _set_calls(control), "drawing the row acts on nothing"
 
@@ -1236,11 +1247,6 @@ def _pairing_context(pairing: FakeHostPairingService | None) -> TuiContext:
     )
 
 
-def _settings_rows(app: RemoteAgentsTui) -> list[str]:
-    choices = app.screen.query_one("#choices", OptionList)
-    return [str(choices.get_option_at_index(i).prompt) for i in range(choices.option_count)]
-
-
 async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
     from remote_agents.adapters.tui.screens.settings import SettingsScreen
 
@@ -1250,18 +1256,10 @@ async def _open_settings(app: RemoteAgentsTui, pilot) -> None:
 
 
 async def _open_opencode_actions(app: RemoteAgentsTui, pilot) -> asyncio.Task[None]:
-    choices = app.screen.query_one("#choices", OptionList)
-    target = next(
-        i
-        for i in range(choices.option_count)
-        if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-    )
-    while (choices.highlighted or 0) != target:
-        await pilot.press("down")
-        await pilot.pause()
+    await settings_page.move_to(app, pilot, OPENCODE_PAIRING_TITLE)
     task = asyncio.create_task(pilot.press("enter"))
     await _until(
-        lambda: isinstance(app.screen, OpenCodePairingActionModal),
+        lambda: _shown(app, OpenCodePairingActionModal),
         why="the OpenCode action chooser",
     )
     return task
@@ -1286,14 +1284,15 @@ async def test_the_settings_row_shows_the_shared_status_and_reachability() -> No
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        rows = _settings_rows(app)
-    assert any(opencode_pairing_line(reading) in row for row in rows), rows
+        told = await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
+    assert opencode_pairing_line(reading) in told, told
 
     app = RemoteAgentsTui(_pairing_context(None))
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        assert any(opencode_pairing_line(None) in row for row in _settings_rows(app))
+        told = await settings_page.read(app, pilot, OPENCODE_PAIRING_TITLE)
+        assert opencode_pairing_line(None) in told, told
 
 
 def _qr_modules(drawn: Text) -> list[list[bool]]:
@@ -1394,6 +1393,21 @@ async def test_cancelling_the_opencode_action_chooser_mutates_nothing() -> None:
     assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
 
 
+async def test_a_failure_while_the_chooser_is_open_is_reported_and_not_waited_out() -> None:
+    """The guard in `conftest.py`: without it this file stops rather than fails."""
+
+    async def failing() -> None:
+        app = RemoteAgentsTui(_pairing_context(FakeHostPairingService(fake_pairing_reading())))
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await _open_settings(app, pilot)
+            await _open_opencode_actions(app, pilot)
+            raise AssertionError("the real failure")
+
+    with pytest.raises(AssertionError, match="the real failure"):
+        await asyncio.wait_for(failing(), timeout=15)
+
+
 async def test_starting_the_shared_service_runs_once_on_the_choice_the_list_explained() -> None:
     """DEC-169: the chooser says what Start does, and choosing it is the one press."""
     stopped = fake_pairing_reading(PairingState.STOPPED, availability=ServiceAvailability.STOPPED)
@@ -1413,7 +1427,9 @@ async def test_starting_the_shared_service_runs_once_on_the_choice_the_list_expl
             ("confirm", PairingAction.START_SERVICE, True)
         ]
         assert type(app.screen).__name__ == "SettingsScreen", "no question followed the choice"
-        assert any(opencode_pairing_line(pairing.current) in row for row in _settings_rows(app))
+        assert opencode_pairing_line(pairing.current) in settings_page.told(
+            app, OPENCODE_PAIRING_TITLE
+        )
 
 
 async def test_remote_exposure_runs_on_each_choice_and_shows_an_ephemeral_link_modal(
@@ -1436,7 +1452,7 @@ async def test_remote_exposure_runs_on_each_choice_and_shows_an_ephemeral_link_m
             opening = await _open_opencode_actions(app, pilot)
             await _choose_action(app, pilot, PairingAction.PAIR_REMOTE)
             await _until(
-                lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+                lambda: _shown(app, OpenCodePairingLinkModal),
                 why="the phone pairing link modal",
             )
             link_modal = app.screen
@@ -1499,7 +1515,7 @@ async def test_a_local_link_modal_is_local_only_and_not_a_phone_connection() -> 
         assert not any(isinstance(call, tuple) and call[0] == "confirm" for call in pairing.calls)
         await _choose_action(app, pilot, PairingAction.PAIR_LOCAL)
         await _until(
-            lambda: isinstance(app.screen, OpenCodePairingLinkModal),
+            lambda: _shown(app, OpenCodePairingLinkModal),
             why="the local-only link modal",
         )
         modal = app.screen
@@ -1529,17 +1545,7 @@ async def test_an_inaccessible_reading_offers_no_action_and_explains_itself() ->
     async with app.run_test() as pilot:
         await pilot.pause()
         await _open_settings(app, pilot)
-        choices = app.screen.query_one("#choices", OptionList)
-        target = next(
-            i
-            for i in range(choices.option_count)
-            if OPENCODE_PAIRING_TITLE in str(choices.get_option_at_index(i).prompt)
-        )
-        while (choices.highlighted or 0) != target:
-            await pilot.press("down")
-            await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
+        await settings_page.press(app, pilot, OPENCODE_PAIRING_TITLE)
         assert not isinstance(app.screen, OpenCodePairingActionModal)
         said = announcements(app)
         assert any(OPENCODE_PAIRING_STATE_NOTES[PairingState.FOREIGN_LISTENER] in m for m in said)

@@ -1,0 +1,34 @@
+
+  /fixture/workspace      8 / 100k │ [Dashboard]
+
+
+     ❯ DOBASH                          6:44 AM
+
+
+     ◆ Running copy a file
+
+
+
+
+
+
+
+
+
+
+   ◆ Copy a file…              1.6s ⇣8 [↓][stop]
+
+  ┃
+  ┃  ›  Copy a file
+  ┃  │ cp /etc/hostname made.txt
+  ┃  ←/→ widen/narrow scope
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: cp /etc/hostname
+  ┃    (○) Yes, and don't ask again for
+  ┃        anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option       [unified]
+

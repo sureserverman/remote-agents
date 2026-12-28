@@ -41,6 +41,13 @@ class ProductionPaths:
         return self.config_directory / "telegram.env"
 
     @property
+    def account_keys_path(self) -> Path:
+        """The keys the owner entered for provider accounts (DEC-200), private like
+        `environment_path`. Written and read by `adapters/accounts/entered_keys.py` alone, and
+        not in `config.toml`, which `doctor` reports on."""
+        return self.config_directory / "account-keys.json"
+
+    @property
     def database_path(self) -> Path:
         return self.state_directory / "sessions.sqlite3"
 
@@ -85,6 +92,12 @@ class ProductionPaths:
         process only (`adapters/agents/codex/launch_lock.py`).
         """
         return self.state_directory / "codex-launch.lock"
+
+    @property
+    def agy_remote_control_lock_path(self) -> Path:
+        """The file two changes of Antigravity's Remote Control take turns on: the bot and the
+        console are two processes, and a second start restarts its daemon."""
+        return self.state_directory / "agy-remote-control.lock"
 
     @property
     def key_lock_directory(self) -> Path:

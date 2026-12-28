@@ -22,9 +22,9 @@ import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.sqlite.database import open_database
@@ -53,7 +53,7 @@ from pathlib import Path
 MODE, DATABASE, FACT = Path(sys.argv[1]).read_text(), sys.argv[2], sys.argv[3]
 me = os.environ["REMOTE_AGENTS_SESSION_ID"]
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
-READ = re.compile(r"Read `([^`]+)` and continue the work it describes")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
 
 print("READY", flush=True)
 while True:
@@ -126,7 +126,7 @@ async def test_a_note_rollover_on_real_tmux(tmp_path: Path, mode: str, short_pat
     agent.write_text(_AGENT, encoding="utf-8")
     mode_file.write_text(mode, encoding="utf-8")
     database = tmp_path / "sessions.sqlite3"
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
     terminal = TmuxTerminal(
         gateway,

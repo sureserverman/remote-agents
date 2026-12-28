@@ -49,6 +49,7 @@ from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import LimitRow, LimitWindow
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, ResetGrant, ResetInventory, UsageWindow
+from remote_agents.ports.limit_account import RowLayout
 
 #: Narrower than the table needs, and close to the dashboard's own right column. Measured
 #: rather than picked: 38 cells at the 100-column baseline.
@@ -78,7 +79,7 @@ def _stale_row() -> LimitRow:
     so the stacked layout has something to break across lines.
     """
     return LimitRow(
-        profile="claude",
+        account="claude",
         windows=(LimitWindow("5h", 34, "2h"), LimitWindow("week", 61, "3d")),
         borrowed="a-cache-file",
         stale_for="2h",
@@ -87,7 +88,7 @@ def _stale_row() -> LimitRow:
 
 def _fresh_row() -> LimitRow:
     return LimitRow(
-        profile="codex",
+        account="codex",
         windows=(LimitWindow("5h", 3, "45m"), LimitWindow("day", 97, "6h")),
         borrowed=None,
         stale_for=None,
@@ -354,7 +355,7 @@ def test_every_stacked_line_fits_the_smallest_pane_even_with_pace() -> None:
 
 def test_a_long_name_is_cut_before_its_slot_gives_way() -> None:
     """The slot says whether the figure can be trusted, so it is the name that ends in `…`."""
-    row = replace(_paced_rows()[1], profile="a-very-long-profile-name-indeed")
+    row = replace(_paced_rows()[1], account="a-very-long-profile-name-indeed")
     first = _plain((row,), SMALLEST)[0]
     assert first.endswith("▲ 14 over"), first
     assert "…" in first and cell_len(first) <= SMALLEST, first
@@ -390,7 +391,7 @@ def _cursor_row(*, resets_in: str | None = "4d", cursor: int = 62, other: int = 
         LimitWindow("5h", cursor, resets_in, name="Cursor"),
         LimitWindow("week", other, resets_in, name="other"),
     )
-    return LimitRow("cursor-agent", windows, "Cursor API", None)
+    return LimitRow("cursor-agent", windows, "Cursor API", None, layout=RowLayout.CELLS)
 
 
 def _with_cursor() -> tuple[LimitRow, ...]:
@@ -465,6 +466,7 @@ def _quiet_with_cursor() -> tuple[LimitRow, ...]:
             ),
             "Cursor API",
             None,
+            layout=RowLayout.CELLS,
         ),
     )
 
@@ -504,7 +506,7 @@ def _paced_cursor_row() -> LimitRow:
         LimitWindow("5h", 29, "25d", 17, 12, name="Cursor"),
         LimitWindow("week", 2, "25d", 17, -15, name="other"),
     )
-    return LimitRow("cursor-agent", windows, "Cursor API", None)
+    return LimitRow("cursor-agent", windows, "Cursor API", None, layout=RowLayout.CELLS)
 
 
 def test_a_paced_cursor_row_says_its_pace_on_its_name_line() -> None:
@@ -532,8 +534,7 @@ async def test_an_opened_long_inventory_can_be_scrolled_to_in_a_short_pane() -> 
     async def limits():
         return (AgentLimits(ProfileId("claude"), inventory=inventory),)
 
-    context = _narrow_context()
-    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, limits=limits)))
+    app = RemoteAgentsTui(_narrow_context(limits))
     async with app.run_test(size=(38, 12)) as pilot:
         await app.push_screen(LimitsPaneScreen())
         await pilot.pause()

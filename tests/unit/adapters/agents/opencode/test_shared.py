@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+import loopback_http
 import pytest
 
 from remote_agents.adapters.agents.opencode import shared as shared_module
@@ -34,7 +35,8 @@ from remote_agents.ports.agent_usage import LimitsAbsence
 _VERSION = "2.5.1"
 _SERVICE = """
 import base64, json, os, sys, threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from loopback_http import LoopbackServer
 
 expected = "Basic " + base64.b64encode(("opencode:" + sys.argv[2]).encode()).decode()
 
@@ -70,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-server = HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+server = LoopbackServer(("127.0.0.1", int(sys.argv[1])), Handler)
 print("listening", flush=True)
 server.serve_forever()
 """
@@ -99,6 +101,7 @@ class Service:
         self.starts += 1
         self.process = subprocess.Popen(
             [sys.executable, "-c", _SERVICE, str(self.port), self.password, _VERSION],
+            env=os.environ | {"PYTHONPATH": str(Path(loopback_http.__file__).parent)},
             stdout=subprocess.PIPE,
             text=True,
         )

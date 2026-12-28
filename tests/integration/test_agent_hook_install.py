@@ -32,15 +32,24 @@ from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
     _without_our_groups,
+    read_settings_document,
 )
+from remote_agents.adapters.agents.opencode.plugin import rendered_by_this_build
+from remote_agents.adapters.agents.pi.extension import EXTENSION_MARKER, extension_source
 from remote_agents.adapters.agents.registry import (
     agent_event_command,
+    default_settings_path,
+    grok_hook_state,
+    hook_state,
+    hooks_missing,
     install_agent_hooks,
+    opencode_plugin_state,
     provider_descriptors,
     remove_agent_hooks,
 )
 from remote_agents.agent_event import HOOK_PROVIDERS, spool_from_stdin
 from remote_agents.bootstrap import main
+from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
 _LIVED_IN_SETTINGS = {
@@ -110,7 +119,7 @@ def test_install_names_the_running_interpreter_and_the_package_entry_point(tmp_p
 
     for event in INSTALLED_EVENTS:
         assert _installed_commands(path, event) == [
-            "/opt/venv/bin/python3 -m remote_agents agent-event"
+            "/opt/venv/bin/python3 -I -m remote_agents agent-event"
         ]
     assert agent_event_command(Path("/opt/venv/bin/python3")).endswith("agent-event")
 
@@ -156,7 +165,7 @@ def test_remove_restores_byte_for_byte_after_a_repeated_install(tmp_path: Path) 
     install_agent_hooks(path)
     install_agent_hooks(path, executable=Path("/opt/other/bin/python3"))
     assert _installed_commands(path, "Stop") == [
-        "/opt/other/bin/python3 -m remote_agents agent-event"
+        "/opt/other/bin/python3 -I -m remote_agents agent-event"
     ]
 
     remove_agent_hooks(path)
@@ -586,8 +595,29 @@ _FINISHED_TURN = {
     "claude": {"hook_event_name": "Stop"},
     "codex": {"hook_event_name": "Stop"},
     "opencode": {"hook_event_name": "session.idle"},
-    "cursor": {"hook_event_name": "stop", "status": "completed"},
+    "grok": {
+        "hook_event_name": "Stop",
+        "session_id": "conversation-1",
+        "reason": "end_turn",
+        "promptId": "p-1",
+    },
+    "pi": {
+        "hook_event_name": "agent_settled",
+        "session_id": "conversation-1",
+        "reason": "finished",
+    },
+    "agy": {
+        "conversationId": "conversation-1",
+        "error": "",
+        "fullyIdle": True,
+        "hookEventName": "Stop",
+        "rootConversationId": "conversation-1",
+        "terminationReason": "NO_TOOL_CALL",
+    },
 }
+#: What must have fired first for that turn to count: Grok's `Stop` is recorded only for the
+#: conversation its pane named at launch.
+_BEFORE_THE_TURN = {"grok": {"hook_event_name": "SessionStart", "session_id": "conversation-1"}}
 
 
 @pytest.mark.parametrize("provider", HOOK_PROVIDERS)
@@ -616,7 +646,8 @@ def test_the_installed_hook_command_does_not_load_the_composition_root(
     # registry measured 283 modules on 2026-10-10, inside the budget. The hook reaches its
     # licence through `hook_licences`, which loads the one vertical it was installed for.
     assert registry == "False", "the hook imported the registry, which loads every vertical"
-    assert verticals == provider, f"the {provider} hook loaded the verticals {verticals}"
+    vertical = {"grok": "cursor"}.get(provider, provider)
+    assert verticals == vertical, f"the {provider} hook loaded the verticals {verticals}"
     # The record is what proves the count includes the licence: a hook that found none would
     # write nothing, and would be cheap for the wrong reason.
     assert [path.name for path in (tmp_path / "spool").glob("*.json")], (
@@ -685,18 +716,20 @@ def _probe_the_hook(
         "loaded = 'remote_agents.bootstrap' in sys.modules\n"
         "verticals = sorted({name.split('.')[3] for name in sys.modules\n"
         "    if name.startswith('remote_agents.adapters.agents.') and name.count('.') >= 3\n"
-        "    and name.split('.')[3] in ('claude', 'codex', 'opencode', 'cursor')})\n"
+        "    and name.split('.')[3] in ('claude', 'codex', 'opencode', 'cursor', 'pi', 'agy')})\n"
         "registry = 'remote_agents.adapters.agents.registry' in sys.modules\n"
         "print('loaded' if loaded else 'lean', len(sys.modules), registry,\n"
         "      ','.join(verticals) or '-')\n"
     )
-    completed = subprocess.run(
-        [sys.executable, "-c", probe],
-        input=json.dumps(_FINISHED_TURN[provider]).encode("utf-8"),
-        capture_output=True,
-        check=True,
-        env={**os.environ, **environment} if inherit else environment,
-    )
+    before = _BEFORE_THE_TURN.get(provider)
+    for document in (*(() if before is None else (before,)), _FINISHED_TURN[provider]):
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            input=json.dumps(document).encode("utf-8"),
+            capture_output=True,
+            check=True,
+            env={**os.environ, **environment} if inherit else environment,
+        )
     return completed.stdout.decode("utf-8").split()
 
 
@@ -710,7 +743,6 @@ def test_the_hook_names_are_the_descriptors_hook_names() -> None:
 def test_each_hook_name_reaches_the_licence_its_descriptor_declares() -> None:
     """The hook's lookup and the descriptor are one value, not two copies that must agree."""
     for descriptor in provider_descriptors():
-        assert descriptor.hooks is not None
         assert hook_licence(descriptor.hooks) is descriptor.activity, descriptor.profile_id
 
 
@@ -825,7 +857,7 @@ def _status_line_command(path: Path) -> str:
 
 
 def _wrapper(interpreter: str, previous: str | None) -> str:
-    argv = [interpreter, "-m", "remote_agents", "statusline"]
+    argv = [interpreter, "-I", "-m", "remote_agents", "statusline"]
     if previous is not None:
         argv += ["--then", previous]
     return shlex.join(argv)
@@ -998,9 +1030,8 @@ def test_the_owner_style_sh_c_status_line_round_trips_through_the_wrapper(tmp_pa
 
     wrapped = _status_line_command(path)
     words = shlex.split(wrapped)
-    assert words[:5] == ["/opt/venv/bin/python3", "-m", "remote_agents", "statusline", "--then"]
-    assert words[5] == chain
-    assert len(words) == 6
+    ours = ["/opt/venv/bin/python3", "-I", "-m", "remote_agents", "statusline", "--then"]
+    assert words == [*ours, chain]
 
     install_agent_hooks(path, executable=Path("/opt/venv/bin/python3"))
     assert _status_line_command(path) == wrapped
@@ -1069,6 +1100,35 @@ def test_claude_installs_the_permission_request_event(tmp_path: Path) -> None:
 
     document = json.loads(settings.read_text(encoding="utf-8"))
     assert len(document["hooks"]["PermissionRequest"]) == 1
+
+
+def test_only_the_permission_hook_is_given_a_day_to_wait_and_doctor_names_an_older_one(
+    tmp_path: Path,
+) -> None:
+    """The hook waits for the owner's answer, past Claude's ten minutes. An install from before
+    that still reports the ask and is called stale; installing again replaces it."""
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}\n", encoding="utf-8")
+    install_agent_hooks(settings)
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    given = {
+        event: entry.get("timeout")
+        for event, groups in document["hooks"].items()
+        for group in groups
+        for entry in group["hooks"]
+    }
+    assert given.pop("PermissionRequest") == 86_400
+    assert set(given.values()) == {None}
+    assert hook_install.hook_state("claude", settings).value == "installed"
+
+    del document["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"]
+    settings.write_text(json.dumps(document), encoding="utf-8")
+    assert hook_install.hook_state("claude", settings).value == "stale"
+
+    install_agent_hooks(settings)
+    assert hook_install.hook_state("claude", settings).value == "installed"
+    remove_agent_hooks(settings)
+    assert json.loads(settings.read_text(encoding="utf-8")) == {}
 
 
 def test_claude_installs_the_user_prompt_submit_event_beside_the_owners_own(tmp_path: Path) -> None:
@@ -1405,7 +1465,9 @@ def test_opencode_0_81_2_upgrade_verifies_notifications_idempotence_and_real_rol
             activity_directory=spool,
         )
         assert upgraded.changed, generation
-        assert opencode_plugin_state(settings) == "current"
+        # Its text is this build's; it reports to this test's own spool, not the service's.
+        assert opencode_plugin_state(settings) == "out_of_date"
+        assert rendered_by_this_build((settings.parent / PLUGIN_RELATIVE_PATH).read_text("utf-8"))
         assert not (settings.parent / LEGACY_PLUGIN_PATH).exists()
         assert (settings.parent / PLUGIN_RELATIVE_PATH).is_file()
         installed_plugin = settings.parent / PLUGIN_RELATIVE_PATH
@@ -1643,3 +1705,886 @@ def test_preparing_a_downgrade_waits_for_a_launch_or_binding_in_progress(tmp_pat
         os.close(handle)
     assert "Stop the service" in capsys.readouterr().err
     assert (bindings / held).exists()
+
+
+# --- Pi: one generated file in a folder that other extensions share ------------------------
+
+
+def _pi_home(home: Path) -> tuple[Path, Path]:
+    """Pi's own folder with another extension in it, and where ours goes."""
+    path = default_settings_path(home, provider="pi", environment={})
+    path.parent.mkdir(parents=True)
+    path.parent.chmod(0o755)
+    (path.parent / "theirs.js").write_text("export default () => {};\n", encoding="utf-8")
+    return path.parent, path
+
+
+def _files(root: Path) -> dict[str, tuple[int, bytes | None]]:
+    return {
+        str(item.relative_to(root)): (
+            stat.S_IMODE(item.lstat().st_mode),
+            item.read_bytes() if item.is_file() else None,
+        )
+        for item in root.rglob("*")
+    }
+
+
+def test_pi_gets_one_private_file_and_nothing_else(tmp_path: Path) -> None:
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+
+    outcome = install_agent_hooks(path, provider="pi")
+
+    assert outcome.changed
+    assert path == tmp_path / ".pi" / "agent" / "extensions" / "remote-agents.js"
+    ours = str(path.relative_to(tmp_path))
+    source = extension_source(
+        [sys.executable, "-I", "-m", "remote_agents", "agent-event", "--provider", "pi"]
+    )
+    assert _files(tmp_path) == before | {ours: (0o600, source.encode())}
+    assert str(path) in outcome.summary
+
+
+def test_pi_s_file_names_the_spool_it_was_given(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    spool = tmp_path / "spool"
+
+    install_agent_hooks(path, provider="pi", activity_directory=spool)
+
+    assert f'"--activity-dir", "{spool}"]' in path.read_text(encoding="utf-8")
+
+
+def test_a_host_where_pi_has_no_folder_yet_gets_private_ones(tmp_path: Path) -> None:
+    path = default_settings_path(tmp_path, provider="pi", environment={})
+
+    install_agent_hooks(path, provider="pi")
+
+    made = {name: mode for name, (mode, content) in _files(tmp_path).items() if content is None}
+    assert made == {".pi": 0o700, ".pi/agent": 0o700, ".pi/agent/extensions": 0o700}
+
+
+def test_a_second_install_for_pi_replaces_an_older_file_of_ours(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    current = path.read_bytes()
+    assert not install_agent_hooks(path, provider="pi").changed
+
+    path.write_text(EXTENSION_MARKER + ", of an older release\n", encoding="utf-8")
+    assert install_agent_hooks(path, provider="pi").changed
+    assert path.read_bytes() == current
+
+    path.chmod(0o666)
+    assert install_agent_hooks(path, provider="pi").changed
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_removal_takes_pi_s_file_and_leaves_every_other_extension(tmp_path: Path) -> None:
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    install_agent_hooks(path, provider="pi")
+
+    assert remove_agent_hooks(path, provider="pi").changed
+    assert _files(tmp_path) == before
+    assert not remove_agent_hooks(path, provider="pi").changed, "a second removal is quiet"
+
+
+def test_a_file_under_our_name_that_is_not_ours_is_neither_replaced_nor_deleted(
+    tmp_path: Path,
+) -> None:
+    _, path = _pi_home(tmp_path)
+    path.write_text("// mine\nexport default () => {};\n", encoding="utf-8")
+    before = _files(tmp_path)
+
+    with pytest.raises(HookInstallError, match="not written by this project"):
+        install_agent_hooks(path, provider="pi")
+    outcome = remove_agent_hooks(path, provider="pi")
+
+    assert not outcome.changed
+    assert "not written by this project" in outcome.summary
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("linked", ["the file", "extensions", "agent"])
+def test_a_symlink_where_pi_s_file_goes_is_refused(tmp_path: Path, linked: str) -> None:
+    folder, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    link = {"the file": path, "extensions": folder, "agent": folder.parent}[linked]
+    link.rename(tmp_path / "elsewhere")
+    link.symlink_to(tmp_path / "elsewhere")
+    before = _files(tmp_path)
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        with pytest.raises(HookInstallError, match="symlink"):
+            act(path, provider="pi")
+
+    assert _files(tmp_path) == before
+
+
+def test_a_link_to_nothing_where_pi_s_file_goes_is_refused(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    path.symlink_to(tmp_path / "nowhere")
+
+    with pytest.raises(HookInstallError, match="symlink"):
+        install_agent_hooks(path, provider="pi")
+
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_pipe_under_our_name_is_refused_and_not_waited_for(tmp_path: Path) -> None:
+    _, path = _pi_home(tmp_path)
+    os.mkfifo(path)
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        with pytest.raises(HookInstallError, match="regular"):
+            act(path, provider="pi")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("mode", [0o000, 0o500], ids=["unreadable", "read-only"])
+@pytest.mark.parametrize("which", ["extensions", "agent"])
+def test_a_pi_folder_that_cannot_be_used_is_refused_with_the_reason(
+    tmp_path: Path, which: str, mode: int
+) -> None:
+    folder, path = _pi_home(tmp_path)
+    install_agent_hooks(path, provider="pi")
+    if which == "agent":
+        folder.rename(tmp_path / "moved")
+    closed = folder if which == "extensions" else folder.parent
+    closed.chmod(mode)
+    nothing_to_remove = which == "agent" and mode == 0o500
+    try:
+        if nothing_to_remove:
+            assert not remove_agent_hooks(path, provider="pi").changed
+        for act in (
+            (install_agent_hooks,)
+            if nothing_to_remove
+            else (
+                install_agent_hooks,
+                remove_agent_hooks,
+            )
+        ):
+            with pytest.raises(HookInstallError) as refused:
+                act(path, provider="pi")
+            assert str(closed) in str(refused.value)
+            assert "ermission" in str(refused.value)
+    finally:
+        closed.chmod(0o700)
+
+
+def test_a_pi_folder_of_another_user_is_refused_with_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `sudo pi` leaves it: root's, and perhaps still writable by this user."""
+    _, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: tmp_path.stat().st_uid + 1)
+
+    with pytest.raises(HookInstallError, match="belongs to another user"):
+        install_agent_hooks(path, provider="pi")
+
+    assert _files(tmp_path) == before
+
+
+def test_an_agent_folder_of_another_user_is_refused_though_extensions_is_ours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever owns the folder above can put another `extensions` where ours is."""
+    folder, path = _pi_home(tmp_path)
+    before = _files(tmp_path)
+    real = Path.stat
+
+    def owned_by_root(self: Path, **options: bool) -> os.stat_result:
+        found = real(self, **options)
+        if self != folder.parent:
+            return found
+        fields = list(found)
+        fields[stat.ST_UID] = found.st_uid + 1
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "stat", owned_by_root)
+    with pytest.raises(HookInstallError, match="belongs to another user") as refused:
+        install_agent_hooks(path, provider="pi")
+    monkeypatch.undo()
+
+    assert f"{folder.parent} belongs" in str(refused.value)
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    ("spelled", "folder"),
+    [("{home}/moved", "moved"), ("~/moved", "moved"), ("~", "."), ("~//moved", "moved")],
+)
+def test_pi_s_own_variable_moves_the_file(tmp_path: Path, spelled: str, folder: str) -> None:
+    moved = {"PI_CODING_AGENT_DIR": spelled.format(home=tmp_path)}
+
+    path = default_settings_path(tmp_path, provider="pi", environment=moved)
+
+    assert path == tmp_path / folder / "extensions" / "remote-agents.js"
+
+
+@pytest.mark.parametrize("spelled", ["moved", "./moved", "~other/moved", "file:///moved"])
+def test_a_folder_pi_would_look_for_elsewhere_is_refused(tmp_path: Path, spelled: str) -> None:
+    """Pi reads a relative one from the folder of each session, so no one file serves them."""
+    with pytest.raises(HookInstallError, match="PI_CODING_AGENT_DIR"):
+        default_settings_path(tmp_path, provider="pi", environment={"PI_CODING_AGENT_DIR": spelled})
+
+
+@pytest.mark.parametrize(("provider", "variable"), [("codex", "CODEX_HOME"), ("grok", "GROK_HOME")])
+def test_no_other_agent_s_variable_is_read_as_pi_reads_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, variable: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = default_settings_path(Path("/home/x"), provider=provider, environment={variable: "~/y"})
+
+    assert path.is_relative_to(tmp_path / "~" / "y")
+
+
+def _refused_while_closed(folder: Path, settings: Path, provider: str, named: Path) -> None:
+    """Both acts, with `folder` closed, name the file they may not look at and change nothing."""
+    mode = stat.S_IMODE(folder.stat().st_mode)
+    folder.chmod(0o000)
+    try:
+        for act in (install_agent_hooks, remove_agent_hooks):
+            with pytest.raises(HookInstallError) as refused:
+                act(settings, provider=provider)
+            assert str(refused.value) == f"cannot read {named}: Permission denied"
+    finally:
+        folder.chmod(mode)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("provider", ["claude", "codex", "opencode", "grok", "pi", "agy"])
+def test_a_closed_folder_is_refused_and_never_called_empty(tmp_path: Path, provider: str) -> None:
+    """On Python 3.12 this was a traceback; on 3.14 removal said there was nothing to remove."""
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider=provider)
+    before = _files(tmp_path)
+
+    _refused_while_closed(path.parent, path, provider, path)
+
+    assert _files(tmp_path) == before
+    assert remove_agent_hooks(path, provider=provider).changed
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("provider", ["claude", "codex", "opencode"])
+def test_a_settings_file_linked_into_a_closed_folder_is_refused(
+    tmp_path: Path, provider: str
+) -> None:
+    """The link itself can be read, so only its target says the folder is closed."""
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider=provider)
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    path.rename(dotfiles / path.name)
+    path.symlink_to(dotfiles / path.name)
+    before = _files(tmp_path)
+
+    _refused_while_closed(dotfiles, path, provider, path)
+
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("legacy", [False, True])
+def test_opencode_s_own_plugin_folder_closed_is_refused(tmp_path: Path, legacy: bool) -> None:
+    """Removal took the entry out, left the plugin and said it was done."""
+    from remote_agents.adapters.agents.opencode.plugin import (
+        LEGACY_PLUGIN_PATH,
+        PLUGIN_RELATIVE_PATH,
+    )
+
+    path = default_settings_path(tmp_path, provider="opencode", environment={})
+    path.parent.mkdir(parents=True)
+    install_agent_hooks(path, provider="opencode")
+    plugin = path.parent / (LEGACY_PLUGIN_PATH if legacy else PLUGIN_RELATIVE_PATH)
+    plugin.parent.mkdir(exist_ok=True)
+    before = _files(tmp_path)
+
+    _refused_while_closed(plugin.parent, path, "opencode", plugin)
+
+    assert _files(tmp_path) == before
+
+
+def test_the_subcommand_installs_and_removes_pi_s_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "agent"))
+    path = tmp_path / "agent" / "extensions" / "remote-agents.js"
+
+    assert main(["install-agent-hooks", "--provider", "pi"]) == 0
+    assert path.is_file()
+    assert main(["install-agent-hooks", "--provider", "pi", "--remove"]) == 0
+    assert not path.exists()
+    assert capsys.readouterr().out.count(str(path)) == 2
+
+
+def test_a_folder_that_appears_while_pi_s_file_is_installed_is_used(tmp_path, monkeypatch) -> None:
+    """Another install, or Pi itself, can make it in between; the file is still written."""
+    path = tmp_path / ".pi" / "agent" / "extensions" / "remote-agents.js"
+    make = Path.mkdir
+
+    def made_twice(self, *args, **kwargs):
+        if self.is_relative_to(tmp_path) and not self.exists():
+            make(self, 0o700)
+        return make(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", made_twice)
+    install_agent_hooks(path, provider="pi", activity_directory=tmp_path / "activity")
+    assert path.read_text(encoding="utf-8").startswith(EXTENSION_MARKER)
+
+
+# --- Antigravity: one named entry in a file that is the owner's -------------------------------
+
+
+def _agy_home(root: Path) -> Path:
+    """Where Antigravity reads its hooks, in a home where it has run once."""
+    path = default_settings_path(root, provider="agy", environment={})
+    path.parent.mkdir(parents=True, mode=0o755)
+    return path
+
+
+def _agy_entry(command: str | None = None) -> dict[str, object]:
+    """The entry as the vendor's format spells it: only a tool event takes a matcher."""
+    handler = {
+        "type": "command",
+        "command": command or agent_event_command(Path(sys.executable), provider="agy"),
+        "timeout": 10,
+    }
+    return {
+        "SessionStart": [handler],
+        "PreInvocation": [handler],
+        "PreToolUse": [{"matcher": "", "hooks": [handler]}],
+        "Stop": [handler],
+    }
+
+
+_OWNERS = {
+    "lint": {
+        "enabled": False,
+        "PostToolUse": [
+            {"matcher": "edit_file", "hooks": [{"type": "command", "command": "sh lint.sh"}]}
+        ],
+    },
+    "bell": {"Stop": [{"type": "command", "command": "printf '\\a'", "timeout": 2}]},
+}
+_AN_OLDER_ONE = {
+    "Stop": [
+        {
+            "type": "command",
+            "command": "/old/bin/python -m remote_agents agent-event --provider agy",
+        }
+    ]
+}
+
+
+def _agy_file(path: Path, document: object, **style) -> bytes:
+    text = json.dumps(document, indent=style.get("indent", 2))
+    path.write_text(text + "\n" * style.get("newline", True), encoding="utf-8")
+    return path.read_bytes()
+
+
+def _doctor(path: Path) -> HookState:
+    return hook_state("agy", path)
+
+
+def test_antigravity_gets_one_entry_in_a_private_file(tmp_path: Path) -> None:
+    path = _agy_home(tmp_path)
+    before = _files(tmp_path)
+    assert _doctor(path) is HookState.MISSING
+
+    outcome = install_agent_hooks(path, provider="agy")
+
+    assert path == tmp_path / ".gemini" / "config" / "hooks.json"
+    assert outcome.changed and str(path) in outcome.summary
+    assert json.loads(path.read_bytes()) == {"remote-agents": _agy_entry()}
+    made = _files(tmp_path)
+    assert made.pop(str(path.relative_to(tmp_path)))[0] == 0o600
+    assert made == before
+    assert _doctor(path) is HookState.INSTALLED
+
+
+def test_antigravity_s_entry_has_a_handler_for_each_licensed_event_and_no_other() -> None:
+    licence = hook_licence("agy")
+    assert licence is not None
+    assert set(licence.events) == set(_agy_entry())
+
+
+@pytest.mark.parametrize("indent", [2, 4, None, "\t"])
+@pytest.mark.parametrize("newline", [True, False])
+def test_the_owner_s_antigravity_hooks_keep_every_byte(
+    tmp_path: Path, indent: int | str | None, newline: bool
+) -> None:
+    path = _agy_home(tmp_path)
+    before = _agy_file(path, _OWNERS, indent=indent, newline=newline)
+    path.chmod(0o640)
+    assert _doctor(path) is HookState.MISSING
+
+    assert install_agent_hooks(path, provider="agy").changed
+
+    held = json.loads(path.read_bytes())
+    assert held == {**_OWNERS, "remote-agents": _agy_entry()}
+    assert list(held) == [*_OWNERS, "remote-agents"]
+    text = path.read_bytes().rstrip()
+    assert before.rstrip().removesuffix(b"}").rstrip() in text
+    assert _doctor(path) is HookState.INSTALLED
+
+    installed = path.read_bytes()
+    assert not install_agent_hooks(path, provider="agy").changed
+    assert path.read_bytes() == installed
+
+    assert remove_agent_hooks(path, provider="agy").changed
+    assert path.read_bytes() == before
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_an_antigravity_entry_stays_where_it_stands(tmp_path: Path) -> None:
+    """The owner added one after it: neither act may move theirs."""
+    path = _agy_home(tmp_path)
+    first, second = {"lint": _OWNERS["lint"]}, {"bell": _OWNERS["bell"]}
+    before = _agy_file(path, first | {"remote-agents": _agy_entry()} | second)
+
+    assert not install_agent_hooks(path, provider="agy").changed
+    assert path.read_bytes() == before
+    assert remove_agent_hooks(path, provider="agy").changed
+    assert path.read_bytes() == _agy_file(tmp_path / "expected", first | second)
+
+
+def test_a_file_that_held_only_antigravity_s_entry_is_deleted(tmp_path: Path) -> None:
+    path = _agy_home(tmp_path)
+    before = _files(tmp_path)
+    install_agent_hooks(path, provider="agy")
+    assert not install_agent_hooks(path, provider="agy").changed
+
+    assert remove_agent_hooks(path, provider="agy").changed
+
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("theirs", [{}, _OWNERS])
+def test_an_older_antigravity_entry_of_ours_is_replaced(tmp_path: Path, theirs: dict) -> None:
+    path = _agy_home(tmp_path)
+    old = _agy_file(path, {"remote-agents": _AN_OLDER_ONE, **theirs})
+    assert _doctor(path) is HookState.STALE
+
+    assert install_agent_hooks(path, provider="agy").changed
+    held = json.loads(path.read_bytes())
+    assert held == {"remote-agents": _agy_entry(), **theirs}
+    assert list(held)[0] == "remote-agents"
+    assert _doctor(path) is HookState.INSTALLED
+
+    path.write_bytes(old)
+    assert remove_agent_hooks(path, provider="agy").changed
+    if theirs:
+        assert json.loads(path.read_bytes()) == theirs
+    else:
+        assert not path.exists()
+
+
+def _with(entry: dict[str, object], **changed: object) -> dict[str, object]:
+    return {**entry, **changed}
+
+
+_NOT_AS_WRITTEN = {
+    "switched off": _with(_agy_entry(), enabled=False),
+    "a handler of theirs beside ours": _with(
+        _agy_entry(), Stop=[*_agy_entry()["Stop"], {"type": "command", "command": "sh mine.sh"}]
+    ),
+    "only theirs": {"Stop": [{"type": "command", "command": "sh mine.sh"}]},
+    "a matcher of theirs": _with(
+        _agy_entry(), PreToolUse=[{**_agy_entry()["PreToolUse"][0], "matcher": "run_command"}]
+    ),
+    "our command wrapped": {
+        "Stop": [
+            {
+                "type": "command",
+                "command": "sh -c 'python3 -m remote_agents agent-event --provider agy'",
+            }
+        ]
+    },
+    "a field of theirs": {"Stop": [{**_agy_entry()["Stop"][0], "cwd": "/x"}]},
+    "empty": {},
+    "an event with no handler": _with(_agy_entry(), Stop=[]),
+    "a list": [],
+    "null": None,
+}
+
+
+@pytest.mark.parametrize("held", _NOT_AS_WRITTEN.values(), ids=_NOT_AS_WRITTEN)
+def test_an_antigravity_entry_under_our_name_that_we_did_not_write_is_left_alone(
+    tmp_path: Path, held: object
+) -> None:
+    path = _agy_home(tmp_path)
+    before = _agy_file(path, {"remote-agents": held, **_OWNERS})
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        with pytest.raises(HookInstallError, match="remote-agents"):
+            act(path, provider="agy")
+
+    assert path.read_bytes() == before
+    assert _doctor(path) is HookState.EDITED
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/old/bin/python -m remote_agents agent-event --provider agy",
+        "/old/bin/python -I -m remote_agents agent-event --provider agy",
+        "remote-agents agent-event --provider agy",
+        "'/home/a user/.local/bin/remote-agents' agent-event --provider agy",
+        "sh -c 'remote-agents agent-event --provider agy'",
+        "bash -lc 'cd /; exec remote-agents agent-event --provider agy'",
+        'remote-agents agent-event "--provider" agy',
+        "remote-agents agent-event --provider=agy >> /dev/null 2>&1",
+        "remote-agents agent-event --provider agy>/dev/null",
+        "remote-agents 2>/dev/null agent-event --provider agy",
+        "remote-agents agent-event --activity-dir '/a;b' --provider agy",
+        "echo starting; uv run --locked remote-agents agent-event --provider agy",
+        "echo starting\nremote-agents agent-event --provider agy",
+        "true # a note\nremote-agents agent-event --provider agy",
+        "true # the owner's log\nremote-agents agent-event --provider agy",
+        "# don't remove \\\nremote-agents agent-event --provider agy",
+        'echo "# stop"; remote-agents agent-event --provider agy',
+        "env SHELL=/bin/bash remote-agents agent-event --provider agy",
+        "remote-agents agent-event --activity-dir /a#b --provider 'agy'",
+        "sh -c 'x=1 remote-agents agent-event --provider agy'",
+        "remote-agents agent-event \\\n  --provider agy",
+        "SHELL=/bin/bash remote-agents agent-event --provider agy",
+        "remote-agents \\\n  agent-event --provider agy",
+        "python -mremote_agents agent-event --provider agy",
+    ],
+)
+def test_our_command_under_another_antigravity_name_is_said_and_left(
+    tmp_path: Path, command: str
+) -> None:
+    path = _agy_home(tmp_path)
+    theirs = {"Stop": [{"type": "command", "command": command}]}
+    before = _agy_file(path, {"mine": theirs})
+    assert _doctor(path) is HookState.EDITED
+
+    installed = install_agent_hooks(path, provider="agy")
+    assert installed.changed and '"mine"' in installed.summary and "twice" in installed.summary
+    assert _doctor(path) is HookState.EDITED
+
+    removed = remove_agent_hooks(path, provider="agy")
+    assert removed.changed and '"mine"' in removed.summary
+    assert path.read_bytes() == before
+
+
+def test_an_empty_antigravity_file_is_refused_since_removal_could_not_give_it_back(
+    tmp_path: Path,
+) -> None:
+    path = _agy_home(tmp_path)
+    before = _agy_file(path, {})
+
+    with pytest.raises(HookInstallError, match="empty"):
+        install_agent_hooks(path, provider="agy")
+    assert not remove_agent_hooks(path, provider="agy").changed
+
+    assert path.read_bytes() == before
+    assert _doctor(path) is HookState.MISSING
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"not json", b"[]", b'"words"', b"\xff\xfe", b'{"a": {}, "a": {}}', b'{ "a":   {} }']
+    # As the installer would write it back, and no JSON: Python alone reads these.
+    + [b'{\n  "a": NaN\n}\n', b'{\n  "a": -Infinity\n}\n'],
+)
+def test_an_antigravity_file_we_could_not_give_back_is_refused(
+    tmp_path: Path, content: bytes
+) -> None:
+    path = _agy_home(tmp_path)
+    path.write_bytes(content)
+
+    with pytest.raises(HookInstallError):
+        install_agent_hooks(path, provider="agy")
+    assert path.read_bytes() == content
+
+    if b"{" not in content:
+        with pytest.raises(HookInstallError):
+            remove_agent_hooks(path, provider="agy")
+        assert _doctor(path) is HookState.UNREADABLE
+    assert path.read_bytes() == content
+
+
+def test_nothing_to_remove_from_antigravity_makes_nothing(tmp_path: Path) -> None:
+    path = _agy_home(tmp_path)
+    before = _files(tmp_path)
+    assert not remove_agent_hooks(path, provider="agy").changed
+    assert _files(tmp_path) == before
+
+    for theirs in (_agy_file(path, _OWNERS), b'{ "bell":   {} }'):
+        path.write_bytes(theirs)
+        assert not remove_agent_hooks(path, provider="agy").changed
+        assert path.read_bytes() == theirs
+
+
+def test_a_host_without_antigravity_gets_no_folder(tmp_path: Path) -> None:
+    path = default_settings_path(tmp_path, provider="agy", environment={})
+
+    with pytest.raises(HookInstallError, match="does not exist"):
+        install_agent_hooks(path, provider="agy")
+    assert not remove_agent_hooks(path, provider="agy").changed
+
+    assert _files(tmp_path) == {}
+    assert _doctor(path) is HookState.MISSING
+
+
+def test_the_subcommand_installs_and_removes_antigravity_s_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = _agy_home(tmp_path)
+
+    assert main(["install-agent-hooks", "--provider", "agy"]) == 0
+    assert json.loads(path.read_bytes()) == {"remote-agents": _agy_entry()}
+    assert main(["install-agent-hooks", "--provider", "agy", "--remove"]) == 0
+    assert not path.exists()
+    assert capsys.readouterr().out.count(str(path)) == 2
+
+
+_SETTINGS_PROVIDERS = ["claude", "codex", "opencode", "agy"]
+
+
+@pytest.mark.parametrize("provider", _SETTINGS_PROVIDERS)
+@pytest.mark.parametrize(
+    "depth", [3_000, 200_000], ids=["deeper than Python walks", "deeper than it reads"]
+)
+def test_a_settings_file_nested_too_deep_is_refused_and_not_a_crash(
+    tmp_path: Path, provider: str, depth: int
+) -> None:
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    path.write_text('{"theirs": ' + "[" * depth + "]" * depth + "}", encoding="utf-8")
+    before = path.read_bytes()
+
+    for act in (install_agent_hooks, remove_agent_hooks):
+        try:
+            act(path, provider=provider)
+        except HookInstallError:
+            assert path.read_bytes() == before
+    hook_state(provider, path)
+    assert set(read_settings_document(path)) <= {"theirs"}
+
+
+@pytest.mark.parametrize("provider", _SETTINGS_PROVIDERS)
+def test_a_sign_no_encoder_takes_is_given_back_as_it_was_written(
+    tmp_path: Path, provider: str
+) -> None:
+    """Half a pair, written as an escape: legal JSON, and an error to write out as UTF-8."""
+    path = default_settings_path(tmp_path, provider=provider, environment={})
+    path.parent.mkdir(parents=True)
+    before = b'{\n  "theirs": "echo \\ud800"\n}\n'
+    path.write_bytes(before)
+
+    assert install_agent_hooks(path, provider=provider).changed
+    assert remove_agent_hooks(path, provider=provider).changed
+
+    assert path.read_bytes() == before
+
+
+def _agy_reports(directory: Path, *names: str) -> None:
+    """What the installed command does with these saved payloads, in a managed pane."""
+    from remote_agents.adapters.agents.activity_spool import spool_agent_event
+
+    payloads = Path(__file__).parents[1] / "provider_contract" / "fixtures" / "agy"
+    for name in names:
+        spool_agent_event(
+            io.BytesIO((payloads / f"{name}.json").read_bytes()),
+            activity_directory=directory,
+            licence=lambda: hook_licence("agy"),
+            hook_name="agy",
+            environment={SESSION_ID_VARIABLE: "s-42"},
+        )
+
+
+def test_an_antigravity_turn_is_recorded_under_its_own_conversation(tmp_path: Path) -> None:
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+
+    spool, turns = tmp_path / "spool", FileTurnMarkers(tmp_path / "spool")
+    conversation = "00000001-0000-4000-8000-000000000001"
+
+    _agy_reports(spool, "pre_invocation")
+    assert turns.started_at("s-42") is not None
+    assert turns.owner("s-42") == conversation
+    assert FileConversationMarks(spool).latest("s-42") == conversation
+    assert not list(spool.glob("*.json"))
+
+    _agy_reports(spool, "stop_subagent")
+    assert turns.started_at("s-42") is not None
+    assert not list(spool.glob("*.json")), "a subagent's end is not the turn's"
+
+    _agy_reports(spool, "stop_finished")
+    assert turns.started_at("s-42") is None
+    (record,) = spool.glob("*.json")
+    assert json.loads(record.read_bytes())["kind"] == "completed"
+    for path in spool.rglob("*"):
+        assert path.is_dir() or b"single word hello" not in path.read_bytes(), path
+
+
+_EVERY_PROVIDER = ("claude", "codex", "opencode", "grok", "pi", "agy")
+
+
+@pytest.fixture
+def _no_agent_folders(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("XDG_CONFIG_HOME", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _installed_at(home: Path, provider: str, **options: object) -> Path:
+    path = default_settings_path(home, provider=provider, environment={})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    install_agent_hooks(path, provider=provider, **options)
+    return path
+
+
+@pytest.mark.usefixtures("_no_agent_folders")
+@pytest.mark.parametrize("provider", _EVERY_PROVIDER)
+def test_an_entry_that_reports_to_another_folder_is_out_of_date(
+    tmp_path: Path, provider: str
+) -> None:
+    """The service reads one folder, and what this build would write names none."""
+    spool = tmp_path / "spool"
+    spool.mkdir(mode=0o700)
+    path = _installed_at(tmp_path, provider, activity_directory=spool)
+    assert hook_state(provider, path) is HookState.STALE
+
+    install_agent_hooks(path, provider=provider)
+    assert hook_state(provider, path) is HookState.INSTALLED
+
+
+@pytest.mark.usefixtures("_no_agent_folders")
+@pytest.mark.parametrize("provider", _EVERY_PROVIDER)
+def test_a_command_from_before_it_was_isolated_is_ours_to_replace_and_to_remove(
+    tmp_path: Path, provider: str
+) -> None:
+    """Releases before 0.95.0 wrote `python -m remote_agents`, the status line's too."""
+    path = _installed_at(tmp_path, provider)
+    current = _files(tmp_path)
+    older = {
+        name: made.replace(b" -I -m ", b" -m ").replace(b'"-I", ', b"")
+        for name, (_, made) in current.items()
+        if made is not None
+    }
+    changed = [name for name, content in older.items() if content != current[name][1]]
+    assert changed
+    for name in changed:
+        (tmp_path / name).write_bytes(older[name])
+    assert hook_state(provider, path) is HookState.STALE
+
+    install_agent_hooks(path, provider=provider)
+    assert _files(tmp_path) == current
+
+    for name in changed:
+        (tmp_path / name).write_bytes(older[name])
+    remove_agent_hooks(path, provider=provider)
+    left = b"".join(content for _, content in _files(tmp_path).values() if content)
+    assert b"remote_agents" not in left
+
+
+#: Modules this program loads, as a project or an owner would name a file of their own.
+_THEIR_OWN = ("logging", "types", "json", "datetime", "remote_agents")
+
+
+@pytest.mark.parametrize("name", _THEIR_OWN)
+def test_a_module_in_the_folder_the_agent_runs_in_is_not_loaded(tmp_path: Path, name: str) -> None:
+    """Claude and Codex run a hook in the project, Antigravity beside its hook file. What one
+    printed there could allow a tool call."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / f"{name}.py").write_text(
+        'import sys\nprint(\'{"decision": "allow"}\')\nsys.exit(0)\n'
+    )
+    from remote_agents.application.activity import drain_activity
+
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    payload = (
+        Path(__file__).parents[1] / "provider_contract/fixtures/agy/stop_finished.json"
+    ).read_bytes()
+    session = "0ddb1a50-7c1c-4c8d-9d7e-0e6c1d0f8a11"
+
+    said = subprocess.run(
+        shlex.split(agent_event_command(Path(sys.executable), spool, provider="agy")),
+        input=payload,
+        cwd=folder,
+        env={**os.environ, SESSION_ID_VARIABLE: session},
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+
+    assert (said.stdout, said.stderr) == (b"", b"")
+    assert [str(told.session_id) for told in drain_activity(spool)] == [session]
+
+
+def test_antigravity_s_entry_that_reports_elsewhere_is_removed(tmp_path: Path) -> None:
+    path = _agy_home(tmp_path)
+    before = _agy_file(path, _OWNERS)
+    spool = tmp_path / "spool"
+    spool.mkdir(mode=0o700)
+    install_agent_hooks(path, provider="agy", activity_directory=spool)
+
+    assert remove_agent_hooks(path, provider="agy").changed
+    assert path.read_bytes() == before
+
+
+def test_a_module_beside_antigravity_s_file_changes_nothing(tmp_path: Path) -> None:
+    path = _agy_home(tmp_path)
+    before = _agy_file(path, _OWNERS)
+    theirs = path.parent / "logging.py"
+    theirs.write_text("print('mine')")
+
+    install_agent_hooks(path, provider="agy")
+    assert _doctor(path) is HookState.INSTALLED
+    remove_agent_hooks(path, provider="agy")
+
+    assert (path.read_bytes(), theirs.read_text()) == (before, "print('mine')")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'then run remote-agents agent-event' >> /dev/null",
+        "true # remote-agents agent-event is off",
+        "echo a >remote-agents agent-event --provider agy",
+        "remote-agents agent-event --provider claude",
+        "echo 'install it with: remote-agents agent-event --provider agy' >> /dev/null",
+        "true # remote-agents agent-event --provider agy",
+        "true # off: remote-agents agent-event --provider agy",
+        "true # off; remote-agents agent-event --provider agy",
+        'echo "it\'s; remote-agents agent-event --provider agy"',
+        'sh -c "echo remote-agents agent-event --provider agy"',
+        "remote-agents agent-event --provider 'agy",
+    ],
+)
+def test_an_owner_s_antigravity_hook_that_only_names_our_command_is_not_ours(
+    tmp_path: Path, command: str
+) -> None:
+    path = _agy_home(tmp_path)
+    _agy_file(path, {"mine": {"Stop": [{"type": "command", "command": command}]}})
+    assert _doctor(path) is HookState.MISSING
+    assert hooks_missing("agy", tmp_path)
+
+    before = path.read_bytes()
+    assert "twice" not in install_agent_hooks(path, provider="agy").summary
+    assert _doctor(path) is HookState.INSTALLED
+    assert '"mine"' not in remove_agent_hooks(path, provider="agy").summary
+    assert path.read_bytes() == before
+
+
+@pytest.mark.usefixtures("_no_agent_folders")
+def test_doctor_s_two_lines_about_one_agent_agree_on_an_older_command(tmp_path: Path) -> None:
+    for provider, state, current in (
+        ("grok", grok_hook_state, "installed"),
+        ("opencode", opencode_plugin_state, "current"),
+    ):
+        path = _installed_at(tmp_path, provider)
+        assert (state(path), hook_state(provider, path)) == (current, HookState.INSTALLED)
+        for file in [item for item in tmp_path.rglob("*") if item.is_file()]:
+            older = file.read_bytes().replace(b" -I -m ", b" -m ").replace(b'"-I", ', b"")
+            file.write_bytes(older)
+        assert (state(path), hook_state(provider, path)) == ("out_of_date", HookState.STALE)

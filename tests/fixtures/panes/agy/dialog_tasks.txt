@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someonexx@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy/x/pxxxxx
+  ▄▀▀      ▀▀▄
+
+> /config
+  ⎿  Exited /config command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+> /model
+  ⎿  Exited /model command
+
+> /agents
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 0% ──
+Tasks
+  No background tasks.
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter View output  k Kill Task  x Remove Task From List
+
+                                                                                Gemini Helium · high
+
+
+
+
+
+
+
+
+
+
+

@@ -17,13 +17,15 @@ answer to "does opening a session end the surface".
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from backends import backend_for
 
 from remote_agents.adapters.tmux.codec import switch_client_argv
-from remote_agents.adapters.tui.app import AttachRequest, RemoteAgentsTui
+from remote_agents.adapters.tui import screens
+from remote_agents.adapters.tui.app import NO_PANE_TO_OPEN, AttachRequest, RemoteAgentsTui
 from remote_agents.adapters.tui.attach import HostingMode, attach_to, hosting_mode
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.application.profiles import ProfileAvailability
@@ -173,3 +175,60 @@ async def test_the_app_exits_with_an_attach_request_when_no_capability_is_wired(
         await pilot.pause()
     result = app.return_value
     assert isinstance(result, AttachRequest) and result.session_id == _SESSION
+
+
+class _Panes:
+    """The one question a row asks: the command that reaches a session's pane, if it has one."""
+
+    def __init__(self, answer: str | None | Exception) -> None:
+        self.answer = answer
+
+    async def copy_attach(self, session_id: object) -> str | None:
+        assert str(session_id) == _SESSION
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def _bare_app(answer: str | None | Exception) -> tuple[RemoteAgentsTui, list[str]]:
+    context = _context()
+    backend = replace(context.backend, sessions=_Panes(answer))  # type: ignore[arg-type]
+    app = RemoteAgentsTui(replace(context, backend=backend))
+    said: list[str] = []
+    app.announce = lambda message, **_: said.append(message)  # type: ignore[method-assign]
+    return app, said
+
+
+@pytest.mark.parametrize(
+    ("answer", "sentence"),
+    [(None, NO_PANE_TO_OPEN), (RuntimeError("tmux is away"), "That session could not be opened: ")],
+)
+async def test_a_row_of_a_session_with_no_pane_keeps_the_surface(
+    answer: str | None | Exception, sentence: str
+) -> None:
+    """A launch refused before any pane existed is still a row. Enter on it closed the surface
+    and printed a command for a tmux session that was never made."""
+    app, said = _bare_app(answer)
+    async with app.run_test() as pilot:
+        await app.open_session(_SESSION)
+        await pilot.pause()
+        assert app.is_running and not app.busy
+    assert app.return_value is None
+    assert len(said) == 1 and said[0].startswith(sentence)
+
+
+async def test_a_row_of_a_session_with_a_pane_hands_the_terminal_over() -> None:
+    app, said = _bare_app("tmux attach-session")
+    async with app.run_test() as pilot:
+        await app.open_session(_SESSION)
+        await pilot.pause()
+    assert isinstance(app.return_value, AttachRequest) and said == []
+
+
+def test_every_row_asks_before_it_opens() -> None:
+    """Only the app opens without asking, for a session it has just started."""
+    sources = {
+        path.name: path.read_text("utf-8") for path in Path(screens.__file__).parent.glob("*.py")
+    }
+    assert [name for name, text in sources.items() if "_open_or_leave(" in text] == []
+    assert sum(text.count(".open_session(") for text in sources.values()) >= 4

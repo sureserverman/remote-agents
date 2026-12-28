@@ -52,6 +52,11 @@ TRUST_POLL_SECONDS = 5.0
 #: asked for, and the grace is how far ahead of its published instant a wipe must be to count
 #: as early. A scheduled rollover is silent whatever either of them is set to.
 LIMITS_POLL_SECONDS = 300.0
+#: How often the permission asks on standing notices are looked at. `AskBook` looks at one that
+#: has waited long less often than this.
+ASK_POLL_SECONDS = 5.0
+#: How long the open sessions page may say a session waits after its question was answered.
+WAITING_PAGE_SECONDS = 10.0
 
 #: The notifiers whose pass also deletes the messages that are over, each with the clock the
 #: engine's loop gave that pass before channels existed: the binding loop's three seconds, the
@@ -173,11 +178,14 @@ class TelegramChannel:
             _LOG.exception("sending held queued-message notices failed")
 
     def watches(self) -> Sequence[ChannelWatch]:
-        watches: list[ChannelWatch] = []
+        watches = [ChannelWatch("asks", ASK_POLL_SECONDS, self.boundary.notifier.refresh_asks)]
         if (trust := self._notifier("trust_notifier")) is not None:
             watches.append(ChannelWatch("trust", self._trust_interval, trust.pass_once))
         if (limits := self._notifier("limit_reset_notifier")) is not None:
             watches.append(ChannelWatch("early reset", self._limits_interval, limits.pass_once))
+        watches.append(
+            ChannelWatch("waiting page", WAITING_PAGE_SECONDS, self.boundary.redraw_while_waiting)
+        )
         for watch_name, name, interval in _SWEEPS:
             if (notifier := self._notifier(name)) is not None:
                 watches.append(ChannelWatch(watch_name, interval, notifier.pass_once))

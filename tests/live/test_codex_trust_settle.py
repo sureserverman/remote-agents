@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.agents.registry import profile_trust_dialogs
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -104,7 +105,7 @@ async def test_codex_trust_settle_catches_the_dialog_on_every_launch(
         project_id = ProjectId("settle")
         project = _fresh_repo(tmp_path / f"repo-{index:02d}")
         profile = build_launch_profile(definition, Path(executable), session_id, environment)
-        socket = f"remote-agents-test-{session_id.value.hex}"
+        socket = owned_socket()
         # A held 160x40 session sizes the server's later sessions, as in the 0.158 drill.
         subprocess.run(
             ("tmux", "-L", socket, "-f", "/dev/null", "new-session", "-d", "-s", "hold")

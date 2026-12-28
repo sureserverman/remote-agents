@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from stop_results import (
@@ -12,12 +13,8 @@ from stop_results import (
     a_verified_force_stop,
 )
 
-from remote_agents.adapters.telegram.authorization import (
-    AuthorizationGate,
-    AuthorizationUpdate,
-    ContentFreeDenialLog,
-)
 from remote_agents.adapters.telegram.callbacks import CallbackStateStore
+from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.telegram.stops import StopController
 from remote_agents.adapters.tmux.codec import exact_session_target
 from remote_agents.application.captures import render_capture
@@ -34,17 +31,32 @@ from remote_agents.domain.models import (
 from remote_agents.production import ProductionPaths
 
 
-def test_unauthorized_callback_is_denied_before_the_callback_payload_is_handled() -> None:
-    handled: list[str] = []
-    gate = AuthorizationGate(7, 11, ContentFreeDenialLog())
+async def test_unauthorized_callback_is_denied_before_the_callback_payload_is_handled() -> None:
+    """Asserted on `PrivateBotBoundary.permits`, the check the running bot makes.
 
-    accepted = gate.dispatch(
-        AuthorizationUpdate(sender_id=8, chat_id=11, chat_type="private", kind="callback"),
-        lambda: handled.append("handled"),
+    Every registered handler is swept the same way in
+    `test_no_registered_handler_serves_anyone_but_the_owner`.
+    """
+
+    class _UnreadQuery:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError(f"a stranger's press was read: {name}")
+
+    boundary = build_private_bot(7, 11)
+    press = SimpleNamespace(
+        effective_user=SimpleNamespace(id=8),
+        effective_chat=SimpleNamespace(id=11, type="private"),
+        effective_message=None,
+        callback_query=_UnreadQuery(),
     )
 
-    assert not accepted
-    assert handled == []
+    assert not boundary.permits(press)
+    await boundary.callback(press, None)
+
+    press.effective_user = SimpleNamespace(id=7)
+    assert boundary.permits(press)
+    with pytest.raises(AssertionError, match="was read"):
+        await boundary.callback(press, None)
 
 
 def test_symlinked_telegram_environment_file_is_rejected(tmp_path) -> None:

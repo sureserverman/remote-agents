@@ -4,7 +4,7 @@ A descriptor is the provider-side counterpart of `application.backend.Backend`: 
 record of what one curated agent's integration wired, read by callers as declared fields
 rather than discovered by probing. Every capability field is `<something> | None`, and the
 `None` is a statement, not a gap (DEC-061): the providers genuinely disagree about what they
-publish — Cursor reports no usage at all, only Claude and Codex take hooks — so a host that
+publish — Codex has no limits switch, OpenCode keeps no Remote Control default — so a host that
 wired nothing for a capability says so in a way a frontend can read with `is None` and
 render honestly, never invent.
 
@@ -17,9 +17,9 @@ returning the provider's conversation catalogue, `usage` a reader shaped like
 the provider name the hook-install surface in `adapters.agents.registry` accepts (each
 vertical's `hooks.py` holds the configuration value), `activity` the `HookLicence` the
 same `hooks.py` declares — what its hook may record, which turn it marks, how it is observed
-and which kinds it reports, wired by all four since BL-050 — and `remote_control` the
-host-level Remote Control object, wired only by Codex because only Codex has a toggle
-whose subject is the machine rather than a pane.
+and which kinds it reports, wired by every vertical since BL-050 — and `remote_control` the
+host-level Remote Control's spec, wired by each vertical whose toggle has the machine as its
+subject rather than a pane: Codex and Antigravity.
 
 Identity and capabilities are not the whole record: `reserved_keys` is a third kind of field,
 a declared set whose *empty* value is an answer rather than an absence. Its own docstring and
@@ -34,17 +34,26 @@ from enum import Enum
 from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
+from typing import Literal
 
 from remote_agents.domain.models import ProfileId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.profiles import LaunchPermissions, PermissionPreset
+from remote_agents.domain.remote_control import RemoteControlDefault
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
+from remote_agents.ports.agent_usage import ContextWindow
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
+from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.host_pairing import HostPairing
+from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.limit_account import KeySource, RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.thread_permissions import ThreadPermissions
+from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,18 +67,18 @@ class TrustDialog:
     so there rather than pretending to be a measurement.
 
     **`identifies_by` exists because the question does not identify the agent.** Two agents can
-    ask the same question **verbatim**: `cursor-agent` and `codex` 0.153.4-0.155.1 did. It is one of
-    three markers the classifier needs together, never a trigger on its own: an agent that merely
-    writes it is not stopped on it (BL-052). Answering one agent's dialog with another's row
-    arithmetic is not a near miss: codex rests its cursor on the affirmative and claude on the
-    negative, so the confirming keypress lands on exactly the wrong option and the owner who pressed
-    *Trust* watches the agent quit. So a dialog is recognised by a string only its own agent draws,
-    cross-checked in `tests/provider_contract` against every other agent's real capture rather than
-    against its siblings' declarations.
+    ask the same question **verbatim**: the older Cursor program and `codex` 0.153.4-0.155.1 did.
+    It is one of three markers the classifier needs together, never a trigger on its own: an agent
+    that merely writes it is not stopped on it (BL-052). Answering one agent's dialog with
+    another's row arithmetic is not a near miss: codex rests its cursor on the affirmative and
+    claude on the negative, so the confirming keypress lands on exactly the wrong option and the
+    owner who pressed *Trust* watches the agent quit. So a dialog is recognised by a string only
+    its own agent draws, cross-checked in `tests/provider_contract` against every other agent's
+    real capture rather than against its siblings' declarations.
 
-    Short strings, deliberately. A pane capture wraps at the pane's width, so a long sentence
-    can be split across two rows at a width nobody measured — and an identifier that wraps is
-    an identifier that vanishes exactly when the dialog is on screen.
+    Short strings, deliberately. An agent breaks a long row at the pane's width. The classifier
+    puts a phrase broken at a word on one row again, but not one broken inside a word or by the
+    border of a box.
     """
 
     question: str
@@ -85,9 +94,9 @@ class TrustDialog:
     cursor: str
     """The one character this agent draws on the row its selection rests on.
 
-    One character, and not anchored to the start of a line: `cursor-agent` draws its dialog
-    inside a box, so its `▶` sits behind a `│` and two spaces. A parser that looked for a row
-    *starting* with the glyph would find nothing there.
+    One character, and not anchored to the start of a line: an agent may draw its dialog
+    inside a box, where the glyph sits behind a border and spaces. A parser that looked for a
+    row *starting* with the glyph would find nothing there.
     """
 
     identifies_by: str
@@ -96,7 +105,17 @@ class TrustDialog:
     """The key that answers *yes* and the key that answers *no*, for a dialog with no row to
     move to. Grok Build 2.0.13 draws its two options with nothing marking either and moves
     nothing on an arrow; `y` trusts and `n` quits (measured 2026-12-07). Such a dialog leaves
-    `cursor` empty. None for every dialog answered by moving its cursor and pressing `Enter`."""
+    `cursor` empty. With `whole_rows` it does not: the *yes* key is sent only where `cursor`
+    marks `affirmative`. None for every dialog answered by moving its cursor and
+    pressing `Enter`."""
+    whole_rows: bool = False
+    """`affirmative` and `negative` are each all the words of their row, its mark aside. Pi draws
+    five answers and `Trust` is in every one, so only the whole row tells them apart. Such a
+    dialog is answered by its `answer_keys`, and no mark is moved: its rows are not adjacent."""
+    last_row: str | None = None
+    """A pattern the end of the screen has to match, from the start of a row, for an agent that
+    asks before it draws anything else. A conversation or a card that shows the dialog has the
+    agent's own rows under it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +125,10 @@ class HookReviewDialog:
     current_set: Callable[[Path, int], Awaitable[str | None]]
     highlighted: Callable[[str, int], bool]
     trust_row: int
+    title: str
+    """The question's own first line, for telling the owner what to look for."""
+    waiting: Callable[[Path], Awaitable[int | None]]
+    """How many hooks a session in this folder would ask the owner about; None when unknown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,17 +146,13 @@ class OwnerDialog:
 
 HORIZONTAL_RULE = r"^ ?[─━═]{3,}$"
 """A line that is nothing but a horizontal rule, at most one column in (Codex 0.174 draws one
-from column 0 above and below its composer; Cursor draws one above its approval dialog's
-heading). Matched on the normalised line, whose trailing spaces are gone.
+from column 0 above and below its composer). Matched on the normalised line, whose
+trailing spaces are gone.
 
 **Anchored to the margin on purpose.** A draft's later lines are indented (two columns in
-Codex, four in Cursor), so a line the owner typed that is nothing but rule characters is never
+Codex), so a line the owner typed that is nothing but rule characters is never
 taken for decoration: removed, it would read a held draft as empty, and a message holding such
 a line could never read back as pasted."""
-
-BLOCK_BAND = r"^ ?[▄▀]{3,}$"
-"""A line that is nothing but half blocks, at most one column in (Cursor Build2026.10.22 draws
-one from column 1 above and below its composer). Anchored as `HORIZONTAL_RULE` is."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +169,22 @@ class ExitTasks:
 
     dialog: str
     keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DraftPaging:
+    """How a draft taller than its box is read row by row, for an agent where that is measured.
+
+    `to_start`, `to_end` and `down` are keys by tmux's names: the draft's first and last row, and
+    one row down. The view moves only as far as the cursor needs, and none of the keys may choose
+    anything on a dialog that opened meanwhile. `below` matches the row the agent draws under a view
+    with more to come, without its indent; its group `rows` is how many. The composer's `scrolled`
+    has the same group, for the rows above."""
+
+    to_start: str
+    to_end: str
+    down: str
+    below: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +208,9 @@ class ComposerScreen:
     placeholders: tuple[str, ...] = ()
     """Patterns a whole draft may fully match that mean the composer is empty (Codex's
     `Ask Codex to do anything`)."""
+    suggestion: Literal["dim", "italic"] = "dim"
+    """The style the agent draws a suggested next message in, inside its empty composer. A draft
+    that is wholly in it is the agent's own words, never typed ones."""
     busy: tuple[str, ...] = ()
     """Patterns (multiline) any of which, found on the screen, means a turn is running."""
     busy_title: tuple[str, ...] = ()
@@ -204,6 +242,20 @@ class ComposerScreen:
     folded: tuple[str, ...] = ()
     """Patterns for the placeholder a long paste is folded into (Claude: `[Pasted text #1]`),
     which stands for the pasted draft when the relay checks what it pasted."""
+    scrolled: str | None = None
+    """A pattern for the scroll bar at the end of a draft row, with the row's own right border,
+    for an agent whose composer scrolls a draft taller than its box. Under one the rows drawn are
+    the draft's end, and that much is checked against the pasted text. None when the agent draws
+    no bar: a draft that shows only its end is then refused."""
+    draft_paging: DraftPaging | None = None
+    """How the whole of a scrolled draft is read before `Enter`. Words the owner typed just before
+    the paste are out of sight, and the end says nothing of them. None accepts the draft by its end
+    alone."""
+    side_panel: str | None = None
+    """A pattern matching one row of a panel the agent draws down the left of its screen, from
+    the row's start up to the `│` that closes it. The panel is cut off before anything above is
+    matched (`composer.main_area`), and only when every row has that edge. None for an agent
+    that draws none."""
     command_menu: str | None = None
     """A pattern (multiline) whose group `first` is the entry a command menu will run on
     `Enter`, found directly above the composer. None when the menu cannot be read -- then a
@@ -218,15 +270,27 @@ class ComposerScreen:
     submits the draft as typed. A `/` command with arguments is submitted when no
     `command_menu` matches and this does; None keeps every `/` command behind a readable
     menu."""
+    pasted_command_opens_no_menu: bool = False
+    """A pasted `/` command, bare or with arguments, opens no menu and `Enter` runs exactly it
+    (Pi). It is submitted only where `menu_absent` matches, which such an agent has to declare:
+    a menu that is there after all counts as one that disagrees. `command_menu` is not read."""
+    space_closes_file_list: bool = False
+    """An `@name` at the end of a draft opens a list whose first file `Enter` writes into the draft,
+    sending nothing, and a space after the name closes it (Antigravity). The relay types that
+    space."""
+    busy_outside_a_turn: bool = False
+    """The screen also reads busy, or shows a dialog, over work that ends in no "finished" event: a
+    shell command of the owner's, a compaction (Pi). A message is then queued only while a turn is
+    on record, since nothing else would send it."""
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
-    line itself (Cursor's right-aligned `ctrl+c to stop`)."""
+    line itself."""
     decorations: tuple[str, ...] = ()
     """Patterns (one line each) for lines the agent draws only to decorate its layout -- a
     full-width rule, a block band -- removed from the screen before every pattern above is
-    matched except `menu_absent`, which reads the unstyled capture with its blank rows (no agent
-    declaring decorations declares a menu). Codex 0.174 added a rule above and below its
+    matched except `menu_absent`, which reads the unstyled capture with its blank rows and these
+    lines in place. Codex 0.174 added a rule above and below its
     composer and no pane of it was read until each pattern learned it (v0.76.3); a declared
     decoration is one the next update may add, move or drop without changing a reading. Only
     for an agent none of whose patterns name such a line: Claude's composer is found by the
@@ -274,10 +338,14 @@ class ComposerScreen:
     aborts it. Empty for an agent whose exit takes the turn with it."""
     exit_confirm: str | None = None
     """A pattern (multiline) the agent draws after the first key of its exit, asking for the
-    next. When set, the exit goes only onto a verified idle composer, and each later key only
-    onto a screen showing this. Grok Build's `Ctrl+D` twice: the first draws
-    `Ctrl+d:press again to quit` for under a second (measured 2026-12-07). None for an agent whose
-    exit is a command it submits."""
+    next. When set, the exit goes only onto a verified idle composer, or a running turn where
+    `exit_ends_turn` says so, and each later key only onto a screen showing this. Grok Build's
+    `Ctrl+D` twice: the first draws `Ctrl+d:press again to quit` for under a second (measured
+    2026-12-07). None for an agent whose exit is a command it submits."""
+    exit_ends_turn: bool = False
+    """The `exit_confirm` keys were measured ending a running turn along with the agent, so an
+    owner's stop may send them into one. False until measured: a turn that outlived its pane
+    would go on unseen. Read only beside `exit_confirm`."""
     exit_tasks: ExitTasks | None = None
     """The question its exit asks while background work runs, and its answer (`ExitTasks`).
     None for an agent not measured asking one."""
@@ -291,8 +359,8 @@ class EventLicence:
     no provider's event names: `kind` for an event that always means one thing, `kinds_by_reason`
     for one whose meaning turns on its `reason`, `turn` for one that starts or ends the session's
     turn marker. The hook writes the meaning into the record as a neutral token and the drain
-    reads only that token. An event with none of the three, and not declared `means_nothing`, is
-    a licence that forgot to say -- `tests/provider_contract` refuses it.
+    reads only that token. An event with none of the three, and declared neither `notes_ask` nor
+    `means_nothing`, is a licence that forgot to say -- `tests/provider_contract` refuses it.
 
     Each tuple below is a group of payload fields read in order, the first one present winning,
     and every name in it is a field a measurement licensed (DEC-013, DEC-037). An empty tuple is
@@ -318,6 +386,23 @@ class EventLicence:
     means_nothing: bool = False
     """The declared answer "this installed event means nothing", which no event declares today.
     Kept so a licence can say it rather than leave the meaning out."""
+
+    notes_ask: bool = False
+    """Whether the event is a tool call the agent *may* ask about, which this event cannot tell.
+
+    Antigravity's `PreToolUse` alone. It records no activity. Its detail and ask are kept among
+    the session's last calls (`ports/ask_notes`), for the title watch to use when the agent's own
+    screen shows that the ask is about them (`HookLicence.ask_card`)."""
+
+    forgets_asks: bool = False
+    """Whether the conversation asks its model anew, so that every call it made before is over.
+
+    Antigravity's `PreInvocation`, each of them. What is noted of the conversation's own calls is
+    then of one step, and a card is held against no older one."""
+
+    within_turn: Callable[[Mapping[str, object]], bool] | None = None
+    """Whether an event with a `turn` edge comes inside a turn that runs, and so marks no edge; None
+    when each one does. Antigravity's `PreInvocation` comes before every model call of a turn."""
 
     discriminating_fields: tuple[str, ...] = ()
     """Where the event's `reason` comes from, read as a plain token."""
@@ -369,6 +454,18 @@ class HookIdentity(Enum):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class LimitEvidence:
+    """How an agent whose usage limit nobody has measured leaves a record of one, already redacted
+    by its vertical. For a developer to declare the limit from (BL-112): it raises no activity."""
+
+    payload: Callable[[Mapping[str, object]], Mapping[str, object] | None]
+    """What to keep of a payload that names a limit, or None for any other payload."""
+
+    screen: Callable[[str], str]
+    """The agent's screen, unstyled and without its side panel, with the owner's words gone."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class HookLicence:
     """What one provider's activity hook may admit and keep, declared by its vertical (BL-050).
 
@@ -387,7 +484,8 @@ class HookLicence:
 
     source: ActivitySource
     """How this provider's activity is observed: by its hook alone, or by its hook plus a pane
-    title watch for asks the hook cannot see (`ActivitySource.HYBRID`, Codex's, DEC-063)."""
+    title watch for asks its hook can miss or cannot tell (`ActivitySource.HYBRID`: an older
+    Codex, DEC-063, and Antigravity)."""
 
     reports: frozenset[ActivityKind]
     """The activity kinds this hook reports without inference.
@@ -415,6 +513,13 @@ class HookLicence:
     Claude's alone. The spool answers it with the session's started mark and records nothing.
     """
 
+    fresh_conversation: Callable[[Mapping[str, object]], bool] | None = None
+    """The event predicated here starts a new conversation on the pane even while an earlier
+    turn's marker still stands (Claude's `SessionStart` with `source: clear`). The stale marker
+    ends and the new conversation is recorded; a nested `claude -p` has `source: startup`.
+    None for every provider without such an event.
+    """
+
     paused: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming an admitted event that only paused the agent, or None for none.
 
@@ -424,12 +529,22 @@ class HookLicence:
 
     admits: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate over the whole payload, checked after the event is admitted; None admits
-    every listed event. Codex's reviewer rule (DEC-112) and Cursor's `status == "completed"`."""
+    every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
+
+    limit_evidence: LimitEvidence | None = None
+    """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
+    alone."""
+
+    in_standard_names: Callable[[Mapping[str, object]], Mapping[str, object]] | None = None
+    """The payload under the names the spool reads (`hook_event_name`, `session_id`, `reason`), or
+    None for a provider that writes them itself. Everything after it, the predicates here included,
+    sees only what this returns, so a field left out of it can be kept nowhere. Antigravity's.
+    """
 
     foreign: Callable[[Mapping[str, object]], bool] | None = None
     """A predicate naming a payload another agent sent through this provider's hook format, or
     None for none. Such a payload starts, ends and records nothing: it is dropped before the
-    turn marker is touched. Claude's alone: Grok Build runs the Claude-format hooks too.
+    turn marker is touched. Claude's and Codex's: Grok Build runs both formats' hooks too.
     """
 
     once_per_turn_field: str | None = None
@@ -451,17 +566,48 @@ class HookLicence:
     do nothing, and so does an event without a usable id, which could not be counted once.
     """
 
+    longest_payload: int = 0
+    """How long a payload is still read whole, for a provider that puts the owner's message in every
+    event and names after it how a turn ended (Antigravity's). 0 for the bound all others share."""
+
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
     """How to read a payload past the bound from its prefix, or None to record nothing for one.
 
     Given the top-level fields `_MARKER_FIELDS` and `prefix_fields` name, as far as the cut
     allows, it returns the document this licence judges, in the standard names, or None.
-    Grok's alone: its answer comes before `hook_event_name` and `session_id`, and its own
-    `hookEventName`, `sessionId`, `promptId` and `reason` come before the answer.
+    With `in_standard_names`, it returns the provider's own names instead, and those are put into
+    the standard ones next (Antigravity's). Grok's gives the standard ones itself: its answer comes
+    before `hook_event_name` and `session_id`, and its own `hookEventName`, `sessionId`, `promptId`
+    and `reason` come before the answer.
     """
+
+    ask_card: Callable[[str], AskCard | None] | None = None
+    """The question on the agent's screen, read off a styled capture, for the title watch to hold
+    the noted call against; None for a provider whose events note none (`EventLicence.notes_ask`).
+    A turn that ends with nothing running forgets its note."""
+
+    noted_aside: Callable[[Mapping[str, object], str | None], bool] | None = None
+    """A predicate naming a noted call that the session's own conversation did not make
+    (`AskNote.aside`), given the agent whose turn runs; None when every call is its own."""
+
+    keeps_its_terminal: bool = False
+    """Whether every conversation of the agent on a pane runs its hooks in the terminal session of
+    that agent, and an agent that one of its commands starts has another. Then a new conversation is
+    told from a nested agent though nothing told that the turn before it ended."""
 
     prefix_fields: tuple[str, ...] = ()
     """The fields `oversized` needs from the prefix, beyond the marker's own."""
+
+    awaits_answer: (
+        Callable[[Path, str, Mapping[str, object]], Callable[[], str | None] | None] | None
+    ) = None
+    """How this provider's hook waits for the owner's answer to an ask, or None for never.
+
+    Claude's alone. Given the activity directory, the session and the payload (only the ids of
+    one past the bound), it returns the wait, or None for an event that has none. The wait is run
+    once the event is recorded, so the owner has been told of what it waits on. What it returns
+    is printed for the agent; None prints nothing, which leaves the question in the pane.
+    """
 
     identity: HookIdentity = HookIdentity.ENVIRONMENT
     """Where the hook learns its session: the pane's environment, or its payload (DEC-126).
@@ -556,17 +702,17 @@ class RuntimeContext:
     home: Path
     environment: Mapping[str, str]
     version: str | None
-    activity_directory: Path | None = None
-    """Where the provider's conversation marks are written, when the host keeps them.
-
-    A control that addresses a conversation reads the mark the agent's own plugin left, so it
-    asks the same question of the same record the launch did.
-    """
     """The probed CLI version, or None when nothing could be probed.
 
     A generation decides what it has: OpenCode 2 owns a server, answers asks through it and
     pairs this host; OpenCode 1 does none of the three, and a version nobody has measured
     answers the same way rather than guessing at the newer behaviour.
+    """
+    activity_directory: Path | None = None
+    """Where the provider's conversation marks are written, when the host keeps them.
+
+    A control that addresses a conversation reads the mark the agent's own plugin left, so it
+    asks the same question of the same record the launch did.
     """
 
 
@@ -607,6 +753,10 @@ class LimitsSourceSpec:
     and asks nothing (DEC-169), so a value that reads a login or calls out says both in its
     label: the label is the only place the owner learns it before the press.
 
+    `row` and `short` are the same row where it has one line: a title of at most 30 cells and,
+    for each value, a word of at most 24. A click acts at once, so where more than one source
+    can be chosen the short word names the source and is never a bare "on".
+
     `report` is the sentence `doctor` gives for each value, under `config_key` (BL-164): a
     value that reads a login or calls out names the file and the host, so the cost of the
     setting is legible from the report that shows it. A value it does not name is reported
@@ -614,7 +764,9 @@ class LimitsSourceSpec:
     """
 
     title: str
+    row: str
     labels: Mapping[str, str]
+    short: Mapping[str, str]
     cycle: tuple[str, ...]
     config_key: str
     default: str
@@ -625,57 +777,61 @@ class LimitsSourceSpec:
 class RemoteControlDefaultSpec:
     """A provider's stored Remote Control default, as its vertical declares it (ARCH-10).
 
-    The three-state setting a provider keeps in its own settings file (DEC-085): whether its
-    next session starts with Remote Control on, off, or as the provider decides. `port` builds
-    the port over that file; the file's path is the registry's to resolve
-    (`default_settings_path`), since a vertical asking the registry for its own path would be
-    an import cycle. The words a row shows for each state stay in
-    `application/remote_control_default.py` (DEC-091); the title is the vertical's.
+    Whether its next session starts with Remote Control on (DEC-085). A provider with a setting of
+    its own for it names `port`, which builds the port over that file; the file's path is the
+    registry's to resolve (`default_settings_path`), since a vertical asking the registry for its
+    own path would be an import cycle.
+
+    A provider with no such setting names `config_key` instead: the key of `[remote_control]` in
+    the operator's `config.toml` that keeps the choice (DEC-088). `states` is what the row walks,
+    in its order; without a setting of the provider's there is nothing to leave to it.
+
+    `cautions` says what each state a press can write opens or ends, drawn before the press
+    (DEC-169), and `holds_for` which sessions it holds for, told with the result. `summary` is a
+    sentence for the bot's page. An agent that declares none of them has its row alone.
+    The words a row shows for each state stay in `application/remote_control_default.py`
+    (DEC-091); the title is the vertical's, and so is `row`, the title of at most 30 cells for a
+    list whose heading already says Remote Control.
     """
 
     title: str
-    port: Callable[[Path], RemoteControlDefaultPort]
+    row: str
+    port: Callable[[Path], RemoteControlDefaultPort] | None = None
+    config_key: str | None = None
+    states: tuple[RemoteControlDefault, ...] = (
+        RemoteControlDefault.ON,
+        RemoteControlDefault.OFF,
+        RemoteControlDefault.PROVIDER_DEFAULT,
+    )
+    cautions: Mapping[RemoteControlDefault, str] = MappingProxyType({})
+    holds_for: str = ""
+    summary: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.port is None) == (self.config_key is None):
+            raise ValueError("a stored default lives in the provider's file or in config.toml")
+        if self.config_key is not None and RemoteControlDefault.PROVIDER_DEFAULT in self.states:
+            raise ValueError("config.toml holds on or off: there is no setting to leave it to")
+        if self.cautions and set(self.cautions) != set(self.states):
+            raise ValueError("a press is explained for each state it can write, or for none")
 
 
 @dataclass(frozen=True, slots=True)
-class DeclaredProgram:
-    """A program a profile's alias may run besides the one its own fields describe (BL-154).
+class VerifiedProgram:
+    """The program a profile's pane must be verified to run before it gets any key (DEC-177).
 
-    `name` is the reading stored for a pane verified to run it and the agent token shown for
-    that pane; its controls are keyed `<profile>@<name>`. `screens` is the profile's descriptor
-    as such a pane is read and typed into. `hook` is the name its activity hook is installed
-    under (`remote-agents agent-event --provider`), or None for a program with no hook.
-    `banners` are what it draws where the profile's own program draws its readiness marker,
-    so a launch that comes up as it still counts as started. `version_line` is a pattern the
-    first line of its `--version` matches, so the screen check can tell it is what the alias
-    runs (BL-155); None for a program that cannot be told that way.
+    Declared by a vertical whose alias the vendor may repoint under a live pane. `name` is the
+    reading stored for a verified pane, and what the surfaces show in place of the profile id.
+    `label` is the program's full name, for the screen check's notice and `doctor`.
+    `version_line` is a pattern the first line of its `--version` matches, so the screen check
+    can tell that the alias still runs it. `environment` is what every launch of the profile
+    adds, never read from anywhere.
     """
 
     name: str
     label: str
-    screens: ProviderDescriptor
-    hook: str | None = None
-    banners: tuple[str, ...] = ()
-    version_line: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ProfilePrograms:
-    """Every program one profile's alias may run, as its vertical declares them (BL-154).
-
-    `own` names the program the profile's own fields describe, read under the profile's id;
-    `others` are the rest. `launches` names the program a new launch runs today, which a
-    launch list shows in place of the profile id. `environment` is what every launch of the
-    profile adds because of a program it may run, never read from anywhere. `own_version_line`
-    is the pattern the first line of the own program's `--version` matches (BL-155).
-    """
-
-    own: str
-    own_label: str
-    others: tuple[DeclaredProgram, ...]
-    launches: str
+    version_line: str
     environment: Mapping[str, str] = field(default_factory=dict)
-    own_version_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -720,6 +876,16 @@ class ProviderDescriptor:
     permission_presets: tuple[PermissionPreset, ...] | None = None
     """The closed launch policies this provider supports; None means unavailable."""
 
+    launch_permissions: LaunchPermissions | None = None
+    """How this agent takes a preset as a launch argument, or None when it takes none that way.
+
+    A provider that declares presets declares exactly one of this, `server_permissions` and
+    `thread_permissions`. The first two are said once, before the agent starts; the last can be
+    changed on a running session."""
+
+    server_permissions: ServerPermissions | None = None
+    """How a session's preset is set on its server before its pane opens, or None."""
+
     sessions: object | None = None
     """A factory over the live project-path mapping, and optionally each project's live
     worktree folders (`ProjectWorktreeFolders`, BL-116), returning the provider's
@@ -752,7 +918,7 @@ class ProviderDescriptor:
     prompt with no question on it. DEC-009 — the absence is declared by the vertical, never
     inferred from a missing entry somewhere else.
 
-    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is five
+    Typed, unlike its neighbours, because it carries no adapter: a `TrustDialog` is only
     strings, so naming it here pulls nothing into the ports layer that was not already here.
     """
 
@@ -779,6 +945,11 @@ class ProviderDescriptor:
     `composer`, because it carries strings and one pure function of a string.
     """
 
+    context_screen: Callable[[str], ContextWindow | None] | None = None
+    """Reads a session's context off one capture of its pane, or None for an agent whose `usage`
+    reader finds the figures in its own files. The function answers None for a screen that does
+    not draw them. A verified pane only (DEC-177); the reading is inferred (DEC-107)."""
+
     runtime: ProviderRuntime | None = None
     """The server, ask control and host pairing this provider declares, or None for none."""
     adopt_template: str | None = None
@@ -788,29 +959,39 @@ class ProviderDescriptor:
     The planning plugin's plan executor is reached by a different spelling in each agent --
     Claude Code's `/` command, Codex's `$` skill mention -- and a `/` typed into an agent
     declaring no command menu is refused by the guarded send. So the template is the
-    vertical's fact. The rollable set is keyed by the program a pane was read to run
-    (`controls_key`): a profile that runs one program is keyed by itself, and one whose alias
-    runs several (cursor-agent) by each program, which declares its own template where it
-    rolls over (Grok, `grok_screens`). A `None` here, or an unverified pane, keeps a session
-    out of every rollover. Typed, like `trust_dialog`, because it is one string.
+    vertical's fact. The rollable set is keyed by profile (`controls_key`). A `None` here, or
+    a pane not verified to run the profile's `program`, keeps a session out of every rollover.
+    Typed, like `trust_dialog`, because it is one string.
     """
 
-    remote_control: object | None = None
-    """The provider's host-level Remote Control, shaped like `ports.host_remote_control`'s
-    protocol, or None when the provider has no host-level toggle.
+    remote_control: HostRemoteControlSpec | None = None
+    """The provider's host-level Remote Control with the words both surfaces draw it in, or None
+    when the provider has no host-level toggle.
 
-    The sixth field, added deliberately (DEC-070) rather than grown into: only Codex
-    publishes a Remote Control whose subject is *this machine*. Claude's toggle is a pane
+    The sixth field, added deliberately (DEC-070) rather than grown into: its subject is
+    *this machine*. Claude's toggle is a pane
     action and lives on the terminal port instead, so claude declares None here and is not
     thereby less capable — the two are different subjects, not two depths of one
     capability."""
+
+    turn_interrupt: InterruptKey | Callable[[Path, PresentConversation], TurnInterrupt] | None = (
+        None
+    )
+    """How a running turn is ended without closing its session: the one key measured to do it, or
+    a factory over the service's activity directory and the conversation the pane runs now, for
+    an agent told over its own server. None
+    for an agent whose `runtime` control interrupts, and for one with no safe way."""
+
+    ask_answers: Callable[[AskAnswerContext], AskAnswers] | None = None
+    """Reads and answers this agent's permission asks from outside its pane, or None for an agent
+    whose `runtime` control does and for one that declares no way."""
 
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None
     when the provider takes no preset after launch.
 
     Codex's alone (2026-11-12, v0.70.0). A preset passed as a launch flag runs Codex's TUI off
-    its shared daemon and so without Remote Control, so presets are applied here instead, once
+    its shared daemon and so without Remote Control, so its presets are applied here instead, once
     the service knows the session's thread. Typed, because the port is a ports-layer protocol."""
 
     daemon: AgentDaemon | None = None
@@ -822,32 +1003,39 @@ class ProviderDescriptor:
     action_required_title: Pattern[str] | None = None
     """The pane title the agent draws while an approval waits, or None for one that draws none.
 
-    Codex's alone (BL-034, DEC-063): its hooks see no native local approval, so the title watcher
-    infers the ask from this title. Matched from the start of the title. Terminal metadata, not
-    an upstream contract: a later release that drops it yields no inferred activity (BL-131)."""
+    Antigravity's is the only sign of its asks: its hook tells of calls, not of questions.
+    Codex's is a second one (BL-034, DEC-063): before codex-cli 0.154 its hook missed some
+    approvals, so the title watcher infers the ask from this title; a hook's own report outranks
+    it. Matched from the start of the title. Terminal metadata, not an upstream contract: a later
+    release that drops it yields no inferred activity (BL-131)."""
 
     screen_check: ScreenCheck | None = None
     """How to start the agent with no login so a new version's screens can be checked, or None
     when it cannot reach its composer without one.
 
-    Codex, Claude and OpenCode reach it with a dummy key or none (measured 2026-12-06); Cursor
-    refuses a dummy key and asks for a login, so it declares None and is never checked (OD-1)."""
+    Every agent reaches it: Codex, Claude and OpenCode with a dummy key or none (measured
+    2026-12-06), Grok Build signed out (2026-12-20), Pi with no login (2026-12-23)."""
 
     limits_source: LimitsSourceSpec | None = None
     """The switch that decides whether, or from where, this provider's account limits are
-    read, or None for a provider that has none (Codex's are read from the pane)."""
+    read, or None for a provider that has none (Codex's are always read, from its app server or
+    its rollouts)."""
+
+    key_store: KeySource | None = None
+    """This agent's own login store, where it keeps a provider account's key, or None for an agent
+    whose store holds no such key. The composition hands it to the accounts it lists (DEC-200)."""
 
     remote_control_default: RemoteControlDefaultSpec | None = None
-    """The stored Remote Control default this provider's settings file keeps, or None for a
-    provider that keeps none (Claude's alone today)."""
+    """The stored Remote Control default of this provider's next sessions, in its own settings file
+    or in `config.toml`, or None for a provider with none (Claude and Antigravity have one)."""
 
-    programs: ProfilePrograms | None = None
-    """The programs this profile's alias may run, when it may run more than one (BL-154), or
-    None for a profile that runs one: the program its own fields describe.
+    program: VerifiedProgram | None = None
+    """The program this profile's panes must be verified to run, or None for a profile whose
+    panes are read by its id alone.
 
-    `cursor-agent` declares legacy Cursor as its own program and Grok Build as the other, since
-    the vendor's channel switch repoints the alias. Shared code reads the declaration only
-    through the registry's `program_table` and `profile_composers`, never by profile name.
+    `cursor-agent` declares Grok Build, since the vendor has repointed that alias before. Shared
+    code reads the declaration only through the registry's `program_table`, never by profile
+    name.
     """
 
     reserved_keys: frozenset[str] = frozenset()
@@ -855,10 +1043,11 @@ class ProviderDescriptor:
 
     The F-key console binds function keys as tmux **root** bindings on its socket, and a root
     binding takes that key from every pane on that server — including a pane whose agent had
-    already bound it. OpenCode binds `F2` (`model_cycle_recent`), so it reserves that one key and
-    the forwarding script hands `F2` to its panes rather than keeping it; the other three bind
-    no function key and declare the empty set. The console learns this here and nowhere else
-    (DEC-070): the provider that took the key is the one that knows it took it.
+    already bound it. OpenCode (`model_cycle_recent`) and Grok Build bind `F2`, so each reserves
+    that one key: plain `F2` opens Settings, and the prefix followed by `F2` reaches their panes
+    (DEC-178). The others bind no function key and declare the empty set. The console learns
+    this here and nowhere else (DEC-070): the provider that took the key is the one that knows
+    it took it.
 
     **tmux's spelling, not Textual's.** `F1`…`F12`, capital `F`, because these values are
     handed to `tmux bind-key` and `send-keys`. The TUI writes the same keys `f1`…`f12`, and the
@@ -873,7 +1062,7 @@ class ProviderDescriptor:
     two spellings of one answer; the argument is written out in full, with what it costs, in
     `tests/architecture/test_descriptor_fields_are_pinned.py`.
 
-    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s five
+    A `frozenset[str]` pulls nothing into the ports layer, exactly as `TrustDialog`'s
     strings do, so it is typed rather than loose like its capability neighbours.
     """
 
@@ -882,10 +1071,25 @@ class ProviderDescriptor:
     handoff note and a fresh session is asked to read it (BL-119, DEC-122).
 
     A flag, not a capability: `False` is the declared answer, never DEC-061's absence, so it
-    admits no `None`, as `reserved_keys` admits none. Claude and Codex declare `True`; a
-    provider whose agent was never measured writing the note where asked declares `False`, and
-    neither surface offers the action on its sessions.
+    admits no `None`, as `reserved_keys` admits none. All declare `True` but Antigravity: a
+    provider whose agent was never measured carrying on from a note declares `False` (Pi has
+    been measured since 0.100.0; Antigravity has not), and neither surface offers the action
+    on its sessions.
     """
+
+    marks_unreported: bool = False
+    """Whether a running session's row says `activity not reported` while none of this project's
+    hooks are in the agent's settings. A flag like `note_rollover`: `False` is an answer."""
+
+    limits_layout: RowLayout | None = RowLayout.WINDOWS
+    """How the row of this agent's own plan is laid out, or None for an agent that publishes no
+    account limits (Pi): it is no account and has no row."""
+
+    @property
+    def interrupts(self) -> bool:
+        """Whether a running turn can be ended with its session kept, either way."""
+        controlled = self.runtime is not None and self.runtime.control is not None
+        return controlled or self.turn_interrupt is not None
 
 
 def capability_fields() -> tuple[str, ...]:
@@ -894,7 +1098,7 @@ def capability_fields() -> tuple[str, ...]:
     The predicate is structural rather than a list of names to keep updated: a capability
     is a field whose default is `None`, because DEC-061 is what makes it one — absence is a
     *declared* answer a frontend reads with `is None`, so a field with no such absence to
-    declare is identity (`profile_id`, `glyph`), required and always present.
+    declare is identity (`profile_id`, `glyph`, `name`), required and always present.
 
     It lives here, beside the dataclass, because it is a statement about this record and not
     about any one caller's use of it. Two test modules gate the provider-contract kit on

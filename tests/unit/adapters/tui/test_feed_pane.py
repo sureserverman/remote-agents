@@ -1481,10 +1481,11 @@ def test_stable_columns_keep_the_age_against_the_right_edge(width: int) -> None:
 
 
 def _ticking(count: int):
+    # From one minute old: an age in seconds changes between two paintings on a slow machine.
     rows = tuple(
         _activity(
             ActivityKind.COMPLETED,
-            minutes_ago=index,
+            minutes_ago=index + 1,
             detail="a long enough answer that the detail always has to be cut to fit the row",
         )
         for index in range(count)

@@ -1,16 +1,16 @@
-"""Bind each session of a profile whose alias runs several programs to the program its live
-pane runs (Stage 2, ARCH-04). Which profiles those are is the program table's answer (BL-154).
+"""Bind each session of a profile that declares a program to the program its live pane was read
+to run (Stage 2, ARCH-04). Which profiles those are is the program table's answer.
 
 Two moments read a pane: right after a launch brings it up, and on every reconciliation pass
 for a live session with no binding yet -- a row older than migration 29, or a launch the
 service did not finish recording before a restart. Once bound, a session is never read
 again: its program cannot change, and the binding is immutable.
 
-**The pane is read, never the alias.** The channel switch repoints `cursor-agent` under any
-pane that survives it, so what the alias resolves to now says nothing about a pane started
+**The pane is read, never the alias.** A vendor's switch repoints an alias under any pane
+that survives it, so what the alias resolves to now says nothing about a pane started
 before. The process is the evidence (`adapters/agents/cursor/generation.py`).
 
-**Unverified stays unverified.** A pane that reads as neither program is not bound, and is
+**Unverified stays unverified.** A pane that reads as anything else is not bound, and is
 not read again for the same process, so the pass does not run its probe every interval. It
 is shown as unverified on both surfaces and left for manual attach. A reader or store failure
 costs that binding, never the launch or the reconciliation pass around it.
@@ -59,8 +59,8 @@ class GenerationBinder:
         recover_bound: float = 12.0,
     ) -> None:
         self._generations = generations
-        # Which profiles are read at all, and which readings are believed: a reading no
-        # program of the profile declares is not bound (BL-154).
+        # Which profiles are read at all, and which reading is believed: one that is not the
+        # profile's declared program is not bound.
         self._programs = programs
         self._live_process_id = live_process_id
         self._read = read_generation
@@ -99,7 +99,7 @@ class GenerationBinder:
         for observation in observations:
             if not observation.live or observation.profile_id is None:
                 continue
-            if not self._programs.runs_several(observation.profile_id):
+            if not self._programs.verifies(observation.profile_id):
                 continue
             try:
                 if await self._generations.generation_of(observation.session_id) is not None:
@@ -152,7 +152,7 @@ class GenerationBinder:
         *,
         on_read: Callable[[asyncio.Future], object] | None = None,
     ) -> CliGeneration | None:
-        if not self._programs.runs_several(profile_id):
+        if not self._programs.verifies(profile_id):
             return None
         try:
             pid = await self._live_process_id(session_id)

@@ -18,12 +18,12 @@ place, instead of being reachable only by grepping module docstrings for a decis
 
 | Layer | Directory | May import from |
 | --- | --- | --- |
-| `domain` | `domain/` (8 modules) | `domain` only |
-| `ports` | `ports/` (26 modules) | `domain`, `ports` |
-| `application` | `application/` (29 modules) | `application`, `domain`, `ports` |
-| `adapters` | `adapters/` (90 modules, seven families) | `domain`, `ports`, and its own family |
+| `domain` | `domain/` | `domain` only |
+| `ports` | `ports/` | `domain`, `ports` |
+| `application` | `application/` | `application`, `domain`, `ports` |
+| `adapters` | `adapters/`, one family per folder | `domain`, `ports`, and its own family |
 
-**Counted, not remembered** — `find src/remote_agents/<layer> -name '*.py' -not -path '*__pycache__*' | wc -l`, including each package's `__init__.py`, which is the convention the `domain` row has always used. Three of these four rows were stale when this note was added (2026-09-17): `ports` read 14 against 26, `application` 23 against 29, and `adapters` 60 against 90 and "six families" against seven. They are the same drift ARCH-B1 confesses to twice below, so the rule stated there binds here as well: **derive a count from the artifact before trusting it, and prefer a command to a number.**
+No module count is written here: every one that was went stale. To count a layer, run `find src/remote_agents/<layer> -name '*.py' | wc -l`.
 
 `tests/architecture/check_imports.py` parses every module under `src/` with `ast`, resolves
 relative imports to absolute names, assigns each module a layer from its path, and reports
@@ -36,13 +36,12 @@ reports zero violations.
 Two exceptions are written into the checker, and both are narrow:
 
 - **Driver adapters may also import `application` and `config`.** `DRIVER_ADAPTERS` is
-  `{"telegram", "tui"}`. The other five adapter families — `agents`, `projects`, `sqlite`,
-  `supervisor`, `tmux` — may not; they see `domain`, `ports` and themselves. An adapter family
-  may never import another adapter family, driver or not. (`supervisor`, which holds
-  `installer.py`, `launchd.py` and `systemd.py`, was missing from this enumeration until
-  2026-09-17 — the same drift as the module counts above, in the list rather than in a number.)
+  `{"telegram", "tui"}`. The other adapter families — `accounts`, `agents`, `git`,
+  `projects`, `sqlite`, `supervisor`, `tmux`, `workflow` — may not; they see `domain`, `ports` and
+  themselves. An adapter family may never import another adapter family, driver or not.
 - **The modules that may compose adapters are enumerated by name.**
-  `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py"}` — a closed set, not a position.
+  `COMPOSITION_ROOTS = {"bootstrap.py", "agent_event.py", "statusline.py"}`, and the package
+  `composition/` — a closed set, not a position.
   A module at the package root that is *not* in that set — `__init__.py`, `__main__.py`,
   `config.py`, `production.py`, `service_probe.py` — may import only the composition roots
   themselves, `config` and `production`; it may not reach an adapter. This is DEC-015: *"The rule is that
@@ -69,9 +68,9 @@ tests in `tests/architecture/`.
 (DEC-046), in declaration order, as derived from the type on 2026-12-18:
 `sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
 `refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
-`shared_server`, `limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`shared_server`, `limits`, `account_limits`, `close_usage_readers`, `last_words`, `mark_at`,
 `forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
-`limits_sources`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
+`limit_accounts`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
 `auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
 `unbound_watch`, `permission_failures`, `max_label_length`.
 `tests/architecture/test_frontends_share_one_backend.py` pins the count; read it there, not
@@ -133,7 +132,7 @@ any more — absence is a declared field checked as `is None`, which is what
 `tests/architecture/test_frontends_share_one_backend.py` rule 2 exists to keep true.
 
 **One field's values live in the operator's file rather than in the composition.** Each
-entry of `limits_sources` (ARCH-10) holds a `ports.limits_source` port. Claude's decides
+entry of `limit_accounts` with a switch holds a `ports.limits_source` port (DEC-200). Claude's decides
 whether the service reads the owner's Claude credential and calls Anthropic on a timer, so its
 value is
 `limits.claude_limits_source` in `config.toml` — `"status-line"` | `"usage-api"`, default
@@ -227,7 +226,7 @@ screen, it does not mint or scope a callback token, and it reaches neither PTB n
 no module under `application/` imports either library, and every occurrence of "mint" or a
 callback-state name there is prose.
 
-The three modules the refactor created or consolidated under this shape:
+The modules of this shape:
 
 - `application/stops.py` — the one stop dispatch. Ending a session used to be written twice,
   in `adapters/telegram/stops.py` and `adapters/tui/app.py`, against the same vocabulary, and
@@ -248,10 +247,12 @@ The three modules the refactor created or consolidated under this shape:
   use case, so the boundary is asked once here and each surface keeps its own sentence and its
   own rendering (DEC-043). A field that takes several values is refused to the pane: the
   measured shape lets the owner choose several, and no single keyed value is an answer to it.
-- `application/resume_flow.py` — the page size and the capability filter, each of which
-  existed three times. The flow itself deliberately stays per-surface: the bot composes its
-  own unavailability wording and mints its own tokens (DEC-011), and the local surface keeps
-  its reads inside its navigation guard.
+- `application/project_sessions.py` — what a project opens on: its listed sessions, `New
+  session` and one history of every agent, with their order, a history row's words and the line
+  naming an agent that did not answer. How a surface shows a long history stays its own: the bot
+  turns pages and mints its own tokens (DEC-011), the local surface scrolls (DEC-050).
+- `application/resume_flow.py` — how many saved conversations a page holds, which agents a
+  restart may reopen, and the sentence for a resume whose existing pane cannot be verified.
 
 `tests/architecture/test_frontends_share_one_backend.py` rule 3 pins that these names are
 defined once, under `application/`, and that an adapter does not redefine one. That file also
@@ -284,8 +285,9 @@ sweeps for the *write into the container* rather than for the type of what is wr
 
 ## DEC-099 — the one path that types an owner's text into a pane
 
-The Telegram adapter drives lifecycle actions and one message relay; it sends no keystrokes,
-paths, arguments or shell commands. The relay amends DEC-004, DEC-005 and ARCH-08 for that one
+The Telegram adapter drives lifecycle actions, one message relay and the owner's answer to a
+permission request (`application/ask_answers.py`); it takes no keystrokes, paths,
+arguments or shell commands from the owner. The relay amends DEC-004, DEC-005 and ARCH-08 for that one
 action on managed panes, and is built so the bot never decides anything about a pane:
 
 - `adapters/telegram/service.py` asks `ports/message_relay.py` (`MessageRelay`). The port is
@@ -333,8 +335,8 @@ A schedule is a project, an agent profile, a message and a *when*, and the servi
 A plan-executing session that hands off at a gate is replaced by one fresh session of the same
 agent that adopts its work, and is stopped only after that successor accepted. Which agents roll
 over, and what each successor is typed, is each vertical's `ProviderDescriptor.adopt_template`
-(DEC-122): Claude's `/planning:...` command and Codex's `$planning:...` skill mention; OpenCode
-and Cursor declare none.
+(DEC-122): Claude's `/planning:...` command and Codex's `$planning:...` skill mention;
+OpenCode's plain sentence and Grok Build's `/planning:...` command.
 
 - `domain/rollover.py` holds the states, the legal-move matrix, the restart table
   (`recovery_action`) and `may_stop_predecessor`, the one gate on stopping.
@@ -522,23 +524,28 @@ field, and no frontend edit.
 - **Declared on the descriptor.** `ports/provider_descriptor.py: LimitsSourceSpec` holds a
   limits switch's title, labels, cycle, config key, default; each label says what
   that value reads and where it calls, since the press asks nothing (DEC-169). `RemoteControlDefaultSpec` holds a stored Remote
-  Control default's title and the port factory. Each vertical declares its own
+  Control default's title, its states, and where it is kept: a port factory over the agent's own
+  settings file, or a key of `[remote_control]` in `config.toml` for an agent with no such setting.
+  Each vertical declares its own
   (`adapters/agents/<provider>/limits_source.py: LIMITS_SOURCE`,
-  `adapters/agents/claude/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode
-  and Cursor declare a limits switch; Claude alone declares a Remote Control default.
-- **Carried on `Backend`.** `limits_sources: Mapping[ProfileId, LimitsSourceSetting]` and
+  `adapters/agents/<provider>/remote_control_default.py: REMOTE_CONTROL_DEFAULT`). Claude, OpenCode,
+  Cursor and Antigravity declare a limits switch. Claude declares a Remote Control default in its own
+  file, and Antigravity one in `config.toml`.
+- **Carried on `Backend`.** `limit_accounts: Mapping[AccountId, LimitAccountSetting]`
+  (`application/limit_accounts.py`), one entry per agent that publishes limits and then one per
+  provider account of `adapters/accounts/registry.py` (DEC-200), and
   `remote_control_defaults: Mapping[ProfileId, RemoteControlDefaultSetting]`
-  (`application/provider_settings.py`), in registry order. `compose_backend` builds one entry
-  per declaring descriptor. A limits port is `composition/limits_source.ConfigChoiceSetting`
-  over the spec's key in the file the config was loaded from. A Remote Control port is the
+  (`application/provider_settings.py`), in registry order. `compose_backend` builds the
+  entries from the descriptors; an account whose agent declares no switch has none. A limits port is `composition/limits_source.ConfigChoiceSetting`
+  over the spec's key in the file the config was loaded from: in `[limits]` for an agent, in
+  `[limit_accounts]` for a provider account, whose package declares its spec the same way. A Remote Control port is the
   same object `SessionService` reads at launch. Empty is a host with no such switch, and
   draws no row; there is no "unavailable" row for a switch nobody declared.
 - **Drawn by both surfaces.** The bot's Settings and the console's Settings each draw one row
   per entry, with the spec's words, and one handler serves every limits row. The console
-  tells rows apart by profile id; the bot by the callback actions each row mints, named from
-  its config key. The bot keeps the callback action strings v0.84.2 minted for the three known
-  switches, so a Settings message sent before the upgrade still answers; a new switch mints
-  `settings.limits.<config key>.ask` / `.set`.
+  tells rows apart by account; the bot's buttons all carry one action, `settings.limits.step`,
+  with the account and the value the row shows, so a press on an outdated message changes
+  nothing. The bot still answers the actions older versions minted for each switch.
 - **Read by the vertical's own reader through one factory.** `provider_descriptors` takes
   `limits_switch_for`, and asks it for each spec a vertical declares; composition passes
   `composition/limits_source.limits_switch_from_config(path)` once, which reads the spec's key

@@ -6,9 +6,9 @@ import os
 import stat
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
+from owned_sockets import owned_socket
 
 from remote_agents.adapters.tmux import runtime
 from remote_agents.adapters.tmux.gateway import TmuxGateway
@@ -387,7 +387,7 @@ async def test_terminal_builds_a_profile_for_the_actual_generated_session(tmp_pa
         )
 
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -437,7 +437,7 @@ async def test_the_written_intent_carries_the_session_environment(tmp_path: Path
         )
 
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -515,7 +515,7 @@ def make_terminal(
         f"print('READY', flush=True); time.sleep({AGENT_LIFETIME})\n",
         encoding="utf-8",
     )
-    socket = f"remote-agents-test-{uuid4().hex}"
+    socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "intents")
     profile = LaunchProfile(
         sys.executable,
@@ -557,7 +557,7 @@ async def test_a_launch_asks_the_factory_for_the_remote_control_variant(tmp_path
         return LaunchProfile(sys.executable, tuple(argv), {"PATH": os.environ["PATH"]}, "READY")
 
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -617,7 +617,7 @@ async def test_a_launch_that_asks_for_no_remote_control_says_so_to_the_factory(
         )
 
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )
@@ -659,7 +659,7 @@ async def test_a_remote_control_launch_refuses_a_prebuilt_profile_that_cannot_ca
     """
     session_id = SessionId.new()
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

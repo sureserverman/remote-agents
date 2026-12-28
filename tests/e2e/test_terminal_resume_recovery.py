@@ -6,8 +6,8 @@ import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
+from owned_sockets import owned_socket
 from test_terminal_launch import STARTUP_BUDGET
 
 from remote_agents.adapters.sqlite.database import open_database
@@ -38,7 +38,7 @@ async def test_restarted_terminal_recovers_a_resumed_session_from_exact_tmux_own
     profile_id = ProfileId("claude")
     session_id = SessionId.new()
     gateway = TmuxGateway(
-        f"remote-agents-test-{uuid4().hex}",
+        owned_socket(),
         AsyncTmuxRunner(),
         intent_directory=tmp_path / "intents",
     )

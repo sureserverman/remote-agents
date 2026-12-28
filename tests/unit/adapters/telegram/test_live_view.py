@@ -628,11 +628,11 @@ async def test_a_keyboard_that_fails_to_send_is_asked_again_on_the_next_press() 
     bot = _Failing()
     view = _view()
 
-    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot)
     assert not bot.sent
 
     bot.fail = False
-    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot)
     assert len(bot.sent) == 1 and "reply_markup" in bot.sent[0]
 
 
@@ -655,8 +655,8 @@ async def test_a_flood_answer_to_the_keyboard_holds_further_sends_until_it_runs_
         chat_id=CHAT, callbacks=CallbackStateStore(), anchors=ChatViewStore(), flood=flood
     )
 
-    await view.ensure_keyboard(bot, can_resume=True)
-    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot)
+    await view.ensure_keyboard(bot)
 
     assert flood.held()
     assert len(bot.sent) == 1, "the keyboard was sent again during Telegram's hold"
@@ -673,13 +673,13 @@ async def test_a_restore_skipped_during_a_flood_hold_is_sent_after_it() -> None:
     view = LiveView(
         chat_id=CHAT, callbacks=CallbackStateStore(), anchors=ChatViewStore(), flood=flood
     )
-    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot)
     assert len(bot.sent) == 1
 
     flood.hold_off(30)
-    await view.ensure_keyboard(bot, can_resume=True, restore=True)
+    await view.ensure_keyboard(bot, restore=True)
     assert len(bot.sent) == 1
 
     flood._until = 0  # noqa: SLF001 - the hold has run out
-    await view.ensure_keyboard(bot, can_resume=True)
+    await view.ensure_keyboard(bot)
     assert len(bot.sent) == 2, "the restore asked during the hold was never sent"

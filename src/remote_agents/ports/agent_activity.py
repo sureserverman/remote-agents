@@ -107,6 +107,19 @@ class ActivityKind(Enum):
     LIMIT_REACHED = "limit_reached"
     OUTPUT_LIMIT = "output_limit"
     NEEDS_ANSWER = "needs_answer"
+    MODEL_CHANGED = "model_changed"
+    """The session answers with another model from now on (BL-200). `FEED_ONLY`.
+
+    It fails the second bar above for a phone and is not sent to one. It is a line in the feed
+    because an agent can change it without the owner: OpenCode's own dialog did on 2026-12-25.
+    """
+
+
+FEED_ONLY = frozenset({ActivityKind.MODEL_CHANGED})
+"""The kinds that are stored and shown in the feed, and sent to nobody.
+
+They say nothing about what the agent is doing, so none of them counts as a session's newest
+news: a question, a limit stop or a paused turn stands as it did before one."""
 
 
 class AskClass(Enum):
@@ -245,8 +258,9 @@ class ActivitySource(Enum):
 
     This is deliberately provider capability rather than installer state. A hook-exclusive
     source has a stable, already-qualified hook path and is watched no other way. A hybrid
-    source is Codex alone: it reports through hooks *and* carries a native approval escalation
-    that bypasses them, which the pane-title edge infers (DEC-063).
+    source reports through hooks *and* asks where they do not say so, which the pane-title edge
+    infers: Codex, whose native approval escalation bypassed them (DEC-063), and Antigravity, whose
+    hook tells of each tool call and never whether it is asked about.
 
     `UNOBSERVED` replaced `QUIET_ONLY` on 2026-08-30, when the pane-digest watch was retired
     with the `quiet` kind. The old member described profiles this service watched by hashing
@@ -317,9 +331,20 @@ class AgentActivity:
     one recorded before the window was kept, or one nothing could classify -- so a reader never
     has to tell "not a limit stop" from "a stop with nothing known" by this field alone.
     """
+    asked_anew: bool = False
+    """A `NEEDS_ANSWER` known to be another question than the one told before it, by a watch that
+    tells each once (DEC-194). Not stored: after a restart nobody knows it any more."""
     paused: bool = False
     """A `COMPLETED` whose turn only paused for the agent's own background work (DEC-129).
 
     Never stored, delivered or shown as it is: the service holds it back, drops it when the
     session does anything else, and releases it as an ordinary `COMPLETED` after a quiet spell.
+    """
+    exact: bool | None = None
+    """Whether a thread-filed record's thread is the session's own (BL-169).
+
+    `True` when the payload thread is bound to the session or is its resume source, `False` when
+    the folder-and-time fallback placed it there, and `None` for an agent not filed by thread or
+    a record written before the flag was kept -- no claim: it reads as not exact, and as a
+    finished turn that counts as before.
     """

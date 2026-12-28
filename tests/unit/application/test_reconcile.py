@@ -228,7 +228,7 @@ async def test_a_session_inside_its_settle_window_is_not_mistaken_for_an_unknown
     computing it from the filtered set conflated the two. Every launch then looked like an
     unknown pane for the whole settle window, `_save_trusted_orphan` tried to INSERT a
     primary key that already existed, and the UNIQUE constraint aborted the entire pass.
-    `RuntimeCoordinator._reconcile_once` does not swallow that, so it took the runtime down.
+    The runtime of the day did not swallow that, so it took the service down.
 
     Reproduced against a real SQLite store by the Stage 4 gate's adversarial pass; pinned
     here at the unit tier because this is where the classification is decided.

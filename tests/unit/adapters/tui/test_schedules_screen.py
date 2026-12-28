@@ -1,4 +1,4 @@
-"""Scheduled sessions on the local surface: made from a project's chooser, one step at a time,
+"""Scheduled sessions on the local surface: made from a project's screen, one step at a time,
 and listed there with pause, resume and delete -- the same facts the bot shows (DEC-091)."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from textual.widgets import Input, OptionList, Static
 from tui_positions import position
 
 from remote_agents.adapters.tui.panes import ProjectsPane
-from remote_agents.adapters.tui.screens.dashboard import ProjectChooserScreen
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.schedule_book import ScheduleBook
@@ -75,6 +75,8 @@ def _rows(app) -> list[str]:
 async def _to_message_step(app, pilot) -> None:
     await app.screen.choose("opaque-infra")
     await pilot.pause()
+    await app.screen.choose("launch")
+    await pilot.pause()
     await app.screen.choose("schedule")
     await pilot.pause()
     assert position(app) == "SCHEDULE"
@@ -102,7 +104,7 @@ async def test_create_list_pause_and_delete_a_daily_three_am_schedule() -> None:
         (saved,) = await book.list()
         assert saved.when == Repeat.daily(time(3, 0))
         assert saved.prompt == "reply with OK"
-        assert isinstance(app.screen, ProjectChooserScreen), "back on the project's chooser"
+        assert isinstance(app.screen, ProjectSessionsScreen), "back on the project's sessions"
 
         await app.screen.choose("schedules")
         await pilot.pause()
@@ -151,6 +153,8 @@ async def test_a_typed_time_that_is_not_one_is_refused_in_words() -> None:
         await pilot.pause()
         await app.screen.choose("opaque-infra")
         await pilot.pause()
+        await app.screen.choose("launch")
+        await pilot.pause()
         await app.screen.choose("schedule")
         await pilot.pause()
         await app.screen.choose("claude")
@@ -164,7 +168,7 @@ async def test_a_typed_time_that_is_not_one_is_refused_in_words() -> None:
         assert "HH:MM" in _status(app)
 
 
-async def test_the_chooser_offers_no_schedules_where_the_host_manages_none() -> None:
+async def test_the_project_offers_no_schedules_where_the_host_manages_none() -> None:
     context = tui_context_for(
         sessions=_Launcher(),
         projects=_Creator(),
@@ -197,7 +201,10 @@ async def test_escape_steps_back_one_question_and_keeps_the_choices() -> None:
         await pilot.press("escape")
         await pilot.press("escape")
         await pilot.pause()
-        assert isinstance(app.screen, ProjectChooserScreen)
+        assert position(app) == "PROFILES", "the agent choice it was opened from"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ProjectSessionsScreen)
 
 
 async def test_the_list_shows_every_schedule_and_says_when_one_vanished() -> None:

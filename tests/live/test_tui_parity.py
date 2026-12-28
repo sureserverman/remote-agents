@@ -38,11 +38,14 @@ from sqlite3 import Connection
 from uuid import uuid4
 
 import pytest
+import settings_page
+from owned_sockets import owned_socket
 from textual.css.query import NoMatches
 from textual.widgets import OptionList, TextArea
 from tui_feedback import status as _status
 from tui_positions import position
 
+from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -51,6 +54,7 @@ from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.model import _BACK, _EMPTY
 from remote_agents.adapters.tui.screens.dashboard import SETTINGS_KEY
+from remote_agents.adapters.tui.screens.project_sessions import ProjectSessionsScreen
 from remote_agents.adapters.tui.screens.settings import settings_rows
 from remote_agents.application.commands import ForceStopCommand, LaunchCommand
 from remote_agents.application.project_catalog import CatalogProject
@@ -62,6 +66,8 @@ from remote_agents.composition.tui import _local_runtime, local_context
 from remote_agents.config import load_config
 from remote_agents.domain.models import ProfileId, ProjectId, SessionRecord, SessionState
 from remote_agents.production import ProductionPaths
+
+from . import test_provider_settings_live as drill
 
 #: How long a driven step is given to land, as tries by interval rather than as one wait. The
 #: bound is a ceiling on giving up, never a guess at how long this host needs (BL-017): the
@@ -375,16 +381,15 @@ async def test_the_terminal_offers_only_resume_capable_agents_without_resuming_a
     """Resume's read half is safe to drive; starting a real resumed agent is not.
 
     Resuming would create a second live pane against a real conversation. What the surface can
-    be held to unattended is which agents it *offers*: DEC-002 says that comes from a live
-    capability probe rather than from a table, so the rows this flow renders must be exactly the
-    profiles this host reports as resume-capable — and when none is, the screen has to say so
-    rather than show an empty rectangle. The resume itself stays an owner step, recorded in the
-    acceptance document.
+    be held to unattended is whose sessions it *offers*: DEC-002 says that comes from a live
+    capability probe rather than from a table, so every row of a project's history must belong
+    to an agent this host reports as resume-capable, and a project without any has to say so.
+    The resume itself stays an owner step, recorded in the acceptance document.
     """
     harness = _harness(tmp_path, monkeypatch)
     app = harness.app
     try:
-        conversations = app.services.conversations
+        conversations = app.services.backend.conversations
         assert conversations is not None, "the terminal composition wired no conversations"
         capabilities = await conversations.capabilities()
         assert capabilities, "no profile reported a resume capability on this host"
@@ -399,27 +404,27 @@ async def test_the_terminal_offers_only_resume_capable_agents_without_resuming_a
         }
 
         async with app.run_test() as pilot:
-            await app.action_resume()
             await _until(
                 pilot,
-                lambda: (
-                    position(app) == "RESUME_PROJECTS" and harness.project.opaque_id in _rows(app)
-                ),
-                "opened the resume flow on the real catalogue",
+                lambda: harness.project.opaque_id in _rows(app),
+                "drew the real catalogue",
             )
             await _choose(app, pilot, harness.project.opaque_id)
             await _until(
                 pilot,
-                lambda: position(app) == "RESUME_PROFILES" and _rows(app),
-                "asked this host which agents can resume",
+                lambda: (
+                    isinstance(app.screen, ProjectSessionsScreen) and app.screen.view is not None
+                ),
+                "asked this host's agents for the project's earlier sessions",
             )
+            history = app.screen.view.history
             rows = _rows(app)
 
-        assert {key for key in rows if key not in {_BACK, _EMPTY}} == capable, (
-            "the flow offers agents this host cannot resume with"
+        assert {str(row.summary.profile_id) for row in history.rows} <= capable, (
+            "the history offers agents this host cannot resume with"
         )
-        if not capable:
-            assert _EMPTY in rows, "an unresumable host must say so rather than render nothing"
+        if not history.rows:
+            assert _EMPTY in rows, "a project without a history must say so"
     finally:
         harness.close()
 
@@ -465,12 +470,9 @@ async def test_the_terminal_shows_five_settings_rows(
                 lambda: position(app) == "SETTINGS" and _rows(app),
                 "opened the Settings position",
             )
-            drawn = _rows(app)
+            drawn = [row.id for row in settings_page.rows(app)]
             declared = list(settings_rows(app.screen.services.backend))
-            lines = [
-                str(app.screen.query_one("#choices", OptionList).get_option_at_index(index).prompt)
-                for index in range(len(drawn))
-            ]
+            lines = [row.text for row in settings_page.drawn(app)]
 
         assert drawn == declared, (
             f"the composed surface drew {drawn}, and the screen declares {declared}"
@@ -482,6 +484,57 @@ async def test_the_terminal_shows_five_settings_rows(
             print(f"  {line}")
     finally:
         harness.close()
+
+
+@pytest.mark.live_acceptance
+async def test_the_real_console_draws_a_row_for_each_account_that_is_on(tmp_path: Path) -> None:
+    """`remote-agents tui` itself, over a throwaway home with one switch on and one left off.
+
+    No agent is signed in there and none is started, so every row says why it has no figures.
+    What this proves is the composition: the accounts it declares reach the pane, an account
+    that is off has no row, and Grok's named cells come after the fixed columns.
+    """
+    if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
+        pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
+    home = drill._throwaway_home(tmp_path)
+    config = home / ".config" / "remote-agents" / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "[limits]\n", '[limits]\ncursor_limits_source = "usage-api"\n'
+        ),
+        encoding="utf-8",
+    )
+    # Its own tmux folder too: the program's console server is then neither the owner's nor this.
+    servers = tmp_path / "t"
+    servers.mkdir()
+    socket = owned_socket()
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("TMUX", None)
+    try:
+        await drill._run(
+            "tmux", "-L", socket, "new-session", "-d", "-s", "tui", "-x", "200", "-y", "50",
+            "env", "-u", "TMUX", f"HOME={home}", f"TMUX_TMPDIR={servers}",
+            str(drill._PYTHON), "-m", "remote_agents", "tui",
+            env=env,
+        )  # fmt: skip
+
+        async def named() -> list[str] | None:
+            """The names down the pane, once every row has said something."""
+            lines = await drill._capture(socket)
+            top = next((at for at, line in enumerate(lines) if "─ Limits" in line), None)
+            if top is None:
+                return None
+            left = lines[top].index("─ Limits")
+            pane = [line[left:].split() for line in lines[top + 1 :]]
+            known = {name.lower() for name in profile_names().values()}
+            names = [words[0] for words in pane if words and words[0] in known]
+            return names if "grok" in names else None
+
+        names = await drill._until(named, 60.0)
+        assert names == ["claude", "codex", "grok"], "\n".join(await drill._capture(socket))
+        print("\n".join(await drill._capture(socket)))
+    finally:
+        await drill._run("tmux", "-L", socket, "kill-session", "-t", "tui")
 
 
 async def _retire(service: SessionService, record: SessionRecord | None) -> None:
