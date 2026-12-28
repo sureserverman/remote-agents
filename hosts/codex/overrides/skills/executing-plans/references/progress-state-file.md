@@ -3,9 +3,9 @@
 `<repo-root>/.claude/plan-progress.json` is the run's execution state. On Codex the
 plugin's status-line provider draws it in the footer: `scripts/statusline-provider.py`, an
 MCP server that answers through the same `plan-progress.py` renderer every host ships, so a
-run started in any agent shows here. It is **experimental** and off until the user turns it
-on, once: `codex features enable tui_extensions_statusline`, then `/statusline` → **Plan
-progress**. It needs codex-cli 0.178.0 or later; an older one shows a line saying so. A
+run started in any agent shows here. The user picks it once: `/statusline` → **Plan
+progress**. It needs codex-cli 0.178.0 or later, where Codex's custom status line is on by
+default; an older one shows a line saying so. A
 provider takes the whole footer, so this one draws the user's `tui.status_line` items
 first, as Codex would, and the plan rows under them, each as Claude Code's status line
 shows it (the tree glyph under a master, the 20-cell bar, the same colours). The
@@ -21,6 +21,21 @@ The next `init` moves a finished snapshot to `.claude/plan-state-archive/<run_id
 itself, on the run's branch or another; never move state files by hand unless a refusal asks for it. A
 refusal about a leftover run ends with the command to run (`plan-state.py release` for one whose snapshot,
 branch or folder is gone). A damaged file names its fault and no command: report it to the owner.
+
+## Plan view
+
+The user can keep the whole plan open beside the chat: `plan-view.md`, a Markdown file in
+their cache folder with every plan in flight, a master's sub-plans, each stage with its gate
+count and each task with its mark, shown in Codex's own sidebar. While **Plan progress** is
+the status line the file follows the run; otherwise it changes only when `plan_view` is called.
+
+- **In a run's first report**, call the plugin's `plan_view` tool with the project's absolute
+  path as `cwd`, and put the Markdown link it returns in the report. A file linked in a message
+  is one the user can open: `Ctrl+X`, then `t`, then `plan-view.md` under "Markdown files".
+- **When the user asks to see the plan**, call `plan_view`, then `open_in_codex` with
+  `{"target": {"type": "file", "path": "<the path it returned>"}}`. The tab opens as a snapshot;
+  tell the user that `Ctrl+X`, then `s`, then Enter makes it follow the file.
+- Never open the sidebar unasked, and call neither tool when this session does not list it.
 
 ## When to call each operation
 
