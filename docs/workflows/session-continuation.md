@@ -27,15 +27,16 @@ qualification remains an independent final gate.
      callback state. Re-check provider capability before acting; stale/unavailable choices
      receive a named refusal. A claimed mutation cannot launch twice on redelivery.
   5. `SessionService` resolves the choice, then saves the session, its launch snapshot and a
-     pending `session_permission_state` row in one SQLite transaction before starting a pane.
-     For Claude, Grok and Antigravity the builder adds the arguments their vertical declares
-     (`LaunchPermissions`), and no state row is written: nothing would confirm it. For
-     OpenCode the rules are set on its server and read back before the pane opens
-     (`ServerPermissions`), again with no state row; a mismatch holds the launch. For Codex it
-     adds none: any Codex config override runs the TUI on an
-     embedded app server, off the shared daemon and out of Remote Control's reach. The
-     `serve` pass (`PermissionApplyPass`) then sets the preset on the daemon with
-     `thread/settings/update` once the thread is bound; `provider_default` sends nothing. For Codex
+     pending `session_permission_state` row in one SQLite transaction before starting a pane
+     for every agent that declares live changes (Codex, OpenCode, Claude, Grok). Antigravity
+     declares none, so no state row is written for it: nothing would confirm it. For Claude,
+     Grok and Antigravity the builder adds the arguments their vertical declares
+     (`LaunchPermissions`). For OpenCode the rules are set on its server and read back before
+     the pane opens (`ServerPermissions`); a mismatch holds the launch. For Codex it adds
+     none: any Codex config override runs the TUI on an embedded app server, off the shared
+     daemon and out of Remote Control's reach. The `serve` pass (`PermissionApplyPass`) then
+     confirms the preset through the agent's live applier (or `thread/settings/update` on the
+     daemon for Codex once the thread is bound); `provider_default` sends nothing. For Codex
      the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
      `/resume` thread is given the preset once, even when the row already says applied for the old
      thread; a mark that cannot be trusted sets nothing.
@@ -50,8 +51,12 @@ qualification remains an independent final gate.
   model/provider change, installed-profile edit or hook-trust change comes from this control.
   Session inspection reports the stored launch request, not unobserved native in-pane edits, except
   that the Codex pass follows a trusted mark to the conversation the pane runs now (DEC-202).
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 1.4): the
-  Codex pass follows a trusted mark within its two bounds, by
+- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+  the four live agents keep their pending state row at launch while Antigravity has none, by
+  `tests/architecture/test_live_permissions_are_declared.py`,
+  `tests/unit/application/test_permission_presets.py` and
+  `tests/integration/test_composition_lifecycle.py`. Before that: 2026-12-27 (Sub-plan 3,
+  Task 1.4): the Codex pass follows a trusted mark within its two bounds, by
   `tests/unit/application/test_permission_apply.py` and
   `docs/acceptance-codex-present-conversation.md`. Before that: 2026-10-27 against commit
   `9e86563a`; 163 task tests passed, and disabling override forwarding produced four expected
