@@ -10,12 +10,16 @@ short real turn was not used.
 Verdict (Claude): told at launch
 Verdict (Grok): told at launch
 Verdict (Pi): told at launch
+Verdict (Codex): told after launch
+Verdict (OpenCode): told after launch
 
-| Agent | Launch words | Effort levels the program accepts | Unknown model | Unknown level |
+| Agent | How it is told | Effort levels the program accepts | Unknown model | Unknown level |
 |---|---|---|---|---|
-| Claude | `--model`, `--effort` | `low`, `medium`, `high`, `xhigh`, `max`; default `high` | warning on the startup screen, starts with the name | warning on stderr, falls back to default `high` |
-| Grok | `-m`/`--model`, `--reasoning-effort` (alias `--effort`) | canonical `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; a model accepts only the levels its `reasoning_efforts` menu declares (a model with none ignores the flag with a warning) | not matched to the configured model; with no login opens sign-in / exits 1, no fallback to the configured default | refused at start, exit 1, naming the model's allowed levels |
-| Pi | `--model` (`provider/id`, optional `:thinking` suffix), `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default `medium` | bare `bogus`: refused at start, exit 1; `provider/bogus`: warning and starts with the custom id | warning on stderr, falls back to default `medium` |
+| Claude | launch: `--model`, `--effort` | `low`, `medium`, `high`, `xhigh`, `max`; default `high` | warning on the startup screen, starts with the name | warning on stderr, falls back to default `high` |
+| Grok | launch: `-m`/`--model`, `--reasoning-effort` (alias `--effort`) | canonical `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; a model accepts only the levels its `reasoning_efforts` menu declares (a model with none ignores the flag with a warning) | not matched to the configured model; with no login opens sign-in / exits 1, no fallback to the configured default | refused at start, exit 1, naming the model's allowed levels |
+| Pi | launch: `--model` (`provider/id`, optional `:thinking` suffix), `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default `medium` | bare `bogus`: refused at start, exit 1; `provider/bogus`: warning and starts with the custom id | warning on stderr, falls back to default `medium` |
+| Codex | after launch: daemon `thread/settings/update` with `model` and `effort` | schema's `ReasoningEffort` is a non-empty string; `effort` nullable | not measured (no model or effort goes on its launch line, DEC-139) | not measured |
+| OpenCode | after launch: `POST /api/session/<id>/model` with `{model: {id, providerID, variant}}` | the model's declared `variants`; `variant` is optional | not measured | not measured |
 
 ## Claude Code 2.1.358
 
@@ -93,10 +97,51 @@ Pi's installed version moved from 1.11.0 (the plan's research) to 1.12.0; `--mod
   `medium` (footer `stand-in-model • medium`). The warning is not drawn on the idle TUI after
   startup: the fallback is silent on the screen.
 
+## Codex 0.180.0
+
+- **Launch line:** plain `codex`, with no model or effort flag (DEC-139). The initial model and
+  effort came from the private home's `config.toml` (`model = "stand-in-model"`,
+  `model_reasoning_effort = "low"`); the composer's model line read `stand-in-model low`.
+- **Schema:** `codex app-server generate-json-schema --experimental` writes
+  `v2/ThreadSettingsUpdateParams.json` for `thread/settings/update`. Besides `threadId` (the one
+  required field), its properties include `model` (`string | null`, "Override the model for
+  subsequent turns.") and `effort` (`ReasoningEffort | null`, a non-empty string, "Override the
+  reasoning effort for subsequent turns."). Its `v2/ThreadSettingsUpdatedNotification.json`
+  carries `threadId` and `threadSettings`.
+- **One call on a private daemon:** in a short private `CODEX_HOME` behind `bwrap`, with a
+  loopback Responses stand-in model and no login, one call over the daemon's WebSocket sent
+  `{"threadId": "<thread>", "model": "second-model", "effort": "high"}` to
+  `thread/settings/update`. The daemon answered `{}`. The attached TUI's model line changed to
+  `second-model high · ...`, and the next turn's request to the stand-in carried
+  `"model": "second-model"` and `"reasoning": {"effort": "high", "summary": "auto"}`; the first
+  turn's request carried `"model": "stand-in-model"` and `"reasoning": {"effort": "low",
+  "summary": "auto"}`. Both settings are therefore used by the next turn.
+- **Verdict:** `told after launch` — the shared daemon's `thread/settings/update` carries both a
+  model and an effort, and the next turn applies them.
+
+## OpenCode 2.6.7
+
+- **Session model call:** on a live session with its pane attached, `POST
+  /api/session/<conversation>/model` with the nested body
+  `{"model": {"id": "second", "providerID": "proof", "variant": "high"}}` answered `204` with no
+  body. `GET /api/session/<conversation>` then showed `model: {"id": "second", "providerID":
+  "proof", "variant": "high"}`. The flat body `{"id": "proof", "providerID": "proof", "variant":
+  "low"}` was refused with `400`: the route requires the `model` envelope (the SDK `switchModel`
+  shape), not the flat triple in the research summary.
+- **On the screen:** with the pane attached, its composer line changed from
+  `Build · Proof Proof` to `Build · Second Proof · high` — the model's display name and provider
+  name, then the variant when one is set.
+- **Next turn:** the request to the loopback model server before the call carried
+  `"model": "proof"` and no reasoning field; after the call it carried `"model": "second"` and
+  `"reasoning_effort": "high"` (the variant's `{"reasoningEffort": "high"}` setting in
+  `opencode.json`). The pane did not need a restart.
+- **Verdict:** `told after launch` — the session model route changes the attached session's model
+  and variant, the screen shows them, and the next model call uses them.
+
 Not measured yet (listed in `Not measured` below as the record is completed): a real provider
 refusing an unknown model after launch; Claude's remaining effort icons; Pi's `thinkingLevelMap`
-for `xhigh`/`max`; Grok with a logged-in home and an unknown model; every other agent's fields
-will be appended by Tasks 1.2 and 1.3.
+for `xhigh`/`max`; Grok with a logged-in home and an unknown model; Codex and OpenCode unknown
+model/variant values; Antigravity will be appended by Task 1.3.
 
-`python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap` after the
+`python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap` after each
 measurement.
