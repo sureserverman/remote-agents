@@ -31,8 +31,8 @@ project's `.pi/settings.json`, add `--local` and trust the project when Pi asks 
    reachability.
 3. Ask for a plan with the `planning-projects` skill, then run it with the
    `executing-plans` skill.
-4. Watch progress in the widget above the editor; open `/plan-view` for the overlay or
-   plain-text view.
+4. Watch progress in the widget above the editor; open `/plan-view` to keep the
+   whole plan beside the editor, or `/plan-view --text` for plain text.
 5. Remove: `pi remove <clone>/packages/pi`, or remove the entry from `.pi/settings.json`
    for project scope.
 
@@ -115,8 +115,12 @@ starting a second bar. It never replaces the footer or another extension's widge
 releases its timer and its own key on reload or shutdown. RPC mode receives plain string
 lines with no terminal escapes; print and JSON modes mount nothing.
 
-`/plan-view` opens a keyboard-navigable custom overlay listing every plan in flight with
-the selected plan's stage/task/gate detail and sub-plans. In headless modes (and with
+`/plan-view` opens a pane at the right of the screen listing every plan in flight with
+the selected plan's stage/task/gate detail and sub-plans. It stays open while you type in
+the editor, and a ticked task shows within a few seconds. `/plan-view focus` gives the pane
+the keyboard: ↑/↓ picks a plan, PgUp/PgDn scrolls, Esc returns to the editor and leaves the
+pane open. `q` in the pane, or `/plan-view` again, closes it. In a terminal narrower than
+100 columns it opens as a centred overlay that keeps the keyboard until Esc. In headless modes (and with
 `--text`) it emits the plain text equivalent; `--json` prints the renderer's document.
 `/backlog`, `/decisions` and `/project-maturity` route their arguments to the bundled
 skills. A command name already owned by a user prompt or another extension is kept
@@ -165,8 +169,9 @@ instead of loading a partial toolset.
   the sample to null rather than inventing a reading.
 - **UI limits:** the progress widget is above the editor in TUI/RPC mode; print and
   JSON modes mount no widget and no terminal escapes are sent to RPC or print.
-  `/plan-view` uses a keyboard-navigable custom overlay in TUI mode and its plain text
-  equivalent in headless modes; RPC `custom()` cannot open the overlay. It retains
+  `/plan-view` opens its pane in TUI mode and prints its plain text equivalent in headless
+  modes; RPC `custom()` cannot open the pane. The pane is chosen when it opens: resizing the
+  terminal past 100 columns does not turn one form into the other. It retains
   existing footer and widget content and removes only its own widget on reload or
   shutdown.
 - **Recovery:** a successful `session_compact` arms one marker and the next `context`
@@ -190,7 +195,7 @@ instead of loading a partial toolset.
   `/planning-diagnose` reports this package's tools). Generic MCP support is not a design connector and
   Claude Design access is not claimed.
 - **Headless and interface distinction:** interactive TUI mode mounts the widget and the
-  keyboard-navigable `/plan-view` overlay; RPC, print and JSON modes receive plain text
+  `/plan-view` pane; RPC, print and JSON modes receive plain text
   with no terminal escapes or widget. Compatibility with 5.x core plan, record, progress
   and handoff formats is retained; plans from earlier formats use `migrating-plans`,
   which snapshots before writing and verifies after.

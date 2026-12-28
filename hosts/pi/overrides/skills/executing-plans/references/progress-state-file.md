@@ -122,9 +122,11 @@ executor reads it.
 **How the bars reach a user.** Pi mounts the package extension's progress widget over the
 editor on session start through `setWidget`; it draws the core renderer's `--json` rows
 with their ordering, palette colors and width rules, refreshed on writing tool results and
-by a bounded poll for external edits. `/plan-view` opens a keyboard-navigable overlay for
-every plan in flight with the selected plan's stages, tasks, gate counts and sub-plans,
-and emits a plain text equivalent in headless modes. Terminal escapes never reach RPC or
+by a bounded poll for external edits. `/plan-view` opens a pane beside the editor for
+every plan in flight with the selected plan's stages, tasks, gate counts and sub-plans; it
+follows the run while the person types. `/plan-view focus` gives it the keyboard, Esc gives
+the keyboard back, and `q` or a second `/plan-view` closes it. Under 100 columns it is a
+centred overlay that Esc closes. It emits a plain text equivalent in headless modes. Terminal escapes never reach RPC or
 print.
 
 What `--json` adds for the band, beside each group's counts, markers and `tail`:
@@ -165,5 +167,5 @@ live-window sidecar while a plan is in `preflight`, `task` or `gate` (`session-h
 
 **Display setup.** The extension widget over the editor needs no setup and keeps the
 existing footer and other extension widgets; it removes only its own key and releases its
-timer on reload or shutdown. `/plan-view` is the on-demand detail overlay and the plain
+timer on reload or shutdown. `/plan-view` is the on-demand detail pane and the plain
 text route for headless clients.
