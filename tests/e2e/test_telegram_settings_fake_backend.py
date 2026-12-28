@@ -593,3 +593,51 @@ async def test_a_message_sent_over_the_accounts_page_is_handled_as_any_other() -
     assert await left_after(typed) == (page, elsewhere[1])
     assert account.keys.sets == 0
     assert all(typed not in message.text for message in chat.bot_messages)
+
+
+async def test_the_owner_sets_a_model_and_effort_through_the_chat(tmp_path) -> None:
+    """Through the real config writer: the typed name and effort land in `config.toml`."""
+    from settings_backend import whole_backend
+
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.model_defaults import ModelDefaultSettings
+    from remote_agents.config import read_model_default, write_config_key
+
+    class _ConfigDefaults:
+        def __init__(self, path) -> None:
+            self.path = path
+
+        async def read(self, profile_id) -> tuple[str | None, str | None]:
+            return read_model_default(self.path, str(profile_id))
+
+        async def write_model(self, profile_id, value: str) -> None:
+            write_config_key(self.path, "models", str(profile_id), value)
+
+        async def write_effort(self, profile_id, value: str) -> None:
+            write_config_key(self.path, "efforts", str(profile_id), value)
+
+    config = tmp_path / "config.toml"
+    config.write_text('[paths]\ndev_root = "/tmp"\n\n[limits]\nmax_label_length = 40\n')
+    settings = ModelDefaultSettings(
+        _ConfigDefaults(config),
+        declarations={
+            d.profile_id: d.model_defaults
+            for d in provider_descriptors()
+            if d.model_defaults is not None
+        },
+        names={d.profile_id: d.name for d in provider_descriptors()},
+    )
+    boundary = build_private_bot(7, 11, backend=replace(whole_backend(), model_defaults=settings))
+    chat = FakeChat()
+
+    await boundary.settings_command(chat.message_update("/settings"), None)
+    await boundary.callback(chat.press(_button(chat.content_messages[0], "Model and effort")), None)
+    anchor = chat.content_messages[0].message_id
+    await boundary.callback(chat.press(_row(chat.messages[anchor], "Claude effort")), None)
+    assert read_model_default(config, "claude")[1] == "low"
+
+    await boundary.callback(chat.press(_row(chat.messages[anchor], "Claude model")), None)
+    await boundary.text(chat.message_update("model-z"), None)
+    assert read_model_default(config, "claude") == ("model-z", "low")
+    assert "Claude model: model-z" in _labels(chat.messages[anchor])
+    assert len(chat.content_messages) == 1, chat.transcript()

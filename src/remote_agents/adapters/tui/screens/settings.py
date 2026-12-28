@@ -147,6 +147,7 @@ from remote_agents.application.limit_accounts import (
     state_word,
     switched_accounts,
 )
+from remote_agents.application.model_defaults import ModelDefault
 from remote_agents.application.permission_presets import PERMISSION_EFFECT, PermissionSettings
 from remote_agents.application.provider_settings import (
     RemoteControlDefaultSetting,
@@ -227,6 +228,16 @@ def permissions_row(profile_id: ProfileId) -> str:
     return f"settings:{profile_id}-permissions"
 
 
+def model_row(profile_id: ProfileId) -> str:
+    """The row id of one agent's default model: `settings:<profile id>-model`."""
+    return f"settings:{profile_id}-model"
+
+
+def effort_row(profile_id: ProfileId) -> str:
+    """The row id of one agent's default effort: `settings:<profile id>-effort`."""
+    return f"settings:{profile_id}-effort"
+
+
 #: The rows that do not come from a vertical's declaration, one for each kind.
 _SINGLE_ROWS = {
     SettingKind.HOST_PAIRING: _OPENCODE_ROW,
@@ -249,6 +260,12 @@ def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
         presets = backend.permission_presets
         agents = (*presets.profiles, *presets.unoffered) if presets is not None else ()
         return tuple(map(permissions_row, agents))
+    if kind is SettingKind.MODEL:
+        models = backend.model_defaults
+        return () if models is None else tuple(map(model_row, models.profiles))
+    if kind is SettingKind.EFFORT:
+        models = backend.model_defaults
+        return () if models is None else tuple(map(effort_row, models.profiles))
     if kind is SettingKind.LIMITS_SOURCE:
         return tuple(map(limits_row, switched_accounts(backend.limit_accounts)))
     return (_SINGLE_ROWS[kind],)
@@ -599,6 +616,7 @@ class SettingsScreen(ChoiceScreen):
             OPENCODE_PAIRING_TITLE, OPENCODE_PAIRING_ROW, _pairing_said
         )
         self._permissions: dict[ProfileId, _Reading[PermissionPreset]] = {}
+        self._model_values: dict[ProfileId, ModelDefault] = {}
         self._resume = _Reading[bool](RESUME_TITLE, RESUME_ROW, _switch_said(RESUME_LABELS))
         self._early_reset = _Reading[str](EARLY_RESET_TITLE, EARLY_RESET_ROW, _early_reset_said)
         self._rollover = _Reading[bool](ROLLOVER_TITLE, ROLLOVER_ROW, _switch_said(ROLLOVER_LABELS))
@@ -704,6 +722,12 @@ class SettingsScreen(ChoiceScreen):
                 ),
             )
             await preset.refresh(partial(permissions.read, profile_id))
+        models = backend.model_defaults
+        for profile_id in models.profiles if models is not None else ():
+            try:
+                self._model_values[profile_id] = await models.read(profile_id)
+            except Exception:
+                self._model_values.pop(profile_id, None)
         for setting in switched_accounts(backend.limit_accounts):
             if setting.keys is not None:
                 account = self._accounts.setdefault(
@@ -743,6 +767,7 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
+        models = backend.model_defaults
         for agent, row in self._remote_defaults.items():
             warned = bool(backend.remote_control_defaults[agent].spec.cautions)
             if warned and self._default_drawn.get(agent, row.value) is not row.value:
@@ -765,6 +790,28 @@ class SettingsScreen(ChoiceScreen):
                     (f"{presets.title(agent)}: {presets.word(agent, None)}", said),
                 )
                 for agent, said in (presets.unoffered if presets is not None else {}).items()
+            },
+            **{
+                model_row(profile_id): _Row(
+                    models.model_row(profile_id),
+                    models.model_word(value.model),
+                    (
+                        f"{models.model_row(profile_id)}: {models.model_word(value.model)}",
+                        "Enter opens a model name to type.",
+                    ),
+                )
+                for profile_id, value in (self._model_values.items() if models is not None else ())
+            },
+            **{
+                effort_row(profile_id): _Row(
+                    models.effort_row(profile_id),
+                    models.effort_word(value.effort),
+                    (
+                        f"{models.effort_row(profile_id)}: {models.effort_word(value.effort)}",
+                        "Enter steps through the effort levels.",
+                    ),
+                )
+                for profile_id, value in (self._model_values.items() if models is not None else ())
             },
             **{
                 limits_row(backend.limit_accounts[account]): reading.draw()

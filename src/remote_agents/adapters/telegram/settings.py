@@ -8,7 +8,12 @@ from html import escape
 from operator import not_
 from typing import Protocol
 
-from remote_agents.adapters.telegram.callbacks import permission_entity, split_permission_entity
+from remote_agents.adapters.telegram.callbacks import (
+    model_entity,
+    permission_entity,
+    split_model_entity,
+    split_permission_entity,
+)
 from remote_agents.adapters.telegram.labels import _LIMITS_EMOJI, _REMOTE_EMOJI
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
@@ -48,6 +53,10 @@ from remote_agents.application.limit_accounts import (
     key_in_use,
     state_word,
     switched_accounts,
+)
+from remote_agents.application.model_defaults import (
+    MODEL_EFFORT_TITLE,
+    stored_choice,
 )
 from remote_agents.application.permission_presets import (
     PERMISSION_EFFECT,
@@ -777,6 +786,116 @@ class SettingsScreens(ScreenActions):
         lines += map(escape, settings.unoffered.values())
         return self._group(lines, rows)
 
+    async def model_defaults_page(self, notice: str = "") -> RenderedMessage:
+        """One model row and one effort row for each agent that declares a default."""
+        settings = self.backend.model_defaults
+        if settings is None:
+            return self._message("Model and effort are unavailable on this host.")
+        lines = [
+            f"<b>{escape(MODEL_EFFORT_TITLE)}</b>",
+            "Applies to new sessions. A resumed conversation keeps its own model and effort.",
+        ]
+        if notice:
+            lines.append(escape(notice))
+        values = {}
+        for profile_id in settings.profiles:
+            try:
+                values[profile_id] = await settings.read(profile_id)
+            except Exception as error:
+                lines.append(
+                    f"{escape(settings.title(profile_id))} could not be read: {escape(str(error))}"
+                )
+        rows = []
+        for profile_id in settings.profiles:
+            current = values.get(profile_id)
+            if current is None:
+                continue
+            label = f"{settings.model_row(profile_id)}: {settings.model_word(current.model)}"
+            entity = model_entity(str(profile_id), current.model)
+            rows.append((Button(label, self._callback("settings.model.edit", entity)),))
+        for profile_id in settings.profiles:
+            current = values.get(profile_id)
+            if current is None:
+                continue
+            label = f"{settings.effort_row(profile_id)}: {settings.effort_word(current.effort)}"
+            entity = model_entity(str(profile_id), current.effort)
+            rows.append(
+                (
+                    Button(
+                        label,
+                        self._callback("settings.effort.step", entity, mutation=True),
+                    ),
+                )
+            )
+        lines += [escape(said) for said in settings.unoffered.values()]
+        return self._group(lines, rows)
+
+    async def _model_effort_reply(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        settings = self.backend.model_defaults
+        if settings is None:
+            return _reply_arguments(self.root("Model and effort is unavailable."))
+        try:
+            profile, shown = split_model_entity(entity_id)
+            profile_id = ProfileId(profile)
+            if profile_id not in settings.profiles:
+                return _reply_arguments(self.root("Model and effort is unavailable."))
+            current = await settings.read(profile_id)
+        except Exception as error:
+            return _reply_arguments(
+                self._message(f"Model and effort could not be read: {escape(str(error))}")
+            )
+        if not self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            return _reply_arguments(self._message("That action has already run."))
+        title = settings.effort_row(profile_id)
+        if current.effort != stored_choice(shown):
+            screen = await self.model_defaults_page()
+            notice = (
+                f"{escape(title)} is not what that button showed. Nothing was changed. "
+                "Read the row and press again."
+            )
+            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+        try:
+            intended = settings.next_effort(profile_id, current.effort)
+            await settings.set_effort(profile_id, intended, shown=shown)
+            landed = await settings.read(profile_id)
+        except Exception as error:
+            return _reply_arguments(
+                self._message(f"{escape(title)} could not be changed: {escape(str(error))}")
+            )
+        return _reply_arguments(
+            await self.model_defaults_page(f"{title}: {settings.effort_word(landed.effort)}")
+        )
+
+    async def _clear_model_default(
+        self, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        settings = self.backend.model_defaults
+        if settings is None:
+            return _reply_arguments(self.root("Model and effort is unavailable."))
+        if not self.callbacks.claim_mutation(
+            token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
+        ):
+            return _reply_arguments(self._message("That action has already run."))
+        try:
+            profile, shown = split_model_entity(entity_id)
+            profile_id = ProfileId(profile)
+            if profile_id not in settings.profiles:
+                return _reply_arguments(self.root("Model and effort is unavailable."))
+            await settings.set_model(profile_id, None, shown=shown)
+        except Exception as error:
+            return _reply_arguments(
+                self._message(f"Could not clear the model default: {escape(str(error))}")
+            )
+        return _reply_arguments(
+            await self.model_defaults_page(
+                f"{settings.model_row(profile_id)}: {settings.model_word(None)}"
+            )
+        )
+
     async def _permission_question(self, flow: str, entity_id: str) -> RenderedMessage:
         """The presets of one agent: its default (`settings`), or for one launch (`launch`), where
         the entity is `project|agent`, in the envelope of an earlier pick."""
@@ -1024,6 +1143,7 @@ class SettingsScreens(ScreenActions):
         if action == "settings.section":
             groups = {
                 SectionKey.REMOTE.value: self.remote,
+                SectionKey.MODEL.value: self.model_defaults_page,
                 SectionKey.LIMITS.value: self.limits,
                 SectionKey.RECOVERY.value: self.recovery,
             }
@@ -1091,6 +1211,10 @@ class SettingsScreens(ScreenActions):
             return _reply_arguments(await self._permission_question("settings", entity_id))
         if action == "settings.permissions.set":
             return await self._settings_permissions_reply(entity_id, token, message_id)
+        if action == "settings.effort.step":
+            return await self._model_effort_reply(entity_id, token, message_id)
+        if action == "settings.model.clear":
+            return await self._clear_model_default(entity_id, token, message_id)
         for remote_default in self.backend.remote_control_defaults.values():
             if action == _remote_default_action(remote_default):
                 profile_id, spec = remote_default.profile_id, remote_default.spec

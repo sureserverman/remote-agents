@@ -39,6 +39,7 @@ from remote_agents.adapters.telegram.ask_notice import NOTICE_ANSWERS
 from remote_agents.adapters.telegram.binding_notifications import BindingNotifier
 from remote_agents.adapters.telegram.callbacks import (
     CallbackStateStore,
+    split_model_entity,
 )
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.inspection import inspect_capture
@@ -140,7 +141,9 @@ from remote_agents.application.session_views import (
     with_project_names,
 )
 from remote_agents.config import TelegramSecrets
+from remote_agents.domain.model_defaults import ModelDefaultError
 from remote_agents.domain.models import (
+    ProfileId,
     SessionId,
     SessionRecord,
     normalize_label,
@@ -224,6 +227,9 @@ _GUIDED_TEXT_ENTRY = {
     "schedule.time": (
         "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step."
     ),
+    "settings.model.edit": (
+        "Reply with the model name for this agent. Send Cancel to leave the model unchanged."
+    ),
     "schedule.message": (
         "Reply with the message to type when the session starts. Send Cancel or Back to leave "
         "this step."
@@ -246,6 +252,7 @@ _TEXT_ENTRY_ACTIONS = frozenset(
         "session.queue.replace",
         "schedule.time",
         "schedule.message",
+        "settings.model.edit",
     }
 )
 """The actions that open a guided step, and so the only ones that leave an open one alone."""
@@ -974,6 +981,9 @@ class PrivateBotBoundary:
         if entry.action in {"schedule.time", "schedule.message"}:
             await self._schedule_text(bot, entry, message, value)
             return
+        if entry.action == "settings.model.edit":
+            await self._settings_model_text(bot, entry, message, value)
+            return
         # Every remaining text step returns above. A step that reaches here is one whose
         # action was added to `_TEXT_ENTRY_ACTIONS` without a branch to answer it, which would
         # otherwise consume the owner's reply and draw nothing.
@@ -986,6 +996,54 @@ class PrivateBotBoundary:
         else:
             await self._finish_entry(bot, entry, message, _reply_arguments(result))
 
+    async def _settings_model_text(self, bot, entry: _TextEntry, message, value: str) -> None:
+        settings = self.backend.model_defaults
+        if settings is None:
+            await self._finish_entry(
+                bot,
+                entry,
+                message,
+                _reply_arguments(self._message("Model and effort are unavailable on this host.")),
+            )
+            return
+        try:
+            profile, shown = split_model_entity(entry.entity_id)
+            profile_id = ProfileId(profile)
+        except ValueError:
+            await self._finish_entry(
+                bot, entry, message, _reply_arguments(await self.settings.model_defaults_page())
+            )
+            return
+        if profile_id not in settings.profiles:
+            await self._finish_entry(
+                bot, entry, message, _reply_arguments(await self.settings.model_defaults_page())
+            )
+            return
+        try:
+            await settings.set_model(profile_id, value, shown=shown)
+        except ModelDefaultError as error:
+            await self._ask_again(bot, entry, message, str(error))
+            return
+        except ValueError as error:
+            await self._finish_entry(
+                bot,
+                entry,
+                message,
+                _reply_arguments(await self.settings.model_defaults_page(str(error))),
+            )
+            return
+        current = await settings.read(profile_id)
+        await self._finish_entry(
+            bot,
+            entry,
+            message,
+            _reply_arguments(
+                await self.settings.model_defaults_page(
+                    f"{settings.model_row(profile_id)}: {settings.model_word(current.model)}"
+                )
+            ),
+        )
+
     @property
     def _entry_key(self) -> tuple[int, int]:
         return (self.owner_user_id, self.owner_chat_id)
@@ -996,6 +1054,8 @@ class PrivateBotBoundary:
         One place rather than four call sites, because "Cancel" and "Back" arrive by typed
         text and by button and must agree about where they go.
         """
+        if entry.action == "settings.model.edit":
+            return _reply_arguments(await self.settings.model_defaults_page())
         if entry.action in {"session.rename", "session.message"}:
             return _reply_arguments(await self.sessions._detail_reply(entry.entity_id))
         if entry.action == "session.form.type":
@@ -2590,6 +2650,12 @@ class PrivateBotBoundary:
             )
         text = escape(words) if notice is None else f"{escape(notice)}\n\n{escape(words)}"
         cancel = Button("Cancel", self._callback("entry.cancel", _entry_identity(entry)))
+        if entry.action == "settings.model.edit":
+            own = Button(
+                "Use the agent's own",
+                self._callback("settings.model.clear", entry.entity_id, mutation=True),
+            )
+            return self._message(text, ((own, cancel),))
         return self._message(text, ((cancel,),))
 
 

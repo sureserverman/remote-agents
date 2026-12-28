@@ -7,6 +7,7 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import replace
 
+from remote_agents.domain.model_defaults import OWN_DEFAULT
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.callback_state import UNBOUND, CallbackState
 
@@ -54,6 +55,19 @@ def picks_entity(project: str, agent: str, picks: Mapping[str, PermissionPreset]
     project, so that choosing for one keeps what was chosen for another."""
     others = "".join(f"+{name}={pick.value}" for name, pick in picks.items() if name != agent)
     return permission_entity(f"{project}{others}|{agent}", picks.get(agent))
+
+
+def model_entity(profile_id: str, shown: str | None) -> str:
+    """One model or effort row's button: the agent and the value the row showed."""
+    return f"{profile_id}|{OWN_DEFAULT if shown is None else shown}"
+
+
+def split_model_entity(value: str) -> tuple[str, str]:
+    """Read a model or effort row's entity, or refuse a malformed one."""
+    profile_id, separator, shown = value.partition("|")
+    if not separator or not profile_id or not shown:
+        raise ValueError("invalid model entity")
+    return profile_id, shown
 
 
 class CallbackStateStore:
