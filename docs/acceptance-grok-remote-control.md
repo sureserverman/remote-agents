@@ -41,9 +41,10 @@ is replaced by `<this host's name>` and the Target id by `xxxxxxxx-xxxx-xxxx-xxx
 | On in another Grok window | `On in another Grok window` | `↑↓ move  \|  Enter pause  \|  t take over  \|  x remove  \|  r refresh  \|  Esc close` | while the first Grok has it on; the footer wraps onto two rows |
 
 The second row is `Computer name` followed by the host's name; Enter renames it. With the switch
-on the panel shows a `Target` line with an id and, under `Controlling this computer`, either
-`No device is paired or asking to pair` and `Pair from Grok Build on your phone`, or
-`Reading the devices…` while the second Grok is still loading the list.
+on the panel shows a `Target` line with an id. Under `Controlling this computer`, Connected and the
+removal confirmation show `No device is paired or asking to pair` and
+`Pair from Grok Build on your phone`; Paused shows only the first line; a second Grok while the
+first is still on shows `Reading the devices…` while it loads the list.
 
 Turning it off is `x` then Enter on the confirmation:
 
@@ -74,7 +75,8 @@ with `Enter turn on` back in the footer. A Grok started afterwards also reads Of
 The owner was asked under OD-25 and answered, 2026-12-28: "Yes — I will make my phone ask".
 The switch was turned on in a fresh throwaway folder on the owner's login and the panel read
 Connected for ten minutes while the measurement waited. No device asked to pair during that
-time, nothing was approved, and the switch was returned to Off by `x` then Enter remove. The
+time, nothing was approved, and the switch was returned to Off by `x` then Enter remove. That
+throwaway folder's trust entry was taken out of `~/.grok/trusted_folders.toml` afterwards too. The
 panel while a device asks, its code, and the keys that approve or refuse it remain unmeasured.
 The panel was polled every second without a refresh key; a waiting device that only appears on
 `r refresh` was not tried.
