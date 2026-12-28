@@ -101,15 +101,26 @@ continuation with `$PI_PLAN_CONTINUE=1` and optional `$PI_PLAN_CONTINUE_MAX` or
 `python3 <planning-plugin>/scripts/statusline-install.py --install`; `--preview`,
 `--status`, `--chain` and `--remove` inspect, preserve or remove it. Pi mounts its widget
 above the editor in interactive mode and prints plain text in RPC, print and JSON modes;
-its `/plan-view` overlay is interactive-only and falls back to plain text when headless.
+its `/plan-view` pane is interactive-only and falls back to plain text when headless.
+
+**The whole plan beside the chat.** OpenCode, Pi and Codex can also show every stage and
+task of the plan in flight, and follow the run:
+
+- **OpenCode:** `/plan-view` opens and closes a panel. It needs an open session, and fills
+  the screen in a terminal narrower than 108 columns.
+- **Pi:** `/plan-view` opens and closes a pane beside the editor, which keeps the keyboard;
+  `/plan-view focus` moves the keyboard to the pane and Esc moves it back. In a terminal
+  narrower than 100 columns it opens as a centred overlay that holds the keyboard until Esc.
+- **Codex:** the plan is a Markdown file, `plan-view.md`, shown in Codex's sidebar: press
+  `Ctrl+X`, then `t`, move down to the file and press Enter. It follows the run only while
+  **Plan progress** is picked in `/statusline`.
 
 **IDE distinctions.** The Antigravity CLI and its standalone IDE are separate loader
 surfaces for the same built plugin package. The isolated CLI installation and its
 `--check-built` sweep are exercised offline; opening the package in an IDE window and
 confirming its native approvals is a separate compatibility observation and is not
-assumed from the CLI result. Pi's renderer is also surface-dependent: the widget and
-keyboard-navigable `/plan-view` overlay exist in the TUI, while headless RPC/print/JSON
-output contains no widget or terminal escapes.
+assumed from the CLI result. Pi's renderer is also surface-dependent: the widget and the
+`/plan-view` pane exist in the TUI, while headless RPC/print/JSON output contains no widget or terminal escapes.
 
 ## Coexistence with other plugins and integrations
 

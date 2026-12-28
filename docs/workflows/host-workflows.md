@@ -102,8 +102,9 @@ session; every block is a draft pending observation until reviewed on the host.
 
 - **Entry:** the host's progress display loaded from
   `python3 <planning-plugin>/skills/executing-plans/scripts/plan-progress.py --json`:
-  Claude Code band or `/planning:statusline`, Grok `/planning:statusline install`,
-  OpenCode TUI plugin entry, Pi widget and `/plan-view`, and Antigravity's
+  Claude Code band or `/planning:statusline`, Codex **Plan progress** in `/statusline`,
+  Grok `/planning:statusline install`, OpenCode TUI plugin entry and `/plan-view`, Pi
+  widget and `/plan-view`, and Antigravity's
   `python3 <planning-plugin>/scripts/statusline-install.py --install`.
 - **Preconditions:** a run state file exists for the project or plan in flight.
 - **Steps:**
@@ -111,14 +112,28 @@ session; every block is a draft pending observation until reviewed on the host.
      `python3 <planning-plugin>/scripts/statusline-install.py --preview` then
      `python3 <planning-plugin>/scripts/statusline-install.py --install`; use `--chain`
      only to keep an existing custom status line and `--remove` to clear it.
-  2. Open the plan view on demand with `python3 <planning-plugin>/scripts/plan-view.py --cwd <repo> --json`,
-     Pi `/plan-view`, or the host's bundled view command.
+  2. Open the whole plan beside the chat, on demand:
+     - OpenCode: `/plan-view` in an open session opens a panel; `/plan-view` again, or `q`
+       in the panel, closes it.
+     - Pi: `/plan-view` opens a pane and leaves the keyboard in the editor;
+       `/plan-view focus` gives the pane the keyboard, Esc gives it back, and `q` in the
+       pane or `/plan-view` again closes it.
+     - Codex: `Ctrl+X` then `t`, down to `plan-view.md`, Enter opens the file in the
+       sidebar. The run's first report links it; asked to show the plan, Codex opens it as
+       a snapshot, which `Ctrl+X` then `s`, then Enter makes live.
+     - Antigravity has no pane:
+       `python3 <planning-plugin>/scripts/plan-view.py --cwd <repo> --json` prints the plan.
   3. Watch stage, task, progress bar and tail markers update from the shared core
      renderer. `[?]` Confirm the visual row and colours in the signed-in host UI.
 - **Outcome:** the host shows the current plan, stage, task and status, preserving any
-  existing footer or unrelated status-line entries.
-- **Negative case:** a missing or malformed state file and a stale or foreign sample
-  produce no bar or `unknown`, never an invented figure; a duplicate status-line installer
+  existing footer or unrelated status-line entries. An open plan view lists each stage with
+  its gate count and each task with its mark, and shows a ticked task within 5 seconds; in
+  Codex only while **Plan progress** is the status line.
+- **Negative case:** with no plan in flight, OpenCode's panel reads `No plan in flight`,
+  Codex's file reads `No plan in flight.`, and Pi opens no pane and says
+  `no plan in flight`; on OpenCode's home screen `/plan-view` opens nothing and says
+  `Open a session to see the plan view`. A missing or malformed state file and a stale or
+  foreign sample produce no bar or `unknown`, never an invented figure; a duplicate status-line installer
   or an already configured custom line is refused unless `--chain` is given; removal
   keeps unrelated settings and later user edits.
 - **Postconditions:** only the expected status-line key (or widget) is added; removing
