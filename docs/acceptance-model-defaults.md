@@ -1,17 +1,22 @@
 # Acceptance: model and effort launch defaults (2026-12-28)
 
-Backlog-sweep Sub-plan 5, Task 1.1. Real Claude Code 2.1.358, Grok Build 2.0.25
+Backlog-sweep Sub-plan 5, Tasks 1.1-1.3. Real Claude Code 2.1.358, Grok Build 2.0.25
 (`cursor-agent`) and Pi 1.12.0, each in a throwaway `HOME` with a loopback stand-in model, no
-login and no account quota. Every pane ran on a private tmux server opened with
-`scripts/dev/drill_tmux.sh` and its own `TMUX_TMPDIR`; the owner's own settings files were not
-read or written. No real turn was needed: the stand-in showed every case below, so master OD-22's
-short real turn was not used.
+login and no account quota; Codex 0.180.0 on a private daemon and OpenCode 2.6.7 on a private
+server, also with stand-in models. Antigravity 1.6.4 (`agy`) ran with `--no-server` on the
+owner's login and home in throwaway folders and the session-only `--settings` argument, with one
+short real turn (master OD-23); no shared daemon was started. Every pane ran on a private tmux
+server opened with `scripts/dev/drill_tmux.sh` and its own `TMUX_TMPDIR`. No real turn was
+needed for the other five agents: the stand-ins showed every case, so master OD-22 and OD-31's
+short real turns were not used. The owner's `settings.json` and `config.json` hashes were
+unchanged after the Antigravity checks.
 
 Verdict (Claude): told at launch
 Verdict (Grok): told at launch
 Verdict (Pi): told at launch
 Verdict (Codex): told after launch
 Verdict (OpenCode): told after launch
+Verdict (Antigravity): told at launch
 
 | Agent | How it is told | Effort levels the program accepts | Unknown model | Unknown level |
 |---|---|---|---|---|
@@ -20,6 +25,7 @@ Verdict (OpenCode): told after launch
 | Pi | launch: `--model` (`provider/id`, optional `:thinking` suffix), `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; default `medium` | bare `bogus`: refused at start, exit 1; `provider/bogus`: warning and starts with the custom id | warning on stderr, falls back to default `medium` |
 | Codex | after launch: daemon `thread/settings/update` with `model` and `effort` | schema's `ReasoningEffort` is a non-empty string; `effort` nullable | not measured (no model or effort goes on its launch line, DEC-139) | not measured |
 | OpenCode | after launch: `POST /api/session/<id>/model` with `{model: {id, providerID, variant}}` | the model's declared `variants`; `variant` is optional | not measured | not measured |
+| Antigravity | launch: `--model` and `--effort` beside `--settings` | `none`, `low`, `medium`, `high`, `xhigh`, `max`; `--model` takes a family alias (`gemini-4-hydrogen`) or a full id (`gemini-4-hydrogen-high`) | warning and falls back to `Gemini Helium (High)` | warning and falls back to `Gemini Helium (High)` |
 
 ## Claude Code 2.1.358
 
@@ -138,10 +144,54 @@ Pi's installed version moved from 1.11.0 (the plan's research) to 1.12.0; `--mod
 - **Verdict:** `told after launch` — the session model route changes the attached session's model
   and variant, the screen shows them, and the next model call uses them.
 
-Not measured yet (listed in `Not measured` below as the record is completed): a real provider
-refusing an unknown model after launch; Claude's remaining effort icons; Pi's `thinkingLevelMap`
-for `xhigh`/`max`; Grok with a logged-in home and an unknown model; Codex and OpenCode unknown
-model/variant values; Antigravity will be appended by Task 1.3.
+## Antigravity 1.6.4 (`agy`)
 
-`python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap` after each
-measurement.
+- **Launch words:** `--model` and `--effort` sit beside the session-only `--settings` argument
+  and `--no-server`; `--no-server --log-file /dev/null --settings '<json>' --model
+  gemini-4-hydrogen --effort low` started in `Gemini Hydrogen (Low)`. `--settings` is never
+  saved: `/home/user/.gemini/antigravity-cli/settings.json` and
+  `/home/user/.gemini/config/config.json` hashes were unchanged before and after.
+- **Accepted model and effort values:** `agy models` lists `gemini-helium-{high,xhigh,medium,low}`
+  and `gemini-4-hydrogen-{high,xhigh,medium,low}`. `--model` accepts the family alias
+  `gemini-4-hydrogen` (without `--effort` it drew `Gemini Hydrogen (Medium)`) and a full id such
+  as `gemini-4-hydrogen-high`; `--effort` accepts `none`, `low`, `medium`, `high`, `xhigh`, `max`.
+  A family alias with `--effort high` or `--effort low` drew `Gemini Hydrogen (High)` or
+  `Gemini Hydrogen (Low)`. A full id with a conflicting `--effort low` drew
+  `--model gemini-4-hydrogen-high conflicts with --effort=low. Using "Gemini Helium (High)"
+  instead.`
+- **On the screen:** the startup header's model line showed `Gemini Hydrogen (Low)` and the last
+  row showed `? for shortcuts ... Gemini Hydrogen · low`; the default is `Gemini Helium (High)` /
+  `? for shortcuts ... Gemini Helium · high`. After the short turn the transcript showed the
+  prompt and reply, the context mark changed from `ctx 0%` to `ctx 5%`, and the last row kept
+  `Gemini Hydrogen · low`.
+- **Wrong values:**
+  - An unknown model, `--model bogus-model`, showed on the startup screen
+    `⚠ Warning` / `model bogus-model is not recognized as a known model or custom model in
+    settings. Using "Gemini Helium (High)" instead.` and started there.
+  - An invalid effort, `--effort bogus`, showed `⚠ Warning` / `invalid --effort "bogus" (valid:
+    none, low, medium, high, xhigh, max). Using "Gemini Helium (High)" instead.` and started
+    there.
+  - `--model bogus-model --effort high` showed `--effort is not supported for model
+    "bogus-model". Using "Gemini Helium (High)" instead.` and started there.
+- **One short turn (OD-23):** on `Gemini Hydrogen · low`, sent `Reply with only the single word
+  ok`; the pane showed the prompt and `ok` after about 4.5 s (`ctx 0%` -> `ctx 5%`). The turn ran
+  with `--no-server`; no shared daemon was started and no `agy` process was left by the drill.
+  Settings hashes were unchanged after the turn too.
+
+Quota before: `agy --no-server --log-file /dev/null usage --json` — Gemini Models /
+gemini-weekly `remaining_fraction` 0.00802799966186285 (0.80% left; shown as 1%), reset
+2026-12-30T20:28:14Z.
+
+Quota after: the same command after the one short turn — Gemini Models / gemini-weekly
+`remaining_fraction` 0 (0% left, "You have hit your weekly limit"), reset 2026-12-30T20:28:14Z.
+
+Not measured: a real provider refusing an unknown model after launch for Claude, Codex,
+OpenCode, Grok or Pi; Claude's effort icons for medium and xhigh; Pi's `thinkingLevelMap` for
+`xhigh`/`max`; Grok with a logged-in home and an unknown model; Codex and OpenCode unknown
+model/variant values and their behaviour after a refusal; Antigravity a custom model declared in
+settings, other render sizes, or any further turn before the weekly quota resets on
+2026-12-30T20:28:14Z; and no engine's resume or reopen path was measured here (later Sub-plan 5
+tasks).
+
+`python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap` after the
+measurements.
