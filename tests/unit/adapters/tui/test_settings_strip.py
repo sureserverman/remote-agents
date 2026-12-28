@@ -197,7 +197,11 @@ async def test_a_narrow_pane_still_says_the_whole_cost(tmp_path: Path) -> None:
 
 async def _click(app: RemoteAgentsTui, pilot, title: str, *, times: int = 1) -> None:  # noqa: ANN001
     choices = app.screen.query_one("#choices", OptionList)
-    line = choices.get_option_index(settings_page.row_id(app, title)) - choices.scroll_offset.y
+    target = choices.get_option_index(settings_page.row_id(app, title))
+    # Keep the cursor where it was while bringing the clicked row into view.
+    choices.scroll_to(y=target, animate=False, immediate=True)
+    await pilot.pause()
+    line = target - choices.scroll_offset.y
     # The list's border takes the first line and the first cell.
     await pilot.click("#choices", offset=(6, line + 1), times=times)
     await pilot.pause()

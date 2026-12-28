@@ -2341,10 +2341,11 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Fifteen: fourteen of those ARCH-09 typed and `permission_presets`, typed before it. The
-    # fifteenth of ARCH-09's is `host_remote_controls`, a mapping now that several may declare one.
+    # Sixteen: fifteen typed before this and `model_defaults`, which both surfaces draw their
+    # Model and effort rows from. `host_remote_controls` is a mapping now that several may
+    # declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 15
+    assert named == 16
     assert checked == {"serve": named, "console": named}
 
 

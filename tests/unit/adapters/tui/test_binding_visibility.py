@@ -191,6 +191,7 @@ def _arrangements():
         InspectScreen,
         LaunchModeScreen,
         LimitsPaneScreen,
+        ModelNameScreen,
         NameScreen,
         PermissionsScreen,
         ProfilesScreen,
@@ -243,6 +244,7 @@ def _arrangements():
         # sweep has to get right.
         SettingsScreen: SettingsScreen,
         AccountKeyScreen: lambda: AccountKeyScreen(KeyedAccount().account),
+        ModelNameScreen: lambda: ModelNameScreen(ProfileId("claude"), None),
         PermissionsScreen: lambda: PermissionsScreen(None, save_permission, allow_inherit=True),
         ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     }
@@ -703,6 +705,8 @@ _PROTECTS_WORK = {
     "ProjectReviewScreen",
     # Takes an account's key, which the owner may have nowhere else to hand.
     "AccountKeyScreen",
+    # Types one agent's default model name; leaving discards it like any typed step.
+    "ModelNameScreen",
     # Gathers a typed time and the message to send, carried to a review step (DEC-114).
     "ScheduleScreen",
 }

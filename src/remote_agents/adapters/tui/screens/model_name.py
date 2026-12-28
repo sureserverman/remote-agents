@@ -61,14 +61,14 @@ class ModelNameScreen(ChoiceScreen):
                 async with self.awaiting(f"Saving {settings.model_row(self.profile_id)}…"):
                     await settings.set_model(self.profile_id, chosen, shown=self._shown)
             except ModelDefaultError as error:
-                self.set_status(str(error), severity="warning")
+                self.set_status(f"{error}", severity="warning")
                 return
             except ModelDefaultStaleError as error:
                 await self.tui.go_back()
                 self.app.screen.announce(str(error), severity="warning")
                 return
             except ValueError as error:
-                self.set_status(str(error), severity="warning")
+                self.set_status(f"{error}", severity="warning")
                 return
         if not self.showing:
             return

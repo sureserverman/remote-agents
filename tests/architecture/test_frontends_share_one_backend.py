@@ -594,8 +594,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # when nothing reports what a session does.
     # Thirty-seven since `account_limits` joined them (DEC-200): both surfaces draw a row for each
     # account, and the limit stops keep reading `limits` by profile.
-    assert len(fields) == 37, (
-        f"`Backend` now declares {len(fields)} fields, not 37. That is fine — but it widens "
+    # Thirty-eight since `model_defaults` joined them (backlog-sweep Sub-plan 5): both surfaces
+    # draw their Model and effort rows from it and change the stored defaults through it.
+    assert len(fields) == 38, (
+        f"`Backend` now declares {len(fields)} fields, not 38. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
