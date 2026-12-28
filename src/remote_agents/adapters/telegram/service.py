@@ -2703,6 +2703,13 @@ def build_private_bot(
                 notices=notice_store,
                 project_name=bot._project_name,  # noqa: SLF001 -- the cycle this factory closes
                 flood=bot.flood,
+                retries_failure=(
+                    None
+                    if bot.backend.permission_presets is None
+                    else lambda profile: (
+                        not bot.backend.permission_presets.restores_on_failure(profile)
+                    )
+                ),
             ),
         )
     object.__setattr__(

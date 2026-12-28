@@ -221,7 +221,7 @@ async def test_approve_for_me_and_the_agents_own_configuration_are_not_live_choi
     assert server.calls == []
 
 
-@pytest.mark.parametrize(("status", "retryable"), [(0, True), (404, False), (500, True)])
+@pytest.mark.parametrize(("status", "retryable"), [(0, True), (404, True), (500, True)])
 async def test_a_state_whose_rules_cannot_be_read_is_refused_with_its_reason(
     status, retryable
 ) -> None:
@@ -246,6 +246,29 @@ async def test_a_live_server_that_does_not_keep_the_rules_is_not_believed() -> N
     outcome = await _live(server).apply(LIVE_SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
     assert outcome.reason == "the session rules were not taken"
+
+
+async def test_a_lost_read_back_after_a_taken_patch_is_retryable() -> None:
+    server = Server(ses_live_a=RULES[ASK])
+    calls = {"patch": 0, "after": 0}
+
+    async def call(method, path, body):
+        if method == "PATCH":
+            calls["patch"] += 1
+        elif calls["patch"]:
+            calls["after"] += 1
+            if calls["after"] == 1:
+                return 500, None
+        return await server.call(method, path, body)
+
+    live = OpenCodeLivePermissions(
+        _context(_Servers()),
+        api_factory=lambda address: OpenCodeApi(address, call=call),
+    )
+    first = await live.apply(LIVE_SESSION, FULL)
+    assert not first.changed and first.retryable
+    second = await live.apply(LIVE_SESSION, FULL)
+    assert second.changed and calls["patch"] == 1
 
 
 async def test_a_session_with_no_server_or_no_address_is_refused_with_its_reason() -> None:

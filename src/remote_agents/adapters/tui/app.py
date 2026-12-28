@@ -1208,9 +1208,13 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         """Say once that a session's permissions were not applied. Never raises."""
         try:
             failed = await self._services.backend.permission_failures.newly_failed()
+            settings = self._services.backend.permission_presets
             for record, reason in failed:
                 name = project_name(str(record.project_id), self._catalogue)
-                self.announce(permissions_notice(record, name, reason), severity="warning")
+                held = settings is not None and not settings.restores_on_failure(record.profile_id)
+                self.announce(
+                    permissions_notice(record, name, reason, held=held), severity="warning"
+                )
         except Exception:
             _LOG.exception("could not read which sessions' permissions were not applied")
 

@@ -60,6 +60,25 @@ async def test_a_permission_failure_is_one_message_with_the_shared_sentence_esca
     assert "<" not in message["text"]
 
 
+async def test_a_session_addressed_permission_failure_is_sent_as_held_not_applied() -> None:
+    view = _View()
+    notifier = BindingNotifier(
+        view=view,
+        project_name=lambda project: "p",
+        retries_failure=lambda profile: True,
+    )
+    notifier.attach(object())
+    record = _record()
+
+    await notifier.notify_permissions(record, "the pane is busy")
+
+    assert len(view.sent) == 1
+    assert view.sent[0]["text"] == escape(
+        permissions_notice(record, "p", "the pane is busy", held=True)
+    )
+    assert "keeps its current mode" in view.sent[0]["text"]
+
+
 async def test_a_permission_notice_is_held_until_the_bot_attaches() -> None:
     view = _View()
     notifier = BindingNotifier(view=view, project_name=lambda project: "p")

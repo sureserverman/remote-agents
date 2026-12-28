@@ -310,12 +310,16 @@ class SessionPermissions:
             return "the session is not running"
         state = await self.bindings.state(session_id)
         if state is None:
+            launched = await self.bindings.for_session(session_id)
             # A session-addressed live agent can take its first change even when it predates
             # live changes: the pass seeds a row and applies the pick. A thread-addressed one
             # (Codex) without a row was launched with flags, off its shared daemon.
             if not self.settings.restores_on_failure(record.profile_id):
+                if launched is PermissionPreset.PROVIDER_DEFAULT:
+                    return (
+                        "uses the agent's own configuration; relaunch with a mode to change it live"
+                    )
                 return None
-            launched = await self.bindings.for_session(session_id)
             flags = launched is not None and launched is not PermissionPreset.PROVIDER_DEFAULT
             return (
                 "launched with flags" if flags else "launched before permissions could change"

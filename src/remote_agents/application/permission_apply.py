@@ -94,9 +94,18 @@ class Readiness:
 READY = Readiness()
 
 
-def permissions_notice(record: SessionRecord, project_name: str, reason: str) -> str:
+def permissions_notice(
+    record: SessionRecord, project_name: str, reason: str, *, held: bool = False
+) -> str:
     """The one sentence both surfaces say about a session whose preset was not applied
-    (DEC-091). `reason` is the port's own: short, and holding no secret."""
+    (DEC-091). `reason` is the port's own: short, and holding no secret. `held` is a
+    session-addressed live change that keeps its current mode for the next pass, rather than
+    a session left on the agent's own configuration."""
+    if held:
+        return (
+            f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
+            f"permissions change is held: {reason}. It keeps its current mode."
+        )
     return (
         f"{record.display.agent_label} in {project_name} #{record.display.sequence} could not "
         f"be given its permissions: {reason}. It runs on the agent's own configuration, and "
@@ -142,7 +151,10 @@ def permission_state_line(
             )
         if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
             outcome += "; act in the pane"
-    elif state.requested is PermissionPreset.PROVIDER_DEFAULT:
+        if launched_with is not state.requested:
+            return f"requested {permission_label(state.requested)}; {outcome}"
+        return outcome
+    if state.requested is PermissionPreset.PROVIDER_DEFAULT:
         # Nothing is sent for it, so nothing was confirmed: "applied" read as a check that
         # never ran (close-out demo, 2026-11-14).
         outcome = "nothing to apply"
@@ -679,8 +691,9 @@ class PermissionApplyPass:
     async def _live_step(self, record: SessionRecord, applier: LivePermissions) -> ApplyStep:
         """Apply a session-addressed change once and store its result.
 
-        A refusal is recorded so the session's page says why it was not applied, and is retried
-        on the next pass: a busy pane, a dialog or an unreachable server clears of its own.
+        A retryable refusal is recorded so the session's page says it is held, and is retried
+        on the next pass: a busy pane, a dialog or an unreachable server clears of its own. A
+        refusal marked not retryable stands for that request until the owner picks again.
         """
         key = str(record.session_id)
         async with self._locks.setdefault(key, asyncio.Lock()):

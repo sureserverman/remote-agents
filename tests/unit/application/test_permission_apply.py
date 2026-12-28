@@ -1180,6 +1180,18 @@ def test_a_session_addressed_failure_is_held_with_its_reason() -> None:
         )
         == "OpenCode permissions change is held: the pane is busy"
     )
+    moved = PermissionState(PermissionPreset.FULL_ACCESS, None, None, "the pane is busy")
+    assert (
+        permission_state_line(
+            PermissionPreset.ASK, moved, agent_label="OpenCode", retries_failure=True
+        )
+        == "requested Full access; OpenCode permissions change is held: the pane is busy"
+    )
+    notice = permissions_notice(_record(), "orchard", "the pane is busy", held=True)
+    assert notice == (
+        "shared-server-provider in orchard #1 permissions change is held: the pane is busy. "
+        "It keeps its current mode."
+    )
 
 
 # --- The pass as `serve` builds it: over the real binding store and the real state rows. ---

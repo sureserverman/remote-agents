@@ -136,7 +136,7 @@ class OpenCodeLivePermissions:
         if status != 200:
             return LivePermissionOutcome.refused(
                 f"the session rules could not be read (status {status})",
-                retryable=self._retryable(status),
+                retryable=status == 404 or self._retryable(status),
             )
         if (held or []) == wanted:
             return LivePermissionOutcome.done()
@@ -147,7 +147,11 @@ class OpenCodeLivePermissions:
                 retryable=self._retryable(status),
             )
         status, held = await api.permission_rules(conversation)
-        if status != 200 or (held or []) != wanted:
+        if status != 200:
+            return LivePermissionOutcome.refused(
+                "the session rules were not taken", retryable=self._retryable(status)
+            )
+        if (held or []) != wanted:
             return LivePermissionOutcome.refused(
                 "the session rules were not taken", retryable=False
             )

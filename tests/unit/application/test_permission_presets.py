@@ -483,6 +483,23 @@ async def test_a_pre_release_session_addressed_session_takes_its_first_live_chan
         rig.connection.close()
 
 
+async def test_a_pre_release_session_on_its_own_configuration_stays_refused(tmp_path):
+    rig = _ChangeRig(
+        tmp_path,
+        live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        thread_applied=(),
+    )
+    try:
+        await rig.launch(PermissionPreset.PROVIDER_DEFAULT, legacy=True)
+        assert await rig.bindings.state(rig.session) is None
+        reason = "uses the agent's own configuration; relaunch with a mode to change it live"
+        assert await rig.permissions.refusal(rig.session) == reason
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.ASK)
+        assert not outcome.changed and outcome.reason == reason
+    finally:
+        rig.connection.close()
+
+
 async def test_a_pre_release_session_keeps_its_launch_snapshot_after_its_first_change(tmp_path):
     rig = _ChangeRig(
         tmp_path,

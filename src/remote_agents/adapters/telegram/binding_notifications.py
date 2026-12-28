@@ -21,7 +21,7 @@ from remote_agents.adapters.telegram.expiring_notices import ExpiringMessages
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.application.permission_apply import permissions_notice
 from remote_agents.application.thread_binding import unbound_notice
-from remote_agents.domain.models import SessionRecord
+from remote_agents.domain.models import ProfileId, SessionRecord
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
 
 _LOG = logging.getLogger(__name__)
@@ -49,11 +49,13 @@ class BindingNotifier:
         notices: ExpiringNoticeStore | None = None,
         finished: Callable[[tuple[str, ...]], Awaitable[tuple[str, ...]]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        retries_failure: Callable[[ProfileId], bool] | None = None,
     ) -> None:
         self._view = view
         self._project_name = project_name
         self._flood = flood if flood is not None else FloodGate()
         self._now = now
+        self._retries_failure = retries_failure
         self._bot: object | None = None
         self._pending: list[_Warning] = []
         self._finished = finished
@@ -89,7 +91,15 @@ class BindingNotifier:
                 "permissions",
                 str(record.session_id),
                 escape(
-                    permissions_notice(record, self._project_name(str(record.project_id)), reason)
+                    permissions_notice(
+                        record,
+                        self._project_name(str(record.project_id)),
+                        reason,
+                        held=(
+                            self._retries_failure is not None
+                            and self._retries_failure(record.profile_id)
+                        ),
+                    )
                 ),
             )
         )
