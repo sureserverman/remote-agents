@@ -1,6 +1,6 @@
 # Acceptance: OpenCode's rules changed on a running session (2026-12-28)
 
-Project-first Sub-plan 4, Task 2.1. Real OpenCode, a stand-in model, no login.
+Backlog-sweep Sub-plan 4, Task 2.1. Real OpenCode, a stand-in model, no login.
 
 Verdict: (pane attached and idle) a rules `PATCH` takes effect before the next tool call, and the pane draws no permission indicator or change of its own
 Verdict: (during a turn) a rules `PATCH` takes effect on the next tool call of that same turn, in both directions

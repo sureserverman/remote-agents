@@ -295,6 +295,15 @@ async def test_stepper_refuses_a_stale_capture_that_shows_the_mode_pressed_from(
     assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
 
 
+async def test_a_stale_capture_after_auto_review_names_the_saved_always_approve() -> None:
+    pane = FakePane([_mode("auto_review"), _mode("auto_review")])
+    outcome = await _step(pane, ASK)
+    assert not outcome.changed and outcome.retryable
+    reason = outcome.reason or ""
+    assert "did not change" in reason and "always-approve" in reason and "saved" in reason
+    assert [key for key, _ in pane.presses] == ["BTab"]
+
+
 async def test_a_hold_in_always_approve_is_retryable_and_names_the_saved_default() -> None:
     class BusyAfterFirstPress(FakePane):
         async def pane_idle(self, _session_id):

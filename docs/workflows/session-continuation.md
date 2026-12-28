@@ -316,9 +316,10 @@ qualification remains an independent final gate.
   and at least one live choice. A provider that declares none offers no action, and its session
   page says to change it in the pane: Antigravity's `/config` and `/permissions` pages save to
   its own settings, which this project never writes (DEC-196), and Pi has no permission modes
-  (DEC-193). A session on "Agent's own configuration" (OD-12) or a pre-release session with no
-  state row is refused by name; a session-addressed agent may take its first change from a
-  snapshot that is not "Agent's own configuration" (`seed_requested`).
+  (DEC-193). A session on "Agent's own configuration" is refused by name for thread-addressed
+  Codex (OD-12); for a session-addressed agent it has no mode to return to, but its first change
+  seeds a row (`seed_requested`) and reads the pane or sets the session's rules. A pre-release
+  session with no state row may take its first change for a session-addressed agent.
 - **Steps:**
   1. Offer the choices the agent's `live_permissions` declares, in the shared order, with the
      current request marked and the declared note beside each choice. "Agent's own
@@ -342,9 +343,10 @@ qualification remains an independent final gate.
        (`docs/acceptance-agy-live-permissions.md`).
   2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
      without presets or without a live declaration; a session ended or not running; a session on
-     "Agent's own configuration" (OD-12); a session whose earlier apply is still pending; the
-     mode it already has, confirmed ("it is already <mode>"). A re-pick of a mode whose apply
-     failed retries it. A Telegram pick is a claimed mutation and runs once.
+     "Agent's own configuration" for thread-addressed Codex (OD-12); a session whose earlier
+     apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
+     re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
+     and runs once.
   3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
      the thread applier for Codex. Wait up to 10 s for `applied == requested` or a recorded
      failure. A stepper reads the mode before the first press and after each one, presses only

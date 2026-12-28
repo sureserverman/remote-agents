@@ -271,6 +271,20 @@ async def test_stepper_refuses_a_key_when_a_draft_busy_turn_or_dialog_appeared()
     assert pane.presses == []
 
 
+async def test_a_hold_after_the_first_press_names_accept_edits_and_is_retryable() -> None:
+    class BusyAfterFirstPress(FakePane):
+        async def pane_idle(self, _session_id) -> bool:
+            return not self.presses
+
+    pane = BusyAfterFirstPress([_mode("manual_mode"), _mode("accept_edits")])
+    outcome = await _step(pane, APPROVE)
+    assert not outcome.changed and outcome.retryable
+    reason = outcome.reason or ""
+    assert "accept-edits" in reason and "without asking" in reason
+    assert [key for key, _ in pane.presses] == ["BTab"]
+    assert read_mode(pane.screens[0]) is ClaudeMode.ACCEPT_EDITS
+
+
 async def test_stepper_stops_when_the_screen_already_reached_the_target_before_pressing() -> None:
     class ShiftingPane(FakePane):
         async def screen(self, _session_id):

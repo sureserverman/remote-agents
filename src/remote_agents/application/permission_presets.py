@@ -318,22 +318,24 @@ class SessionPermissions:
         if state is None:
             launched = await self.bindings.for_session(session_id)
             # A session-addressed live agent can take its first change even when it predates
-            # live changes: the pass seeds a row and applies the pick. A thread-addressed one
-            # (Codex) without a row was launched with flags, off its shared daemon.
+            # live changes: the pass seeds a row and applies the pick. Its agent's own
+            # configuration is no mode to return to, but a named live choice can start there.
+            # A thread-addressed one (Codex) without a row was launched with flags, off its
+            # shared daemon.
             if not self.settings.restores_on_failure(record.profile_id):
-                if launched is PermissionPreset.PROVIDER_DEFAULT:
-                    return (
-                        "uses the agent's own configuration; relaunch with a mode to change it live"
-                    )
                 return None
             flags = launched is not None and launched is not PermissionPreset.PROVIDER_DEFAULT
             return (
                 "launched with flags" if flags else "launched before permissions could change"
             ) + "; relaunch to change permissions"
-        if state.requested is PermissionPreset.PROVIDER_DEFAULT:
-            # OD-12: the server was never sent anything for it, and nothing can be sent that
-            # means "the provider's own configuration" again. A failed change could then not
-            # be undone while the surface said "not changed".
+        if (
+            state.requested is PermissionPreset.PROVIDER_DEFAULT
+            and self.settings.restores_on_failure(record.profile_id)
+        ):
+            # OD-12 (Codex, thread-addressed): the daemon was never sent anything for it, and
+            # nothing can be sent that means "the provider's own configuration" again, so a
+            # failed change could not be undone. A session-addressed agent reads its pane or
+            # sets its session rules and may move from its own configuration to a live choice.
             return "uses the agent's own configuration; relaunch with a mode to change it live"
         return None
 
@@ -371,7 +373,11 @@ class SessionPermissions:
                 return PermissionChange(False, preset, "the session has ended")
             earlier = preset
         else:
-            if state.failure is None and state.applied is not state.requested:
+            if (
+                state.failure is None
+                and state.requested is not PermissionPreset.PROVIDER_DEFAULT
+                and state.applied is not state.requested
+            ):
                 # An apply is under way: the launch's own, or another surface's change. Changing
                 # over it would make that request the one a failure restores, a preset nobody
                 # saw confirmed. One change at a time: the earlier preset is then what was

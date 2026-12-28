@@ -1,6 +1,6 @@
 # Acceptance: Claude's permission modes and Shift+Tab (2026-12-28)
 
-Project-first Sub-plan 4, Task 3.1. Real Claude Code 2.1.358, a stand-in model, no login.
+Backlog-sweep Sub-plan 4, Task 3.1. Real Claude Code 2.1.358, a stand-in model, no login.
 
 Verdict: a running Claude session's mode is changed by Shift+Tab, one press at a time, on an idle pane
 Verdict: Ask starts in manual mode and cycles manual → accept edits → plan → auto → manual; Full access is not in the cycle

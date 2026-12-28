@@ -802,7 +802,10 @@ the bot and the console. The choice is for that running session; the Settings de
 session's stored launch choice are unchanged. The offered choices are the ones the agent declares
 live: Codex changes on its daemon; OpenCode changes its session rules on its server (safe while
 the pane is attached, mid-turn and with a question pending); Claude and Grok change by guarded
-`Shift+Tab` steps; Antigravity and Pi offer none.
+`Shift+Tab` steps; Antigravity and Pi offer none. A session launched on "Agent's own
+configuration" can be moved to a named live choice for Claude, Grok and OpenCode; it cannot be
+moved back to the agent's own configuration, and Codex refuses that change (relaunch with a
+mode).
 
 A stepper only presses `Shift+Tab` on an idle, empty pane, reading the mode before the first press
 and after each one. A busy pane, a dialog or a draft holds the change without pressing anything;

@@ -332,7 +332,7 @@ async def step_to_mode(
         here = _mode_from_label(label)
         if here is GrokMode.ALWAYS_APPROVE:
             saved_always_approve = True
-        elif here in (GrokMode.AGENT, GrokMode.AUTO_REVIEW):
+        elif here in (GrokMode.AGENT, GrokMode.AUTO_REVIEW) and not (pressed and here is last_from):
             saved_always_approve = False
         idle = await _pane_idle(pane, session_id)
         if idle is False:

@@ -177,7 +177,10 @@ async def _pane_idle(pane: ModePane, session_id: SessionId) -> bool | None:
 async def _read_idle(
     pane: ModePane, session_id: SessionId
 ) -> tuple[ClaudeMode | None, str | None, bool]:
-    """The idle mode, or why not and whether a later pass can clear the refusal."""
+    """The idle mode, or why not and whether a later pass can clear the refusal.
+
+    A known mode is returned beside a refusal too, so a hold can say which mode the pane
+    stayed in."""
     if await pane.shows_dialog(session_id) is True:
         return None, "a dialog is showing", True
     screen = await pane.screen(session_id)
@@ -191,11 +194,11 @@ async def _read_idle(
         return None, f"the mode line showed a mode this service does not know: {label}", False
     idle = await _pane_idle(pane, session_id)
     if idle is False:
-        return None, _screen_refusal(screen) or "the pane is not idle", True
+        return mode, _screen_refusal(screen) or "the pane is not idle", True
     if idle is None:
         refusal = _screen_refusal(screen)
         if refusal is not None:
-            return None, refusal, True
+            return mode, refusal, True
     return mode, None, True
 
 
@@ -256,10 +259,23 @@ async def step_to_mode(
             "that choice is not a live Claude choice", retryable=False
         )
     mode, problem, retryable = await _read_idle(pane, session_id)
-    if mode is None:
-        return LivePermissionOutcome.refused(
-            problem or "its pane could not be read", retryable=retryable
-        )
+    last_known: ClaudeMode | None = mode
+
+    def refused(
+        reason: str, here: ClaudeMode | None = None, *, retryable_flag: bool = True
+    ) -> LivePermissionOutcome:
+        state = here if here is not None else last_known
+        if state is ClaudeMode.ACCEPT_EDITS:
+            return LivePermissionOutcome.refused(
+                f"{reason}; the pane is in accept-edits, which auto-approves file edits "
+                "without asking",
+                retryable=True,
+            )
+        return LivePermissionOutcome.refused(reason, retryable=retryable_flag)
+
+    if problem is not None:
+        return refused(problem, mode, retryable_flag=retryable)
+    assert mode is not None
     if mode is target:
         return LivePermissionOutcome.done()
     start = mode
@@ -268,43 +284,44 @@ async def step_to_mode(
     while True:
         screen = await pane.screen(session_id)
         if screen is None:
-            return LivePermissionOutcome.refused("its pane could not be read")
+            return refused("its pane could not be read")
         label, line = _mode_line(screen)
         if label is None:
-            return LivePermissionOutcome.refused("its mode line could not be read")
+            return refused("its mode line could not be read")
+        here = _MODE_BY_LABEL.get(label)
+        if here is not None:
+            last_known = here
         if "esc to interrupt" in line:
-            return LivePermissionOutcome.refused("a turn is running")
+            return refused("a turn is running", here)
         idle = await _pane_idle(pane, session_id)
         if idle is False:
-            return LivePermissionOutcome.refused(_screen_refusal(screen) or "the pane is not idle")
+            return refused(_screen_refusal(screen) or "the pane is not idle", here)
         if idle is None:
             refusal = _screen_refusal(screen)
             if refusal is not None:
-                return LivePermissionOutcome.refused(refusal)
-        here = _MODE_BY_LABEL.get(label)
+                return refused(refusal, here)
         if here is None:
             if pressed:
                 restored = await _restore(pane, session_id, start, label, sleep)
                 reason = f"the mode line showed a mode this service does not know: {label}"
                 if not restored:
                     reason += "; it could not be stepped back"
-                return LivePermissionOutcome.refused(reason, retryable=False)
-            return LivePermissionOutcome.refused(
+                return refused(reason, None, retryable_flag=False)
+            return refused(
                 f"the mode line showed a mode this service does not know: {label}",
-                retryable=False,
+                None,
+                retryable_flag=False,
             )
         if here is target:
             return LivePermissionOutcome.done()
         if pressed and here is last_from:
-            return LivePermissionOutcome.refused("the mode did not change after Shift+Tab")
+            return refused("the mode did not change after Shift+Tab", here)
         if here is start and pressed:
-            return LivePermissionOutcome.refused(
-                f"the mode did not reach {target.value}", retryable=False
-            )
+            return refused(f"the mode did not reach {target.value}", here, retryable_flag=False)
         if pressed >= MAX_PRESSES:
-            return LivePermissionOutcome.refused("the mode did not settle", retryable=False)
+            return refused("the mode did not settle", here, retryable_flag=False)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
-            return LivePermissionOutcome.refused("the pane changed before the key could be sent")
+            return refused("the pane changed before the key could be sent", here)
         last_from = here
         pressed += 1
         await sleep(STEP_SETTLE_SECONDS)
@@ -335,10 +352,8 @@ class ClaudeLivePermissions:
             # in bypass permissions; it never steps any session into it. Before the warning
             # dialog is accepted there is no mode line yet, so the confirmation is retried.
             mode, problem, retryable = await _read_idle(pane, session_id)
-            if mode is None:
-                return LivePermissionOutcome.refused(
-                    problem or "its pane could not be read", retryable=retryable
-                )
+            if problem is not None:
+                return LivePermissionOutcome.refused(problem, retryable=retryable)
             if mode is ClaudeMode.BYPASS:
                 return LivePermissionOutcome.done()
             return LivePermissionOutcome.refused(
