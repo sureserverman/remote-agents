@@ -40,6 +40,7 @@ from remote_agents.adapters.tui.screens import (
     InspectScreen,
     LaunchModeScreen,
     LimitsPaneScreen,
+    ModelNameScreen,
     NameScreen,
     PermissionsScreen,
     ProfilesScreen,
@@ -219,6 +220,7 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     SettingsScreen: SettingsScreen,
     AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
     PermissionsScreen: lambda: PermissionsScreen(None, _save_permission, allow_inherit=True),
+    ModelNameScreen: lambda: ModelNameScreen(ProfileId("claude"), None),
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),
     QueueReplaceScreen: lambda: QueueReplaceScreen(str(_SESSION_ID), _queue_entry()),

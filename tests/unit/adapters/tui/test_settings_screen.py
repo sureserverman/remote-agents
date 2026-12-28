@@ -125,6 +125,17 @@ def _record() -> SessionRecord:
     )
 
 
+class _ModelDefaultsPort:
+    async def read(self, profile_id):
+        return None, None
+
+    async def write_model(self, profile_id, value):
+        pass
+
+    async def write_effort(self, profile_id, value):
+        pass
+
+
 class FakeRemoteControlDefault:
     """A scripted `ports.remote_control_default.RemoteControlDefaultPort`.
 
@@ -1852,11 +1863,21 @@ def test_the_restart_resume_switch_is_a_declared_backend_field() -> None:
 # --- Five sections, one line for each row ------------------------------------------------
 
 
-_HEADINGS = ["REMOTE CONTROL", "LAUNCH PERMISSIONS", "USAGE LIMITS", "RECOVERY", "THIS TERMINAL"]
+_HEADINGS = [
+    "REMOTE CONTROL",
+    "LAUNCH PERMISSIONS",
+    "MODEL AND EFFORT",
+    "USAGE LIMITS",
+    "RECOVERY",
+    "THIS TERMINAL",
+]
 
 
 def _full_app(tmp_path: Path) -> RemoteAgentsTui:
     """A host with a row of every kind."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+    from remote_agents.application.model_defaults import ModelDefaultSettings
+
     context = _context(
         preferences_path=tmp_path / "preferences.json",
         claude_default=FakeRemoteControlDefault(RemoteControlDefault.ON),
@@ -1870,8 +1891,20 @@ def _full_app(tmp_path: Path) -> RemoteAgentsTui:
     )
     presets = AsyncMock()
     presets.read.return_value = PermissionPreset.ASK
+    models = ModelDefaultSettings(
+        _ModelDefaultsPort(),
+        declarations={
+            d.profile_id: d.model_defaults
+            for d in provider_descriptors()
+            if d.model_defaults is not None
+        },
+        names={d.profile_id: d.name for d in provider_descriptors()},
+    )
     return RemoteAgentsTui(
-        replace(context, backend=replace(backend, permission_presets=_presets(presets)))
+        replace(
+            context,
+            backend=replace(backend, permission_presets=_presets(presets), model_defaults=models),
+        )
     )
 
 
@@ -1886,6 +1919,20 @@ async def test_every_row_is_one_line_under_its_heading(tmp_path: Path) -> None:
         assert [[row.title for row in rows] for _heading, rows in drawn] == [
             ["Claude · new sessions", "Codex · this computer", "OpenCode · this computer"],
             ["Codex"],
+            [
+                "Claude model",
+                "Codex model",
+                "OpenCode model",
+                "Grok model",
+                "Pi model",
+                "Antigravity model",
+                "Claude effort",
+                "Codex effort",
+                "OpenCode effort",
+                "Grok effort",
+                "Pi effort",
+                "Antigravity effort",
+            ],
             ["Claude", "OpenCode", "Grok", "Early reset notice"],
             ["Resume after a limit lifts", "Resume after restart", "Roll over on handoff"],
             ["Theme", "Project order"],
