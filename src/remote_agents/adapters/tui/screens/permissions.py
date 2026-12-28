@@ -30,8 +30,9 @@ class PermissionsScreen(ChoiceScreen):
         title: str | None = None,
         lacks: str | None = None,
     ) -> None:
-        """`choices` narrows the set: a running session's live change offers `LIVE_CHOICES`.
-        `status` and `title` then say what this pick changes; `lacks` what is not offered."""
+        """`choices` narrows the set: a running session's live change offers the choices its
+        agent declares. `status` and `title` then say what this pick changes; `lacks` what is
+        not offered."""
         super().__init__()
         self.current = current
         self.save = save

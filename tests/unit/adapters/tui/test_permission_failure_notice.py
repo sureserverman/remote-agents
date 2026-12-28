@@ -9,7 +9,7 @@ from backends import SessionUseCaseDouble, backend_for
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
-from remote_agents.application.permission_apply import permissions_notice
+from remote_agents.application.permission_apply import permission_state_line, permissions_notice
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.domain.models import (
@@ -20,6 +20,8 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.permission_bindings import PermissionState
 
 _PROJECT = CatalogProject("3f548d6030dab78c716c4251", "orchard", "infra", "Registered")
 
@@ -86,6 +88,32 @@ async def test_the_notice_is_the_shared_sentence_by_project_name_and_comes_once(
 
     assert said == [(permissions_notice(record, "orchard", reason), "warning")]
     assert _PROJECT.opaque_id not in said[0][0]
+
+
+async def test_the_failure_and_held_sentences_name_the_sessions_displayed_agent() -> None:
+    record = SessionRecord(
+        SessionId.new(),
+        ProjectId(_PROJECT.opaque_id),
+        ProfileId("claude"),
+        SessionDisplayIdentity(_PROJECT.opaque_id, "Claude", "regular", 2),
+        SessionState.RUNNING,
+        datetime.now(UTC),
+    )
+    failed = permissions_notice(record, "orchard", "the pane is busy")
+    assert "Claude in orchard #2" in failed and "Codex" not in failed
+    ask = PermissionPreset.ASK
+    assert (
+        permission_state_line(
+            ask,
+            PermissionState(ask, None, None, "the pane is busy"),
+            agent_label="Claude",
+        )
+        == "Claude permissions change failed: the pane is busy"
+    )
+    assert (
+        permission_state_line(ask, PermissionState(ask, None, None, None), agent_label="Claude")
+        == "Claude permissions change is held"
+    )
 
 
 async def test_a_watch_that_fails_costs_only_the_notice() -> None:

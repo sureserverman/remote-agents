@@ -2130,27 +2130,23 @@ class SessionDetailScreen(ChoiceScreen):
         permission_fact = ""
         settings = self.services.backend.permission_presets
         if settings is not None and record.profile_id in settings.profiles:
-            from remote_agents.application.permission_apply import permission_state_line
-            from remote_agents.application.permission_presets import permission_label
+            from remote_agents.application.permission_apply import permission_inspection_fact
 
             try:
                 sessions = self.services.backend.sessions
-                preset = await sessions.permission_preset(record.session_id)
-                label = (
-                    permission_label(preset) if preset is not None else "unknown (legacy session)"
-                )
-                # Whether the daemon confirmed it, in the sentence both surfaces share.
-                applied = permission_state_line(
-                    preset,
-                    await sessions.permission_state(record.session_id),
-                    changes_live=settings.changes_live(record.profile_id),
+                permission_fact = (
+                    " "
+                    + permission_inspection_fact(
+                        await sessions.permission_preset(record.session_id),
+                        await sessions.permission_state(record.session_id),
+                        changes_live=settings.changes_live(record.profile_id),
+                        agent_label=record.display.agent_label,
+                    )
+                    + "."
                 )
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
-                label, applied = "unknown (snapshot unavailable)", None
-            permission_fact = f" Launch permissions: {label} (requested at launch)" + (
-                "." if applied is None else f"; {applied}."
-            )
+                permission_fact = " Launch permissions: snapshot unavailable."
         self.set_status(
             f"State: {state_word(record.state, None, waiting=asks)}. "
             f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
@@ -2951,18 +2947,17 @@ class SessionDetailScreen(ChoiceScreen):
         return (
             record.state is SessionState.RUNNING
             and settings is not None
-            and settings.changes_live(record.profile_id)
+            and bool(settings.live_choices(record.profile_id))
         )
 
     async def show_permissions(self) -> None:
-        """Re-read the session, then open the three live choices with its current one.
+        """Re-read the session, then open the live choices its agent declares.
 
         The pick runs from that screen's handler, so the change and its wait run on the app's
         pump (DEC-025), and its outcome is the sentence the bot says too (DEC-091).
         """
         from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
         from remote_agents.application.permission_presets import (
-            LIVE_CHOICES,
             permission_change_sentence,
             permission_refusal_sentence,
         )
@@ -3007,11 +3002,16 @@ class SessionDetailScreen(ChoiceScreen):
                     severity="information" if outcome.changed else "warning",
                 )
 
+            settings = backend.permission_presets
+            choices = () if settings is None else settings.live_choices(record.profile_id)
+            if not choices:
+                await self.refuse()
+                return
             await self.advance_to(
                 PermissionsScreen(
                     None if state is None else state.requested,
                     change,
-                    choices=LIVE_CHOICES,
+                    choices=choices,
                     status="Change this session's mode now. Its continuations keep it; the "
                     "Settings default stays unchanged.",
                     title="Permissions",

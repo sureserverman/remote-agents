@@ -109,21 +109,24 @@ def permission_state_line(
     state: PermissionState | None,
     *,
     changes_live: bool = True,
+    agent_label: str | None = None,
 ) -> str | None:
     """What session inspection says about the preset on the server, on both surfaces, or None
     when there is nothing to say. `launched_with` is the launch snapshot. An agent told at launch
-    (`changes_live` False) has no server to confirm anything, so its launch choice says it all."""
+    (`changes_live` False) has no server to confirm anything, so its launch choice says it all.
+    `agent_label` is the session's display name, which the held and failed sentences carry."""
     if not changes_live:
         return None
     if state is None:
-        # No state row: launched before presets were applied on the server. A preset was then
-        # a launch flag, which runs the pane off the shared server; the provider's own default
-        # added no flag, and a session with no snapshot says nothing about its launch.
-        if launched_with is None or launched_with is PermissionPreset.PROVIDER_DEFAULT:
-            return None
-        return "launched with flags (v0.69.0); relaunch for Remote Control"
+        # No state row: the current choice is not known until the first live change reads the
+        # pane or sets the rules.
+        return "not known until changed"
     if state.failure is not None:
-        outcome = f"not applied: {state.failure}"
+        outcome = (
+            f"{agent_label} permissions change failed: {state.failure}"
+            if agent_label is not None
+            else f"not applied: {state.failure}"
+        )
         if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
             outcome += "; act in the pane"
     elif state.requested is PermissionPreset.PROVIDER_DEFAULT:
@@ -133,11 +136,39 @@ def permission_state_line(
     elif state.applied is state.requested:
         outcome = "applied"
     else:
-        outcome = "not applied yet"
+        outcome = (
+            f"{agent_label} permissions change is held"
+            if agent_label is not None
+            else "not applied yet"
+        )
     if launched_with is not None and state.requested is not launched_with:
         # A live change moved it since launch: the launch snapshot no longer says what it asks.
         return f"now {permission_label(state.requested)}; {outcome}"
+    if launched_with is None:
+        return f"now {permission_label(state.requested)}; {outcome}"
     return outcome
+
+
+def permission_inspection_fact(
+    launched_with: PermissionPreset | None,
+    state: PermissionState | None,
+    *,
+    changes_live: bool,
+    agent_label: str,
+) -> str:
+    """The sentence both surfaces show on a session's page about its permissions."""
+    if launched_with is None:
+        fact = "Launch permissions: not known until changed"
+    else:
+        fact = f"Launch permissions: {permission_label(launched_with)} (requested at launch)"
+    applied = permission_state_line(
+        launched_with, state, changes_live=changes_live, agent_label=agent_label
+    )
+    if applied is None:
+        return fact
+    if launched_with is None and state is None:
+        return fact
+    return f"{fact}; {applied}"
 
 
 async def preset_owed(bindings: PermissionBindings, session_id: SessionId) -> bool:

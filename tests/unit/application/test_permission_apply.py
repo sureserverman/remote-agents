@@ -1086,10 +1086,7 @@ def test_permission_failure_or_success_reads_as_one_inspection_line() -> None:
         permission_state_line(default, PermissionState(default, None, None, None))
         == "nothing to apply"
     )
-    assert (
-        permission_state_line(ask, None)
-        == "launched with flags (v0.69.0); relaunch for Remote Control"
-    )
+    assert permission_state_line(ask, None) == "not known until changed"
     # Launched before this version with no flag at all: it is on the daemon already.
     assert permission_state_line(default, None) is None
     # No snapshot either: nothing is known about how it was launched.

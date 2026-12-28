@@ -369,10 +369,13 @@ async def test_session_inspection_names_the_snapshot_instead_of_the_new_default(
         (PermissionState(PermissionPreset.ASK, PermissionPreset.ASK, "d", None), "applied"),
         (
             PermissionState(PermissionPreset.ASK, None, None, "no Codex daemon"),
-            "not applied: no Codex daemon",
+            "codex permissions change failed: no Codex daemon",
         ),
-        (PermissionState(PermissionPreset.ASK, None, None, None), "not applied yet"),
-        (None, "launched with flags (v0.69.0); relaunch for Remote Control"),
+        (
+            PermissionState(PermissionPreset.ASK, None, None, None),
+            "codex permissions change is held",
+        ),
+        (None, "not known until changed"),
     ],
 )
 async def test_session_inspection_says_whether_the_permissions_were_applied_on_both_surfaces(
@@ -386,7 +389,7 @@ async def test_session_inspection_says_whether_the_permissions_were_applied_on_b
 
     sessions = Existing()
     sessions.state = state
-    assert permission_state_line(PermissionPreset.ASK, state) == said
+    assert permission_state_line(PermissionPreset.ASK, state, agent_label="codex") == said
     expected = f"Launch permissions: Ask me (requested at launch); {said}"
 
     screen = await bot_for(settings, sessions).sessions._detail_reply(
@@ -400,6 +403,29 @@ async def test_session_inspection_says_whether_the_permissions_were_applied_on_b
         from tui_feedback import status
 
         assert expected in status(app)
+
+
+async def test_a_session_with_no_stored_choice_says_not_known_until_changed(settings):
+    class Existing(Sessions):
+        async def list_sessions(self):
+            return (self.record,)
+
+        async def permission_preset(self, session_id):
+            return None
+
+    sessions = Existing()
+    screen = await bot_for(settings, sessions).sessions._detail_reply(
+        str(sessions.record.session_id)
+    )
+    text = unescape(screen.text)
+    assert "Launch permissions: not known until changed" in text
+    app = app_for(settings, sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(str(sessions.record.session_id))
+        await pilot.pause()
+        from tui_feedback import status
+
+        assert "Launch permissions: not known until changed" in status(app)
 
 
 async def test_stale_override_for_an_unsupported_agent_is_refused_before_launch(settings):
