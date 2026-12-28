@@ -46,7 +46,7 @@ gives the command that copies them into your Codex home.
 
 ```bash
 grok plugin marketplace add sureserverman/staged-planning
-grok plugin install planning --trust
+grok plugin install planning@staged-planning --trust
 ```
 
 Grok holds a plugin's hooks back in a project folder you have not trusted: run

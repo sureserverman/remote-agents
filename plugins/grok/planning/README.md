@@ -11,7 +11,7 @@ bare name (`/executing-plans`), or as `/planning:<skill>` when another skill has
 Add the marketplace and install the plugin:
 ```bash
 grok plugin marketplace add sureserverman/staged-planning
-grok plugin install planning --trust
+grok plugin install planning@staged-planning --trust
 ```
 
 From a clone, install the build folder itself. Grok names a local install after its
