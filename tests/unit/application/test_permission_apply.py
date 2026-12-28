@@ -39,6 +39,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import (
@@ -47,6 +48,7 @@ from remote_agents.ports.turn_interrupt import (
 )
 
 PROVIDER = ProfileId("shared-server-provider")
+LIVE_PROVIDER = ProfileId("session-addressed-provider")
 OTHER = ProfileId("no-capability-provider")
 SESSION = SessionId(UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e01"))
 SECOND = SessionId(UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e02"))
@@ -104,6 +106,21 @@ class FakeServer:
 
     async def server_identity(self) -> str | None:
         return self.identity
+
+
+class FakeLive:
+    """A session-addressed live applier, in memory."""
+
+    def __init__(self) -> None:
+        self.choices = (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS)
+        self.calls: list[tuple[SessionId, PermissionPreset]] = []
+        self.failures: list[str] = []
+
+    async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
+        self.calls.append((session_id, preset))
+        if self.failures:
+            return LivePermissionOutcome.refused(self.failures.pop(0))
+        return LivePermissionOutcome.done()
 
 
 class FakeBindings:
@@ -166,6 +183,7 @@ class Rig:
     def __init__(self, *records: SessionRecord) -> None:
         self.records = list(records)
         self.server = FakeServer()
+        self.live = FakeLive()
         self.bindings = FakeBindings()
         self.threads: dict[str, str] = {}
         self.gave_up: set[str] = set()
@@ -181,6 +199,7 @@ class Rig:
             self.bindings,
             sessions=self._sessions,
             appliers={str(PROVIDER): self.server},
+            live_appliers={str(LIVE_PROVIDER): self.live},
             thread_of=self._thread_of,
             unbound=self.gave_up.__contains__,
             bound=self._bound,
@@ -1075,6 +1094,42 @@ def test_permission_failure_or_success_reads_as_one_inspection_line() -> None:
     assert permission_state_line(default, None) is None
     # No snapshot either: nothing is known about how it was launched.
     assert permission_state_line(None, None) is None
+
+
+async def test_a_session_addressed_change_is_handed_once_and_stored() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
+
+    await rig.tick()
+    await rig.tick()
+    await rig.tick()
+
+    assert rig.server.calls == []
+    assert rig.live.calls == [(SESSION, PermissionPreset.FULL_ACCESS)]
+    assert rig.bindings.states[SESSION] == PermissionState(
+        PermissionPreset.FULL_ACCESS, PermissionPreset.FULL_ACCESS, "", None
+    )
+
+
+async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> None:
+    rig = Rig(_record(profile=LIVE_PROVIDER))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    rig.live.failures = ["the pane is busy"]
+
+    await rig.tick()
+    state = rig.bindings.states[SESSION]
+    assert (state.requested, state.applied, state.failure) == (
+        PermissionPreset.ASK,
+        None,
+        "the pane is busy",
+    )
+    assert permission_state_line(PermissionPreset.ASK, state) == "not applied: the pane is busy"
+    assert rig.told == [(SESSION, "the pane is busy")]
+
+    await rig.tick()
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK), (SESSION, PermissionPreset.ASK)]
+    state = rig.bindings.states[SESSION]
+    assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
 
 
 # --- The pass as `serve` builds it: over the real binding store and the real state rows. ---

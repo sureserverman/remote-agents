@@ -47,6 +47,7 @@ from remote_agents.application.thread_binding import LIVE_STATES
 from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverKind
+from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.rollover_store import Rollover
 from remote_agents.ports.thread_permissions import ThreadPermissions, ThreadPermissionsError
@@ -283,7 +284,8 @@ class PermissionApplyPass:
         *,
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         appliers: Mapping[str, ThreadPermissions],
-        thread_of: Callable[[str, str], str | None],
+        live_appliers: Mapping[str, LivePermissions] | None = None,
+        thread_of: Callable[[str, str], str | None] = lambda _session, _profile: None,
         unbound: Callable[[str], bool] | None = None,
         bound: Callable[..., Awaitable[bool]] | None = None,
         notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
@@ -308,6 +310,7 @@ class PermissionApplyPass:
         self._bindings = bindings
         self._sessions = sessions
         self._appliers = dict(appliers)
+        self._live_appliers = dict(live_appliers or {})
         self._thread_of = thread_of
         self._unbound = unbound
         self._bound = bound
@@ -356,7 +359,8 @@ class PermissionApplyPass:
         for record in records:
             if record.state is not SessionState.RUNNING:
                 continue
-            if str(record.profile_id) not in self._appliers:
+            profile = str(record.profile_id)
+            if profile not in self._appliers and profile not in self._live_appliers:
                 continue
             try:
                 await self._look(record)
@@ -387,7 +391,7 @@ class PermissionApplyPass:
                 # permissions: a provider that takes no preset is still owed none.
                 _LOG.exception("waiting for the binding of %s failed", session_id)
                 bound = False
-        if str(profile) not in self._appliers:
+        if str(profile) not in self._appliers and str(profile) not in self._live_appliers:
             return Readiness(bound=bound)
         waited = 0.0
         while True:
@@ -430,7 +434,10 @@ class PermissionApplyPass:
         return step
 
     async def _step(self, record: SessionRecord) -> ApplyStep:
-        applier = self._appliers.get(str(record.profile_id))
+        profile = str(record.profile_id)
+        if profile in self._live_appliers and profile not in self._appliers:
+            return await self._live_step(record, self._live_appliers[profile])
+        applier = self._appliers.get(profile)
         if applier is None:
             return ApplyStep.APPLIED
         key = str(record.session_id)
@@ -609,6 +616,43 @@ class PermissionApplyPass:
             return ApplyStep.WAITING
         self._failed_under[key] = identity
         return ApplyStep.FAILED if state.failure is None else ApplyStep.OVER
+
+    async def _live_step(self, record: SessionRecord, applier: LivePermissions) -> ApplyStep:
+        """Apply a session-addressed change once and store its result.
+
+        A refusal is recorded so the session's page says why it was not applied, and is retried
+        on the next pass: a busy pane, a dialog or an unreachable server clears of its own.
+        """
+        key = str(record.session_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            state = await self._bindings.state(record.session_id)
+            if state is None:
+                return ApplyStep.APPLIED
+            if state.requested is PermissionPreset.PROVIDER_DEFAULT:
+                return ApplyStep.APPLIED
+            if state.failure is None and state.applied is state.requested:
+                self._attempts.pop(key, None)
+                return ApplyStep.APPLIED
+            previous_failure = state.failure
+            try:
+                outcome = await applier.apply(record.session_id, state.requested)
+                changed, reason = outcome.changed, outcome.reason
+            except Exception:
+                _LOG.exception("applying permissions to %s failed unexpectedly", key)
+                changed, reason = False, _UNEXPECTED_REASON
+            if changed:
+                self._attempts.pop(key, None)
+                if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
+                    return ApplyStep.WAITING
+                return ApplyStep.APPLIED
+            reason = reason or _UNEXPECTED_REASON
+            if previous_failure == reason:
+                return ApplyStep.OVER
+            if not await self._bindings.mark_failed(
+                record.session_id, reason, requested=state.requested
+            ):
+                return ApplyStep.WAITING
+            return ApplyStep.FAILED
 
     @staticmethod
     async def _identity(applier: ThreadPermissions) -> str | None:

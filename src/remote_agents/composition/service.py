@@ -176,6 +176,7 @@ from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
 from remote_agents.ports.limit_stop_outcomes import LimitStopOutcomes
+from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
@@ -1268,6 +1269,7 @@ def build_permission_apply_pass(
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
     folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
+    live_appliers: Mapping[str, LivePermissions] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1316,6 +1318,7 @@ def build_permission_apply_pass(
             for descriptor in descriptors
             if descriptor.thread_permissions is not None
         },
+        live_appliers=live_appliers,
         thread_of=bound_thread,
         unbound=gave_up,
         bound=None if binder is None else binder.wait_bound,
@@ -2256,6 +2259,16 @@ def compose_service(
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
         folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
+        live_appliers=(
+            {}
+            if backend.permission_presets is None
+            else {
+                str(profile_id): applier
+                for profile_id, applier in (
+                    backend.permission_presets.live_permission_appliers.items()
+                )
+            }
+        ),
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the

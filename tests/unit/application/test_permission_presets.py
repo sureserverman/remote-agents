@@ -295,7 +295,15 @@ class _ChangeRig:
     """A running Codex session over the real store, and a stand-in for `serve`'s apply pass:
     each wait the change takes runs `pass_step` once, as one pass would."""
 
-    def __init__(self, tmp_path: Path, *, profile: str = "codex", state: str = "running"):
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        profile: str = "codex",
+        state: str = "running",
+        live=None,
+        thread_applied=("codex",),
+    ):
         from datetime import UTC, datetime
 
         from remote_agents.adapters.sqlite.database import open_database
@@ -316,8 +324,20 @@ class _ChangeRig:
         self.bindings = SQLitePermissionBindings(self.connection)
         path = tmp_path / "config.toml"
         path.write_text('[codex]\ndefault_permissions = "approve_for_me"\n')
+        declared = (
+            live
+            if live is not None
+            else (
+                PermissionPreset.APPROVE_FOR_ME,
+                PermissionPreset.ASK,
+                PermissionPreset.FULL_ACCESS,
+            )
+        )
         self.settings = PermissionSettings(
-            ConfigPermissionSetting(path), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+            ConfigPermissionSetting(path),
+            profiles={ProfileId("codex"): tuple(PermissionPreset)},
+            live_permissions={ProfileId("codex"): _DeclaredLive(declared)},
+            thread_addressed=frozenset(ProfileId(name) for name in thread_applied),
         )
         self.clock = 0.0
         self.waits = 0
@@ -660,6 +680,35 @@ async def test_picking_a_mode_whose_apply_failed_retries_it(change_rig):
     assert outcome.changed
     state = await change_rig.bindings.state(change_rig.session)
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
+
+
+async def test_change_refuses_a_choice_the_agent_does_not_declare_live(tmp_path):
+    rig = _ChangeRig(tmp_path, live=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS))
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.APPROVE_FOR_ME)
+        assert not outcome.changed
+        assert "not offered" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.ASK
+        assert rig.waits == 0
+    finally:
+        rig.connection.close()
+
+
+async def test_a_session_addressed_failure_keeps_the_requested_preset(tmp_path):
+    rig = _ChangeRig(tmp_path, thread_applied=())
+    try:
+        await rig.launch(PermissionPreset.ASK)
+        rig.pass_step = _fails
+        outcome = await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS)
+        assert not outcome.changed
+        assert "no Codex daemon" in outcome.reason
+        state = await rig.bindings.state(rig.session)
+        assert state.requested is PermissionPreset.FULL_ACCESS
+        assert state.failure == "no Codex daemon"
+    finally:
+        rig.connection.close()
 
 
 async def test_a_cancel_whose_restore_fails_still_reports_the_cancellation(change_rig):
