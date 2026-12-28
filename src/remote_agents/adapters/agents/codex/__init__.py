@@ -18,8 +18,9 @@ from remote_agents.adapters.agents.codex.sessions import (
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
-from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
 from remote_agents.ports.provider_descriptor import (
     HORIZONTAL_RULE,
     AgentDaemon,
@@ -30,7 +31,34 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
+
+
+class _CodexLivePermissions:
+    """Codex's live choices and their session-addressed applier over the shared daemon."""
+
+    choices = (
+        PermissionPreset.APPROVE_FOR_ME,
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    )
+
+    def __init__(self, daemon: CodexThreadPermissions, context: LivePermissionsContext) -> None:
+        self._daemon = daemon
+        self._context = context
+
+    async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
+        if preset not in self.choices:
+            return LivePermissionOutcome.refused("that choice is not a live Codex choice")
+        thread = await self._context.present_conversation(session_id)
+        if thread is None:
+            return LivePermissionOutcome.refused("its conversation could not be read")
+        try:
+            await self._daemon.apply(thread, preset)
+        except ThreadPermissionsError as error:
+            return LivePermissionOutcome.refused(error.reason)
+        return LivePermissionOutcome.done()
 
 
 def _sessions(
@@ -69,6 +97,8 @@ def descriptor() -> ProviderDescriptor:
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
         thread_permissions=daemon,
+        # The same three explicit presets may be changed on a running session.
+        live_permissions=lambda context: _CodexLivePermissions(daemon, context),
         # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less
         # than a preset is given.
         turn_interrupt=lambda activity, present_conversation: CodexTurnInterrupt(

@@ -137,6 +137,7 @@ _CAPABILITY_FIELDS = (
     "context_screen",
     "adopt_template",
     "thread_permissions",
+    "live_permissions",
     "daemon",
     "action_required_title",
     "screen_check",

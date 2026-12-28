@@ -115,7 +115,10 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # (settings-and-limits-redesign Sub-plan 2 Task 3.2). No kit test drives it -- the store's own
     # unit tests do -- so the five add no SKIPPED test.
     # 67 -> 66 the same day: Pi declared its own (Sub-plan 3 Task 1.1).
-    assert expected_skips() == 66, (
+    # 66 -> 71 on 2026-12-28: `live_permissions` joined the capability set (backlog-sweep
+    # Sub-plan 4 Task 1.1); codex declares it, the other five are UNSUPPORTED for now and
+    # `test_permission_preset_contracts.py` drives it through `drive_or_skip`.
+    assert expected_skips() == 71, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

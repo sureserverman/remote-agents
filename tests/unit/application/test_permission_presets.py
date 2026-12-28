@@ -94,6 +94,67 @@ def test_the_string_schema_and_typed_choices_have_the_same_closed_values():
     assert set(PERMISSION_PRESETS) == {preset.value for preset in PermissionPreset}
 
 
+# --- Live choices declared by the agent ---------------------------------------------------------
+
+
+class _DeclaredLive:
+    def __init__(self, choices):
+        self.choices = tuple(choices)
+
+    async def apply(self, session_id, preset):
+        raise NotImplementedError
+
+
+def _settings_with_live(path, profiles, live):
+    return PermissionSettings(
+        ConfigPermissionSetting(path),
+        profiles=profiles,
+        live_permissions=live,
+    )
+
+
+def test_live_choices_are_exactly_what_the_agent_declares(tmp_path):
+    codex, other = ProfileId("codex"), ProfileId("other")
+    settings = _settings_with_live(
+        setting_file(tmp_path),
+        {
+            codex: tuple(PermissionPreset),
+            other: (PermissionPreset.ASK, PermissionPreset.FULL_ACCESS),
+        },
+        {codex: _DeclaredLive((PermissionPreset.FULL_ACCESS, PermissionPreset.ASK))},
+    )
+    assert [choice.value for choice in settings.live_choices(codex)] == [
+        PermissionPreset.ASK,
+        PermissionPreset.FULL_ACCESS,
+    ]
+    assert [choice.label for choice in settings.live_choices(codex)] == [
+        "Ask me",
+        "Full access",
+    ]
+    assert settings.live_choices(other) == ()
+    assert settings.live_choices(ProfileId("missing")) == ()
+
+
+def test_a_live_choice_not_offered_at_launch_is_refused_at_registration(tmp_path):
+    codex = ProfileId("codex")
+    with pytest.raises(ValueError, match="live permission"):
+        _settings_with_live(
+            setting_file(tmp_path),
+            {codex: (PermissionPreset.ASK, PermissionPreset.PROVIDER_DEFAULT)},
+            {codex: _DeclaredLive((PermissionPreset.FULL_ACCESS,))},
+        )
+
+
+def test_the_agent_s_own_configuration_is_never_a_live_choice(tmp_path):
+    codex = ProfileId("codex")
+    with pytest.raises(ValueError, match="live permission"):
+        _settings_with_live(
+            setting_file(tmp_path),
+            {codex: tuple(PermissionPreset)},
+            {codex: _DeclaredLive((PermissionPreset.PROVIDER_DEFAULT,))},
+        )
+
+
 # --- Resume follows the current default (Task 3.1, supersedes part of DEC-133) ---------------
 
 

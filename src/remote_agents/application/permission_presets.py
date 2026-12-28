@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.permission_bindings import PermissionBindings
 from remote_agents.ports.permission_setting import PermissionSettingPort
 from remote_agents.ports.session_store import SessionStore
@@ -106,15 +107,37 @@ class PermissionSettings:
         names: Mapping[ProfileId, str] | None = None,
         launch_only: Collection[ProfileId] = (),
         limits: Mapping[ProfileId, str] | None = None,
+        live_permissions: Mapping[ProfileId, LivePermissions] | None = None,
     ) -> None:
         """`profiles` are the presets each agent takes and `names` what it is called. `launch_only`
         are the agents told at launch, whose running sessions cannot be changed. `limits` is what
-        an agent's vertical says about its own choices."""
+        an agent's vertical says about its own choices. `live_permissions` are the agents' live
+        appliers, whose declared choices must be among the agent's launch choices."""
         self._setting = setting
         self.profiles = MappingProxyType(dict(profiles or {}))
         self._names = dict(names or {})
         self._launch_only = frozenset(launch_only)
         self._limits = dict(limits or {})
+        self._live_permissions = dict(live_permissions or {})
+        for profile_id, declaration in self._live_permissions.items():
+            supported = self.profiles.get(profile_id, ())
+            declared = tuple(declaration.choices)
+            if PermissionPreset.PROVIDER_DEFAULT in declared or any(
+                preset not in supported for preset in declared
+            ):
+                raise ValueError(
+                    "a live permission choice must be one this agent offers at launch, and "
+                    "never its own configuration"
+                )
+
+    def live_choices(self, profile_id: ProfileId) -> tuple[PermissionChoice, ...]:
+        """The choices this agent declares for a running session, in the shared order. Empty when
+        the agent declares none: a launch choice is never offered live by default."""
+        declaration = self._live_permissions.get(profile_id)
+        if declaration is None:
+            return ()
+        declared = set(declaration.choices)
+        return tuple(choice for choice in PERMISSION_CHOICES if choice.value in declared)
 
     def changes_live(self, profile_id: ProfileId) -> bool:
         """Whether a running session of this agent can be given another preset."""
