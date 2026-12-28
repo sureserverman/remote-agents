@@ -67,12 +67,17 @@ VIEW_TOOL = {
     "name": "plan_view",
     "title": "Plan view",
     "description": "Write the whole plan in flight in a project (stages, tasks, sub-plans) to a Markdown file "
-                   "and return its path and a link, for the user to open in Codex's sidebar.",
+                   "and return its path and a link. When the user asked to see the plan, open that path in the "
+                   "sidebar with open_in_codex; otherwise give the user the link and open nothing.",
     "inputSchema": {"type": "object", "required": ["cwd"], "properties": {
-        "cwd": {"type": "string", "description": "The project's folder, as an absolute path."}}},
+        "cwd": {"type": "string", "description": "The folder this Codex session was started in, as an absolute path. "
+                                               "Not the worktree or other repo a run works in: the status line "
+                                               "keeps only the view of the session's folder current."}}},
     # It replaces one file of its own in the cache folder, so Codex need not ask first.
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
+SHOW = ("If the user asked to see the plan, call open_in_codex on this path now. The tab opens as a snapshot: "
+        "tell them that Ctrl+X, then s, then Enter makes it follow the file.")
 LAST = {}
 
 
@@ -109,7 +114,7 @@ def plan_view(cwd):
     if problem:
         return {"content": [{"type": "text", "text": f"No plan view: {problem}."}], "isError": True}
     target = f"<{path}>" if re.search(r"[\s()]", str(path)) else path
-    return {"content": [{"type": "text", "text": f"{path}\n\n[{path.name}]({target})"}]}
+    return {"content": [{"type": "text", "text": f"{path}\n\n[{path.name}]({target})\n\n{SHOW}"}]}
 
 
 def node_count(node):

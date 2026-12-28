@@ -286,6 +286,35 @@ def main():
         said = "".join(c.get("text", "") for c in (replies[2].get("result") or {}).get("content", []))
         check("a path with spaces makes a link that still parses", f"[plan-view.md](<{spaced}/" in said, said)
 
+        # A run in a linked worktree, watched from the folder the session was started in.
+        base, wt = tmp / "base", tmp / "base-run"
+        (base / "docs" / "plans").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--template=", "-b", "main", str(base)], check=True)
+        (base / ".gitignore").write_text(".claude/\n")
+        (base / "docs" / "plans" / "2026-12-11-tree-plan.md").write_text(PLAN)
+        subprocess.run(GIT + ["add", "-A"], cwd=base, check=True)
+        subprocess.run(GIT + ["commit", "-q", "-m", "plan"], cwd=base, check=True)
+        subprocess.run(GIT + ["worktree", "add", "-q", "-b", "run", str(wt)], cwd=base, check=True)
+        for rev, op, payload in ((0, "init", {"plan": "docs/plans/2026-12-11-tree-plan.md", "source": "test",
+                                              "scope": "plan"}),
+                                 (1, "transition", {"phase": "task", "stage": 1, "task": "1.2", "task_desc": "Second"})):
+            subprocess.run([sys.executable, str(PLAN_STATE), op, "--repo", str(wt), "--expected-revision", str(rev),
+                            "--operation-id", op], input=json.dumps(payload), capture_output=True, text=True, check=True)
+        replies, _ = converse([init, call("plan_view", {"cwd": str(base)})], home=tmp)
+        said = "".join(c.get("text", "") for c in (replies[2].get("result") or {}).get("content", []))
+        linked = Path(said.splitlines()[0]) if said.startswith("/") else tmp / "none"
+        was = linked.read_text() if linked.is_file() else ""
+        ticked = wt / "docs" / "plans" / "2026-12-11-tree-plan.md"
+        ticked.write_text(PLAN.replace("[ ]", "[x]", 1))
+        converse([init, read(base)], home=tmp)
+        now = linked.read_text() if linked.is_file() else ""
+        check("called with the session's folder, plan_view links the file the status line keeps current",
+              "- **▶ ○ 1.2 Second**" in was and "✔ 1.2 Second" in now, f"was {was!r}, now {now!r}")
+        told = tools[1]["description"] + tools[1]["inputSchema"]["properties"]["cwd"]["description"] if len(tools) > 1 else ""
+        check("the tool says which folder to pass, and that open_in_codex shows the file when the user asks",
+              "session was started in" in told and "worktree" in told and "open_in_codex" in told
+              and "open_in_codex" in said, f"{told!r}, result {said!r}")
+
         # Codex's own line comes first, as Codex drew it; the bar follows.
         replies, _ = converse([init, read(repo, snapshot=SNAPSHOT)], home=tmp)
         t = tree(replies[2]) if 2 in replies and "result" in replies[2] else None

@@ -29,8 +29,9 @@ their cache folder with every plan in flight, a master's sub-plans, each stage w
 count and each task with its mark, shown in Codex's own sidebar. While **Plan progress** is
 the status line the file follows the run; otherwise it changes only when `plan_view` is called.
 
-- **In a run's first report**, call the plugin's `plan_view` tool with the project's absolute
-  path as `cwd`, and put the Markdown link it returns in the report. A file linked in a message
+- **In a run's first report**, call the plugin's `plan_view` tool and put the Markdown link it
+  returns in the report. Its `cwd` is the folder this Codex session was started in, also when the
+  run works in a worktree or another repo: the status line keeps only that folder's file current. A file linked in a message
   is one the user can open: `Ctrl+X`, then `t`, then `plan-view.md` under "Markdown files".
 - **When the user asks to see the plan**, call `plan_view`, then `open_in_codex` with
   `{"target": {"type": "file", "path": "<the path it returned>"}}`. The tab opens as a snapshot;
