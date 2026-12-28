@@ -6,13 +6,16 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.permission_bindings import PermissionBindings
 from remote_agents.ports.permission_setting import PermissionSettingPort
 from remote_agents.ports.session_store import SessionStore
+
+if TYPE_CHECKING:
+    from remote_agents.ports.live_permissions import LivePermissions
 
 
 @dataclass(frozen=True, slots=True)

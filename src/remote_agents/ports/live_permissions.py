@@ -14,13 +14,15 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.agent_server import AgentServers
-from remote_agents.ports.ask_answer import AskPane
-from remote_agents.ports.turn_interrupt import PresentConversation
+
+if TYPE_CHECKING:
+    from remote_agents.ports.agent_server import AgentServers
+    from remote_agents.ports.ask_answer import AskPane
+    from remote_agents.ports.turn_interrupt import PresentConversation
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,10 +8,11 @@ from uuid import UUID
 import pytest
 
 from remote_agents.adapters.agents.codex import _CodexLivePermissions
+from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 
-SESSION = UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e01")
+SESSION = SessionId(UUID("6f1c2a52-3b7e-4c1d-9a57-0d2f6f1b8e01"))
 
 
 class _Daemon:

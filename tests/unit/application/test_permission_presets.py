@@ -682,6 +682,54 @@ async def test_picking_a_mode_whose_apply_failed_retries_it(change_rig):
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
 
 
+async def test_change_refuses_an_agent_with_no_live_declaration(tmp_path):
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.permission_presets import SessionPermissions
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        bindings = SQLitePermissionBindings(connection)
+        path = setting_file(tmp_path)
+        settings = PermissionSettings(
+            ConfigPermissionSetting(path), profiles={ProfileId("codex"): tuple(PermissionPreset)}
+        )
+        session = SessionId.new()
+        record = SessionRecord(
+            session,
+            ProjectId("fixture-project"),
+            ProfileId("codex"),
+            SessionDisplayIdentity("fixture-project", "codex", "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        await store.save(record, permissions=PermissionPreset.ASK)
+        await bindings.mark_applied(session, PermissionPreset.ASK, "daemon-1")
+        permissions = SessionPermissions(settings, bindings, store)
+        assert not settings.changes_live(ProfileId("codex"))
+
+        outcome = await permissions.change(session, PermissionPreset.FULL_ACCESS)
+
+        assert not outcome.changed
+        assert "takes them only when it starts" in outcome.reason
+        state = await bindings.state(session)
+        assert state.requested is PermissionPreset.ASK
+    finally:
+        connection.close()
+
+
 async def test_change_refuses_an_agent_that_declares_no_live_choices(tmp_path):
     rig = _ChangeRig(tmp_path, live=())
     try:
