@@ -170,7 +170,9 @@ still required before these become canonical.
   1. The section lists one model row and one effort row per agent that declares a default.
      Each row shows what is stored or `the agent's own` for `own` (absent means the same).
   2. On the console, Enter on an effort row steps through the agent's declared levels and then
-     `the agent's own`; on the bot, one press stores the next level and redraws the row.
+     `the agent's own`; on the bot, one press stores the next level and redraws the row. An
+     agent that declares no effort levels (Codex and OpenCode today) has only `the agent's own`
+     in that row, and a press stores nothing and says so.
   3. A model row opens a typed entry: the bot's step takes the next message as the name with no
      input box, and the console opens a one-field screen. Both offer `the agent's own` to clear
      the stored name in one press; Back leaves the stored value unchanged.
@@ -205,7 +207,7 @@ still required before these become canonical.
   - A resume takes no model or effort default; only a fresh launch or successor does.
   - An agent that declares no default has no row, and the section names it.
   - Codex and OpenCode declare no effort levels from their record, so only a model default can
-    be stored for them; config refuses an effort for them.
+    be stored for them; an effort write is refused without touching config.
 - **See also:** [WF-SET-001](settings.md), [WF-CONT-001](session-continuation.md),
   [WF-CONT-002](session-continuation.md), [WF-CONT-004](session-continuation.md),
   [WF-CONT-007](session-continuation.md); DEC-085, DEC-088, DEC-091, DEC-122, DEC-133, DEC-139,

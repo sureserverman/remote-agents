@@ -8,6 +8,7 @@ from remote_agents.application.model_defaults import (
     MODEL_EFFORT_TITLE,
     ModelDefault,
     ModelDefaultSettings,
+    ModelDefaultStaleError,
     launch_arguments,
     model_default,
     stored_choice,
@@ -184,9 +185,9 @@ async def test_a_change_is_refused_when_the_shown_value_is_no_longer_the_stored_
     store.models["claude"] = "new"
     store.efforts["claude"] = "high"
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ModelDefaultStaleError):
         await settings.set_model(claude, "mine", shown="old")
-    with pytest.raises(ValueError):
+    with pytest.raises(ModelDefaultStaleError):
         await settings.set_effort(claude, "medium", shown="low")
     assert store.models["claude"] == "new"
     assert store.efforts["claude"] == "high"
@@ -204,3 +205,14 @@ def test_an_effort_cycle_offers_the_declared_levels_and_the_agents_own() -> None
     assert settings.next_effort(ProfileId("claude"), None) == "low"
     assert settings.next_effort(ProfileId("claude"), "high") is None
     assert settings.effort_choices(ProfileId("codex")) == (None,)
+
+
+async def test_an_agent_with_no_effort_levels_stores_no_effort() -> None:
+    store = _Store()
+    settings = _settings(store)
+    codex = ProfileId("codex")
+
+    for value in ("high", None, "own"):
+        with pytest.raises(ModelDefaultError, match="declares no effort levels"):
+            await settings.set_effort(codex, value, shown=None)
+    assert store.efforts == {}

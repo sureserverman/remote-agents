@@ -94,6 +94,8 @@ def _ids(app) -> dict[str, str]:  # noqa: ANN001
         for profile_id in models.profiles:
             ids[models.model_row(profile_id)] = screen.model_row(profile_id)
             ids[models.effort_row(profile_id)] = screen.effort_row(profile_id)
+        for profile_id in models.unoffered:
+            ids[models.title(profile_id)] = screen.model_row(profile_id)
     return ids
 
 

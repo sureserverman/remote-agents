@@ -263,7 +263,9 @@ def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
         return tuple(map(permissions_row, agents))
     if kind is SettingKind.MODEL:
         models = backend.model_defaults
-        return () if models is None else tuple(map(model_row, models.profiles))
+        if models is None:
+            return ()
+        return tuple(map(model_row, (*models.profiles, *models.unoffered)))
     if kind is SettingKind.EFFORT:
         models = backend.model_defaults
         return () if models is None else tuple(map(effort_row, models.profiles))
@@ -437,7 +439,13 @@ def _effort_said(
 ) -> Callable[[str | None], _Said]:
     def said(value: str | None) -> _Said:
         word = settings.effort_word(value)
-        return _Said(word, word, ("Enter steps through the effort levels.",))
+        declaration = settings.profiles.get(profile_id)
+        hint = (
+            "Enter steps through the effort levels."
+            if declaration is not None and declaration.effort_levels
+            else "This agent declares no effort levels to choose here."
+        )
+        return _Said(word, word, (hint,))
 
     return said
 
@@ -803,6 +811,7 @@ class SettingsScreen(ChoiceScreen):
             return
         backend = self.services.backend
         presets = backend.permission_presets
+        models = backend.model_defaults
         for agent, row in self._remote_defaults.items():
             warned = bool(backend.remote_control_defaults[agent].spec.cautions)
             if warned and self._default_drawn.get(agent, row.value) is not row.value:
@@ -833,6 +842,14 @@ class SettingsScreen(ChoiceScreen):
             **{
                 effort_row(profile_id): reading.draw()
                 for profile_id, reading in self._efforts.items()
+            },
+            **{
+                model_row(agent): _Row(
+                    models.title(agent),
+                    "none",
+                    (f"{models.title(agent)}: none", said),
+                )
+                for agent, said in (models.unoffered if models is not None else {}).items()
             },
             **{
                 limits_row(backend.limit_accounts[account]): reading.draw()
@@ -878,7 +895,7 @@ class SettingsScreen(ChoiceScreen):
                 if key in self._rows
             ]
             heading = section.title.upper()
-            if not keys:
+            if not keys and not section.wired:
                 heading = line(_cell(heading, _INDENT + title), UNAVAILABLE)
             entries.append((f"{HEADING}{section.key}", heading))
             entries += [
@@ -971,6 +988,10 @@ class SettingsScreen(ChoiceScreen):
             if key == effort_row(profile_id):
                 await self.advance_effort(profile_id)
                 return
+        for profile_id, said in models.unoffered.items() if models is not None else ():
+            if key == model_row(profile_id):
+                self.announce(said)
+                return
         for setting in switched_accounts(backend.limit_accounts):
             if key == limits_row(setting):
                 if setting.keys is not None:
@@ -1037,6 +1058,9 @@ class SettingsScreen(ChoiceScreen):
         if settings is None or reading is None or self.tui.busy:
             return
         title = settings.effort_row(profile_id)
+        if not settings.profiles[profile_id].effort_levels:
+            self.announce(f"{title}: {settings.row(profile_id)} declares no effort levels.")
+            return
         async with self.holding_the_guard():
             try:
                 async with self.awaiting(f"Changing {title}…"):

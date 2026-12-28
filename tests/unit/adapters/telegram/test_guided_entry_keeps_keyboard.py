@@ -114,7 +114,9 @@ async def test_opening_a_step_draws_it_in_the_live_view_and_sends_nothing(action
     assert len(keyboards) == 1
     text = chat.messages[anchor].text
     assert text.startswith("Reply with ") and "Cancel" in text, text
-    assert ("=Limits" in text) is (action not in {"session.form.type", "session.queue.replace"})
+    assert ("=Limits" in text) is (
+        action not in {"session.form.type", "session.queue.replace", "settings.model.edit"}
+    )
     assert "Cancel" in _labels(chat.messages[anchor])
 
 

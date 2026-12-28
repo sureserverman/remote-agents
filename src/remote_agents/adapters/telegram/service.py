@@ -2641,7 +2641,11 @@ class PrivateBotBoundary:
         words = _GUIDED_TEXT_ENTRY.get(
             entry.action, "Reply with a label, or send Skip, Cancel, or Back."
         )
-        if entry.action not in {"session.form.type", "session.queue.replace"}:
+        if entry.action not in {
+            "session.form.type",
+            "session.queue.replace",
+            "settings.model.edit",
+        }:
             # The literal-prefix escape belongs to the steps that read a navigation label. An
             # answer to a question is data, and telling the owner to prefix it with `=` would
             # invite them to alter the very sentence the agent is waiting for.

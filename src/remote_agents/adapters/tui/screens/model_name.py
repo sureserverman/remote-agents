@@ -11,7 +11,7 @@ from __future__ import annotations
 from textual.widgets import Input
 
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
-from remote_agents.application.model_defaults import MODEL_OWN_WORD
+from remote_agents.application.model_defaults import MODEL_OWN_WORD, ModelDefaultStaleError
 from remote_agents.domain.model_defaults import OWN_DEFAULT, ModelDefaultError
 from remote_agents.domain.models import ProfileId
 
@@ -62,6 +62,10 @@ class ModelNameScreen(ChoiceScreen):
                     await settings.set_model(self.profile_id, chosen, shown=self._shown)
             except ModelDefaultError as error:
                 self.set_status(str(error), severity="warning")
+                return
+            except ModelDefaultStaleError as error:
+                await self.tui.go_back()
+                self.app.screen.announce(str(error), severity="warning")
                 return
             except ValueError as error:
                 self.set_status(str(error), severity="warning")

@@ -843,9 +843,9 @@ class SettingsScreens(ScreenActions):
                 return _reply_arguments(self.root("Model and effort is unavailable."))
             current = await settings.read(profile_id)
         except Exception as error:
-            return _reply_arguments(
-                self._message(f"Model and effort could not be read: {escape(str(error))}")
-            )
+            screen = await self.model_defaults_page()
+            notice = f"Model and effort could not be read: {escape(str(error))}"
+            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
@@ -858,14 +858,20 @@ class SettingsScreens(ScreenActions):
                 "Read the row and press again."
             )
             return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+        if not settings.profiles[profile_id].effort_levels:
+            notice = (
+                f"{escape(title)}: {escape(settings.row(profile_id))} declares no effort "
+                "levels to choose here."
+            )
+            return _reply_arguments(await self.model_defaults_page(notice))
         try:
             intended = settings.next_effort(profile_id, current.effort)
             await settings.set_effort(profile_id, intended, shown=shown)
             landed = await settings.read(profile_id)
         except Exception as error:
-            return _reply_arguments(
-                self._message(f"{escape(title)} could not be changed: {escape(str(error))}")
-            )
+            screen = await self.model_defaults_page()
+            notice = f"{escape(title)} could not be changed: {escape(str(error))}"
+            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
         return _reply_arguments(
             await self.model_defaults_page(f"{title}: {settings.effort_word(landed.effort)}")
         )
@@ -888,7 +894,7 @@ class SettingsScreens(ScreenActions):
             await settings.set_model(profile_id, None, shown=shown)
         except Exception as error:
             return _reply_arguments(
-                self._message(f"Could not clear the model default: {escape(str(error))}")
+                await self.model_defaults_page(f"Could not clear the model default: {error}")
             )
         return _reply_arguments(
             await self.model_defaults_page(

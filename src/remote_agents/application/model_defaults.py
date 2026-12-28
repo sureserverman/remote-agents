@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
 
-from remote_agents.domain.model_defaults import OWN_DEFAULT, validate_model_name
+from remote_agents.domain.model_defaults import OWN_DEFAULT, ModelDefaultError, validate_model_name
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import ModelDefaults
 
@@ -16,6 +16,10 @@ MODEL_EFFORT_TITLE = "Model and effort"
 
 #: How "the agent's own" reads on a model or effort row.
 MODEL_OWN_WORD = "agent's own"
+
+
+class ModelDefaultStaleError(ValueError):
+    """The row's shown value is no longer the stored one; nothing was written."""
 
 
 class ModelDefaultSettingPort(Protocol):
@@ -117,6 +121,10 @@ class ModelDefaultSettings:
     def title(self, profile_id: ProfileId) -> str:
         return f"{self._name(profile_id)} {MODEL_EFFORT_TITLE.lower()}"
 
+    def row(self, profile_id: ProfileId) -> str:
+        """The row title of an agent that declares no default, beside the one it has."""
+        return self._name(profile_id)
+
     def model_row(self, profile_id: ProfileId) -> str:
         return f"{self._name(profile_id)} model"
 
@@ -170,6 +178,10 @@ class ModelDefaultSettings:
         declaration = self._declaration(profile_id)
         _model, effort = await self._port.read(profile_id)
         self._refuse_stale(stored_choice(effort), shown, "effort")
+        if not declaration.effort_levels:
+            raise ModelDefaultError(
+                f"{self._name(profile_id)} declares no effort levels; it keeps its own."
+            )
         if value in (None, OWN_DEFAULT):
             stored = OWN_DEFAULT
         else:
@@ -189,7 +201,7 @@ class ModelDefaultSettings:
     def _refuse_stale(stored: str | None, shown: str | None, which: str) -> None:
         expected = stored_choice(shown)
         if stored != expected:
-            raise ValueError(
+            raise ModelDefaultStaleError(
                 f"the {which} row is out of date; it now shows {stored or MODEL_OWN_WORD}. "
                 "Nothing was changed. Read the row and press again."
             )
