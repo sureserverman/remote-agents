@@ -175,7 +175,9 @@ async def test_the_previous_release_still_reads_a_migrated_store(tmp_path) -> No
     ).fetchone()
 
     assert row == (str(session_id), "cursor-agent", SessionState.RUNNING.value)
-    assert current_version(rolled_back) == 30, "the older build leaves the newer schema alone"
+    assert current_version(rolled_back) == len(MIGRATIONS), (
+        "the older build leaves the newer schema alone"
+    )
     # Its own insert names no `exact` column and still lands, reading back as no claim.
     rolled_back.execute(
         "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"

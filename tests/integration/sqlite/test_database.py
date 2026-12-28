@@ -150,7 +150,7 @@ def test_migration_thirty_adds_one_nullable_column_to_agent_activity(tmp_path: P
     assert current_version(old) == 29
     old.close()
 
-    connection = open_database(path, migrations=MIGRATIONS)
+    connection = open_database(path, migrations=tuple(m for m in MIGRATIONS if m[0] <= 30))
     try:
         assert current_version(connection) == 30
         columns = {row[1]: row for row in connection.execute("PRAGMA table_info(agent_activity)")}
