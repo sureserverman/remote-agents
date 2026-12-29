@@ -527,6 +527,7 @@ def test_a_conversation_left_before_its_question_was_typed_is_asked_about_again(
     passed = world.new(key)
     world.turn(passed)
     world.run()
+    world.clock += timedelta(minutes=1)
     world.shows[key] = old
     world.refuses.clear()
     world.run()
@@ -543,6 +544,7 @@ def test_one_started_by_hand_beside_a_busy_pane_costs_it_two_lines_at_most(world
     for _ in range(4):
         world.turn(by_hand)
         world.run()
+        world.clock += timedelta(minutes=1)
         world.refuses.clear()
         world.run()
         world.refuses[key] = PromptReason.BUSY
@@ -578,3 +580,15 @@ def test_a_list_that_could_not_be_read_takes_no_question_back(world: World) -> N
     world.refuses.clear()
     world.run()
     assert thread_of(world.spool, key) == thread
+
+
+def test_a_question_that_waited_a_moment_is_answered_for_good(world: World) -> None:
+    key, _ = world.session()
+    world.refuses[key] = PromptReason.BUSY
+    by_hand = world.opens(_thread())
+    world.run(1)
+    world.clock += timedelta(seconds=2)
+    world.refuses.clear()
+    world.run()
+    assert world.sent == [key]
+    assert world.bindings.aside(by_hand) == "foreign"

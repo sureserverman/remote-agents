@@ -19,7 +19,7 @@ thread, a restart included. A line nobody answered gives up and is told, like a 
 
 **What no pane claims** is foreign: nobody's to change, interrupt or answer. That is for good, so
 two answers do not say it. A pane that showed the thread and left it may go back, and a pane whose
-question had to wait may have shown it meanwhile: each is asked once more when it has a turn.
+question waited long may have shown it meanwhile: each is asked once more when it has a turn.
 
 Only `serve` runs this (DEC-115).
 """
@@ -44,6 +44,8 @@ _LOG = logging.getLogger(__name__)
 
 #: How long a new thread beside a launch is taken for that launch's own, not yet named by its line.
 LAUNCH_PATIENCE_SECONDS = 30.0
+#: How long a question may wait before its pane may have shown a thread and left it again.
+LATE_SECONDS = 10.0
 
 
 @dataclass(slots=True)
@@ -117,6 +119,8 @@ class ConversationProver:
         self._told_elsewhere = told_elsewhere
         self._now = now
         self._sent_at: dict[str, datetime] = {}
+        #: Since when a question waits for its pane. After a restart it is not known.
+        self._owed_since: dict[str, datetime] = {}
         #: What the server said of a thread. Neither its folder nor its parent changes.
         self._about: dict[str, LoadedThread] = {}
 
@@ -125,8 +129,9 @@ class ConversationProver:
             record for record in await self._sessions() if str(record.profile_id) in self._profiles
         ]
         live = {str(record.session_id) for record in records}
-        for key in set(self._sent_at) - live:
-            del self._sent_at[key]
+        for kept in (self._sent_at, self._owed_since):
+            for key in set(kept) - live:
+                del kept[key]
         folders: dict[tuple[str, Path], list[SessionRecord]] = defaultdict(list)
         for record in records:
             try:
@@ -300,6 +305,7 @@ class ConversationProver:
             return
         if pane.state is not PendingBinding.WANTED:
             await asyncio.to_thread(self._bindings.ask_again, key)
+            self._owed_since[key] = self._now()
         if await self._is_idle(pane):
             await self._type(pane, about)
 
@@ -307,9 +313,9 @@ class ConversationProver:
         key = pane.key
         earlier = await asyncio.to_thread(self._bindings.asked, key)
         nonce = await asyncio.to_thread(self._bindings.mint, key)
-        await asyncio.to_thread(
-            self._bindings.record_asked, key, about, late=pane.state is PendingBinding.WANTED
-        )
+        owed = self._owed_since.get(key)
+        late = owed is None or (self._now() - owed).total_seconds() > LATE_SECONDS
+        await asyncio.to_thread(self._bindings.record_asked, key, about, late=late)
         try:
             delivery = await self._send_line(pane.record.session_id, self._line_for(key, nonce))
         except Exception:

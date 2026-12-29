@@ -10,7 +10,7 @@ from typing import Protocol
 
 #: What a thread set aside says when it is nobody's sub-agent: no pane claimed it.
 FOREIGN = "foreign"
-#: Ends a thread in what a pane was asked about when its question had to wait for the pane. The
+#: Ends a thread in what a pane was asked about when its question waited long for the pane. The
 #: pane may have shown it in between, so its answer does not say the thread was never its own.
 LATE = "?"
 
