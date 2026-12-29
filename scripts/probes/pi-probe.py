@@ -9,8 +9,9 @@
 And the live case validates a recorded two-stage qualification trace before any paid
 call, and reports a bounded preflight for the signed-in live exercise.
 
-The pane case drives /plan-view of the built package in Pi's default screen, in tmux at
-140 and at 90 columns, with a plan in flight. It exits 0 when every check held, 1 when one
+The pane case drives /plan-view of the built package, and the [ Plan ] button on its bar
+with mouse clicks, in Pi's default screen, in tmux at 140 and at 90 columns, with a plan in
+flight; and in regular mode, which has no button. It exits 0 when every check held, 1 when one
 failed, and 3 with NOT CHECKED when pi or tmux is not installed.
 
 The loader case builds miniature Pi packages in a throwaway HOME and records what
@@ -1000,14 +1001,15 @@ def probe_live(bin_path, timeout, source, redact_home, project=None):
 
 
 PANE_STAGE = "Stage 1 (gate 0/1): Draw the pane"
+PANE_BUTTON = "[ Plan ]"
 
 
-def pane_screen(bed, bin_path, root, name, package, cols, rows=45, more=""):
+def pane_screen(bed, bin_path, root, name, package, cols, rows=45, more="", args=()):
     """Pi's default screen on a fresh repo with a plan in flight, once its commands are in."""
     ws, home, agent = bed.repo(root / name, more=more), root / f"home-{name}", root / f"agent-{name}"
     write_agent(agent, {"defaultProjectTrust": "never", "packages": [str(package)]})
     env = base_env(home, agent, {"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
-    return ws, bed.Screen(f"pi-{name}", [bin_path, "--offline", "--no-mcp"], ws, env, cols, rows)
+    return ws, bed.Screen(f"pi-{name}", [bin_path, "--offline", "--no-mcp", *args], ws, env, cols, rows)
 
 
 def pane_beside(bed, bin_path, root, package, check):
@@ -1052,6 +1054,52 @@ def pane_beside(bed, bin_path, root, package, check):
         time.sleep(1)
         s.slash("plan-view")
         check(s.until(opened, 8), "after a reload one /plan-view opens it again", s.text())
+    finally:
+        s.close()
+
+
+def pane_clicks(bed, bin_path, root, package, check):
+    """The bar's own button, in fullscreen mode: Pi's default."""
+    _ws, s = pane_screen(bed, bin_path, root, "clicks", package, 140)
+    opened, closed = (lambda t: PANE_STAGE in t), (lambda t: PANE_STAGE not in t)
+    try:
+        if not check(s.until("Second thing " + PANE_BUTTON, 20), "the bar's first row ends in [ Plan ]", s.text()):
+            return
+        s.click(PANE_BUTTON)
+        got = s.until(opened, 8)
+        if not check(got and bed.column(got, PANE_STAGE) > 70, "a click on [ Plan ] opens the pane at the right", s.text()):
+            return
+        s.type("typed after a click")
+        got = s.text()
+        check(0 <= bed.column(got, "typed after a click") < 60 and opened(got),
+              "text typed after the click is in the editor", got)
+        s.erase(len("typed after a click"))
+        s.click(PANE_BUTTON)
+        check(s.until(closed, 5), "a second click closes the pane", s.text())
+        s.click(PANE_BUTTON)
+        s.until(opened, 8)
+        s.slash("plan-view")
+        check(s.until(closed, 5), "/plan-view closes a pane the button opened", s.text())
+        s.slash("plan-view")
+        s.until(opened, 8)
+        s.click(PANE_BUTTON)
+        check(s.until(closed, 5), "a click closes a pane /plan-view opened", s.text())
+        s.click("Second thing")
+        time.sleep(1)
+        check(closed(s.text()), "a click on the rest of the row opens nothing", s.text())
+    finally:
+        s.close()
+
+
+def pane_regular(bed, bin_path, root, package, check):
+    """In regular mode the terminal owns the mouse: no button, and the command as before."""
+    _ws, s = pane_screen(bed, bin_path, root, "regular", package, 140, args=("--tui-mode", "regular"))
+    try:
+        got = s.until("Second thing", 20)
+        if not check(got and "[ Plan" not in got, "in regular mode the bar is drawn with no button", s.text()):
+            return
+        s.slash("plan-view")
+        check(s.until(PANE_STAGE, 8), "in regular mode /plan-view opens the pane", s.text())
     finally:
         s.close()
 
@@ -1102,9 +1150,9 @@ def probe_pane(bin_path, source):
     check = bed.Checks()
     with tempfile.TemporaryDirectory(prefix="pi-pane.", ignore_cleanup_errors=True) as t:
         try:
-            with ThreadPoolExecutor(3) as pool:
+            with ThreadPoolExecutor(5) as pool:
                 for f in [pool.submit(case, bed, shutil.which(bin_path), Path(t), package, check)
-                          for case in (pane_beside, pane_centred, pane_short)]:
+                          for case in (pane_beside, pane_clicks, pane_regular, pane_centred, pane_short)]:
                     f.result()
         except bed.BedError as e:
             raise ProbeError(str(e)) from None

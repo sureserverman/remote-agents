@@ -31,6 +31,10 @@ const HEX_RE = /^#[0-9a-f]{6}$/i;
 const WIDE_RE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u;
 const ZERO_RE = /\p{M}|[\ufe00-\ufe0f]/u;
 const MAX_DISPLAY_LINES = 10;
+// The button that opens the whole plan ends the bar's first row, a space before it. A bar
+// narrower than BUTTON_FROM has none, as on Claude Code: the row keeps the whole width.
+const BUTTON = "[ Plan ]";
+const BUTTON_FROM = 24;
 
 function plainText(value: unknown): string {
   if (typeof value !== "string") return "";
@@ -164,8 +168,8 @@ function groupSpans(group: ViewGroup): Span[] | null {
   return fallback.length ? fallback : null;
 }
 
-/** One row of spans per plan in flight, in the core renderer's order and colors. */
-export function progressRows(input: unknown, width?: number): Span[][] {
+/** One row of spans per plan in flight, in the core renderer's order and colors; the first is cut `room` cells shorter. */
+export function progressRows(input: unknown, width?: number, room = 0): Span[][] {
   const doc = parseProgressDoc(input);
   if (!doc) return [];
   const fit = typeof width === "number" && Number.isFinite(width) && width > 0
@@ -175,7 +179,7 @@ export function progressRows(input: unknown, width?: number): Span[][] {
     if (!group || typeof group !== "object") continue;
     let row = groupSpans(group);
     if (!row) continue;
-    if (fit > 0) row = cutSpans(row, fit);
+    if (fit > 0) row = cutSpans(row, rows.length === 0 ? fit - room : fit);
     rows.push(row);
   }
   return rows;
@@ -199,8 +203,8 @@ function sgrFor(span: Span): string {
 }
 
 /** ANSI truecolor rows for the TUI widget and overlay. */
-export function ansiRows(input: unknown, width?: number): string[] {
-  return progressRows(input, width).map((row) => {
+export function ansiRows(input: unknown, width?: number, room = 0): string[] {
+  return progressRows(input, width, room).map((row) => {
     let line = "";
     for (const span of row) {
       const open = sgrFor(span);
@@ -343,7 +347,7 @@ export type CommandInstall = {
 /** Register plan-view and the utility routes without shadowing existing commands. */
 export function installViewCommands(
   pi: any,
-  options: { warn?: (message: string) => void; root?: string; view?: Pick<ViewRuntime, "setPane"> } = {},
+  options: { warn?: (message: string) => void; root?: string; view?: Pick<ViewRuntime, "setPane" | "setToggle"> } = {},
 ): CommandInstall {
   let existing: any[] = [];
   try {
@@ -432,42 +436,44 @@ export function installViewCommands(
       failed();
     }
   };
+  const planView = async (args: string, ctx: any) => {
+    const folder = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
+    const argText = typeof args === "string" ? args.trim() : "";
+    const asText = argText.includes("--json") || argText.includes("--text") || ctx?.mode !== "tui"
+      || !ctx?.ui || typeof ctx.ui.custom !== "function";
+    if (!asText) {
+      if (pane) {
+        if (argText === "focus") pane.handle?.focus?.();
+        else pane.done(undefined);
+        return;
+      }
+      if (opening) return;
+      opening = true;
+    }
+    const doc = await readProgressDoc(folder, options.root || "", VIEW_RENDER_TIMEOUT_MS);
+    if (!asText) opening = false;
+    if (argText.includes("--json")) {
+      emitText(ctx, JSON.stringify(doc || { groups: [] }));
+      return;
+    }
+    if (asText) {
+      emitText(ctx, fullTextView(doc) || "no plan in flight");
+      return;
+    }
+    const parsed = parseProgressDoc(doc);
+    if (!parsed || parsed.groups.length === 0) {
+      emitText(ctx, "no plan in flight");
+      return;
+    }
+    openPane(ctx, parsed, argText === "focus");
+  };
   pi.registerCommand(planViewName, {
     description: planViewName === VIEW_COMMAND
       ? "Open or close the plan beside the editor (focus: scroll it, --text: plain output)"
       : `Open or close the plan beside the editor (fallback for /${VIEW_COMMAND})`,
-    handler: async (args: string, ctx: any) => {
-      const folder = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
-      const argText = typeof args === "string" ? args.trim() : "";
-      const asText = argText.includes("--json") || argText.includes("--text") || ctx?.mode !== "tui"
-        || !ctx?.ui || typeof ctx.ui.custom !== "function";
-      if (!asText) {
-        if (pane) {
-          if (argText === "focus") pane.handle?.focus?.();
-          else pane.done(undefined);
-          return;
-        }
-        if (opening) return;
-        opening = true;
-      }
-      const doc = await readProgressDoc(folder, options.root || "", VIEW_RENDER_TIMEOUT_MS);
-      if (!asText) opening = false;
-      if (argText.includes("--json")) {
-        emitText(ctx, JSON.stringify(doc || { groups: [] }));
-        return;
-      }
-      if (asText) {
-        emitText(ctx, fullTextView(doc) || "no plan in flight");
-        return;
-      }
-      const parsed = parseProgressDoc(doc);
-      if (!parsed || parsed.groups.length === 0) {
-        emitText(ctx, "no plan in flight");
-        return;
-      }
-      openPane(ctx, parsed, argText === "focus");
-    },
+    handler: planView,
   });
+  options.view?.setToggle((ctx) => void planView("", ctx));
   for (const [base, skill] of Object.entries(VIEW_SKILL_ROUTES)) {
     const actual = choose(base);
     pi.registerCommand(actual, {
@@ -765,7 +771,11 @@ export function readProgressDoc(
 class ProgressWidget {
   doc: any = null;
   tui: any = null;
-  private cachedWidth = 0;
+  /** Opens or closes the plan view; with none there is no button. */
+  onButton: (() => void) | null = null;
+  // The first of the button's cells on the first row, or -1 when it is not drawn.
+  private buttonAt = -1;
+  private cachedKey = "";
   private cachedLines: string[] | null = null;
 
   setDoc(doc: any): void {
@@ -777,7 +787,6 @@ class ProgressWidget {
   }
 
   invalidate(): void {
-    this.cachedWidth = 0;
     this.cachedLines = null;
   }
 
@@ -785,11 +794,37 @@ class ProgressWidget {
     this.tui = null;
   }
 
+  // Pi hands a widget its clicks in fullscreen mode; in regular mode the terminal keeps the mouse.
+  private hasButton(width: number): boolean {
+    return this.onButton !== null && this.tui?.mode === "fullscreen" && width >= BUTTON_FROM;
+  }
+
   render(width: number): string[] {
-    if (this.cachedLines && this.cachedWidth === width) return this.cachedLines;
-    this.cachedWidth = width;
-    this.cachedLines = ansiRows(this.doc, width).slice(0, MAX_DISPLAY_LINES);
-    return this.cachedLines;
+    const button = this.hasButton(width);
+    const key = `${width} ${button}`;
+    if (this.cachedLines && this.cachedKey === key) return this.cachedLines;
+    const lines = ansiRows(this.doc, width, button ? BUTTON.length + 1 : 0).slice(0, MAX_DISPLAY_LINES);
+    this.buttonAt = -1;
+    if (button && lines.length) {
+      this.buttonAt = textWidth(lines[0]) + 1;
+      lines[0] += ` ${BUTTON}`;
+    }
+    this.cachedKey = key;
+    this.cachedLines = lines;
+    return lines;
+  }
+
+  /**
+   * A left click on the button's own cells. Pi sends the click to the component that took the
+   * press, so both are taken there and nothing is anywhere else: text on the bar can still be
+   * selected. `focus` is never asked for, so the editor keeps the keyboard.
+   */
+  handleMouse(event: any): { handled: true } | undefined {
+    if (event?.button !== "left" || (event.type !== "press" && event.type !== "click")) return undefined;
+    if (!this.hasButton(event.width) || this.buttonAt < 0 || event.y !== 0
+        || event.x < this.buttonAt || event.x >= this.buttonAt + BUTTON.length) return undefined;
+    if (event.type === "click") this.onButton?.();
+    return { handled: true };
   }
 }
 
@@ -809,6 +844,8 @@ export type ViewRuntime = {
   requestRefresh(): void;
   /** The open plan view, which gets every newer document, or null when none is open. */
   setPane(pane: Pick<PlanViewOverlay, "setDoc" | "done"> | null): void;
+  /** What a click on the bar's button runs, on the session's context. Without it there is no button. */
+  setToggle(toggle: (ctx: any) => void): void;
   stop(): void;
   isRunning(): boolean;
 };
@@ -839,6 +876,7 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
   let lastKey = "";
   let pane: Pick<PlanViewOverlay, "setDoc" | "done"> | null = null;
   let paneKey = "";
+  let toggle: ((ctx: any) => void) | null = null;
 
   const setPane: ViewRuntime["setPane"] = (next) => {
     pane = next;
@@ -880,6 +918,7 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
         return true;
       }
       if (!component) component = new ProgressWidget();
+      component.onButton = toggle && (() => toggle?.(ctxRef));
       component.setDoc(valid);
       component.invalidate();
       if (!mounted) {
@@ -1010,6 +1049,7 @@ export function createViewRuntime(options: ViewRuntimeOptions): ViewRuntime {
     refreshNow,
     requestRefresh,
     setPane,
+    setToggle: (next) => { toggle = next; },
     stop,
     isRunning: () => timer !== null,
   };

@@ -7,6 +7,8 @@ Checks the built extension's in-editor progress widget and commands:
   - row snapshots track 0/2, 1/2, 2/2, partial and blocked states; master and
     sub-plan rows, pinned/worktree selection, finished/no-run silence, palette
     colors, text fallback and width rules all come from plan-progress.py --json;
+  - in fullscreen mode the first row ends in [ Plan ], whose own cells answer a
+    left click by opening or closing the view; nothing else on the bar does;
   - the TUI widget redraws on tool results and a bounded poll, truncates to the
     terminal width, retains the built-in footer and other widgets, clears only
     its own key on reload/shutdown and releases its timers; RPC and print/json
@@ -313,7 +315,7 @@ function fakeUi(mode) {
       this.calls.push({ key, content, options });
       if (content === undefined) this.widgets.delete(key);
       else if (Array.isArray(content)) this.widgets.set(key, content);
-      else this.widgets.set(key, content(fakeTui(), fakeTheme()));
+      else this.widgets.set(key, content(this.tui || fakeTui(), fakeTheme()));
     },
     setFooter() { this.footerCalls++; },
     notify(message, type) { this.lastNotify = { message, type }; },
@@ -628,6 +630,50 @@ for (const tick of [0, 1, 2]) {
   runtime.stop();
 }
 
+// The [ Plan ] button: drawn in fullscreen mode only, where Pi hands a widget its clicks.
+{
+  const runtime = view.createViewRuntime({ packageRoot, pollMs: 1000, timeoutMs: 3000 });
+  const ui = fakeUi("tui");
+  ui.tui = { ...fakeTui(), mode: "fullscreen" };
+  const ctx = { mode: "tui", hasUI: true, cwd: fixtures.master, ui };
+  const toggled = [];
+  runtime.setToggle?.((c) => toggled.push(c));
+  await runtime.start(ctx);
+  const bar = ui.widgets.get(view.VIEW_WIDGET_KEY);
+  const at = (w) => bar.render(w).map(strip);
+  const free = view.progressLines(await view.readProgressDoc(fixtures.master, packageRoot, 5000));
+  const wide = at(200);
+  record("the first bar row, and no other, ends in [ Plan ]",
+         wide.length > 1 && wide[0] === free[0] + " [ Plan ]" && wide.slice(1).join() === free.slice(1).join(),
+         wide.join("\n"));
+  const cut = at(40);
+  record("a row longer than the bar is cut and keeps its button",
+         cut[0].endsWith("… [ Plan ]") && view.textWidth(cut[0]) === 40 && view.textWidth(cut[1]) === 40,
+         cut.join("\n"));
+  record("the button is drawn from 24 columns", at(24)[0].endsWith("[ Plan ]") && !at(23)[0].includes("[ Plan"),
+         at(24)[0] + " / " + at(23)[0]);
+  bar.render(200);
+  const start = view.textWidth(free[0]) + 1;
+  const mouse = (type, x, y = 0, button = "left") =>
+    bar.handleMouse?.({ type, button, x, y, screenX: x, screenY: y, width: 200, height: wide.length });
+  const press = mouse("press", start);
+  record("a press on the button is taken without the keyboard", press?.handled === true && !press.focus && !press.capture
+         && toggled.length === 0, JSON.stringify(press));
+  mouse("click", start);
+  mouse("click", start + 7);
+  record("a click on either end of the button runs the command on the session's context",
+         toggled.length === 2 && toggled[0] === ctx, String(toggled.length));
+  const outside = [["press", start - 1], ["click", start - 1], ["click", start + 8], ["press", 3], ["click", start, 1],
+    ["press", start, 0, "right"], ["click", start, 0, "middle"], ["drag", start], ["move", start], ["wheel", start]]
+    .map((e) => mouse(...e));
+  record("nothing else on the bar is taken, so its text can be selected",
+         outside.every((r) => r === undefined) && toggled.length === 2, JSON.stringify(outside));
+  ui.tui.mode = "regular";
+  record("in regular mode, where no click arrives, there is no button",
+         at(200).join() === free.join() && mouse("click", start) === undefined && toggled.length === 2, at(200).join("\n"));
+  runtime.stop();
+}
+
 // 5. Commands through the extension factory: plan-view overlay, text mode, utility routes.
 if (factory) await (async () => {
 function makePi(initialCommands = [], settingsImpl = () => null) {
@@ -755,6 +801,32 @@ async function emitSession(pi, event, ctx) {
   second.shown.dispose();
   const third = await openSide("");
   record("a view the host took away does not block the next one", Boolean(third.side), String(ui.customCalls.length));
+  // The bar's button opens and closes through the command's own code.
+  third.seen.closed || third.shown.done(undefined);
+  await settle();
+  ui.widgets.get(view.VIEW_WIDGET_KEY).tui.mode = "fullscreen";
+  const clickButton = async () => {
+    const bar = ui.widgets.get(view.VIEW_WIDGET_KEY);
+    const x = strip(bar.render(200)[0]).indexOf("[ Plan ]");
+    bar.handleMouse?.({ type: "click", button: "left", x, y: 0, width: 200, height: 1 });
+    await settle();
+  };
+  const countBefore = ui.customCalls.length;
+  await clickButton();
+  for (let i = 0; i < 150 && ui.customCalls.length === countBefore; i++) await settle();
+  const byButton = ui.customCalls[countBefore];
+  let buttonClosed = 0;
+  const opened = () => byButton?.componentFactory({ ...fakeTui(), terminal: { columns: 140, rows: 45 } }, fakeTheme(),
+    keybindings, (value) => { buttonClosed++; byButton.resolve(value); });
+  opened();
+  await clickButton();
+  record("a click opens the view and a second one closes it",
+         byButton && buttonClosed === 1 && ui.customCalls.length === countBefore + 1,
+         JSON.stringify({ calls: ui.customCalls.length - countBefore, buttonClosed }));
+  const fourth = await openSide("");
+  await clickButton();
+  record("a click closes a view the command opened", fourth.seen.closed, JSON.stringify(fourth.seen));
+  const last = await openSide("");
   // Utility routes hand off to the bundled skills with the argument line.
   for (const [name, skill] of [["backlog", "backlog"], ["decisions", "decisions"],
                                 ["project-maturity", "project-maturity"]]) {
@@ -776,7 +848,7 @@ async function emitSession(pi, event, ctx) {
          ui.lastNotify?.message);
   // Shutdown clears the widget/timers.
   await emitSession(pi, "session_shutdown", ctx);
-  record("session shutdown closes the open view", third.seen.closed, JSON.stringify(third.seen));
+  record("session shutdown closes the open view", last.seen.closed, JSON.stringify(last.seen));
   record("session shutdown releases the widget and its timer",
          !ui.widgets.has(view.VIEW_WIDGET_KEY)
          && ui.widgets.get("other-ext") === "other-widget");
