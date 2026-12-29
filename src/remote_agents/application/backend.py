@@ -293,8 +293,9 @@ class Backend:
     """The one way a message reaches an agent (`application.message_delivery`), or `None`.
 
     Built with the backend because an agent's route addresses the conversation and the server the
-    backend's other controls address. The service's senders take it from here. A surface sends an
-    owner's message through its relay, which holds one for a working session, never through this.
+    backend's other controls address. The service's senders take it from here. A surface asks it
+    which way a message goes (`session_views.message_line`), and sends an owner's message through
+    its relay, which holds one for a working session, never through this.
     """
 
     host_pairing: HostPairingService | None = None

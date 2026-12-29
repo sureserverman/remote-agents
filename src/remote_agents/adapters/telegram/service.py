@@ -1952,7 +1952,7 @@ class PrivateBotBoundary:
         name = await self._session_name(session_value)
         why = _RELAY_REASON_WORDS.get(result.reason, "") if result.reason else ""
         late = (
-            " It was already being typed in when you cancelled or replaced it."
+            " It was already being sent when you cancelled or replaced it."
             if result.overtaken
             else ""
         )

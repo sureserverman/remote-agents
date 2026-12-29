@@ -232,6 +232,8 @@ async def test_each_outcome_is_said_in_its_own_words(result, words) -> None:
     anchor = await _send(chat, _boundary(_Relay(result)), "hello")
 
     assert words in chat.messages[anchor].text, chat.messages[anchor].text
+    # An agent with a route of its own is not typed to.
+    assert "typed" not in chat.messages[anchor].text
 
 
 @pytest.mark.asyncio
@@ -420,7 +422,7 @@ async def test_a_delivery_that_overtook_a_cancel_says_so() -> None:
 
     await boundary.announce_relayed(str(_SESSION), RelayResult(RelayOutcome.SENT, overtaken=True))
 
-    assert "already being typed in when you cancelled" in chat.bot_messages[-1].text
+    assert "already being sent when you cancelled" in chat.bot_messages[-1].text
 
 
 @pytest.mark.parametrize("reason", list(PromptReason))
@@ -462,7 +464,7 @@ async def test_a_relay_notice_held_by_the_flood_hold_is_sent_once_the_hold_clear
     await boundary.flush_relay_notices()
 
     assert len(chat.bot_messages) == before + 1
-    assert "already being typed in" in chat.bot_messages[-1].text
+    assert "already being sent" in chat.bot_messages[-1].text
     await boundary.flush_relay_notices()
     assert len(chat.bot_messages) == before + 1, "a held notice was sent twice"
 

@@ -89,6 +89,14 @@ class MessageDelivery:
         finally:
             turn.release()
 
+    async def route_words(self, session_id: SessionId) -> str | None:
+        """How the agent's own route carries a message, in the route's words; None when the next
+        message would be pasted. Sends nothing."""
+        route = await self._route_of(session_id)
+        if route is None or await self._closed(route, session_id) is not None:
+            return None
+        return route.words
+
     async def _route_of(self, session_id: SessionId) -> MessageRoute | None:
         """The route of the agent in this session's live pane, or None.
 
@@ -101,14 +109,19 @@ class MessageDelivery:
         return self._routes.get(observation.profile_id)
 
     async def _is_ready(self, route: MessageRoute, session_id: SessionId) -> bool:
+        closed = await self._closed(route, session_id)
+        if closed is not None:
+            _LOG.info("the message to %s is typed: its route is %s", session_id, closed)
+        return closed is None
+
+    async def _closed(self, route: MessageRoute, session_id: SessionId) -> str | None:
+        """Why the route cannot be used now, or None when it is ready."""
         try:
             state = await asyncio.wait_for(route.ready(session_id), self._ready_bound)
         except Exception:
             _LOG.exception("could not ask %s's message route whether it is ready", session_id)
-            return False
-        if not state.is_ready:
-            _LOG.info("the message to %s is typed: its route is %s", session_id, state.reason)
-        return state.is_ready
+            return "unreadable"
+        return state.reason
 
     async def _send_by(
         self, route: MessageRoute, session_id: SessionId, text: str

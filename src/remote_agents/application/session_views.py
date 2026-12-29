@@ -70,6 +70,7 @@ from remote_agents.ports.schedules import Once, Repeat, Schedule, When
 
 if TYPE_CHECKING:
     from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.application.message_delivery import MessageDelivery
     from remote_agents.ports.provider_descriptor import LimitsSourceSpec
 
 _LOG = logging.getLogger(__name__)
@@ -1995,6 +1996,24 @@ def server_line(shared: bool | None) -> str | None:
     if shared is None:
         return None
     return "shared service" if shared else "private server, not reachable from a paired phone"
+
+
+PASTED = "typed into its pane"
+"""How a message reaches an agent by no way of its own."""
+
+
+async def message_line(delivery: MessageDelivery | None, record: SessionRecord) -> str | None:
+    """How the next message would reach this session's agent, the same words on both surfaces.
+
+    The agent's route says its own (`MessageRoute.words`). None for a session that runs no agent,
+    and on a host that sends no messages. Total: a failed read costs only the line."""
+    if delivery is None or record.state is not SessionState.RUNNING:
+        return None
+    try:
+        return await delivery.route_words(record.session_id) or PASTED
+    except Exception:
+        _LOG.debug("the way a message goes could not be read", exc_info=True)
+        return None
 
 
 def git_line(summary: GitSummary, shared: bool) -> str:

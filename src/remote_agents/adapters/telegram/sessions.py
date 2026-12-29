@@ -122,6 +122,7 @@ from remote_agents.application.session_views import (
     group_counts,
     group_emoji,
     limit_rows,
+    message_line,
     owner_dialog,
     rollover_marks,
     server_line,
@@ -1113,6 +1114,9 @@ class SessionScreens(ScreenActions):
         server = server_line(self._shared_server(record))
         if server is not None:
             facts.append(("server", server))
+        way = await message_line(self.backend.message_delivery, record)
+        if way is not None:
+            facts.append(("messages", way))
         if remote_control_available(record):
             facts.append(
                 (
@@ -1354,7 +1358,7 @@ class SessionScreens(ScreenActions):
         """Say what became of the owner's message, and offer the way back to its session.
 
         A queued reply carries its own Cancel, because the owner has just been told a message
-        will be typed in later and the moment to change their mind is now, not after finding
+        will be sent later and the moment to change their mind is now, not after finding
         the session again.
         """
         name = await self._session_name(session_value)
@@ -1363,7 +1367,7 @@ class SessionScreens(ScreenActions):
         if result.outcome is RelayOutcome.SENT:
             text = f"Sent to {name}."
         elif result.outcome is RelayOutcome.QUEUED:
-            text = f"Queued — {why}. It will be typed in when {name} next finishes."
+            text = f"Queued — {why}. It will be sent when {name} next finishes."
             if result.replaced:
                 text += " It replaced the message that was waiting."
             buttons = (
@@ -2182,11 +2186,11 @@ class SessionScreens(ScreenActions):
             waiting is not None
             and waiting.claimed_at is not None
             # An abandoned claim is nobody typing: the store re-claims it after this long, so
-            # "it was already being typed in" would describe a process that died (BL-107).
+            # "it was already being sent" would describe a process that died (BL-107).
             and datetime.now(UTC) - waiting.claimed_at < CLAIM_ABANDONED_AFTER_FOR_MESSAGES
         ):
             text = (
-                "Cancelled, but it was already being typed in, so it may still arrive. "
+                "Cancelled, but it was already being sent, so it may still arrive. "
                 "You'll be told if it does."
             )
         else:

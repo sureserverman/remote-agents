@@ -103,6 +103,7 @@ from remote_agents.application.session_views import (
     agent_said,
     context_mark,
     git_line,
+    message_line,
     owner_dialog,
     screen_reading_line,
     server_line,
@@ -2103,6 +2104,7 @@ class SessionDetailScreen(ChoiceScreen):
             return
         rollover = await self._rollover_offer(record)
         git = await self._git_read(record)
+        way = await message_line(self.services.backend.message_delivery, record)
         said = await self._agent_said(record)
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
@@ -2169,6 +2171,7 @@ class SessionDetailScreen(ChoiceScreen):
             permission,
             screen_reading,
             family_running=family_running,
+            way=way,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2261,6 +2264,7 @@ class SessionDetailScreen(ChoiceScreen):
         permission: PendingPermission | None = None,
         screen_reading: str | None = None,
         family_running: tuple[str, ...] | None = None,
+        way: str | None = None,
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2312,6 +2316,8 @@ class SessionDetailScreen(ChoiceScreen):
         server = server_line(self._shared_server(record))
         if server is not None:
             entries.append((SERVER_ENTRY, f"server   {server}"))
+        if way is not None:
+            entries.append((MESSAGES_ENTRY, f"messages {way}"))
         # Then the agent's own words, under their label (BL-122): the bot draws the same line
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
@@ -3402,6 +3408,9 @@ FORM_PANE_ENTRY = "\x00form-pane"
 SERVER_ENTRY = "\x00server"
 """Where the session's agent server runs: a fact row in the bot's words."""
 
+MESSAGES_ENTRY = "\x00messages"
+"""How a message reaches the session's agent: a fact row in the bot's words."""
+
 PERMISSION_ENTRY = "\x00permission"
 """A pending permission request's whole command, or why it is answered in the pane: a fact row."""
 
@@ -3427,6 +3436,7 @@ FACT_ENTRIES = frozenset(
         OWNER_DIALOG_ENTRY,
         FORM_PANE_ENTRY,
         SERVER_ENTRY,
+        MESSAGES_ENTRY,
         PERMISSION_ENTRY,
         PERMISSION_GRANT_ENTRY,
         PERMISSION_HELPER_ENTRY,
