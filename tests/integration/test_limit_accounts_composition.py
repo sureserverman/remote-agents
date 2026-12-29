@@ -668,7 +668,7 @@ async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces
 async def test_opencode_go_follows_ollama_cloud_and_shows_its_month_on_both_surfaces(
     tmp_path: Path, host: list[str]
 ) -> None:
-    """Red if the month, which has no column, is not a gauge in the pane or a line on the phone."""
+    """Red if the month, which has no column, is not a line in the pane or a line on the phone."""
     limits = '\n[limit_accounts]\nollama-cloud = "on"\nopenrouter = "on"\n'
     preferences = tmp_path / "preferences.json"
     with _home(tmp_path, {}, limits) as compose:
@@ -689,7 +689,8 @@ async def test_opencode_go_follows_ollama_cloud_and_shows_its_month_on_both_surf
         ]
         row = named[1]
         assert "34%" in row and "48%" in row, row
-        assert re.search(r"  mo [█┃░]{4,} 71% 12d$", row.rstrip()), row
+        month = drawn[drawn.index(row) + 1]
+        assert re.search(r"^  month +[█┃░]{28,}  71%  12d  [▲▼o]", month), month
         (said,) = [part for part in (await _limits(backend)).split("\n\n") if "opencode go" in part]
         assert said.splitlines()[0] == "opencode go · via OpenCode Go API · own key"
         assert [line.split()[0] for line in said.splitlines()[1:]] == ["5h", "wk", "mo"], said

@@ -354,13 +354,16 @@ says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agen
 of its own with the same words at its end. A five-hour window has no pace, and neither does a
 stale reading. Where the pane has the room the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
-stale: that row's bars dim and lose their countdown. A window with no column of its own is a bar there,
-`mo ██┃█ 70% 12d`, or its name and share where the pane is too narrow for it. Where the dashboard's limits region has too
+stale: that row's bars dim and lose their countdown. A window with no column of its own, which is OpenCode Go's
+month, has a line of its own under the row: one long bar over both columns, with its share, its reset and its own
+pace in the week's cells. Where the pane stacks, such an account says each pace beside its window (`▼9`, `▲10`).
+Where the dashboard's limits region has too
 few rows for the layout its width selects, it shows one line per agent instead, and so does the
 console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.
 
-**Enter opens a row.** It shows every window, the week's beside an even spend, and when each resets, how
+**Enter opens a row.** It shows every window, the week's beside an even spend, and when each resets, for a month
+the day too and an even daily share of what is left (`29% for 12d · 2.4% a day spends it evenly`), how
 old the reading is and where it came from (`read  4m ago · via status line`), and each banked reset with its
 expiry. A closed row says nothing of them.
 A row that has only a phrase and none of these, such as *sign in to Ollama Cloud*, does not open.

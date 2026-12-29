@@ -227,7 +227,6 @@ def test_every_line_keeps_to_the_phone_at_the_widest_figures_of_a_long_name() ->
                 LimitWindow("week", 99, "23h", 14, 85),
                 month,
             ),
-            nearer=month,
         )
         if row.shown == "ollama cloud"
         else row
@@ -240,7 +239,7 @@ def test_every_line_keeps_to_the_phone_at_the_widest_figures_of_a_long_name() ->
     assert not [line for line in drawn if line.endswith("…")], drawn
 
 
-def test_a_section_for_each_row_in_order_and_the_nearer_window_on_its_own_line() -> None:
+def test_a_section_for_each_row_in_order_and_the_month_on_its_own_line() -> None:
     (page,) = limits_pages(MIXED_ROWS)
     sections = page.split("\n\n")
 

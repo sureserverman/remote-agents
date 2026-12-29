@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
 from math import ceil
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short, until
@@ -1089,6 +1089,12 @@ class LimitWindow:
     counted: str | None = None
     """What the percent is of where the provider states a count: `312 of 1,000 free requests used
     today · 688 left`. None for a window that is published as a percent."""
+    resets_on: str | None = None
+    """The local day a month resets, as `7 Jan`: `12d` alone is too coarse to plan by. None for
+    every other window, and for a stale reading."""
+    spare_a_day: float | None = None
+    """What is left of a month over the days left of it, in percent a day. None for every other
+    window, for a stale or a spent one, and in a month's last two days."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1116,8 +1122,7 @@ def column_cells(
     """The window each of a table's two columns holds for a row, or None for an empty one.
 
     By kind on the fixed grid, by position in a row of named cells. A window in neither column
-    is not drawn there: `LimitRow.nearer` names it when it is the one to watch, and the opened
-    row lists every window.
+    is one of `long_windows`.
     """
     if layout is RowLayout.CELLS:
         first = windows[: len(FIXED_LIMIT_WINDOWS)]
@@ -1126,20 +1131,11 @@ def column_cells(
     return tuple(published.get(kind) for kind in FIXED_LIMIT_WINDOWS)
 
 
-def undrawn_window(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
-    """The window no column holds, the fullest where there are several; None when all have one."""
-    drawn = column_cells(layout, windows)
-    rest = [window for window in windows if window not in drawn]
-    return max(rest, key=lambda window: window.percent, default=None)
-
-
-def _nearer(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
-    """The window outside the columns that is nearer its limit than every one in them."""
-    fullest = undrawn_window(layout, windows)
-    drawn = [window for window in column_cells(layout, windows) if window is not None]
-    if fullest is None or any(window.percent >= fullest.percent for window in drawn):
-        return None
-    return fullest
+def long_windows(row: LimitRow) -> tuple[LimitWindow, ...]:
+    """The windows no column holds, in the order published: OpenCode Go's month. A table draws
+    each on a line of its own under the row, whatever its figure (DEC-100's grid has two kinds)."""
+    drawn = column_cells(row.layout, row.windows)
+    return tuple(window for window in row.windows if window not in drawn)
 
 
 def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
@@ -1216,8 +1212,7 @@ def summary_window(row: LimitRow) -> LimitWindow | None:
     """The one window a one-line summary shows, shared by both surfaces; None with no windows.
 
     A pooled row shows its first pool, the cell `pace_cell` chooses; any other row its fullest
-    window, the earlier column winning a tie. A summary states pace only when this is the
-    row's `pace_cell`.
+    window, the earlier column winning a tie. A summary states this window's own pace.
     """
     if not row.windows:
         return None
@@ -1235,8 +1230,9 @@ SUMMARY_SHORTEST_NAME = 6
 #: summaries on both surfaces and every line of the bot's `/limits`.
 _SHORT_LABELS = {"week": "wk", "day": "1d"}
 
-#: The console's stacked lines shorten `week` alone; they have room for `day`.
-_STACKED_LABELS = {"week": "wk"}
+#: The console's stacked lines shorten `week` and `month`, so that every account's bars start in
+#: one column; they have room for `day`.
+_STACKED_LABELS = {"week": "wk", "month": "mo"}
 
 #: A month's summary label, pooled as Cursor's or plain as Grok's.
 SUMMARY_MONTH_LABEL = "mo"
@@ -1268,17 +1264,16 @@ def summary_mark(row: LimitRow, shown: LimitWindow) -> str | None:
     """`■` for a spent window, else the short pace of the window on the line, else None.
 
     One function for both one-line summaries (BL-149): `=` on pace, `▲8` ahead, `▼3` behind.
-    Pace is said only about the window the line shows (`pace_cell`), and never for a stale
-    reading, whose pace `limit_rows` has already dropped.
+    Pace is said only about the window the line shows, a month as well as a week, and never for
+    a stale reading, whose pace `limit_rows` has already dropped.
     """
     if row.stale_for is not None:
         return None
     if shown.percent >= 100:
         return "■"
-    paced = pace_cell(row)
-    if paced is None or paced is not shown or paced.pace_delta is None:
+    if shown.pace_delta is None:
         return None
-    delta = paced.pace_delta
+    delta = shown.pace_delta
     return "=" if delta == 0 else f"▲{delta}" if delta > 0 else f"▼{-delta}"
 
 
@@ -1376,6 +1371,22 @@ def _pace(window: UsageWindow, percent: int, live: bool) -> tuple[int | None, in
     return expected, percent - expected
 
 
+class _MonthAhead(TypedDict, total=False):
+    resets_on: str
+    spare_a_day: float
+
+
+def _month_ahead(window: UsageWindow, percent: int, live: bool) -> _MonthAhead:
+    """A live month's reset day, and the even daily share of what is left of it."""
+    if window.label != "month" or window.resets_at is None or not live:
+        return {}
+    on = expiry_label(window.resets_at, True)
+    days = (window.resets_at - datetime.now(UTC)) / timedelta(days=1)
+    if percent >= 100 or days < 2:
+        return {"resets_on": on}
+    return {"resets_on": on, "spare_a_day": (100 - percent) / days}
+
+
 @dataclass(frozen=True, slots=True)
 class SwitchView:
     """The Settings switch a silent row is waiting on, for the view that opens the row."""
@@ -1425,9 +1436,6 @@ class LimitRow:
 
     layout: RowLayout = RowLayout.WINDOWS
     """How the row is laid out: on the fixed grid, or under a header of its own."""
-
-    nearer: LimitWindow | None = None
-    """A window no column holds that is nearer its limit than those in one (`_nearer`)."""
 
     amounts: tuple[LimitAmount, ...] = ()
     """The dollars the account states, the first of them the one its row draws."""
@@ -1677,6 +1685,7 @@ def limit_rows(
                     LimitPart(part.label, whole_percent(part.used_percent), part.title)
                     for part in window.parts
                 ),
+                **_month_ahead(window, percent, live=stale_for is None),
             )
             for window in (entry.windows if entry is not None else ())
             for percent in (whole_percent(window.used_percent),)
@@ -1702,7 +1711,6 @@ def limit_rows(
                 name=name,
                 switch=switch,
                 layout=setting.layout,
-                nearer=_nearer(setting.layout, windows),
                 amounts=amounts,
                 key=entry.key_label if entry is not None and read else None,
             )

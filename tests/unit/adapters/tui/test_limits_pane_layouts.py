@@ -14,6 +14,7 @@ pane -- the pane draws `nowrap`, so a wide line is a cut one.
 from __future__ import annotations
 
 import itertools
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,7 +40,6 @@ from remote_agents.application.session_views import (
     LimitAmount,
     LimitRow,
     LimitWindow,
-    column_cells,
 )
 from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsageWindow
@@ -115,6 +115,14 @@ STATES = (
     ),
 )
 
+#: `MIXED_ROWS` on the day OpenCode Go's month runs out.
+MONTH_SPENT = tuple(
+    replace(row, windows=(*row.windows[:2], replace(row.windows[2], percent=100, pace_delta=39)))
+    if row.account == "opencode-go"
+    else row
+    for row in MIXED_ROWS
+)
+
 #: golden file -> (rows, pane width, how it is drawn)
 CASES: dict[str, tuple[tuple[LimitRow, ...], int, dict[str, object]]] = {
     "tui-wide-96": (ROWS, 96, {}),
@@ -131,6 +139,8 @@ CASES: dict[str, tuple[tuple[LimitRow, ...], int, dict[str, object]]] = {
     "tui-stacked-28": (ROWS, 28, {}),
     "tui-stacked-38-states": (STATES, 38, {}),
     "tui-wide-73-accounts": (MIXED_ROWS, 73, {}),
+    "tui-wide-69-accounts": (MIXED_ROWS, 69, {}),
+    "tui-wide-69-accounts-month-spent": (MONTH_SPENT, 69, {}),
     "tui-wide-73-accounts-expanded-go": (MIXED_ROWS, 73, {"expanded": "opencode-go"}),
     "tui-wide-73-accounts-expanded-openrouter": (MIXED_ROWS, 73, {"expanded": "openrouter"}),
     "tui-stacked-38-accounts": (MIXED_ROWS, 38, {}),
@@ -237,28 +247,51 @@ def test_each_header_is_drawn_once_and_the_reset_arrow_only_in_a_header() -> Non
     assert lines[counts[0]].count("↻") == 1, "dollars have no countdown to head"
 
 
-def test_a_third_window_takes_the_last_slot_and_no_column() -> None:
+def test_a_third_window_has_a_line_of_its_own_and_no_column() -> None:
     lines = _drawn(MIXED_ROWS, 73)
     slot = lines[0].index("vs pace")
-    said = {line[:slot].split("  ")[0]: line[slot:] for line in lines[1:]}
+    go = next(at for at, line in enumerate(lines) if line.startswith("opencode go"))
+    said = {line[:slot].split("  ")[0]: line[slot:] for line in lines[1 : go + 1]}
 
-    assert said["opencode go"].startswith("mo ") and said["opencode go"].endswith(" 71% 12d")
-    assert "┃" in said["opencode go"]
+    assert said["opencode go"] == "▼ 9 under"
+    assert lines[go + 1].split()[0] == "month" and lines[go + 1][slot:] == "▲ 10 over"
     assert said["ollama cloud"] == "▼ 3 under" and said["codex"] == "on pace"
-    # The gauge's room comes from the doubled week bar: every week bar is eight cells here.
-    assert slot - lines[0].index("week") == 20, lines
-    # The stacked layout gives the month a line of its own, so its slot keeps the pace.
+    # It costs a line and no cell: the week bars are doubled here as they are without it.
+    assert slot - lines[0].index("week") == 28, lines
+
+
+def test_stacked_lines_say_each_pace_beside_its_own_window() -> None:
+    """Red if the month is over its pace and the account's line says only that the week is under."""
     stacked = _drawn(MIXED_ROWS, 38)
     name = next(at for at, line in enumerate(stacked) if line.startswith("opencode go"))
-    assert stacked[name].endswith("▼ 9 under"), stacked[name]
-    assert stacked[name + 3].split()[0] == "month", stacked[name : name + 4]
+    head, five, week, month = stacked[name : name + 4]
+
+    assert head == "opencode go" and five.endswith("↻ 1h")
+    assert week.split()[0] == "wk" and week.endswith("▼9") and len(week) == 38
+    assert month.split()[0] == "mo" and month.endswith("▲10") and len(month) == 38
+    claude = next(line for line in stacked if line.startswith("  5h"))
+    assert {line.index("█") for line in (claude, five, week, month)} == {5}, "one edge for all"
+
+
+def test_stacked_lines_too_narrow_for_two_paces_say_the_worse_on_the_accounts() -> None:
+    def head(*changes: dict) -> str:
+        (row,) = [row for row in MIXED_ROWS if row.account == "opencode-go"]
+        windows = (
+            replace(window, **change)
+            for window, change in zip(row.windows, ({}, *changes), strict=True)
+        )
+        return _drawn((replace(row, windows=tuple(windows)),), 28)[0]
+
+    assert head({}, {}) == "opencode go     mo ▲ 10 over"
+    assert head({"pace_delta": 12}, {}) == "opencode go        ▲ 12 over"
+    assert head({"pace_delta": 40}, {"percent": 100}) == "opencode go    mo ■ at limit"
 
 
 @pytest.mark.parametrize(
     "windows, stale, said",
     [
-        ((LimitWindow("month", 71, None),), "3h", "month 71% as of 3h"),
-        ((LimitWindow("month", 100, "9d"),), None, " full 9d"),
+        ((LimitWindow("month", 71, None),), "3h", ["as of 3h", "71%"]),
+        ((LimitWindow("month", 100, "9d"),), None, ["", "full 9d ■ at limit"]),
         (
             (
                 LimitWindow("5h", 10, "2h"),
@@ -266,21 +299,21 @@ def test_a_third_window_takes_the_last_slot_and_no_column() -> None:
                 LimitWindow("month", 100, "9d"),
             ),
             None,
-            " full 9d",
+            ["▼ 10 under", "full 9d ■ at limit"],
         ),
-        ((LimitWindow("5h", 100, "2h"), LimitWindow("month", 100, "9d")), None, " full 9d"),
+        (
+            (LimitWindow("5h", 100, "2h"), LimitWindow("month", 40, "9d", 50, -10)),
+            None,
+            ["■ at limit", "40% 9d ▼ 10 under"],
+        ),
     ],
 )
 def test_a_figure_no_column_holds_is_never_lost_from_the_resting_row(windows, stale, said) -> None:
-    """Red if the date or the limit mark takes the only place a month has in the closed table."""
-    drawn = [column for column in column_cells(RowLayout.WINDOWS, windows) if column]
-    fullest = max(windows, key=lambda window: window.percent)
-    nearer = fullest if all(fullest.percent > column.percent for column in drawn) else None
-    row = LimitRow("ollama-cloud", windows, None, stale, nearer=nearer)
+    """Red if the date or the limit mark of one line hides what the other has to say."""
+    account, month = _drawn((LimitRow("ollama-cloud", windows, None, stale),), 80)[-2:]
 
-    line = _drawn((row,), 80)[-1]
-
-    assert line.endswith(said), line
+    assert account.endswith(said[0]), account
+    assert re.split(r"[█░┃]+", month)[-1].split() == said[1].split(), month
 
 
 @pytest.mark.parametrize("width, how", [(73, {}), (38, {}), (38, {"compact": True})])
@@ -416,11 +449,10 @@ def _extreme_rows(percent: int, left: str, delta: int, absence: str) -> tuple[Li
         ),
         LimitRow(
             "opencode-go",
-            (LimitWindow("5h", 0, left), LimitWindow("month", percent, left)),
+            (LimitWindow("5h", 0, left), LimitWindow("month", percent, left, 50, delta)),
             None,
             None,
             read="1s",
-            nearer=LimitWindow("month", percent, left),
         ),
         LimitRow(
             "grok",
