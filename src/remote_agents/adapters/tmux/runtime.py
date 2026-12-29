@@ -2012,11 +2012,11 @@ class TmuxTerminal:
 
         def may_paste(capture: str, title: str) -> bool:
             nonlocal changing
-            changing = self._mode_changing(session_id)
-            if changing:
-                return False
+            # Judged first, held or not: only a send ages out the marker of a turn that ended
+            # unseen, and the change itself waits for this pane to read idle.
             judged.append(self._judged(session_id, capture, descriptor, title))
-            return judged[-1] is PaneState.IDLE
+            changing = self._mode_changing(session_id)
+            return judged[-1] is PaneState.IDLE and not changing
 
         try:
             steps = await self._gateway.deliver_prompt(
@@ -2095,11 +2095,11 @@ class TmuxTerminal:
 
         def may_paste(capture: str, title: str) -> bool:
             nonlocal changing
-            changing = self._mode_changing(session_id)
-            if changing:
-                return False
+            # Judged first, held or not: only a send ages out the marker of a turn that ended
+            # unseen, and the change itself waits for this pane to read idle.
             judged.append(self._judged(session_id, capture, descriptor, title))
-            return judged[-1] is PaneState.IDLE
+            changing = self._mode_changing(session_id)
+            return judged[-1] is PaneState.IDLE and not changing
 
         try:
             await self._clear_own_stale_line(session_id, descriptor, line)

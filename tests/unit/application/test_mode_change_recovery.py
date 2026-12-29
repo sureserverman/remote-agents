@@ -16,7 +16,9 @@ from remote_agents.application.permission_apply import (
     permission_state_line,
     permissions_notice,
 )
+from remote_agents.domain.models import SessionState
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.state_machine import LifecycleEvent
 from remote_agents.ports.mode_changes import ModeChange
 from remote_agents.ports.terminal import PromptOutcome, PromptReason
 
@@ -309,12 +311,40 @@ async def test_an_ended_session_is_held_no_longer(begun) -> None:
     with pytest.raises(asyncio.CancelledError):
         await rig.look()
 
-    async def none_left(_states):
-        return ()
-
-    rig.store.list = none_left
+    await rig.store.record_event(rig.session, LifecycleEvent.RECONCILED_TERMINAL_MISSING)
+    assert (await rig.store.get(rig.session)).state is SessionState.ENDED
     await rig.look()
     assert rig.changes.sessions() == ()
+
+
+async def test_a_stop_that_does_not_complete_does_not_free_the_pane(begun) -> None:
+    """While it is being stopped a session is not among the ones the pass works on; its pane is
+    still there, and still in the mode the change stopped in."""
+    rig = await begun("claude-loosens", 1, _cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await rig.look()
+    await rig.store.record_event(rig.session, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
+    await rig.look()
+    assert (await rig.terminal.send_prompt(rig.session, "x")).reason is PromptReason.MODE_CHANGING
+
+    await rig.store.record_event(rig.session, LifecycleEvent.GRACEFUL_STOP_TIMED_OUT)
+    assert (await rig.store.get(rig.session)).state is SessionState.RUNNING
+    await rig.look()
+    await _is_back(rig, "claude-loosens")
+
+
+async def test_a_session_that_cannot_be_looked_up_stays_held(begun, monkeypatch) -> None:
+    rig = await begun("claude-loosens", 1, _cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await rig.look()
+    await rig.store.record_event(rig.session, LifecycleEvent.GRACEFUL_STOP_REQUESTED)
+
+    async def broken(_session_id):
+        raise OSError("the store is locked")
+
+    monkeypatch.setattr(rig.apply_pass, "_record_of", broken)
+    await rig.look()
+    assert rig.changes.held(rig.session)
 
 
 async def test_the_pick_that_was_stepped_back_is_answered_with_the_mode_it_is_on(begun) -> None:

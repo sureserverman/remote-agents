@@ -170,6 +170,7 @@ class ModeChangeRig:
             resolve_conversation=_no_conversation,
             mode_changes=self.changes,
             mode_change_over=self.released.append,
+            record_of=self.store.get,
         )
 
     async def launch(self, preset: PermissionPreset) -> None:

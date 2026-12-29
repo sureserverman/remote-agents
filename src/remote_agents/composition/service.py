@@ -1367,6 +1367,7 @@ def build_permission_apply_pass(
         session_model_appliers=session_model_appliers,
         mode_changes=mode_changes,
         mode_change_over=mode_change_over,
+        record_of=store.get,
     )
 
 

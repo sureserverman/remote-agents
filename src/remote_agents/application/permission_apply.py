@@ -399,6 +399,7 @@ class PermissionApplyPass:
         session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
         mode_changes: ModeChanges | None = None,
         mode_change_over: Callable[[SessionId], None] | None = None,
+        record_of: Callable[[SessionId], Awaitable[SessionRecord | None]] | None = None,
     ) -> None:
         """`appliers` maps each profile that takes a preset after launch to its port.
 
@@ -413,6 +414,7 @@ class PermissionApplyPass:
         their own server (OpenCode); thread-addressed providers apply it with `apply_model`.
         `mode_changes` are the holds a change made of keys takes; this pass ends one when the
         final mode is recorded, and then calls `mode_change_over`: a message may have waited.
+        `record_of` reads one session whatever its state: a hold outlives every state but ENDED.
         """
         self._bindings = bindings
         self._sessions = sessions
@@ -453,6 +455,7 @@ class PermissionApplyPass:
         self._model_attempts: dict[str, _Attempt] = {}
         self._mode_changes = mode_changes
         self._mode_change_over = mode_change_over
+        self._record_of = record_of
         # The request whose failure was seen standing. The same session asking with no failure
         # is then a new pick of the owner's, not a change that was cut off.
         self._refused: dict[str, PermissionPreset] = {}
@@ -488,9 +491,7 @@ class PermissionApplyPass:
             self._model_attempts.pop(key, None)
             self._refused.pop(key, None)
             self._stepped_back.pop(key, None)
-        for held in () if self._mode_changes is None else self._mode_changes.sessions():
-            if str(held) not in live:
-                self._mode_changes.end(held)
+        await self._forget_ended_mode_changes(live)
         for record in records:
             if record.state is not SessionState.RUNNING:
                 continue
@@ -1002,6 +1003,22 @@ class PermissionApplyPass:
         except Exception:
             _LOG.exception("the mode of %s could not be read", session_id)
             return False
+
+    async def _forget_ended_mode_changes(self, live: set[str]) -> None:
+        """Drop the holds of sessions that are over. Only ENDED or no record, never merely not
+        `live`: a session being stopped has its pane still, and may go back to running."""
+        if self._mode_changes is None or self._record_of is None:
+            return
+        for held in self._mode_changes.sessions():
+            if str(held) in live:
+                continue
+            try:
+                record = await self._record_of(held)
+            except Exception:
+                _LOG.exception("whether %s has ended could not be read", held)
+                continue
+            if record is None or record.state is SessionState.ENDED:
+                self._mode_changes.end(held)
 
     def _end_mode_change(self, session_id: SessionId) -> None:
         """Let go of a session whose final mode is recorded, and say so for what waited."""
