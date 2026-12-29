@@ -72,10 +72,10 @@ qualification remains an independent final gate.
 - **Preconditions:** The source session or provider conversation is attributable to the same
   provider. The normal runtime includes `serve`, which owns reconciliation and restart work.
 - **Steps:**
-  1. For a new process, resolve explicit override → inherited session's confirmed mode
-     (`session_permission_state.applied`, which a live change may have moved; its request when
-     nothing is confirmed yet; its launch snapshot when a failure stands or it has no state
-     row) → current persisted default. A pick still in flight is never inherited. A resume with no pick
+  1. For a new process, resolve explicit override → inherited session's last confirmed mode
+     (`session_permission_state.applied`, which a live change may have moved and a failed or
+     undone one leaves; when none was ever confirmed, the stricter of its launch snapshot and
+     its request) → current persisted default. A pick still in flight is never inherited. A resume with no pick
      takes the current default; the conversation's earlier preset is no longer consulted. An
      inherited legacy row without metadata uses the current default rather than inventing an
      earlier choice.

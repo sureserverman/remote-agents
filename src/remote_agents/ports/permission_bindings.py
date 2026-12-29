@@ -14,8 +14,8 @@ class PermissionState:
 
     requested: PermissionPreset
     applied: PermissionPreset | None
-    """The preset the daemon last confirmed. Cleared by a failure: an apply that timed out
-    may still have landed, so what the server holds is then unknown and is applied again."""
+    """The preset known to be on the session now. None after a failure: an apply that timed out
+    may still have landed, so what the session holds is then unknown and is applied again."""
     daemon: str | None
     """The identity of the daemon that confirmed `applied`."""
     failure: str | None
@@ -28,6 +28,9 @@ class PermissionState:
     awaiting: str | None = None
     """What the session's conversation waits for before anything is applied to it. Read afresh for
     a page, never stored."""
+    confirmed: PermissionPreset | None = None
+    """The last preset that was confirmed, kept through a failure or an undone change: what a
+    continuation starts on. Never a reason to skip an apply; that is `applied`."""
 
 
 class PermissionBindings(Protocol):
@@ -103,7 +106,7 @@ class PermissionBindings(Protocol):
     async def restore_requested(
         self, session_id: SessionId, preset: PermissionPreset, *, replacing: PermissionPreset
     ) -> bool:
-        """Ask for `preset` again after a change to `replacing` did not take, and forget what
-        the server confirmed, so the earlier preset is applied afresh. False, and nothing
+        """Ask for `preset` again after a change to `replacing` did not take, and apply it
+        afresh: `applied` reads None, and only `confirmed` is kept. False, and nothing
         written, when the session asks for something other than `replacing` by now."""
         ...

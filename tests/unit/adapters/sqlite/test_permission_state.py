@@ -151,10 +151,11 @@ async def test_an_applied_preset_records_the_daemon_and_clears_an_earlier_failur
         applied=PermissionPreset.ASK,
         daemon="boot-1:62581359",
         failure=None,
+        confirmed=PermissionPreset.ASK,
     )
 
 
-async def test_a_failure_forgets_what_was_applied_before_it(connection) -> None:
+async def test_a_failure_unsettles_what_was_applied_before_it(connection) -> None:
     """An apply that timed out may still have landed, so after a failure what the server holds
     is unknown. Kept, an earlier confirmation would let a later request for that same preset
     read as applied with no apply at all (Stage 2 handoff, item b). Inspection says the
@@ -170,6 +171,7 @@ async def test_a_failure_forgets_what_was_applied_before_it(connection) -> None:
         applied=None,
         daemon=None,
         failure="no Codex daemon",
+        confirmed=PermissionPreset.ASK,
     )
 
 
@@ -198,7 +200,11 @@ async def test_a_new_request_replaces_the_requested_preset_and_clears_the_failur
 
     assert await bindings.requested(SESSION) == PermissionPreset.FULL_ACCESS
     assert await bindings.state(SESSION) == PermissionState(
-        requested=PermissionPreset.FULL_ACCESS, applied=None, daemon=None, failure=None
+        requested=PermissionPreset.FULL_ACCESS,
+        applied=None,
+        daemon=None,
+        failure=None,
+        confirmed=PermissionPreset.ASK,
     )
     # The launch snapshot is history, not the live request: it does not move.
     assert await bindings.for_session(SESSION) == PermissionPreset.ASK
@@ -258,6 +264,7 @@ async def test_only_an_explicit_seed_starts_a_state_row_for_an_older_session(con
         daemon="",
         failure=None,
         model_decided=True,
+        confirmed=PermissionPreset.ASK,
     )
 
 
@@ -306,7 +313,10 @@ async def test_a_restore_asks_for_the_earlier_preset_afresh_only_over_its_own_ch
         SESSION, PermissionPreset.ASK, replacing=PermissionPreset.FULL_ACCESS
     )
     assert await bindings.state(SESSION) == PermissionState(
-        requested=PermissionPreset.ASK, applied=None, daemon=None, failure=None
+        requested=PermissionPreset.ASK,
+        applied=None,
+        daemon=None,
+        failure=None,
     )
 
 
@@ -327,6 +337,7 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
         failure=None,
         model_decided=True,
         model_failure="unknown model",
+        confirmed=PermissionPreset.ASK,
     )
     assert await bindings.mark_model_applied(SESSION, requested=PermissionPreset.ASK)
     assert await bindings.state(SESSION) == PermissionState(
@@ -335,6 +346,7 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
         daemon="boot-1:1",
         failure=None,
         model_decided=True,
+        confirmed=PermissionPreset.ASK,
     )
     assert await bindings.mark_model_decided(SESSION, requested=PermissionPreset.ASK)
     assert not await bindings.mark_model_failed(
