@@ -290,10 +290,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-184",
         "The words differ by provider, and none have been seen yet.",
     ),
-    ("Roll a plan over to a fresh session", ("pi",)): (
-        "BL-183",
-        "staged-planning cannot write a handoff under Pi yet.",
-    ),
     ("Reach it from its maker's own app", ("pi",)): (
         "DEC-193",
         "Pi has no such app.",
@@ -301,10 +297,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("A usage limit is read off its screen", ("agy",)): (
         "BL-188",
         "Antigravity's words at a limit have not been seen yet.",
-    ),
-    ("Roll a plan over to a fresh session", ("agy",)): (
-        "BL-186",
-        "staged-planning cannot write a handoff under Antigravity yet.",
     ),
     ("Roll over with a note", ("agy",)): (
         "BL-186",

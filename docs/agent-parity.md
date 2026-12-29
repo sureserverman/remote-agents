@@ -26,7 +26,7 @@ reasons are below the table.
 | See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
 | A provider's key it stores can fill that provider's own limits row | **no** (DEC-200) | **no** (DEC-200) | yes | **no** (DEC-200) | yes | **no** (DEC-200) |
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |
-| Roll a plan over to a fresh session | yes | yes | yes | yes | **no** (BL-183) | **no** (BL-186) |
+| Roll a plan over to a fresh session | yes | yes | yes | yes | yes | yes |
 | Roll over with a note | yes | yes | yes | yes | yes | **no** (BL-186) |
 | Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | yes, one switch for this computer | **no** (DEC-193) | yes, one switch for this computer, and per session, with a default in Settings |
 | Where its turns run | in its pane | in its shared daemon | on its server | in its pane | in its pane | in its pane |
@@ -54,8 +54,6 @@ reasons are below the table.
 - **A usage limit is read off its screen** (Grok): Grok's words at a limit have not been seen yet. BL-112.
 - **A usage limit is read off its screen** (Pi): The words differ by provider, and none have been seen yet. BL-184.
 - **A usage limit is read off its screen** (Antigravity): Antigravity's words at a limit have not been seen yet. BL-188.
-- **Roll a plan over to a fresh session** (Pi): staged-planning cannot write a handoff under Pi yet. BL-183.
-- **Roll a plan over to a fresh session** (Antigravity): staged-planning cannot write a handoff under Antigravity yet. BL-186.
 - **Roll over with a note** (Antigravity): Antigravity has not been measured writing a note, or going on from one. BL-186.
 - **Reach it from its maker's own app** (Pi): Pi has no such app. DEC-193.
 - **A new version's screens are checked** (Antigravity): The check runs in an empty home, and there Antigravity stops at terms that only you can accept. DEC-196.
