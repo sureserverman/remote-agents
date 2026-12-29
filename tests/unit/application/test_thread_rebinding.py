@@ -562,8 +562,9 @@ def test_a_launch_that_waits_long_does_not_hide_another_panes_conversation(world
     world.clock = datetime.now(UTC)
     world.run()
     assert world.sent == [], "it may be the launch's own"
-    world.clock += timedelta(minutes=1)
+    world.clock += timedelta(seconds=40)
     world.run()
+    assert world.bindings.state(starting).owed, "the launch still waits"
     assert world.sent == [running]
     assert thread_of(world.spool, running) == thread
 
