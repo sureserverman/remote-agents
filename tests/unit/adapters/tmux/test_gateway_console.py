@@ -524,6 +524,7 @@ async def test_status_bar_install_sets_the_console_session_options_and_nothing_w
 
     from remote_agents.adapters.tmux.codec import (
         console_background_hook_args,
+        console_bar_click_args,
         console_clients_args,
         status_format_args,
     )
@@ -536,9 +537,13 @@ async def test_status_bar_install_sets_the_console_session_options_and_nothing_w
         *((*_BASE, *argv) for argv in status_format_args(status_bar_keys(), NIGHT)),
         *((*_BASE, *argv) for argv in console_background_hook_args(NIGHT.window)),
         (*_BASE, *console_clients_args()),
+        (*_BASE, *console_bar_click_args(status_bar_keys())),
     ]
-    # One thing is server-wide, and on purpose: the detach hook that puts the terminal's own
-    # background back, which a session hook would miss when F10 kills the session.
+    # Two things are server-wide, and on purpose: the detach hook that puts the terminal's own
+    # background back, which a session hook would miss when F10 kills the session, and the
+    # click, because tmux has no key table of one session; its condition names the console.
+    click = runner.calls.pop()
+    assert click[len(_BASE)] == "bind-key"
     wide = [call for call in runner.calls if "-g" in call]
     assert [call[len(_BASE) + 2] for call in wide] == ["client-detached[1]"]
     for call in runner.calls:
@@ -556,7 +561,7 @@ async def test_status_bar_install_paints_the_terminals_already_attached() -> Non
     runner = RecordingRunner(output="/dev/pts/5\n/dev/pts/9\n")
     await gateway(runner).install_status_bar(status_bar_keys(), NIGHT)
 
-    assert runner.calls[-2:] == [
+    assert runner.calls[-3:-1] == [
         (*_BASE, *paint_client_args("/dev/pts/5", NIGHT.window)),
         (*_BASE, *paint_client_args("/dev/pts/9", NIGHT.window)),
     ]

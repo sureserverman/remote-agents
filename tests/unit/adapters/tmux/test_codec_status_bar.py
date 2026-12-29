@@ -17,7 +17,11 @@ import time
 import pytest
 from bar_console import BarConsole
 
-from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, status_format_args
+from remote_agents.adapters.tmux.codec import (
+    CONSOLE_SESSION_NAME,
+    console_bar_click_args,
+    status_format_args,
+)
 from remote_agents.adapters.tui.keys import BAR_KEYS, FUNCTION_KEYS, status_bar_keys
 from remote_agents.adapters.tui.theme import THEMES, status_bar_palette
 from remote_agents.ports.console import (
@@ -44,6 +48,10 @@ _COMPACT_KEYS = (
 _RC_ON_FULL = "Remote Control  claude on · codex on"
 
 
+#: What stands before an entry's last character: tmux 3.4 to 3.7 end a range one cell late.
+_RANGE_END = "#{?#{m/r:^3[.][4-7],#{version}},#[norange],}"
+
+
 def _format(palette=_NIGHT) -> str:
     (value,) = [
         argv[-1]
@@ -66,7 +74,7 @@ def test_the_bar_names_every_function_key_in_order() -> None:
     Order on screen is proven by the real-client lines below; this pins the source.
     """
     keys = status_bar_keys()
-    text = re.sub(r"#\[[^]]*\]", "", _format())
+    text = re.sub(r"#\[[^]]*\]", "", _format().replace(_RANGE_END, ""))
 
     assert [entry.number for entry in keys] == [int(entry.key[1:]) for entry in BAR_KEYS]
     assert [entry.short for entry in keys if entry.bound] == [e.short for e in FUNCTION_KEYS]
@@ -140,6 +148,34 @@ def test_stop_keys_dim_while_typing() -> None:
     assert typing == {2, 4, 6, 7, 8, 9}
 
 
+def test_every_bound_key_is_one_range_and_f11_is_in_none() -> None:
+    """In the wide form and in the compact one, each range closed before the next opens."""
+    value = _format().replace(_RANGE_END, "")
+    parts = re.findall(r"#\[range=user\|(\w+)\](.*?)#\[norange\]", value)
+    bound = [entry.key.upper() for entry in FUNCTION_KEYS]
+
+    assert [name for name, _ in parts] == bound * 2
+    assert value.count("#[range=") == value.count("#[norange]") == len(parts)
+    for name, inside in parts:
+        assert set(re.findall(r"(?<=\])F\d+", inside)) == {name}
+
+
+def test_the_click_binding_names_each_bound_key_and_runs_no_shell() -> None:
+    argv = console_bar_click_args(status_bar_keys())
+
+    assert argv[:4] == ("bind-key", "-T", "root", "MouseDown1Status")
+    keys, otherwise = argv[-2:]
+    assert re.findall(r"send-keys -K (F\d+)", keys) == [e.key.upper() for e in FUNCTION_KEYS]
+    assert otherwise == "select-window -t ="
+    assert f"#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}}" in " ".join(argv)
+    assert "run-shell" not in " ".join(argv) and "#(" not in " ".join(argv)
+
+
+def test_the_click_binding_needs_a_key_to_name() -> None:
+    with pytest.raises(ValueError):
+        console_bar_click_args([entry for entry in status_bar_keys() if not entry.bound])
+
+
 # --- a real tmux client ----------------------------------------------------------------------
 
 
@@ -149,6 +185,7 @@ def _style_of(expanded: str, number: int, words: str) -> str:
     A lit key carries a style between its number and its words (`F3#[fg=…] panes`), and a dim
     one does not (`F3 panes`), so the key is found with or without one.
     """
+    expanded = re.sub(r"#\[(?:range=[^]]*|norange)\]", "", expanded)
     found = re.search(rf"F{number}(?:#\[[^]]*\])?{re.escape(words)}", expanded)
     assert found, (number, words)
     return re.findall(r"#\[fg=(#[0-9A-Fa-f]{6})\]", expanded[: found.start()])[-1]

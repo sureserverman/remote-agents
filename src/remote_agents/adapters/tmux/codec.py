@@ -1049,14 +1049,26 @@ _FULL_BAR_ABOVE = 160
 _TYPING_HINT = "esc cancels"
 
 
+#: Ends a key's click range before the entry's last character, on the tmux versions that take a
+#: range one cell past its end: 3.4 (the first with `range=user`) to 3.7. Measured on 3.4: with
+#: the range closed after the word, a click on the gap ran the key on its left.
+_RANGE_ENDS_LATE = "#{?#{m/r:^3[.][4-7],#{version}},#[norange],}"
+
+
 def _bar_entry(key: StatusBarKey, palette: StatusBarPalette, *, full: bool) -> str:
     """One key as the bar draws it: its name in the key colour, its words in the text colour,
-    or both dim while the key would be refused."""
+    or both dim while the key would be refused.
+
+    A bound key's entry is one `range=user|F<n>`, lit or dim, which is what a click on it names
+    (`console_bar_click_args`). A dim key is in one too: the screen refuses it, as it does the
+    press.
+    """
     name, words = _key_name(key), f" {key.label}" if full else key.short
     lit = f"#[fg={palette.key}]{name}#[fg={palette.text}]{words}"
     dim = f"#[fg={palette.dim}]{name}{words}"
     if not key.bound:
         return dim
+    lit, dim = (f"{text[:-1]}{_RANGE_ENDS_LATE}{text[-1]}" for text in (lit, dim))
     refusals = []
     if key.needs_selection:
         # Expand over this window's panes even when focus is in the right column.
@@ -1068,10 +1080,11 @@ def _bar_entry(key: StatusBarKey, palette: StatusBarPalette, *, full: bool) -> s
         refusals.append(f"#{{&&:#{{==:{has_agent},0}},{no_row}}}")
     if key.refused_while_typing:
         refusals.append(f"#{{==:#{{{TYPING_OPTION}}},1}}")
-    if not refusals:
-        return lit
-    condition = refusals[0] if len(refusals) == 1 else f"#{{||:{refusals[0]},{refusals[1]}}}"
-    return f"#{{?{condition},{dim},{lit}}}"
+    entry = lit
+    if refusals:
+        condition = refusals[0] if len(refusals) == 1 else f"#{{||:{refusals[0]},{refusals[1]}}}"
+        entry = f"#{{?{condition},{dim},{lit}}}"
+    return f"#[range=user|{name}]{entry}#[norange]"
 
 
 def _key_name(key: StatusBarKey) -> str:
@@ -1185,6 +1198,40 @@ def status_format_args(
         ("set-option", "-w", "-t", target, "pane-border-style", f"fg={palette.bar}"),
         ("set-option", "-w", "-t", target, "pane-active-border-style", f"fg={palette.bar}"),
     )
+
+
+def console_bar_click_args(keys: Sequence[StatusBarKey]) -> tuple[str, ...]:
+    """Return the argv that make a click on a key of the console's bar that key.
+
+    `_bar_entry` puts each bound key in a `range=user|F<n>`, and `send-keys -K` hands the client
+    the key as if it had been pressed, so what runs is the root binding a press runs. All
+    measured on tmux 3.4 (2026-12-29), the first version with either.
+
+    - **Each key is named here**, one condition per key: `send-keys -K -F` with
+      `#{mouse_status_range}` ran nothing.
+    - **The binding is the whole server's**, so it asks for the console by name. Every other
+      session keeps tmux's own answer to the click, which selects the window under it.
+    - `F11`, the gaps and the right end are in no range, and tmux sends a click there to
+      `MouseDown1StatusDefault`, which is not bound.
+    - A second click within 300 ms is tmux's `SecondClick1Status`, also not bound: a double
+      click is one press.
+
+    It takes no key from an agent (DEC-093): a status row is in no pane. `if-shell -F` tests a
+    format and runs no shell.
+    """
+    names = [_key_name(key) for key in keys if key.bound]
+    if not names or any(not _FUNCTION_KEY.match(name) for name in names):
+        raise ValueError("a click on the bar is a function key, in tmux's own spelling")
+    clicked = "#{mouse_status_range}"
+    presses = " ; ".join(
+        f'if-shell -F "#{{==:{clicked},{name}}}" "send-keys -K {name}"' for name in names
+    )
+    console = f"#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}}"
+    return (
+        "bind-key", "-T", "root", "MouseDown1Status",
+        "if-shell", "-F", "-t", "=", f"#{{&&:{console},#{{m:F*,{clicked}}}}}",
+        presses, "select-window -t =",
+    )  # fmt: skip
 
 
 #: The slot in the console's `client-attached` hook array this module paints from; slot 0 is
