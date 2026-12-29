@@ -22,7 +22,7 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_server import AgentServerAddress
-from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
+from remote_agents.ports.message_route import MessageRoute, MessageRouteContext, RouteUnusable
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
 
 TOKEN = "0123456789abcdef0123456789abcdef"
@@ -74,6 +74,10 @@ class _OpenCodeRig:
             assert session_id == self.session
             return "OC | Fix the tabs"
 
+        async def pane_screen(session_id: SessionId) -> str:
+            assert session_id == self.session
+            return "  ┃\n  ┃\n  ┃  Build · Drill One Drill\n  ╹▀▀▀▀▀▀▀▀\n"
+
         async def present(session_id: SessionId) -> None:
             del session_id
 
@@ -83,12 +87,25 @@ class _OpenCodeRig:
             if str(each.profile_id) == "opencode"
         )
         self.route = declared(
-            MessageRouteContext(tmp_path, present, {"opencode": self._servers}, pane_title)
+            MessageRouteContext(
+                tmp_path, present, {"opencode": self._servers}, pane_title, pane_screen
+            )
         )
 
     def _answered(self, method: str, path: str, body):
         own = f"/api/session/{self._own}"
-        row = {"id": self._own, "title": "Fix the tabs"}
+        row = {
+            "id": self._own,
+            "title": "Fix the tabs",
+            "agent": "build",
+            "model": {"id": "one", "providerID": "drill", "variant": "default"},
+            "location": {"directory": "/project"},
+        }
+        named = {
+            "/api/agent": {"id": "build", "name": "Build"},
+            "/api/model": {"id": "one", "providerID": "drill", "name": "Drill One"},
+            "/api/provider": {"id": "drill", "name": "Drill"},
+        }
         if (method, path) == ("POST", f"{own}/prompt"):
             self.sent.append((body["id"], body["text"]))
             item = {"id": body["id"], "sessionID": self._own, "type": "user"}
@@ -100,6 +117,8 @@ class _OpenCodeRig:
         assert method == "GET", (method, path)
         if path == own:
             return 200, {"data": row}
+        if path.partition("?")[0] in named:
+            return 200, {"data": [named[path.partition("?")[0]]]}
         if path.startswith("/api/session?"):
             return 200, {"data": [row]}
         if path == "/api/session/active":
@@ -147,6 +166,15 @@ def test_a_route_is_ready_only_while_it_can_be_used(rig: Rig) -> None:
 
     assert not state.is_ready and state.reason
     assert rig.sent == [], "asking whether it is ready sent something"
+
+
+def test_a_route_that_closes_before_the_message_leaves_says_so(rig: Rig) -> None:
+    """The chooser types the message then, which only this answer makes safe."""
+    rig.unusable()
+
+    with pytest.raises(RouteUnusable):
+        _send(rig)
+    assert rig.sent == []
 
 
 def test_a_question_and_a_running_turn_are_refused_before_anything_is_sent(rig: Rig) -> None:

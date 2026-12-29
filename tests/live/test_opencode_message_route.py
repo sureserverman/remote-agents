@@ -60,6 +60,10 @@ def test_the_relay_hands_opencode_each_message_once(kind: str, tmp_path: Path) -
     assert facts["held"] == {"outcome": "sent", "pastes": 0, "turns": 1}
     assert facts["the_queue_afterwards"] == {"pending": False, "retried_again": None}
     assert facts["the_draft_is_still_there"]
+    # The pane tells the server which agent was picked in it only with a message typed there.
+    assert facts["on_another_agent"].pop("outcome") in ("sent", "unconfirmed")
+    assert facts["on_another_agent"] == typed
+    assert facts["on_the_same_agent_again"] == {"outcome": "sent", "pastes": 0, "turns": 1}
     if kind == "shared":
         assert facts["after_new"].pop("outcome") in ("sent", "unconfirmed")
         assert facts["after_new"] == typed
@@ -194,6 +198,17 @@ async def _drill(kind: str, root: Path) -> str:
         facts["the_draft_is_still_there"] = await shows(DRAFT)
         await keys(*["BSpace"] * len(DRAFT))
         await asyncio.sleep(1)
+
+        await keys("BTab")
+        if not await _soon(partial(shows, "Plan · ")):
+            raise LabFailure("Shift+Tab did not change the agent")
+        for fact, marker in (
+            ("on_another_agent", "MARKER_PLAN"),
+            ("on_the_same_agent_again", "MARKER_AGAIN"),
+        ):
+            before, sent = len(pastes), await relay.submit(session, f"{marker} hello")
+            await turn(marker)
+            facts[fact] = await settled(marker, sent, before)
 
         if kind == "shared":
             # The pane leaves the conversation, and the message must follow the pane.

@@ -6,9 +6,9 @@ lifted limit, a rollover successor's first line, a schedule's first prompt -- an
 - **An agent that declares no route is pasted into**, exactly as before (DEC-099).
 - **A route that is not ready is known to be unusable before anything is sent**, so the message is
   pasted, with every guard the paste has.
-- **Once the route was asked to send, the paste is never tried after it.** A send that raises or
-  does not answer in time may have arrived, so it is UNCONFIRMED: a double submit is worse than a
-  lost message.
+- **Once the route was asked to send, the paste is tried only on the route's own word that nothing
+  left** (`RouteUnusable`). A send that raises anything else, or does not answer in time, may have
+  arrived, so it is UNCONFIRMED: a double submit is worse than a lost message.
 - **A `/` message is always pasted.** Only the pane reads it as a command. A `!` message is
   refused, as the paste refuses it.
 """
@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from uuid import uuid4
 
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.ports.message_route import MessageRoute
+from remote_agents.ports.message_route import MessageRoute, RouteUnusable
 from remote_agents.ports.prompt_rules import prompt_text, text_refusal
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason, TerminalPort
 
@@ -81,7 +81,11 @@ class MessageDelivery:
                 return await self._terminal.send_prompt(session_id, text)
             if self._mode_changing is not None and self._mode_changing(session_id):
                 return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
-            return await self._send_by(route, session_id, cleaned)
+            try:
+                return await self._send_by(route, session_id, cleaned)
+            except RouteUnusable as closed:
+                _LOG.info("the message to %s is typed: its route closed (%s)", session_id, closed)
+                return await self._terminal.send_prompt(session_id, text)
         finally:
             turn.release()
 
@@ -113,6 +117,8 @@ class MessageDelivery:
             delivery = await asyncio.wait_for(
                 route.send(session_id, text, token=uuid4().hex), self._send_bound
             )
+        except RouteUnusable:
+            raise
         except Exception:
             _LOG.exception("the message route of %s did not say what became of it", session_id)
             return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)

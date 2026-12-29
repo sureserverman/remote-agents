@@ -23,8 +23,14 @@ from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.terminal import PromptDelivery
 from remote_agents.ports.turn_interrupt import PresentConversation
 
-#: The terminal title of the session's pane. Raises when it cannot be read.
-type PaneTitle = Callable[[SessionId], Awaitable[str]]
+#: Reads one thing off the session's pane: its terminal title, or its screen as plain text. Raises
+#: when it cannot be read.
+type PaneRead = Callable[[SessionId], Awaitable[str]]
+
+
+class RouteUnusable(Exception):
+    """A route that was ready closed before the message left. Raised only when nothing was sent,
+    since the message is typed after it."""
 
 
 class RouteStatus(StrEnum):
@@ -79,7 +85,8 @@ class MessageRoute(Protocol):
         """Start a turn with `text`, once. `token` is new for each message.
 
         `REFUSED` only when nothing was sent. An answer that does not prove the agent took the
-        message is `UNCONFIRMED`.
+        message is `UNCONFIRMED`. Raises `RouteUnusable` when `ready` would no longer hold, and
+        only before anything was sent.
         """
         ...
 
@@ -92,5 +99,6 @@ class MessageRouteContext:
     present_conversation: PresentConversation
     servers: Mapping[str, AgentServers]
     """The servers this service owns, by profile. An agent with none is absent."""
-    pane_title: PaneTitle
-    """For an agent whose server also runs conversations its pane does not show."""
+    pane_title: PaneRead
+    pane_screen: PaneRead
+    """Both for an agent whose server can run what its pane does not show."""

@@ -154,12 +154,21 @@ class OpenCodeApi:
         status, _ = await self._request("GET", f"/api/session/{conversation}")
         return status
 
-    async def title(self, conversation: str) -> tuple[int, str | None]:
-        """The session's title, as (status, title); None until OpenCode has given it one."""
+    async def session(self, conversation: str) -> tuple[int, Mapping[str, Any]]:
+        """What the server holds of a session, as (status, row); an empty row when unreadable."""
         status, document = await self._request("GET", f"/api/session/{conversation}")
         data = document.get("data") if isinstance(document, Mapping) else None
-        title = data.get("title") if isinstance(data, Mapping) else None
-        return status, title if isinstance(title, str) and title else None
+        return status, data if isinstance(data, Mapping) else {}
+
+    async def named(self, kind: str, folder: str) -> list[Mapping[str, Any]]:
+        """The `agent`, `model` or `provider` rows of a folder, whose names the pane draws. Without
+        the folder the answer lacks what the project's own configuration adds (2.6.7)."""
+        path = f"/api/{kind}?{quote('location[directory]')}={quote(folder, safe='')}"
+        status, document = await self._request("GET", path)
+        data = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(data, list):
+            return []
+        return [row for row in data if isinstance(row, Mapping)]
 
     async def titled(self, text: str) -> list[tuple[str, str | None]] | None:
         """The sessions whose title holds `text`, as (id, title), at most `SEARCH_LIMIT` of them.

@@ -13,7 +13,7 @@ import pytest
 
 from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.domain.models import ProfileId, SessionId
-from remote_agents.ports.message_route import RouteState
+from remote_agents.ports.message_route import RouteState, RouteUnusable
 from remote_agents.ports.terminal import (
     PromptDelivery,
     PromptOutcome,
@@ -111,6 +111,18 @@ async def test_a_ready_route_carries_the_message_and_nothing_is_pasted(
     assert await _delivery(terminal, route).send(session, "hello") == answer
     assert [(at, text) for at, text, _token in route.sent] == [(session, "hello")]
     assert terminal.pasted == []
+
+
+async def test_a_route_that_closed_before_the_message_left_is_pasted_after(
+    session: SessionId,
+) -> None:
+    async def closed() -> PromptDelivery:
+        raise RouteUnusable("another_conversation")
+
+    terminal = _Terminal()
+    delivery = await _delivery(terminal, _Route(answer=closed)).send(session, "hello")
+
+    assert delivery is _PASTED and [text for _at, text in terminal.pasted] == ["hello"]
 
 
 async def test_a_route_s_busy_is_the_agent_s_own_word_that_a_turn_runs(session: SessionId) -> None:

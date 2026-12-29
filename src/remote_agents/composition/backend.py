@@ -969,6 +969,7 @@ def compose_backend(
                     present_conversation,
                     getattr(runtime, "servers", {}),
                     lambda session_id: runtime.terminal.pane_title(session_id),
+                    lambda session_id: runtime.terminal.capture(session_id),
                 ),
                 descriptors,
             ),

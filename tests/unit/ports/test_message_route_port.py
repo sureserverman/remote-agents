@@ -47,6 +47,7 @@ def _context(tmp_path: Path) -> MessageRouteContext:
         present_conversation=no_conversation,
         servers={},
         pane_title=no_conversation,
+        pane_screen=no_conversation,
     )
 
 

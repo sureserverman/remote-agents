@@ -4,8 +4,9 @@ Date: 2026-12-29. Task: message-routes Sub-plan 1, 2.1.
 
 OpenCode v2.6.7, in a throwaway home inside bubblewrap with its own network and process space,
 against a loopback stand-in model. No account and no provider was used. The sessions were launched
-by this project's own composition, five on the shared service and five on private servers. Each
-answer below was the same on both, except where it says otherwise.
+by this project's own composition, on the shared service and on private servers. Each answer below
+was the same on both, except where it says otherwise. The table of agents and models was measured
+on the shared service alone, with a pane opened by hand.
 
 The call is `POST /api/session/{id}/prompt` with `{id: "msg_…", text, delivery: "queue"}`.
 
@@ -40,6 +41,26 @@ longer than 40 characters were cut to 37 and `…`. Two conversations can have t
 
 Verdict: the pane's own conversation -- a message may be posted only when the pane's title is this
 conversation's, and no other conversation has a title that would read the same.
+
+## The agent and model picked in the pane
+
+The pane keeps its choice to itself until something is typed there. The server's session row
+(`agent`, `model: {id, providerID, variant}`) moves only then, and a posted message runs under it:
+
+| picked in the pane, then posted | the pane's line | what ran |
+|---|---|---|
+| Plan, with Shift+Tab | `Plan · Drill One Drill` | **Build**, with every editing tool |
+| another model | `Build · Other Model Drill` | the model before |
+| another variant | `Build · Other Model Drill · low` | the variant before |
+
+The same message typed in the pane ran under the choice shown, and a message posted after that one
+did too. The line under the input is `<agent> · <model> <provider>`, then ` · <variant>` unless it
+is `default`. The names are the server's, the agent's capitalised:
+`GET /api/{agent,model,provider}?location[directory]=<folder>`. Without the folder they leave out
+what the project's configuration adds.
+
+Verdict: the pane's own choice -- a message may be posted only when the line under the input names
+the agent, model and variant the server holds.
 
 ## The reply
 
@@ -78,4 +99,5 @@ Verdict: same id -- one id is one message, so an id must never be used for a sec
 
 Not measured: a real provider's turn, since the stand-in showed every case. A pane whose owner
 turned terminal titles off (it would never match, so its messages stay pasted). The title's cut
-between 38 and 40 characters. What a compaction or an undo in progress does to a posted message.
+between 38 and 40 characters. A tmux client without a UTF-8 locale reads `_` for the `…` of a cut
+title and for any letter outside ASCII, so those sessions stay pasted. What a compaction or an undo in progress does to a posted message.
