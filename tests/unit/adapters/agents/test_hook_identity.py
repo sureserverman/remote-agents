@@ -386,11 +386,18 @@ def test_a_hook_follows_what_a_pane_has_said_before_the_folder(tmp_path):
     set_aside(tmp_path, by_hand)
     assert hook(child) == bound, "a sub-agent's thread is its parent's session's"
     assert hook(by_hand) is None
+    its_own = _thread_at(began + timedelta(seconds=3))
+    set_aside(tmp_path, its_own, by_hand)
+    assert hook(its_own) is None, "a foreign conversation's sub-agent is nobody's either"
 
     assert hook(_INCIDENT_THREAD) == moved
     nonce = mint_nonce(tmp_path, moved)
     assert consume_nonce(tmp_path, moved, nonce, _thread_at(began + timedelta(seconds=2))) is None
     assert hook(_INCIDENT_THREAD) == "here", "its pane has said it shows another"
+
+    assert consume_nonce(tmp_path, bound, mint_nonce(tmp_path, bound), _thread_at(began)) is None
+    assert hook(_DRILL_THREAD) == bound, "the pane that left it is the likeliest to show it"
+    assert hook(_DRILL_THREAD, roster[:1]) == "here", "unless its session has ended"
 
 
 def test_a_store_that_cannot_be_trusted_leaves_a_hook_the_folder(tmp_path):

@@ -156,11 +156,12 @@ def _resolve_conversation(
 
 @dataclass(frozen=True, slots=True)
 class _Said:
-    """What the binding store knows of a thread: its live session, its parent, or neither, for
-    one that no pane shows."""
+    """What the binding store knows of a thread: its live session, its parent, the live session
+    whose pane left it, or none of them, for one that no pane has shown."""
 
     session_id: str | None = None
     parent: str | None = None
+    left_by: str | None = None
 
 
 def _said_by_a_pane(
@@ -169,7 +170,12 @@ def _said_by_a_pane(
     """None when nothing is known, or the store cannot be trusted: a hook then places by folder."""
     if activity_directory is None:
         return None
-    from remote_agents.adapters.agents.thread_binding import UntrustedBinding, aside, bound_session
+    from remote_agents.adapters.agents.thread_binding import (
+        UntrustedBinding,
+        aside,
+        bound_session,
+        left_by,
+    )
     from remote_agents.ports.thread_binding import FOREIGN
 
     live = {entry.session_id for entry in entries}
@@ -179,7 +185,8 @@ def _said_by_a_pane(
             return _Said(session_id=owner)
         why = aside(activity_directory, thread_id)
         if why is None:
-            return None
+            left = left_by(activity_directory, thread_id)
+            return _Said(left_by=left) if left in live else None
         if why == FOREIGN:
             return _Said()
         owner = bound_session(activity_directory, why)
@@ -287,8 +294,12 @@ def resolve(
     resumed = _resumed(thread_id, entries, activity_directory)
     if resumed:
         return resumed[0].session_id if len(resumed) == 1 else None
+    if said is not None and said.left_by is not None:
+        return said.left_by
     if said is not None:
-        return None if said.parent is None else resolve(said.parent, cwd, entries)
+        if said.parent is None:
+            return None
+        return resolve(said.parent, cwd, entries, activity_directory=activity_directory)
     # Absolute only: `realpath` would resolve a relative folder against the hook's own.
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
         return None
@@ -304,6 +315,28 @@ def resolve(
     if len(here) == 1:
         return here[0].session_id
     return None
+
+
+def note_unplaced(
+    activity_directory: Path, thread_id: object, cwd: object, roster: Iterable[RosterEntry]
+) -> None:
+    """Keep a sign of a thread `resolve` could place in no one session of its folder.
+
+    One older than every session there, so one of their panes may have reopened it. The service
+    asks them; nothing is filed meanwhile.
+    """
+    if safe_session_id(thread_id) is None or not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return
+    from remote_agents.adapters.agents.thread_binding import UntrustedBinding, add_sign
+
+    entries = tuple(roster)
+    try:
+        workspace = os.path.realpath(cwd)
+        here = [entry for entry in entries if entry.workspace == workspace]
+        if here and _said_by_a_pane(thread_id, entries, activity_directory) is None:
+            add_sign(activity_directory, thread_id, here[0].session_id)
+    except (OSError, ValueError, UntrustedBinding):
+        return
 
 
 class _Untrusted:

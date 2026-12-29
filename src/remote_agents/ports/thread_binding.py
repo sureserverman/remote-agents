@@ -10,6 +10,9 @@ from typing import Protocol
 
 #: What a thread set aside says when it is nobody's sub-agent: no pane claimed it.
 FOREIGN = "foreign"
+#: Ends a thread in what a pane was asked about when its question had to wait for the pane. The
+#: pane may have shown it in between, so its answer does not say the thread was never its own.
+LATE = "?"
 
 
 class PendingBinding(StrEnum):
@@ -63,10 +66,14 @@ class ThreadBindings(Protocol):
     def proven(self, session_id: str) -> ProvenThread | None: ...
     def owner(self, thread_id: str) -> str | None: ...
     def asked(self, session_id: str) -> tuple[frozenset[str], datetime] | None:
-        """The threads its pane was asked about, and when last; None when never since launch."""
+        """The threads its pane was asked about, and when last; None when never since launch.
+
+        One it may be asked about once more ends in `LATE`."""
         ...
 
-    def record_asked(self, session_id: str, threads: Collection[str]) -> None: ...
+    def record_asked(
+        self, session_id: str, threads: Collection[str], *, late: bool = False
+    ) -> None: ...
     def restore_asked(
         self, session_id: str, earlier: tuple[frozenset[str], datetime] | None
     ) -> None: ...
@@ -77,6 +84,16 @@ class ThreadBindings(Protocol):
     def set_aside(
         self, thread_id: str, parent: str | None = None, *, sessions: Collection[str] = ()
     ) -> None: ...
+    def left_by(self, thread_id: str) -> str | None:
+        """The session whose pane last showed the thread and has left it."""
+        ...
+
+    def signs(self, sessions: Collection[str]) -> dict[str, datetime]:
+        """The threads a hook named beside these sessions that some pane has yet to answer for."""
+        ...
+
+    def sign(self, thread_id: str, session_id: str) -> None: ...
+    def drop_sign(self, thread_id: str) -> None: ...
     def marked_elsewhere(self, session_id: str, thread_id: str | None) -> str | None:
         """The thread a hook marked for the session that its pane has not answered for."""
         ...

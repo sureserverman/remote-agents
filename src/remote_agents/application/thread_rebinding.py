@@ -7,8 +7,9 @@ folder. Folder and time cannot tell those apart, and neither can the provider's 
 unproven, and the pane's own `!` line is the one answer.
 
 **The signs.** A thread on the server's list, in the session's folder, made since its pane was
-last asked: seen at once, before a turn. And a hook mark naming another thread since then: the
-only sign of a conversation reopened, at its first turn.
+last asked: seen at once, before a turn. And a hook naming another thread since then: the only
+sign of a conversation reopened, at its first turn. A hook places it by folder and time, so it is
+a sign to every pane there, and is kept until each has answered.
 
 **The question.** One line in each managed pane of that folder, whatever the number of threads,
 because the answer is which one the pane shows now. It is owed from the moment the sign is read,
@@ -16,7 +17,9 @@ and nothing is addressed meanwhile. The line waits for an empty, idle pane howev
 (DEC-099). What it asks about is written before it is typed, so no pane is asked twice about one
 thread, a restart included. A line nobody answered gives up and is told, like a launch's.
 
-**What no pane claims** is foreign: nobody's to change, interrupt or answer.
+**What no pane claims** is foreign: nobody's to change, interrupt or answer. That is for good, so
+two answers do not say it. A pane that showed the thread and left it may go back, and a pane whose
+question had to wait may have shown it meanwhile: each is asked once more when it has a turn.
 
 Only `serve` runs this (DEC-115).
 """
@@ -28,16 +31,19 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from remote_agents.application.thread_binding import SEEN_PATIENCE_SECONDS
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.ports.loaded_threads import LoadedThread, LoadedThreads
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
-from remote_agents.ports.thread_binding import PendingBinding, ProvenThread, ThreadBindings
+from remote_agents.ports.thread_binding import LATE, PendingBinding, ProvenThread, ThreadBindings
 
 _LOG = logging.getLogger(__name__)
+
+#: How long a new thread beside a launch is taken for that launch's own, not yet named by its line.
+LAUNCH_PATIENCE_SECONDS = 30.0
 
 
 @dataclass(slots=True)
@@ -65,10 +71,14 @@ class _Pane:
         """Its launch is still being bound, which is the binder's work."""
         return self.thread is None and self.state.owed
 
-    def says_no(self, thread: str, made: datetime | None) -> bool:
-        """Whether its pane has answered that it does not show `thread`."""
+    def says_no(self, thread: str, news: datetime | None) -> bool:
+        """Whether its pane has answered that `thread` is not its own.
+
+        `news` is when the thread was last a question; None for one that only an answer about
+        that very thread settles."""
         return self.state is PendingBinding.NONE and (
-            thread in self.asked or (made is not None and made <= self.since)
+            thread in self.asked
+            or (news is not None and news <= self.since and thread + LATE not in self.asked)
         )
 
 
@@ -126,7 +136,7 @@ class ConversationProver:
                 continue
             if folder is not None:
                 folders[str(record.profile_id), folder].append(record)
-        listed: dict[str, frozenset[str]] = {}
+        listed: dict[str, frozenset[str] | None] = {}
         for (profile, folder), group in folders.items():
             if profile not in listed:
                 listed[profile] = await self._listed(profile)
@@ -138,10 +148,11 @@ class ConversationProver:
         self._about = {
             thread: about
             for thread, about in self._about.items()
-            if any(thread in threads for threads in listed.values())
+            if any(threads is None or thread in threads for threads in listed.values())
         }
 
-    async def _listed(self, profile: str) -> frozenset[str]:
+    async def _listed(self, profile: str) -> frozenset[str] | None:
+        """None when the server could not be read, which takes no question back."""
         server = self._servers.get(profile)
         if server is None:
             return frozenset()
@@ -150,50 +161,73 @@ class ConversationProver:
         except Exception as error:
             # Ordinary while no pane has started the server; the marks are still read.
             _LOG.debug("the loaded threads of %s could not be read: %r", profile, error)
-            return frozenset()
+            return None
 
     async def _look(
-        self, profile: str, folder: Path, group: list[SessionRecord], listed: frozenset[str]
+        self, profile: str, folder: Path, group: list[SessionRecord], listed: frozenset[str] | None
     ) -> None:
         panes = [await asyncio.to_thread(self._pane, record) for record in group]
         if all(pane.starting for pane in panes):
             return
         oldest = min(pane.since for pane in panes)
         unproven = set()
-        for thread in listed:
+        for thread in listed or ():
             made = self._created_at(thread)
             if (
                 made is not None
                 and made > oldest
                 and await asyncio.to_thread(self._unclaimed, thread, panes)
+                and self._bindings.left_by(thread) is None
                 and await self._could_be_a_panes(profile, thread, folder)
             ):
                 unproven.add(thread)
         starting = sum(pane.starting for pane in panes)
         if len(unproven) <= starting:
-            # A launch opens its thread before its own line has named it.
-            unproven.clear()
-        marked: dict[str, str] = {}
+            # A launch opens its thread before its own line has named it. One that waits on a
+            # dialog for long must not hide what another pane opened.
+            patience = timedelta(seconds=LAUNCH_PATIENCE_SECONDS)
+            unproven = {
+                thread
+                for thread in unproven
+                if (made := self._created_at(thread)) is None or self._now() - made > patience
+            }
         for pane in panes:
             if (
                 not pane.starting
                 and pane.marked is not None
                 and await self._could_be_a_panes(profile, pane.marked, None)
             ):
-                marked[pane.key] = pane.marked
+                await asyncio.to_thread(self._bindings.sign, pane.marked, pane.key)
+        signs = await self._signs(profile, panes)
+        by_key = {pane.key: pane for pane in panes}
         for pane in panes:
             if pane.starting or pane.record.state is not SessionState.RUNNING:
                 continue
             about = {
                 thread
-                for thread in unproven | set(marked.values())
+                for thread in unproven
                 if (made := self._created_at(thread)) is not None and made > pane.since
             }
-            if pane.thread is not None and pane.key in marked:
-                about.add(marked[pane.key])
-            await self._ask(pane, about - pane.asked - {pane.thread})
+            for thread, at in signs.items():
+                # The pane that left it is the likeliest to have gone back, so it is asked first.
+                left = by_key.get(self._bindings.left_by(thread) or "", pane)
+                if at > pane.since and (left is pane or (left.since >= at and not left.state.owed)):
+                    about.add(thread)
+            await self._ask(pane, about - pane.asked - {pane.thread}, sure=listed is not None)
         if not starting:
-            await self._set_foreign_aside(panes, unproven | set(marked.values()))
+            await self._settle(panes, unproven, signs)
+
+    async def _signs(self, profile: str, panes: list[_Pane]) -> dict[str, datetime]:
+        """The signs still open here. One whose thread has been claimed or set aside is not."""
+        found = await asyncio.to_thread(self._bindings.signs, [pane.key for pane in panes])
+        for thread in list(found):
+            if not (
+                await asyncio.to_thread(self._unclaimed, thread, panes)
+                and await self._could_be_a_panes(profile, thread, None)
+            ):
+                del found[thread]
+                await asyncio.to_thread(self._bindings.drop_sign, thread)
+        return found
 
     def _pane(self, record: SessionRecord) -> _Pane:
         key = str(record.session_id)
@@ -240,8 +274,8 @@ class ConversationProver:
             return False
         return folder is None or (about.in_a_terminal and about.folder == folder)
 
-    async def _ask(self, pane: _Pane, about: set[str]) -> None:
-        """Take this pane's question one step further."""
+    async def _ask(self, pane: _Pane, about: set[str], *, sure: bool) -> None:
+        """Take this pane's question one step further. `sure`: `about` is all there is to ask."""
         key = pane.key
         if pane.thread is None:
             # A launch that gave up. Its own line is the binder's to type, once there is room.
@@ -261,7 +295,7 @@ class ConversationProver:
             return
         self._sent_at.pop(key, None)
         if not about:
-            if pane.state is PendingBinding.WANTED:
+            if sure and pane.state is PendingBinding.WANTED:
                 await asyncio.to_thread(self._bindings.withdraw, key)
             return
         if pane.state is not PendingBinding.WANTED:
@@ -272,8 +306,10 @@ class ConversationProver:
     async def _type(self, pane: _Pane, about: set[str]) -> None:
         key = pane.key
         earlier = await asyncio.to_thread(self._bindings.asked, key)
-        await asyncio.to_thread(self._bindings.record_asked, key, about)
         nonce = await asyncio.to_thread(self._bindings.mint, key)
+        await asyncio.to_thread(
+            self._bindings.record_asked, key, about, late=pane.state is PendingBinding.WANTED
+        )
         try:
             delivery = await self._send_line(pane.record.session_id, self._line_for(key, nonce))
         except Exception:
@@ -287,16 +323,23 @@ class ConversationProver:
         await asyncio.to_thread(self._bindings.release, key)
         await asyncio.to_thread(self._bindings.restore_asked, key, earlier)
 
-    async def _set_foreign_aside(self, panes: list[_Pane], threads: set[str]) -> None:
-        """Every pane has answered, and none of them shows it."""
+    async def _settle(
+        self, panes: list[_Pane], unproven: set[str], signs: dict[str, datetime]
+    ) -> None:
+        """Close what every pane has answered. A thread that is none of theirs is foreign."""
         panes = [await asyncio.to_thread(self._pane, pane.record) for pane in panes]
         keys = [pane.key for pane in panes]
-        for thread in threads | set[str]().union(*(pane.asked for pane in panes)):
-            made = self._created_at(thread)
-            if all(pane.says_no(thread, made) for pane in panes) and await asyncio.to_thread(
-                self._unclaimed, thread, panes
-            ):
+        asked = {thread for pane in panes for thread in pane.asked if not thread.endswith(LATE)}
+        for thread in unproven | asked | set(signs):
+            news = [at for at in (self._created_at(thread), signs.get(thread)) if at is not None]
+            shown = self._bindings.left_by(thread) is not None
+            if all(
+                pane.says_no(thread, None if shown or not news else max(news)) for pane in panes
+            ) and await asyncio.to_thread(self._unclaimed, thread, panes):
                 await asyncio.to_thread(self._bindings.set_aside, thread, sessions=keys)
+        for thread, at in signs.items():
+            if all(pane.state is PendingBinding.NONE and at <= pane.since for pane in panes):
+                await asyncio.to_thread(self._bindings.drop_sign, thread)
 
     async def _is_idle(self, pane: _Pane) -> bool:
         try:

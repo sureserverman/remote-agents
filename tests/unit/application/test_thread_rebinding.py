@@ -15,7 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.hook_identity import thread_created_at
+from remote_agents.adapters.agents.hook_identity import (
+    RosterEntry,
+    note_unplaced,
+    resolve,
+    thread_created_at,
+)
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
     bound_session,
@@ -161,6 +166,29 @@ class World:
         thread = self.opens(_thread(), self.folders[key])
         self.shows[key] = thread
         return thread
+
+    def turn(self, thread: str, folder: Path = _FOLDER) -> str | None:
+        """A turn there, filed as the hook files it: by what the panes said, then by folder."""
+        roster = tuple(
+            RosterEntry(
+                str(record.session_id),
+                str(self.folders[str(record.session_id)]),
+                record.created_at,
+                record.resume_source_id,
+            )
+            for record in self.records
+        )
+        key = resolve(thread, str(folder), roster, activity_directory=self.spool)
+        if key is None:
+            note_unplaced(self.spool, thread, str(folder), roster)
+        else:
+            self.marks.record(key, thread)
+        return key
+
+    def resume(self, key: str, thread: str) -> None:
+        """`/resume` in that pane, and a first turn there."""
+        self.shows[key] = thread
+        self.turn(thread, self.folders[key])
 
     def run(self, passes: int = 3) -> None:
         async def go() -> None:
@@ -402,3 +430,151 @@ def test_what_was_asked_is_forgotten_with_its_session(world: World) -> None:
     world.records.clear()
     world.run(1)
     assert not asked.exists()
+
+
+def test_a_conversation_a_pane_left_is_still_its_own_to_go_back_to(world: World) -> None:
+    """Beside a second session, which was asked about it and said no."""
+    first, _ = world.session()
+    second, kept = world.session()
+    left = world.new(first)
+    world.run()
+    world.new(first)
+    world.run()
+    assert world.bindings.aside(left) is None, "a pane has shown it"
+    lines = world.sent.count(second)
+    world.resume(first, left)
+    assert world.marks.latest(first) == left, "filed under the pane that left it"
+    world.run()
+    assert thread_of(world.spool, first) == left
+    assert thread_of(world.spool, second) == kept
+    assert world.sent.count(second) == lines, "and only that pane is asked"
+
+
+def test_a_conversation_left_before_the_other_pane_answered_is_not_foreign(world: World) -> None:
+    first, _ = world.session()
+    second, _ = world.session()
+    world.refuses[second] = PromptReason.BUSY
+    left = world.new(first)
+    world.run()
+    world.new(first)
+    world.run()
+    del world.refuses[second]
+    world.run()
+    assert world.bindings.aside(left) is None
+    world.resume(first, left)
+    world.run()
+    assert thread_of(world.spool, first) == left
+
+
+def test_the_other_pane_can_open_what_a_pane_left(world: World) -> None:
+    first, _ = world.session()
+    second, _ = world.session()
+    left = world.new(first)
+    world.run()
+    third = world.new(first)
+    world.run()
+    world.resume(second, left)
+    world.run(5)
+    assert thread_of(world.spool, second) == left
+    assert thread_of(world.spool, first) == third
+
+
+def test_a_left_conversation_continued_by_hand_becomes_foreign(world: World) -> None:
+    first, _ = world.session()
+    second, _ = world.session()
+    left = world.new(first)
+    world.run()
+    world.new(first)
+    world.run()
+    world.turn(left)
+    world.run(5)
+    assert world.bindings.aside(left) == "foreign"
+    lines = list(world.sent)
+    world.turn(left)
+    world.run(5)
+    assert world.sent == lines
+
+
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("minutes", [1, 60], ids=["made-between", "older-than-both"])
+def test_an_older_conversation_opened_beside_another_session_is_seen(
+    world: World, minutes: int, busy: bool
+) -> None:
+    """Its first turn is filed under the wrong session, or under none."""
+    first, _ = world.session()
+    second, kept = world.session()
+    thread = world.opens(_thread(time.time() - 60 * minutes))
+    if busy:
+        world.refuses[first] = PromptReason.BUSY
+    world.resume(first, thread)
+    assert world.marks.latest(second) == (thread if minutes == 1 else None)
+    world.run()
+    if busy:
+        assert world.bindings.state(first) is PendingBinding.WANTED, "still owed"
+        world.refuses.clear()
+        world.run()
+    assert thread_of(world.spool, first) == thread
+    assert thread_of(world.spool, second) == kept
+    assert world.bindings.state(second) is PendingBinding.NONE
+    assert sorted(set(world.sent)) == sorted(world.sent), "one line a pane"
+
+
+def test_a_conversation_left_before_its_question_was_typed_is_asked_about_again(
+    world: World,
+) -> None:
+    key, old = world.session()
+    world.refuses[key] = PromptReason.BUSY
+    passed = world.new(key)
+    world.turn(passed)
+    world.run()
+    world.shows[key] = old
+    world.refuses.clear()
+    world.run()
+    assert thread_of(world.spool, key) == old
+    world.resume(key, passed)
+    world.run()
+    assert thread_of(world.spool, key) == passed
+
+
+def test_one_started_by_hand_beside_a_busy_pane_costs_it_two_lines_at_most(world: World) -> None:
+    key, own = world.session()
+    world.refuses[key] = PromptReason.BUSY
+    by_hand = world.opens(_thread())
+    for _ in range(4):
+        world.turn(by_hand)
+        world.run()
+        world.refuses.clear()
+        world.run()
+        world.refuses[key] = PromptReason.BUSY
+    assert world.sent == [key, key]
+    assert world.bindings.aside(by_hand) == "foreign"
+    assert thread_of(world.spool, key) == own
+
+
+def test_a_launch_that_waits_long_does_not_hide_another_panes_conversation(world: World) -> None:
+    running, _ = world.session()
+    starting, unopened = world.session(bound=False)
+    del world.loaded[unopened]
+    world.refuses[starting] = PromptReason.DIALOG
+    thread = world.new(running)
+    world.clock = datetime.now(UTC)
+    world.run()
+    assert world.sent == [], "it may be the launch's own"
+    world.clock += timedelta(minutes=1)
+    world.run()
+    assert world.sent == [running]
+    assert thread_of(world.spool, running) == thread
+
+
+def test_a_list_that_could_not_be_read_takes_no_question_back(world: World) -> None:
+    key, _ = world.session()
+    thread = world.new(key)
+    world.refuses[key] = PromptReason.BUSY
+    world.run()
+    world.daemon_answers = False
+    world.run()
+    assert world.bindings.state(key) is PendingBinding.WANTED
+    world.daemon_answers = True
+    world.refuses.clear()
+    world.run()
+    assert thread_of(world.spool, key) == thread

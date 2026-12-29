@@ -314,6 +314,21 @@ async def test_two_sessions_in_one_folder_each_keep_theirs(host: Host) -> None:
     assert host.told == []
 
 
+async def test_an_older_conversation_opened_beside_another_session_is_proven(host: Host) -> None:
+    """Older than both, so the hook can file its turn under neither."""
+    first, second = await host.session(), await host.session(PermissionPreset.ASK)
+    kept = host.shows[second]
+    host.shows[first] = older = host.opens(_thread(3600))
+    host.turn(older)
+    await host.run()
+    assert (await host.resolve(first)).addressable == older
+    assert (await host.resolve(second)).addressable == kept
+    assert (older, FULL) in host.daemon.given
+    assert (older, PermissionPreset.ASK) not in host.daemon.given
+    assert await host.interrupt(first) is InterruptOutcome.INTERRUPTED
+    assert host.daemon.interrupted == [older]
+
+
 async def test_a_later_session_that_ended_takes_nothing_away(host: Host) -> None:
     first, later = await host.session(ago=60), await host.session(ago=30)
     await host.run()

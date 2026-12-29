@@ -43,6 +43,7 @@ from typing import IO, TYPE_CHECKING
 
 from remote_agents.adapters.agents.hook_identity import (
     RosterEntry,
+    note_unplaced,
     read_roster,
     resolve,
     roster_path,
@@ -304,7 +305,11 @@ def spool_agent_event(
                         roster,
                         activity_directory=activity_directory,
                     )
-                    if session_id is not None:
+                    if session_id is None:
+                        note_unplaced(
+                            activity_directory, fields.get("session_id"), fields.get("cwd"), roster
+                        )
+                    else:
                         exact = _thread_is_the_sessions_own(
                             activity_directory, roster, fields.get("session_id"), session_id
                         )
