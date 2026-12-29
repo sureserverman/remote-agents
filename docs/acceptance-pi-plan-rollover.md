@@ -1,8 +1,10 @@
 # Acceptance: plan rollover on Pi (2026-12-29)
 
 Backlog-sweep Sub-plan 7, Task 1.1 — BL-183's plan half. Master OD-26 allows real Pi turns
-for this measurement; one real successor turn was spent, the rest ran on a stand-in model
-at no cost.
+for this measurement; the recorded real successor turn is below, the rest ran on a
+stand-in model at no cost.
+
+Reap: `python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap`.
 
 Verdict: adopts
 Adoption text: /skill:executing-plans --adopt-handoff {handoff_id}
@@ -15,9 +17,12 @@ Adoption text: /skill:executing-plans --adopt-handoff {handoff_id}
   folder holding one of the owner's plans.
 - **staged-planning 6.1.0**, the installed Pi package. The stand-in model was a local
   HTTP server on 127.0.0.1, scripted to make the two tool calls the skill prescribes; it
-  cost nothing and used no login. The real turn copied the owner's Pi login into the
-  throwaway agent folder (mode 600), removed it afterwards, and ran
-  `opencode-go/deepseek-v4.1-flash`.
+  cost nothing and used no login. The real turn copied only the static `opencode-go` API
+  key entry from the owner's Pi `auth.json` into a throwaway agent folder (mode 600),
+  removed it afterwards, and ran `opencode-go/deepseek-v4.1-flash`. The owner's
+  `~/.pi/agent/auth.json` was checked before and after: sha256
+  `a6a3c864fe9da868d575084cf01c3e5c005dc69cd158137d95ba1ff902572731`, inode 16157220,
+  size 300, mtime 1798382498647141949 — all unchanged (no refreshable login was copied).
 - **The managed-session environment** the service adds to a Pi pane:
   `REMOTE_AGENTS_SESSION_ID`, `PLANNING_SUPERVISOR_ID_CMD` pointing at `remote-agents
   session-id`, and `PLANNING_HANDOFF_VERSIONS=1,2`. No remote-agents service ran.
@@ -36,7 +41,7 @@ the git top level, `<root>/.claude/handoffs/<handoff id>.ready.json`:
 ```
 
 The `checkpoint` call wrote the `RESUME HERE` block into the plan (handoff id, reason,
-root, branch, plan, next `Task 2.1`), `plan-state.py set-blocker` put the run in
+cwd, branch, plan, next `Task 2.1`), `plan-state.py set-blocker` put the run in
 `phase: handoff` at revision 2, and `ready` printed the envelope's absolute path.
 
 **The session id the writer recorded** was `pi-pred-measure`, the service session id in
@@ -61,12 +66,12 @@ run with `plan-state.py set-blocker` (`working`, revision 2 → 3), and wrote
 `<root>/.claude/handoffs/<id>.accepted.json` with `managed_session_id: pi-succ-measure`.
 The Pi widget changed from `⏸ HANDOFF` to the next task.
 
-**The real turn** (one turn, `deepseek-v4.1-flash`, 47.7 s) did the same on the same
-`/skill:executing-plans --adopt-handoff <id>` text: it read the skill, checked the plan,
-ran `verify`, resumed the held run (`revision 3`, disposition `working`), wrote the
-accepted envelope with its own managed session id, and began `Task 2.1`. The screen
-reported about $0.013 for the turn. The pane was stopped once the accepted envelope was
-on disk.
+**The real turn** (one turn, `deepseek-v4.1-flash`, 40.6 s) did the same on the same
+`/skill:executing-plans --adopt-handoff h-bf2c80b4f1280ee12b93` text: it read the skill,
+checked the plan, ran `verify`, resumed the held run (`revision 3`, disposition
+`working`), wrote the accepted envelope (`managed_session_id: pi-real-succ`), and began
+`Task 2.1`. The screen reported about $0.010 for the turn. The pane was stopped once the
+accepted envelope was on disk.
 
 ## 3. What the successor does with the adoption
 

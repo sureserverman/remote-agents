@@ -13,12 +13,17 @@ with a throwaway `TMUX_TMPDIR`.
 Verdict: adopts
 Adoption text: /executing-plans --adopt-handoff {handoff_id}
 
-Quota before: `agy usage --json`, Gemini Models / gemini-weekly remaining_fraction
-0.0041680000722408295 (0.4% left, reset 2026-12-30T20:28:14Z)
+Reap: `python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap`.
 
-Quota after: `agy usage --json`, Gemini Models / gemini-weekly remaining_fraction
-0.0041680000722408295 (0.4% left, reset 2026-12-30T20:28:14Z) — unchanged, no Gemini quota
-was spent on the OpenRouter route
+Quota before: `agy usage --json` in the owner's HOME and login, 2026-12-29 00:35Z, Gemini
+Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left, reset
+2026-12-30T20:28:14Z). This is not the 0% recorded after the 2026-12-28 turn in
+`docs/acceptance-model-defaults.md`: that 0% did not persist as 0 on the next reading,
+whose time and figure are these.
+
+Quota after: `agy usage --json` in the owner's HOME and login, 2026-12-29 01:11Z, Gemini
+Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left, reset
+2026-12-30T20:28:14Z) — unchanged; no Gemini quota was spent on the OpenRouter route
 
 ## 1. Session id in the shell, and the envelope
 
@@ -51,8 +56,9 @@ The run took 118.6 s with the low-effort OpenRouter model.
 
 ## 2. The successor's first turn, under Full access and under Ask
 
-Each fresh Antigravity successor was given a prepared ready handoff and typed the same
-line in its composer:
+Each fresh Antigravity successor was given its own prepared ready handoff (one for Full
+access, `h-f1bacbd5f50fa999b1bc`, and one for Ask, `h-fa92b6992ef1f07c9156`, prepared the
+same way as the producer run) and typed the same line in its composer:
 
 ```text
 /executing-plans --adopt-handoff h-... 
