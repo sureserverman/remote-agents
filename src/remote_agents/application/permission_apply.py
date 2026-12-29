@@ -5,10 +5,10 @@ live on a shared server takes it after launch, through `ports.thread_permissions
 records what it asked for (`PermissionBindings.state`), its pane comes up on the provider's own
 default, and this pass applies the preset once the session's thread is known.
 
-**Which thread.** The conversation the pane runs now: the id it was resumed from, the thread its
-binding names (DEC-138), or, within DEC-202's two bounds, a trusted hook conversation mark. Never an
-unbounded folder-or-time guess (DEC-128, DEC-134); the pass cannot even ask the server what is
-loaded. A mark that cannot be trusted sets nothing and records why on the session's page.
+**Which thread.** The conversation the pane itself said it shows (DEC-138), or the one it
+resumed. Never a guess by folder or time (DEC-128, DEC-134), so never one a hook's mark alone
+names; the pass cannot even ask the server what is loaded. While the pane is still to be asked
+the session waits, which is no failure; a pane that never answered is one, with its reason.
 
 **Which sessions.** Running ones that have a state row. A session with no row was launched with
 flags by an older build and runs off the shared server, so nothing is applied to it. The
@@ -57,7 +57,7 @@ from remote_agents.ports.permission_bindings import PermissionBindings, Permissi
 from remote_agents.ports.rollover_store import Rollover
 from remote_agents.ports.thread_permissions import ThreadPermissions, ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import (
-    UNTRUSTED_CONVERSATION_PREFIX,
+    CONVERSATION_REFUSALS,
     ConversationResolution,
 )
 
@@ -165,7 +165,7 @@ def permission_state_line(
                 if agent_label is not None
                 else f"not applied: {state.failure}"
             )
-        if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
+        if state.failure.startswith(CONVERSATION_REFUSALS):
             outcome += "; act in the pane"
         if launched_with is not state.requested:
             outcome = f"requested {permission_label(state.requested)}; {outcome}"
@@ -174,6 +174,9 @@ def permission_state_line(
         # Nothing is sent for it, so nothing was confirmed: "applied" read as a check that
         # never ran (close-out demo, 2026-11-14).
         outcome = refused or "nothing to apply"
+    elif state.awaiting is not None:
+        # The pane may show a conversation that was given nothing, whatever was applied before.
+        outcome = state.awaiting if refused is None else f"{refused}; {state.awaiting}"
     elif state.applied is state.requested:
         outcome = "applied" if refused is None else f"{refused}; permissions applied"
     else:
@@ -364,7 +367,7 @@ class PermissionApplyPass:
         *,
         sessions: Callable[[], Awaitable[Sequence[SessionRecord]]],
         appliers: Mapping[str, ThreadPermissions],
-        thread_of: Callable[[str, str], str | None],
+        resolve_conversation: Callable[[SessionId], Awaitable[ConversationResolution]],
         live_appliers: Mapping[str, LivePermissions] | None = None,
         unbound: Callable[[str], bool] | None = None,
         bound: Callable[..., Awaitable[bool]] | None = None,
@@ -373,21 +376,16 @@ class PermissionApplyPass:
         writable_roots: Callable[[SessionRecord], Awaitable[tuple[Path, ...]]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        resolve_conversation: (
-            Callable[[SessionId], Awaitable[ConversationResolution]] | None
-        ) = None,
         model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
         session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
     ) -> None:
         """`appliers` maps each profile that takes a preset after launch to its port.
 
-        `thread_of` names a fresh session's bound thread, given the session and its profile,
-        and `unbound` says its binding gave up; both read files, so they run off the loop.
+        `resolve_conversation` says which conversation the pane shows, and since when; after a
+        restart, one proven before `PermissionBindings.applied_at` was already given its preset.
+        `unbound` says a fresh session's binding gave up; it reads files, so it runs off the loop.
         `bound` is the binder's own wait. `notify` tells the owner about a failure that now
         stands, once, unless `told_elsewhere` says another report will name it (a rollover's).
-        `resolve_conversation` resolves the conversation the pane runs now (a trusted mark
-        within DEC-202's bounds, then the resumed id, then the binding); when it names a mark,
-        a restart recognises an already-applied mark by `PermissionBindings.applied_at`.
         `model_defaults` resolves the stored default model and effort for a profile; a fresh
         session on a `told after launch` agent gets it once, after it is bound, by this pass.
         `session_model_appliers` are the providers whose default is applied by session id over
@@ -403,7 +401,6 @@ class PermissionApplyPass:
             for profile, applier in (live_appliers or {}).items()
             if profile not in self._appliers
         }
-        self._thread_of = thread_of
         self._unbound = unbound
         self._bound = bound
         self._notify = notify
@@ -423,11 +420,10 @@ class PermissionApplyPass:
         #: reason. Cleared by a success or a new request.
         self._live_standing: dict[str, tuple[PermissionPreset, str]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        #: The thread each session was last successfully applied to in this process. A
-        #: trusted mark that names another thread is applied there even while the state row
-        #: still says the requested preset was applied.
+        #: The thread each session was last successfully applied to in this process. A pane
+        #: that shows another one now is owed the preset there, even while the state row still
+        #: says the requested preset was applied.
         self._applied_threads: dict[str, str] = {}
-        #: The present conversation resolver: trusted mark, then resumed id, then binding.
         self._resolve_conversation = resolve_conversation
         self._model_defaults = model_defaults
         self._session_model_appliers = dict(session_model_appliers or {})
@@ -550,9 +546,9 @@ class PermissionApplyPass:
             if state is None:
                 return ApplyStep.APPLIED
             if state.requested is PermissionPreset.PROVIDER_DEFAULT:
-                # Nothing is sent for this preset, but a conversation mark that cannot be
-                # trusted still leaves the session's controls unoffered; the page must say so.
-                resolution = await self._resolution(record)
+                # Nothing is sent for this preset, but a conversation that cannot be proven
+                # still leaves the session's controls unoffered; the page must say so.
+                resolution = await self._resolve_conversation(record.session_id)
                 if resolution.refusal is not None:
                     if state.failure != resolution.refusal:
                         if not await self._bindings.mark_failed(
@@ -565,6 +561,8 @@ class PermissionApplyPass:
                     return ApplyStep.OVER
                 resolved = await self._owed_model_default(record, state)
                 if resolved is not None:
+                    if resolution.pending is not None:
+                        return ApplyStep.WAITING
                     thread = resolution.thread
                     if thread is None:
                         if self._unbound is None or not await asyncio.to_thread(self._unbound, key):
@@ -576,45 +574,40 @@ class PermissionApplyPass:
                 return ApplyStep.APPLIED
             identity = await self._identity(applier)
             roots = await self._roots(record)
-            resolution = await self._resolution(record)
+            resolution = await self._resolve_conversation(record.session_id)
             if resolution.refusal is not None:
                 return await self._fail(record.session_id, state, resolution.refusal, identity)
+            if resolution.pending is not None:
+                return ApplyStep.WAITING
             thread = resolution.thread
             if state.failure is None:
                 self._failed_under.pop(key, None)
                 remembered = self._applied_threads.get(key)
-                if resolution.from_mark and remembered is None and thread is not None:
-                    # After a service restart the in-process memory is gone. A mark written
-                    # before the last confirmed apply is the thread it covered; a newer one is
-                    # a `/new` or `/resume` that needs the preset again.
-                    recorded_at = await self._applied_at(record.session_id)
-                    if (
-                        recorded_at is not None
-                        and resolution.marked_at is not None
-                        and resolution.marked_at < recorded_at
-                    ):
-                        remembered = thread
-                        self._applied_threads[key] = thread
+                if remembered is None and thread is not None and state.applied is not None:
+                    # After a service restart the in-process memory is gone. A conversation the
+                    # pane has shown since before the last confirmed apply is the one it covered;
+                    # a newer one is a `/new` or `/resume` that needs the preset again.
+                    covered = resolution.proven_at is None
+                    if not covered:
+                        recorded_at = await self._bindings.applied_at(record.session_id)
+                        covered = recorded_at is not None and resolution.proven_at < recorded_at
+                    if covered:
+                        remembered = self._applied_threads[key] = thread
                 if (
                     state.applied is state.requested
                     and identity in (None, state.daemon)
                     and roots == self._granted.get(key, ())
-                    and (
-                        not resolution.from_mark
-                        or (remembered is not None and remembered == thread)
-                    )
+                    and remembered == thread
                 ):
                     self._attempts.pop(key, None)
-                    if resolution.from_mark and thread is not None:
-                        self._applied_threads[key] = thread
                     resolved = await self._owed_model_default(record, state)
                     if resolved is not None and thread is not None:
                         return await self._apply_thread_model(
                             record, state, applier, thread, resolved
                         )
                     return ApplyStep.APPLIED
-            elif state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
-                # A refusal is re-checked each pass: once its bounds hold again, apply afresh.
+            elif state.failure.startswith(CONVERSATION_REFUSALS):
+                # A refusal is re-checked each pass: once the pane has answered, apply afresh.
                 self._failed_under.pop(key, None)
                 self._applied_threads.pop(key, None)
             elif key not in self._failed_under:
@@ -685,26 +678,6 @@ class PermissionApplyPass:
             if attempt.failures < _TRIES:
                 return ApplyStep.WAITING
             return await self._fail(record.session_id, state, reason, identity)
-
-    async def _applied_at(self, session_id: SessionId) -> datetime | None:
-        lookup = getattr(self._bindings, "applied_at", None)
-        if lookup is None:
-            return None
-        try:
-            return await lookup(session_id)
-        except Exception:
-            _LOG.exception("the last apply time of %s could not be read", session_id)
-            return None
-
-    async def _resolution(self, record: SessionRecord) -> ConversationResolution:
-        if self._resolve_conversation is not None:
-            return await self._resolve_conversation(record.session_id)
-        thread = record.resume_source_id
-        if thread is None:
-            thread = await asyncio.to_thread(
-                self._thread_of, str(record.session_id), str(record.profile_id)
-            )
-        return ConversationResolution(thread=thread)
 
     async def _roots(self, record: SessionRecord) -> tuple[Path, ...]:
         """The session's grant, or none. A read that fails grants nothing: the narrower policy,

@@ -8,9 +8,9 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from remote_agents.domain.models import ProfileId, SessionId, SessionState
+from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.permission_bindings import PermissionBindings
+from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.permission_setting import PermissionSettingPort
 from remote_agents.ports.session_store import SessionStore
 
@@ -240,12 +240,18 @@ class SessionPermissions:
         bindings: PermissionBindings,
         sessions: SessionStore,
         *,
+        awaited: Callable[[SessionId], Awaitable[str | None]] | None = None,
+        conversation_profiles: Collection[ProfileId] = (),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """`awaited` says what a session's conversation still waits for, asked only for the
+        `conversation_profiles`: the agents whose permissions belong to a conversation."""
         self.settings = settings
         self.bindings = bindings
         self._sessions = sessions
+        self._awaited = awaited
+        self._conversation_profiles = frozenset(conversation_profiles)
         self._sleep = sleep
         self._clock = clock
 
@@ -297,6 +303,19 @@ class SessionPermissions:
             raise ValueError("permission preset is unavailable for this provider")
         return preset
 
+    async def state(self, session_id: SessionId) -> PermissionState | None:
+        """The stored state, with what its conversation waits for now."""
+        state = await self.bindings.state(session_id)
+        if state is None:
+            return None
+        record = await self._sessions.get(session_id)
+        return replace(state, awaiting=None if record is None else await self._waits_for(record))
+
+    async def _waits_for(self, record: SessionRecord) -> str | None:
+        if self._awaited is None or record.profile_id not in self._conversation_profiles:
+            return None
+        return await self._awaited(record.session_id)
+
     async def refusal(self, session_id: SessionId) -> str | None:
         """Why no mode can be picked for this session at all, or None when a pick may change it.
 
@@ -337,7 +356,7 @@ class SessionPermissions:
             # failed change could not be undone. A session-addressed agent reads its pane or
             # sets its session rules and may move from its own configuration to a live choice.
             return "uses the agent's own configuration; relaunch with a mode to change it live"
-        return None
+        return await self._waits_for(record)
 
     async def change(self, session_id: SessionId, preset: PermissionPreset) -> PermissionChange:
         """Change a running session's preset: ask for it, and wait for the service's pass.

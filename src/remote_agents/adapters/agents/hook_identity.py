@@ -11,29 +11,34 @@ So for such a provider the service writes a **roster** of its live managed sessi
 hook names its session from what the payload says instead: the provider's own thread id and the
 folder the turn runs in. The rule, in order:
 
-1. a thread id equal to a session's `resume_source_id` is that session's, folder or not -- a
-   resumed conversation began before its session did, so only the exact id can claim it;
-2. otherwise, among the sessions working in the payload's folder whose `created_at` is no later
+1. a thread the pane of a live session has said it shows (`thread_binding`) is that session's;
+   one that no pane shows is nobody's, and a sub-agent's is its parent's;
+2. otherwise a thread id equal to a session's `resume_source_id` is that session's, folder or not
+   -- a resumed conversation began before its session did, so only the exact id can claim it --
+   until its pane has said it shows another;
+3. otherwise, among the sessions working in the payload's folder whose `created_at` is no later
    than the thread's own creation time, the latest -- a session's thread is minted at its launch,
    after its record, so of the sessions sharing a folder it is the newest one older than it;
-3. otherwise, when exactly one session works in that folder, that one -- a thread the time rule
+4. otherwise, when exactly one session works in that folder, that one -- a thread the time rule
    cannot place (an older thread reopened inside the pane, an id with no time in it) still has
    only one session it can belong to;
-4. otherwise nobody's, and the hook writes nothing.
+5. otherwise nobody's, and the hook writes nothing.
 
 The thread's creation time is read from the id itself: Codex mints version-7 UUIDs (RFC 9562),
 whose first 48 bits are the Unix time in milliseconds. An id of any other shape has no time.
 
-**What this cannot tell apart, and so gets wrong rather than silent.** Nothing in a payload ties
-a thread to the pane that opened it, so the folder and the time are evidence, not proof:
+**What rules 3 and 4 cannot tell apart.** Nothing in a payload ties a thread to the pane that
+opened it, so the folder and the time are evidence, not proof. Until the service has asked the
+panes (`application.thread_rebinding`), a few seconds after a thread appears or as long as a pane
+is busy:
 
 - a Codex the owner starts by hand in a folder where a managed Codex session is live shares the
-  daemon, and its threads are filed under that session -- where the environment rule filed
-  them under whichever pane started the daemon, this files them somewhere plausible;
+  daemon, and its threads are filed under that session;
 - with two managed sessions in one folder, a thread the older one opens after the newer one
   started (a `/new`, a reviewer or subagent thread) is filed under the newer one, and one the
-  time rule cannot place is filed under neither;
-- a subagent thread is filed under its parent's session, as the environment rule did.
+  time rule cannot place is filed under neither.
+
+So a mark filed here says only that a pane may have moved. No control addresses one.
 
 Each is narrower than what it replaced: every Codex event on the host filed under whichever pane
 happened to start the daemon (DEC-126 records the trade).
@@ -149,6 +154,58 @@ def _resolve_conversation(
     return exact[0].session_id if len(exact) == 1 else None
 
 
+@dataclass(frozen=True, slots=True)
+class _Said:
+    """What the binding store knows of a thread: its live session, its parent, or neither, for
+    one that no pane shows."""
+
+    session_id: str | None = None
+    parent: str | None = None
+
+
+def _said_by_a_pane(
+    thread_id: str, entries: tuple[RosterEntry, ...], activity_directory: Path | None
+) -> _Said | None:
+    """None when nothing is known, or the store cannot be trusted: a hook then places by folder."""
+    if activity_directory is None:
+        return None
+    from remote_agents.adapters.agents.thread_binding import UntrustedBinding, aside, bound_session
+    from remote_agents.ports.thread_binding import FOREIGN
+
+    live = {entry.session_id for entry in entries}
+    try:
+        owner = bound_session(activity_directory, thread_id)
+        if owner in live:
+            return _Said(session_id=owner)
+        why = aside(activity_directory, thread_id)
+        if why is None:
+            return None
+        if why == FOREIGN:
+            return _Said()
+        owner = bound_session(activity_directory, why)
+        return _Said(session_id=owner if owner in live else None, parent=why)
+    except (OSError, UntrustedBinding):
+        return None
+
+
+def _resumed(
+    thread_id: str, entries: tuple[RosterEntry, ...], activity_directory: Path | None
+) -> list[RosterEntry]:
+    """The sessions launched on this conversation whose pane has not said it shows another."""
+    found = [entry for entry in entries if entry.resume_source_id == thread_id]
+    if not found or activity_directory is None:
+        return found
+    from remote_agents.adapters.agents.thread_binding import FileThreadBindings
+
+    bindings = FileThreadBindings(activity_directory)
+    proven = {entry.session_id: bindings.proven(entry.session_id) for entry in found}
+    return [
+        entry
+        for entry in found
+        if (said := proven[entry.session_id]) is None or said.thread == thread_id
+    ]
+
+
 def resolve(
     thread_id: object,
     cwd: object,
@@ -160,14 +217,15 @@ def resolve(
 ) -> str | None:
     """Resolve hook evidence, or an exact binding when a tool shell can change folders.
 
-    Hooks retain the folder/time bootstrap. A handoff must instead name exactly one live roster
-    entry, by its recorded resume id or by a thread that launch bound (`thread_binding`). Two
-    entries claiming the thread refuse. A binding to a session off the roster claims nothing, so
-    a later session can resume that thread. An untrusted binding store refuses every thread, a
-    resumed one too: nothing it holds can be ruled out as a second claim. Current marks can
-    invalidate a binding, but cannot establish one: their own hook attribution uses the same
-    folder/time heuristic. Fresh conversations without a binding refuse, including their first
-    cross-repo call. A report of the destination is never identity evidence.
+    A hook takes what a pane has said, then the folder/time bootstrap. A handoff must instead
+    name exactly one live roster entry, by its recorded resume id or by a thread its pane named
+    (`thread_binding`). Two entries claiming the thread refuse. A binding to a session off the
+    roster claims nothing, so a later session can resume that thread. An untrusted binding store
+    refuses every thread, a resumed one too: nothing it holds can be ruled out as a second claim.
+    A mark or a running turn that the pane has not answered for (`speaks_against`) can invalidate
+    a binding, but cannot establish one: their own hook attribution uses the same folder/time
+    heuristic. Fresh conversations without a binding refuse, including their first cross-repo
+    call. A report of the destination is never identity evidence.
 
     `conversation_only` refuses every fallback and requires an exact current conversation
     owner, for v2 payload events and their tool shells across adoption.
@@ -178,7 +236,11 @@ def resolve(
     if conversation_only:
         return _resolve_conversation(thread_id, entries, activity_directory)
     if require_exact:
-        from remote_agents.adapters.agents.thread_binding import UntrustedBinding, bound_session
+        from remote_agents.adapters.agents.thread_binding import (
+            UntrustedBinding,
+            bound_session,
+            speaks_against,
+        )
         from remote_agents.adapters.agents.turn_markers import (
             FileConversationMarks,
             FileTurnMarkers,
@@ -191,7 +253,7 @@ def resolve(
             )
         except UntrustedBinding:
             return None
-        claimants = {entry.session_id for entry in entries if entry.resume_source_id == thread_id}
+        claimants = {entry.session_id for entry in _resumed(thread_id, entries, activity_directory)}
         if any(entry.session_id == bound for entry in entries):
             claimants.add(bound)
         if len(claimants) != 1:
@@ -200,22 +262,33 @@ def resolve(
         turns = None if activity_directory is None else FileTurnMarkers(activity_directory)
         marks = None if activity_directory is None else FileConversationMarks(activity_directory)
         try:
-            current = None if marks is None else marks.latest_strict(session_id)
+            current = None if marks is None else marks.latest_strict_entry(session_id)
         except UntrustedMark:
             # A mark that cannot be read is not "no mark": it might name another thread.
             return None
         owner = None if turns is None else turns.owner(session_id)
         # Marks are vetoes only; they cannot select one of two recorded owners. An ended
         # turn's retained conversation can still agree with the persisted launch binding.
-        if current not in (None, thread_id) or owner not in (None, thread_id):
+        try:
+            for named, written_at in (current or (None, None), (owner, None)):
+                if named is not None and speaks_against(
+                    activity_directory, session_id, thread_id, named, written_at
+                ):
+                    return None
+        except (OSError, UntrustedBinding):
             return None
         return session_id
     conversations = [entry for entry in entries if entry.conversation_id == thread_id]
     if conversations:
         return _resolve_conversation(thread_id, entries, activity_directory)
-    resumed = [entry.session_id for entry in entries if entry.resume_source_id == thread_id]
+    said = _said_by_a_pane(thread_id, entries, activity_directory)
+    if said is not None and said.session_id is not None:
+        return said.session_id
+    resumed = _resumed(thread_id, entries, activity_directory)
     if resumed:
-        return resumed[0] if len(resumed) == 1 else None
+        return resumed[0].session_id if len(resumed) == 1 else None
+    if said is not None:
+        return None if said.parent is None else resolve(said.parent, cwd, entries)
     # Absolute only: `realpath` would resolve a relative folder against the hook's own.
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
         return None

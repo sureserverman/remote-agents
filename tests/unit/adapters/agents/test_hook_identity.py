@@ -358,16 +358,44 @@ def test_a_new_conversation_cannot_reuse_the_original_resume_binding(tmp_path):
     )
 
 
-def test_a_binding_changes_nothing_on_the_hook_path(tmp_path):
-    """Only a handoff reads bindings. A hook keeps the folder-and-time rule it has (DEC-126)."""
-    from remote_agents.adapters.agents.thread_binding import consume_nonce, mint_nonce
-
-    bound = "b" * 32
-    assert consume_nonce(tmp_path, bound, mint_nonce(tmp_path, bound), _DRILL_THREAD) is None
-    roster = (
-        _entry("here", tmp_path, datetime(2026, 1, 1, tzinfo=UTC)),
-        _entry(bound, tmp_path / "elsewhere", datetime(2026, 1, 1, tzinfo=UTC)),
+def test_a_hook_follows_what_a_pane_has_said_before_the_folder(tmp_path):
+    from remote_agents.adapters.agents.thread_binding import (
+        consume_nonce,
+        mint_nonce,
+        set_aside,
     )
+
+    bound, moved = "b" * 32, "c" * 32
+    began = datetime(2026, 1, 1, tzinfo=UTC)
+    roster = (
+        _entry("here", tmp_path, began),
+        _entry(bound, tmp_path / "elsewhere", began),
+        _entry(moved, tmp_path / "elsewhere", began, _INCIDENT_THREAD),
+    )
+
+    def hook(thread: str, entries=roster) -> str | None:
+        return resolve(thread, str(tmp_path), entries, activity_directory=tmp_path)
+
+    assert hook(_DRILL_THREAD) == "here", "nobody has said, so the folder decides"
+    assert consume_nonce(tmp_path, bound, mint_nonce(tmp_path, bound), _DRILL_THREAD) is None
+    assert hook(_DRILL_THREAD) == bound
+    assert hook(_DRILL_THREAD, roster[:1]) == "here", "a binding of no live session claims nothing"
+
+    child, by_hand = _thread_at(began), _thread_at(began + timedelta(seconds=1))
+    set_aside(tmp_path, child, _DRILL_THREAD)
+    set_aside(tmp_path, by_hand)
+    assert hook(child) == bound, "a sub-agent's thread is its parent's session's"
+    assert hook(by_hand) is None
+
+    assert hook(_INCIDENT_THREAD) == moved
+    nonce = mint_nonce(tmp_path, moved)
+    assert consume_nonce(tmp_path, moved, nonce, _thread_at(began + timedelta(seconds=2))) is None
+    assert hook(_INCIDENT_THREAD) == "here", "its pane has said it shows another"
+
+
+def test_a_store_that_cannot_be_trusted_leaves_a_hook_the_folder(tmp_path):
+    (tmp_path / "thread-binding").symlink_to(tmp_path / "elsewhere")
+    roster = (_entry("here", tmp_path, datetime(2026, 1, 1, tzinfo=UTC)),)
     assert resolve(_DRILL_THREAD, str(tmp_path), roster, activity_directory=tmp_path) == "here"
 
 

@@ -47,8 +47,6 @@ from remote_agents.adapters.agents.registry import (
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
-    UntrustedBinding,
-    thread_of,
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -1331,7 +1329,6 @@ def build_permission_apply_pass(
     connection,
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
-    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
     live_appliers: Mapping[str, LivePermissions] | None = None,
     model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
     session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
@@ -1339,41 +1336,11 @@ def build_permission_apply_pass(
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
 
-    hooks = profiles_bound_by_thread(descriptors)
-
     async def sessions_seen() -> Sequence[SessionRecord]:
         return await store.list(LIVE_STATES)
 
-    def bound_thread(session_id: str, profile_id: str) -> str | None:
-        # Only a thread the binder itself would call bound (DEC-138): the file alone is not
-        # that answer, since the session's own mark can still veto it.
-        hook = hooks.get(profile_id)
-        if hook is None:
-            return None
-        try:
-            thread = thread_of(activity_directory, session_id)
-            # Read on both sides of the check, so the thread returned is the one it vetted:
-            # a second try at the binding forgets the first thread.
-            if thread is None or not bindings.names(session_id, hook):
-                return None
-            return thread if thread_of(activity_directory, session_id) == thread else None
-        except (OSError, UntrustedBinding):
-            return None
-
     def gave_up(session_id: str) -> bool:
         return bindings.state(session_id) in (PendingBinding.GAVE_UP, PendingBinding.UNTRUSTED)
-
-    resolve_conversation = None
-    if folder_for is not None:
-
-        async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
-            if record is None:
-                return None
-            return await asyncio.to_thread(bound_thread, str(session_id), str(record.profile_id))
-
-        resolve_conversation = build_conversation_resolution(
-            store, folder_for, activity_directory, binding=bound
-        )
 
     return PermissionApplyPass(
         SQLitePermissionBindings(connection),
@@ -1384,7 +1351,6 @@ def build_permission_apply_pass(
             if descriptor.thread_permissions is not None
         },
         live_appliers=live_appliers,
-        thread_of=bound_thread,
         unbound=gave_up,
         bound=None if binder is None else binder.wait_bound,
         notify=notify,
@@ -1392,7 +1358,7 @@ def build_permission_apply_pass(
         told_elsewhere=reported_by_its_rollover(SQLiteRolloverStore(connection)),
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
-        resolve_conversation=resolve_conversation,
+        resolve_conversation=build_conversation_resolution(store, activity_directory),
         model_defaults=model_defaults,
         session_model_appliers=session_model_appliers,
     )
@@ -2368,7 +2334,6 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
-        folder_for=session_folders.folder_for,
         live_appliers=(
             {}
             if backend.permission_presets is None

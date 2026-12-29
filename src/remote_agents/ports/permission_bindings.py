@@ -25,6 +25,9 @@ class PermissionState:
     model_failure: str | None = None
     """Why the default model was refused. It says nothing about the permissions, and stays
     through every later permission change: the session still runs on the agent's own model."""
+    awaiting: str | None = None
+    """What the session's conversation waits for before anything is applied to it. Read afresh for
+    a page, never stored."""
 
 
 class PermissionBindings(Protocol):

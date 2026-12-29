@@ -298,7 +298,12 @@ def spool_agent_event(
                 ) and fields.get("session_id") is not None:
                     # Codex-style payload thread: keep the existing folder/time bootstrap. The
                     # folder is compared inside `resolve` and goes no further (DEC-013 clause 2).
-                    session_id = resolve(fields.get("session_id"), fields.get("cwd"), roster)
+                    session_id = resolve(
+                        fields.get("session_id"),
+                        fields.get("cwd"),
+                        roster,
+                        activity_directory=activity_directory,
+                    )
                     if session_id is not None:
                         exact = _thread_is_the_sessions_own(
                             activity_directory, roster, fields.get("session_id"), session_id
