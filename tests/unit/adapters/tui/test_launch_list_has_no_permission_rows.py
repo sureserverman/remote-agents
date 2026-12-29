@@ -1,7 +1,7 @@
 """The console's agent list is agents, a schedule and Back: permissions are chosen in Settings.
 
 The owner chose "Settings default only" for the console (2026-12-29). A launch starts with the
-default stored for its agent, read when the agent is chosen, since the list says nothing of it.
+default stored for its agent, read when the launch starts, since the list says nothing of it.
 """
 
 from __future__ import annotations

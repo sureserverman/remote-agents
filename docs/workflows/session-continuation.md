@@ -20,7 +20,7 @@ qualification remains an independent final gate.
      `PermissionSettings.set` → `ConfigPermissionSetting` → the atomic config writer,
      serialized with cooperating writers; re-read the result. A refused save reports failure.
   3. A launch on the bot offers an optional picker without a new required confirmation step. A
-     launch on the terminal takes the default as it is when the agent is chosen. A project's
+     launch on the terminal takes the default as it is when the launch starts. A project's
      history offers none: a resume takes the current default (WF-CONT-002).
      Cancel leaves the flow unchanged; an explicit choice overrides only the next new process
      of the agent it was picked for, and never reaches another agent. Each agent keeps its own pick.

@@ -258,7 +258,7 @@ async def _tui(backend: Backend) -> Drawn:
 
 def _choice(labels: tuple[str, ...]) -> tuple[str, ...]:
     """The rows by what they are for: `Grok` and `grok` are one agent, `⏰ Schedule` and
-    `Schedule a session` one row, and the permission in force is told by both."""
+    `Schedule a session` one row, and a permission row is read without its separator."""
     kinds = []
     for label in labels:
         word = label.casefold().removeprefix("⏰ ")
@@ -295,21 +295,25 @@ async def test_the_same_rows_in_the_same_order_to_the_last_one(surface: str, dra
 
 
 @pytest.mark.parametrize("surface,draw", SURFACES)
-async def test_new_session_offers_the_same_agents_and_the_same_rows_beside_them(
+async def test_new_session_offers_the_same_agents_and_only_the_bot_offers_a_permission(
     surface: str, draw: Draw
 ) -> None:
+    """The one row that differs is the owner's choice (DEC-212, against DEC-033)."""
     drawn = await draw(_backend())
 
+    picks = (
+        "claude launch permissions ask me",
+        "codex launch permissions ask me",
+        "grok launch permissions ask me",
+        "antigravity launch permissions ask me",
+    )
     assert drawn.choice == (
         "claude",
         "codex",
         "grok",
         "pi",
         "antigravity",
-        "claude launch permissions ask me",
-        "codex launch permissions ask me",
-        "grok launch permissions ask me",
-        "antigravity launch permissions ask me",
+        *(picks if draw is _telegram else ()),
         "schedule",
     ), surface
 
