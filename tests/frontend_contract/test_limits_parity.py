@@ -15,7 +15,7 @@ under it -- so a fact one agent shows cannot stand in for the same fact missing 
 
 **The summaries carry `summary_window`.** The terminal's compact layout (R14) and the bot's
 Sessions block (R16) are one line per agent, in row order, each with the same window's figures
-and pace only when that window is the row's `pace_cell`.
+and that window's own pace.
 
 **No reading is not zero.** Neither surface draws a bar for a window an agent did not publish,
 or for an agent with no reading (DEC-100 as amended by the redesign).
@@ -61,7 +61,6 @@ from remote_agents.application.session_views import (
     countdown,
     is_pooled,
     limit_rows,
-    pace_cell,
     percent_gauge,
     summary_window,
 )
@@ -841,11 +840,12 @@ def test_limits_parity_every_view_keeps_the_rows_in_the_one_order(scenario: str)
         assert [_owner(line, names) for line in lines] == names, lines
 
 
-def test_limits_parity_the_nearer_window_is_in_the_resting_pane_and_on_the_phone() -> None:
+def test_limits_parity_the_month_is_in_the_resting_pane_and_on_the_phone() -> None:
     rows = _one_of_each()
-    drawn = {line.account: line.content.plain for line in limit_rows_lines(rows, 73)}
+    drawn = [line.content.plain for line in limit_rows_lines(rows, 73)]
+    codex = next(at for at, line in enumerate(drawn) if line.startswith("codex"))
 
-    assert re.search(r"  mo [█┃░]{4,} 71% \d+d$", drawn["codex"].rstrip()), drawn
+    assert re.fullmatch(r"  month +[█┃░]{28,}  71%  \d+d  ▲ \d+ over", drawn[codex + 1]), drawn
     assert re.search(r"(?m)^mo +█+░+ +71%", _telegram_groups(rows)["codex"])
 
 
@@ -898,10 +898,9 @@ def test_each_summary_line_carries_its_summary_window(scenario: str, surface: st
         if row.stale_for is not None:
             assert f"as of {row.stale_for}" in line and percent_gauge(shown.percent) not in line
             continue
-        paced = pace_cell(row)
         if shown.percent >= 100:
             assert "■" in line, line
-        elif paced is shown:
+        elif shown.pace_delta is not None:
             delta = shown.pace_delta
             mark = "=" if delta == 0 else f"{'▲' if delta > 0 else '▼'}{abs(delta)}"
             assert line.rstrip().endswith(mark), (row.account, line)

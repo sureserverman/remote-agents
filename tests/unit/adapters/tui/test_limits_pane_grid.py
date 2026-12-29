@@ -291,11 +291,13 @@ def test_rows_with_different_window_counts_still_agree_on_window_zero() -> None:
     _header, lines = _grid(rows)
     per_row = [_gauge_spans(line) for line in lines]
     # The one-window row draws its 5h and leaves the week it did not publish as a dotted track
-    # (R8). The third window has no column: its bar is in the slot, after both.
-    assert [len(spans) for spans in per_row] == [1, 3], lines
+    # (R8). The third window has no column: its bar is on a line of its own, under the row.
+    assert [len(spans) for spans in per_row] == [1, 2, 1], lines
 
     assert len({spans[0][0] for spans in per_row}) == 1, "window 0 misaligned:\n" + "\n".join(lines)
-    assert len({_percent_ends(line)[0] for line in lines}) == 1, "\n".join(lines)
+    # Its own line's one figure ends under the week's, the column its bar runs on to.
+    solo, trio, day = map(_percent_ends, lines)
+    assert solo[0] == trio[0] and day == trio[1:], "\n".join(lines)
 
 
 def test_one_long_profile_id_does_not_cost_every_row_its_gauge() -> None:
@@ -1040,7 +1042,7 @@ def test_the_legend_the_border_used_to_carry_is_one_sentence_for_f1() -> None:
     )
 
 
-# --- a window no column holds is a gauge in the slot ---------------------------------------
+# --- a window no column holds has a line of its own ----------------------------------------
 
 
 def _with_month(percent: int, *, left: str | None = "12d", stale: str | None = None) -> LimitRow:
@@ -1049,31 +1051,69 @@ def _with_month(percent: int, *, left: str | None = "12d", stale: str | None = N
     return LimitRow("opencode-go", windows, "OpenCode Go API", stale, name="opencode go")
 
 
-def test_a_month_is_a_gauge_in_the_slot_on_every_fresh_reading() -> None:
-    """Below its limit or not, nearer it than the other windows or not: red if it is shown only
-    when it is the one to watch."""
-    assert re.fullmatch(r"mo █+┃?█*░* 70% 12d", _slot(_with_month(70)))
-    assert re.fullmatch(r"mo ░+┃░+ 0% 12d", _slot(_with_month(0)))
-    assert re.fullmatch(r"mo █+┃█+ full 12d", _slot(_with_month(100)))
-    assert re.fullmatch(r"mo [█┃░]+ 70%", _slot(_with_month(70, left=None)))
+@pytest.mark.parametrize("width", [WIDE, 69, 60])
+@pytest.mark.parametrize("percent", [0, 7, 70, 100])
+def test_a_month_stands_on_the_weeks_own_edges(width: int, percent: int) -> None:
+    """Below its limit or not, nearer it than the other windows or not. Red if any edge of the
+    month's line is a cell off the table's: the bar's two ends, the figure's, the countdown's
+    and the slot's."""
+    row = _with_month(percent)
+    header, account, month = [line.plain for line in limit_rows_content((row,), width)]
+    (five, week), (bar,) = (
+        [match.span() for match in re.finditer(r"[█░┃]+", line)] for line in (account, month)
+    )
+
+    assert month.startswith("  month ")
+    assert bar == (five[0], week[1])
+    figure = "full" if percent == 100 else f"{percent}%"
+    assert month[week[1] :].split()[:2] == [figure, "12d"]
+    assert month.index(figure) + len(figure) == account.index("41%") + 3
+    assert month.index("12d") + 3 == header.rindex("↻") + 1
+    slot = header.index("vs pace")
+    said = {0: "▼ 61 under", 7: "▼ 54 under", 70: "▲ 9 over", 100: "■ at limit"}[percent]
+    assert month[slot:] == said and account[slot:] == "▲ 11 over"
 
 
-def test_a_stale_month_is_dated_and_draws_no_gauge() -> None:
-    row = _with_month(70, stale="3h")
-    assert _slot(row) == "as of 3h"
-    assert "┃" not in limit_rows_content((row,), WIDE)[-1].plain
+def test_a_month_takes_no_cell_from_any_other_line() -> None:
+    """Red if the bars or a name beside it are cut to make room for the month, as its gauge in
+    the slot halved every week bar."""
+    other = LimitRow("claude", _with_month(70).windows[:2], None, None)
+    with_month = limit_rows_content((other, _with_month(70)), WIDE)
+    without = limit_rows_content((other, replace(_with_month(70), windows=other.windows)), WIDE)
+
+    assert [line.plain for line in with_month[:3]] == [line.plain for line in without]
 
 
-def test_the_month_gauge_takes_its_colours_from_its_own_figures() -> None:
+def test_a_stale_month_keeps_its_bar_and_is_dated_by_its_row() -> None:
+    _header, account, month = limit_rows_content((_with_month(70, stale="3h"),), WIDE)
+
+    assert account.plain.endswith("as of 3h")
+    assert month.plain.rstrip().endswith("70%") and "┃" not in month.plain
+    assert _style_at(month, month.plain.index("█")) == "$text-muted"
+
+
+def test_the_month_takes_its_colours_from_its_own_figures() -> None:
     line = limit_rows_content((_with_month(90),), WIDE)[-1]
-    slot = line.plain.index("mo ")
-    fills = {
-        str(span.style)
-        for span in line.spans
-        if span.start >= slot and "█" in line.plain[span.start : span.end]
-    }
+    fills = {str(span.style) for span in line.spans if "█" in line.plain[span.start : span.end]}
     assert fills == {"$error"}
-    assert _style_at(line, line.plain.index("┃", slot)) == "$text"
+    assert _style_at(line, line.plain.index("┃")) == "$text"
+    assert _style_at(line, line.plain.index("▲")) == "$error"
+
+
+def test_an_opened_month_says_the_day_and_an_even_share_and_a_spent_one_no_share() -> None:
+    *windows, month = _with_month(70).windows
+    dated = replace(month, resets_on="7 Jan", spare_a_day=2.5)
+    spent = replace(month, percent=100, resets_on="7 Jan")
+
+    def opened(window: LimitWindow) -> str:
+        row = replace(_with_month(70), windows=(*windows, window))
+        return "\n".join(
+            line.plain for line in limit_rows_content((row,), 120, expanded=row.account)
+        )
+
+    assert "resets in 12d, on 7 Jan" in opened(dated)
+    assert "left    30% for 12d · 2.5% a day spends it evenly" in opened(dated)
+    assert "resets in 12d, on 7 Jan" in opened(spent) and "a day" not in opened(spent)
 
 
 # --- Cursor's pools in the fixed columns (the owner's layout, 2026-10-01) -----------------

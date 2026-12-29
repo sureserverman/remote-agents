@@ -28,7 +28,7 @@ from remote_agents.composition.limits_source import (
     limits_switch_from_config,
 )
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote
+from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, LimitsNote, UsageWindow
 from remote_agents.ports.limit_account import (
     AccountDescriptor,
     AccountId,
@@ -141,8 +141,10 @@ def rollover_limits(
 
     An agent's plan is under its own profile, and a provider account under each agent whose store
     holds its key. Which model a session runs is not asked, so a spent account holds a rollover
-    of any session of that agent, as it did while it was a value of that agent's switch. For the
-    rollover's hold alone: stops and lifts read the agents' plans (DEC-118).
+    of any session of that agent, as it did while it was a value of that agent's switch. A
+    provider account's `month` is left out for that reason: spent, it would hold the sessions
+    that run another provider's model for weeks. For the rollover's hold alone: stops and lifts
+    read the agents' plans (DEC-118).
     """
     agents = tuple(agents)
     entries = {account.id: account.entry_names for account in registry.account_descriptors()}
@@ -156,18 +158,23 @@ def rollover_limits(
             if agent.key_store is not None and agent.key_store.read(entries[account]) is not None
         ]
 
+    def holding(reading: AccountLimits) -> tuple[UsageWindow, ...]:
+        if reading.account not in entries:
+            return reading.windows
+        return tuple(window for window in reading.windows if window.label != "month")
+
     def by_agent(readings: tuple[AccountLimits, ...]) -> tuple[AgentLimits, ...]:
         return tuple(
             AgentLimits(
                 profile,
-                reading.windows,
+                windows,
                 observed_at=reading.observed_at,
                 absence=reading.absence,
                 stale_source=reading.stale_source,
                 live=reading.live,
             )
             for reading in readings
-            if reading.windows
+            if (windows := holding(reading))
             for profile in spent_by(reading.account)
         )
 

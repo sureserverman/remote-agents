@@ -45,7 +45,6 @@ from remote_agents.application.session_views import (
     Lineage,
     RolloverMark,
     StateGroup,
-    column_cells,
     context_gauge,
     dollars,
     expiry_label,
@@ -55,6 +54,7 @@ from remote_agents.application.session_views import (
     limit_rows,
     listed_in_sessions,
     listed_sessions,
+    long_windows,
     only_listed,
     pace_cell,
     percent_gauge,
@@ -1405,35 +1405,58 @@ def test_a_reading_of_no_declared_account_has_no_row() -> None:
 
 
 @pytest.mark.parametrize(
-    ("profile", "windows", "nearer"),
+    ("profile", "windows", "long"),
     [
-        ("claude", (("5h", 34.0), ("week", 48.0), ("month", 71.0)), "month"),
-        ("claude", (("month", 71.0), ("5h", 34.0), ("week", 48.0)), "month"),
-        ("claude", (("5h", 34.0), ("week", 71.0), ("month", 48.0)), None),
-        ("claude", (("5h", 34.0), ("week", 71.0), ("month", 71.4)), None),
-        ("claude", (("5h", 3.0), ("day", 60.0), ("month", 71.0)), "month"),
-        ("claude", (("month", 0.0),), "month"),
-        ("claude", (("5h", 34.0), ("week", 48.0)), None),
-        ("claude", (), None),
-        ("cursor-agent", (("free today", 31.0), ("tokens", 12.0), ("month", 71.0)), "month"),
-        ("cursor-agent", (("free today", 71.0), ("tokens", 12.0), ("month", 31.0)), None),
+        ("claude", (("5h", 34.0), ("week", 48.0), ("month", 71.0)), ["month"]),
+        ("claude", (("month", 71.0), ("5h", 34.0), ("week", 48.0)), ["month"]),
+        ("claude", (("5h", 34.0), ("week", 71.0), ("month", 48.0)), ["month"]),
+        ("claude", (("5h", 3.0), ("day", 60.0), ("month", 71.0)), ["day", "month"]),
+        ("claude", (("month", 0.0),), ["month"]),
+        ("claude", (("5h", 34.0), ("week", 48.0)), []),
+        ("claude", (), []),
+        ("cursor-agent", (("free today", 31.0), ("tokens", 12.0), ("month", 71.0)), ["month"]),
     ],
 )
-def test_a_row_names_the_undrawn_window_nearest_its_limit(profile, windows, nearer) -> None:
-    """The columns hold two windows; a third is named only when it is the one to watch."""
+def test_the_long_windows_are_those_no_column_holds_whatever_their_figures(
+    profile, windows, long
+) -> None:
+    """Red if a month is left out because another window is nearer its limit."""
     (row,) = agent_rows((_account(profile, *(UsageWindow(*window) for window in windows)),))
 
-    assert (row.nearer.label if row.nearer else None) == nearer
+    assert [window.label for window in long_windows(row)] == long
     assert [window.label for window in row.windows] == [label for label, _percent in windows]
-    if row.nearer is not None:
-        assert row.nearer not in column_cells(row.layout, row.windows)
 
 
-def test_a_third_pool_nearer_its_limit_is_named_for_its_pool() -> None:
+def test_a_third_pool_is_a_long_window_named_for_its_pool() -> None:
     pools = (UsagePart("a", 10.0, "Cursor"), UsagePart("other", 20.0), UsagePart("max", 30.0))
     (row,) = agent_rows((_account("cursor-agent", UsageWindow("month", 50.0, parts=pools)),))
 
-    assert row.nearer is not None and row.nearer.name == "max"
+    assert [window.name for window in long_windows(row)] == ["max"]
+
+
+def test_a_live_month_says_the_day_it_resets_and_an_even_share_of_what_is_left() -> None:
+    now = datetime.now(UTC)
+    resets = now + timedelta(days=10, minutes=1)
+
+    def month(percent: float, at: datetime = resets, observed: datetime | None = None):  # noqa: ANN202
+        account = _account(
+            "codex",
+            UsageWindow("week", 40.0, now + timedelta(days=3)),
+            UsageWindow("month", percent, at),
+            observed=observed,
+        )
+        (row,) = agent_rows((account,))
+        return row.windows
+
+    week, live = month(70.0)
+    assert live.resets_on == expiry_label(resets, True)
+    assert live.spare_a_day == pytest.approx(3.0, abs=0.01)
+    assert (week.resets_on, week.spare_a_day) == (None, None), "the week says neither"
+
+    assert month(100.0)[1].spare_a_day is None and month(100.0)[1].resets_on
+    assert month(70.0, now + timedelta(days=1))[1].spare_a_day is None, "too late to spread it"
+    stale = month(70.0, observed=now - timedelta(hours=3))[1]
+    assert (stale.resets_on, stale.spare_a_day) == (None, None)
 
 
 # --- weekly pace (DEC-106) ----------------------------------------------------------------
@@ -2130,6 +2153,7 @@ def _week_at(percent: float, elapsed: float) -> UsageWindow:
         (_week_at(50.0, 0.5), "="),
         (_week_at(58.0, 0.5), "▲8"),
         (_week_at(47.0, 0.5), "▼3"),
+        (replace(_week_at(58.0, 0.5), label="month"), "▲8"),
     ],
 )
 def test_the_summary_mark_is_one_function_for_spent_on_pace_ahead_and_behind(
@@ -2178,7 +2202,7 @@ def test_the_summary_labels_are_held_here() -> None:
     )
 
     assert (short_label("week"), short_label("day"), short_label("5h")) == ("wk", "1d", "5h")
-    assert (stacked_label("week"), stacked_label("day")) == ("wk", "day")
+    assert [stacked_label(kind) for kind in ("week", "month", "day")] == ["wk", "mo", "day"]
     assert SUMMARY_MONTH_LABEL == "mo"
 
 

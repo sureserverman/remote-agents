@@ -53,10 +53,10 @@ def agent_rows(
     return limit_rows(map(agent_account, readings), agent_accounts(wanted, names, switches))
 
 
-_GO_MONTH = LimitWindow("month", 71, "12d", 61, 10)
+_GO_MONTH = LimitWindow("month", 71, "12d", 61, 10, resets_on="7 Jan", spare_a_day=2.4)
 
-#: Five accounts on the fixed grid, one with a third window nearer its limit, and two whose cells
-#: are named, the last a count and dollars, as `limit_rows` orders them (DEC-200).
+#: Five accounts on the fixed grid, one with a third window that no column holds, and two whose
+#: cells are named, the last a count and dollars, as `limit_rows` orders them (DEC-200).
 MIXED_ROWS = (
     LimitRow(
         "claude",
@@ -98,7 +98,6 @@ MIXED_ROWS = (
         None,
         read="12s",
         name="opencode go",
-        nearer=_GO_MONTH,
     ),
     LimitRow(
         "cursor-agent",

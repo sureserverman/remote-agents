@@ -101,7 +101,8 @@ def test_the_measured_answer_is_three_windows() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"status": "rate-limited"},
+        {"status": "paused"},
+        {"status": ["ok"]},
         {"status": None},
         {"percent": 143},
         {"percent": -1},
@@ -141,6 +142,20 @@ def test_a_missing_window_costs_no_other(name: str, instead: object) -> None:
         said["usage"][name] = instead
 
     assert len(_read(said).windows) == 2
+
+
+@pytest.mark.parametrize("name", list(_LABELS))
+@pytest.mark.parametrize("percent", [100, 99, 101, None])
+def test_a_window_whose_limit_is_used_up_is_drawn_as_spent(name: str, percent: int | None) -> None:
+    """OpenCode's page: a spent window's status is `rate-limited`. Red if it is left out, which
+    took the one window that stops the owner off the row."""
+    said = _document()
+    said["usage"][name] |= {"status": "rate-limited", "percent": percent}
+
+    windows = {window.label: window.used_percent for window in _read(said).windows}
+
+    assert set(windows) == set(_LABELS.values())
+    assert windows[_LABELS[name]] == 100
 
 
 @pytest.mark.parametrize("percent", [0, 0.5, 100])

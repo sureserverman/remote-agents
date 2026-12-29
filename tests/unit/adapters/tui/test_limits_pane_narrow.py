@@ -31,7 +31,6 @@ layout; what is here is the property each of its rules was written for.
 
 from __future__ import annotations
 
-import itertools
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -174,14 +173,16 @@ def test_no_narrow_line_ends_in_padding() -> None:
 
 
 def test_the_wide_layout_is_still_one_line_per_agent() -> None:
-    """The fallback is a fallback -- given room, each agent is one row.
+    """The fallback is a fallback -- given room, each agent is one row, and a window no column
+    holds one more.
 
     Guards the repair direction: making the narrow case correct by always stacking would pass
     every assertion above and destroy the table.
     """
     header, *lines = limit_rows_content((_stale_row(), _fresh_row()), 120)
     assert header.plain.split()[0] == "5h", header.plain
-    assert len(lines) == 2, [content.plain for content in lines]
+    said = [content.plain.split()[0] for content in lines]
+    assert said == ["claude", "codex", "day"], said
 
 
 def test_one_render_never_mixes_the_two_layouts() -> None:
@@ -556,62 +557,47 @@ async def test_an_opened_long_inventory_can_be_scrolled_to_in_a_short_pane() -> 
         assert pane.get_option_at_index(pane.highlighted).id == "limits:row:claude"
 
 
-def _month_slots(rows: tuple[LimitRow, ...]) -> dict[int, str]:
-    """What OpenCode Go's row says after its two columns, at every width that has the table."""
-    slots = {}
+def _month_lines(rows: tuple[LimitRow, ...]) -> dict[int, str]:
+    """OpenCode Go's month, at every width that has the table."""
+    drawn = {}
     for width in range(28, 140):
-        header, *lines = _plain(rows, width)
-        if "vs pace" not in header:
-            continue
-        (line,) = [line for line in lines if line.startswith("openc")]
-        assert all(len(each) <= width for each in (header, *lines)), (width, lines)
-        assert "…" not in line[header.index("vs pace") :], (width, line)
-        slots[width] = line[header.index("vs pace") :]
-    return slots
+        lines = _plain(rows, width)
+        assert all(len(each) <= width for each in lines), (width, lines)
+        if "vs pace" in lines[0]:
+            (drawn[width],) = [line for line in lines if line.split()[0] == "month"]
+    return drawn
 
 
-def test_a_month_gauge_loses_its_countdown_first_and_then_gives_way_to_words() -> None:
-    """Red if a narrower pane clips the slot, or the words come before the countdown goes."""
-    forms = [
-        "gauge and countdown"
-        if re.fullmatch(r"mo [█┃░]{4,} 71% 12d", slot)
-        else "gauge"
-        if re.fullmatch(r"mo [█┃░]{4,} 71%", slot)
-        else slot
-        for _width, slot in sorted(_month_slots(MIXED_ROWS).items())
-    ]
+def test_a_month_says_all_of_itself_at_every_width_that_has_the_table() -> None:
+    """Red if a narrower pane costs the month its bar, its countdown or its pace."""
+    lines = _month_lines(MIXED_ROWS)
 
-    assert [form for form, _run in itertools.groupby(forms)] == [
-        "month 71%",
-        "gauge",
-        "gauge and countdown",
-    ]
+    assert lines and all(
+        re.fullmatch(r" {1,2}month +[█┃░]{28,} +71% +12d  ▲ 10 over", line)
+        for line in lines.values()
+    ), lines
 
 
-def test_a_month_gauge_never_cuts_a_name_or_moves_where_the_table_stacks() -> None:
-    """The room for the gauge is room to spare: without it the table is the one drawn before."""
-    plain = tuple(
-        replace(row, windows=row.windows[:2], nearer=None) if row.nearer else row
-        for row in MIXED_ROWS
-    )
+def test_a_month_never_moves_another_line_or_where_the_table_stacks() -> None:
+    """It costs a line of height and nothing else: without it the table is the one drawn before."""
+    plain = tuple(replace(row, windows=row.windows[:2]) for row in MIXED_ROWS)
     for width in range(28, 140):
         with_month, without = _plain(MIXED_ROWS, width), _plain(plain, width)
         assert ("vs pace" in with_month[0]) == ("vs pace" in without[0]), width
-        if "vs pace" not in with_month[0]:
-            continue
-        names = [line.split("  ")[0] for line in with_month[1:]]
-        if any("mo " in line for line in with_month):
-            assert not [name for name in names if name.endswith("…")], (width, names)
+        if "vs pace" in with_month[0]:
+            others = [line for line in with_month if line.split()[0] != "month"]
+            assert others == without, width
 
 
-def test_the_consoles_own_width_has_room_for_the_whole_gauge() -> None:
+def test_the_consoles_own_width_has_a_cell_or_so_for_each_day_of_the_month() -> None:
     """The pane the owner quoted: 73 cells with its border and padding, 69 to draw in."""
-    assert re.fullmatch(r"mo [█┃░]{4} 71% 12d", _month_slots(MIXED_ROWS)[69])
+    assert (
+        re.search(r"[█┃░]+", _month_lines(MIXED_ROWS)[69])[0] == "█" * 17 + "┃" + "█" * 2 + "░" * 8
+    )
 
 
 def test_a_spent_month_keeps_its_countdown_at_the_consoles_own_width() -> None:
-    """`full` is a cell longer than `71%`. Red if that cell comes from the countdown, which is
-    what the owner reads a spent month for."""
+    """The countdown is what the owner reads a spent month for."""
     spent = tuple(
         replace(row, windows=(*row.windows[:2], replace(row.windows[2], percent=100)))
         if row.account == "opencode-go"
@@ -619,4 +605,4 @@ def test_a_spent_month_keeps_its_countdown_at_the_consoles_own_width() -> None:
         for row in MIXED_ROWS
     )
 
-    assert re.fullmatch(r"mo [█┃]{3} full 12d", _month_slots(spent)[69])
+    assert re.fullmatch(r"  month +[█┃]{28} full  12d  ■ at limit", _month_lines(spent)[69])

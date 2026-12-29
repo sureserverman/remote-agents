@@ -488,6 +488,37 @@ async def test_a_rollover_waits_for_a_spent_account_only_where_the_agent_holds_i
     assert await reset(ProfileId("opencode"), None) is None
 
 
+async def test_a_spent_month_of_a_provider_account_holds_no_rollover(moved: Moved) -> None:
+    """The hold does not ask which model a session runs, so a spent month would stop every
+    rollover of the agents that hold the key for weeks. An agent's own month still holds its own:
+    that plan is what the agent spends. Red if either is treated as the other."""
+    now = datetime.now(UTC)
+    week, month = now + timedelta(days=3), now + timedelta(days=20)
+    home = moved.config.parent
+    spent = {"month"}
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        def windows(*ends: tuple[str, datetime]) -> tuple[UsageWindow, ...]:
+            return tuple(
+                UsageWindow(label, 100.0 if label in spent else 40.0, end) for label, end in ends
+            )
+
+        return (
+            AccountLimits(AccountId("cursor-agent"), windows(("month", month)), observed_at=now),
+            AccountLimits(OLLAMA, windows(("week", week), ("month", month)), observed_at=now),
+        )
+
+    reset = limit_reset_reader(
+        rollover_limits(provider_descriptors(opencode_home=home), account_limits), None
+    )
+
+    assert await reset(ProfileId("opencode"), None) is None
+    assert await reset(ProfileId("cursor-agent"), None) == month
+
+    spent.add("week")
+    assert await reset(ProfileId("opencode"), None) == week
+
+
 async def test_a_rollover_looks_in_no_login_store_for_an_account_that_is_off() -> None:
     """Nothing is read for an account that is off, a key included. Red if the hold looks up who
     may spend an account before it looks at whether the account answered."""
@@ -668,7 +699,7 @@ async def test_openrouter_turned_on_in_settings_is_the_last_row_of_both_surfaces
 async def test_opencode_go_follows_ollama_cloud_and_shows_its_month_on_both_surfaces(
     tmp_path: Path, host: list[str]
 ) -> None:
-    """Red if the month, which has no column, is not a gauge in the pane or a line on the phone."""
+    """Red if the month, which has no column, is not a line in the pane or a line on the phone."""
     limits = '\n[limit_accounts]\nollama-cloud = "on"\nopenrouter = "on"\n'
     preferences = tmp_path / "preferences.json"
     with _home(tmp_path, {}, limits) as compose:
@@ -689,7 +720,8 @@ async def test_opencode_go_follows_ollama_cloud_and_shows_its_month_on_both_surf
         ]
         row = named[1]
         assert "34%" in row and "48%" in row, row
-        assert re.search(r"  mo [█┃░]{4,} 71% 12d$", row.rstrip()), row
+        month = drawn[drawn.index(row) + 1]
+        assert re.search(r"^  month +[█┃░]{28,}  71%  12d  [▲▼o]", month), month
         (said,) = [part for part in (await _limits(backend)).split("\n\n") if "opencode go" in part]
         assert said.splitlines()[0] == "opencode go · via OpenCode Go API · own key"
         assert [line.split()[0] for line in said.splitlines()[1:]] == ["5h", "wk", "mo"], said

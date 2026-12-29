@@ -2,8 +2,8 @@
 
 Date: 2026-12-26
 
-OpenCode documents no call for how much of a Go plan is used (<https://opencode.ai/docs/go/>, and
-<https://github.com/anomalyco/opencode/issues/31084>). `remote-agents` asks this one, for the OpenCode Go account
+When this was measured, OpenCode documented no call for how much of a Go plan is used
+(<https://github.com/anomalyco/opencode/issues/31084>). Its page does now: see [below](#what-opencodes-page-says). `remote-agents` asks this one, for the OpenCode Go account
 (`src/remote_agents/adapters/accounts/opencode_go/reader.py`):
 
 ```
@@ -34,10 +34,19 @@ No window says when it began, and no amount of money is given.
 
 ## What is not known
 
-- **What a spent window says.** Only `ok` was seen. A window with any other `status` is left out of the row, so a
-  full one may be missing instead of reading `full`.
-- **How long the call stays.** Nobody promises it. When it stops, or answers another shape, the row reads
+- **What a spent window says at this address.** Only `ok` was seen. The page's word for one is `rate-limited`, and a
+  window with that status reads `full`. One with any other status is left out of the row.
+- **How long the call stays.** The page promises another address. When it stops, or answers another shape, the row reads
   `unreadable` and no figure is guessed.
+
+## What OpenCode's page says
+
+Read on 2026-12-29, <https://opencode.ai/docs/go/>. Nothing was asked of the documented address.
+
+- The address is `https://opencode.ai/inference/go/v1/usage`, with the same key and the same three windows.
+- `status` is `ok`, or `rate-limited` once the limit is used up. The page's example of the second has `percent` 100
+  and a `resetsAt`.
+- A key that Go does not cover is answered 403.
 
 Two other programs ask the same address with the same key: CodexBar
 (<https://raw.githubusercontent.com/steipete/CodexBar/main/docs/opencode.md>) and `pi-opencode-go-usage`

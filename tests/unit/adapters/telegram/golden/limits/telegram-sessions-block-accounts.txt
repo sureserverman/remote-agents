@@ -1,7 +1,7 @@
-claude    wk ██░░░░░░ 25% ↻ 5d  ▲2
-codex     5h ░░░░░░░░  0% ↻ 4h
-antigra…  wk ███░░░░░ 28% ↻ 4d  ▼2
-ollama …  wk ██████░░ 68% ↻ 2d  ▼3
-opencod…  mo ██████░░ 71% ↻ 12d
-grok      mo ███████░ 76% ↻ 6d  ▼1
-openrou…     ███░░░░░ 31% ↻ 4h
+claude   wk ██░░░░░░ 25% ↻ 5d  ▲2
+codex    5h ░░░░░░░░  0% ↻ 4h
+antigr…  wk ███░░░░░ 28% ↻ 4d  ▼2
+ollama…  wk ██████░░ 68% ↻ 2d  ▼3
+openco…  mo ██████░░ 71% ↻ 12d ▲10
+grok     mo ███████░ 76% ↻ 6d  ▼1
+openro…     ███░░░░░ 31% ↻ 4h

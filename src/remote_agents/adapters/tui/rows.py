@@ -45,6 +45,7 @@ from remote_agents.application.session_views import (
     countdown,
     group_counts,
     is_pooled,
+    long_windows,
     pace_cell,
     percent_gauge,
     row_cells,
@@ -53,7 +54,6 @@ from remote_agents.application.session_views import (
     summary_label,
     summary_mark,
     summary_window,
-    undrawn_window,
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import ActivityKind
@@ -423,9 +423,6 @@ _GAUGE_WIDTH = len(percent_gauge(0))
 _WIDE_PANE = 70
 _WIDE_WEEK_GAUGE = 16
 
-#: The shortest bar a window is given in the slot after the columns.
-_SLOT_GAUGE_LEAST = 4
-
 #: The pace tick: where an even spend would stand today, drawn inside the bar it measures.
 PACE_TICK = "┃"
 
@@ -435,6 +432,13 @@ LIMITS_LEGEND = (
     f"{PACE_TICK} where an even spend would be today · ↻ time until the window resets"
     f" · {SUMMARY_MONTH_LABEL} the month"
 )
+
+#: The widest short pace, `▲100`. Room is asked for all of it, whatever today's figure is, so a
+#: reading does not move the pace from the windows' lines to the account's.
+_MARK_CELLS = 4
+
+#: What a slot says of a spent window.
+_AT_LIMIT = ("■ at limit", "$error")
 
 #: A figure that is not drawn: an unpublished window's track, so that no data is not zero (R8).
 _NO_DATA = "·"
@@ -624,57 +628,33 @@ def _window_gauge(
     return _gauge(window.percent, cells, window.expected_percent if tick else None)
 
 
-def _slot(row: LimitRow, *, nearer: bool = True) -> _Segments:
-    """R9: the one slot after a row's bars, in words. A stale date, else a hit limit, else a
-    window no column holds that is nearer its limit (`month 71%`), else today's pace. Where the
-    table has the room, a fresh window no column holds is a gauge there instead (`_slot_gauge`).
+def _slot(row: LimitRow) -> _Segments:
+    """R9: the one slot after a row's bars, in words. A stale date, else a hit limit, else the
+    row's pace.
 
     Words and a glyph in every case, so each state is told in monochrome (DEC-010). A row
-    with no figure has nothing to say here: its absence phrase is its line. `nearer` is off
-    where the layout gives every window a line of its own.
-
-    `■ at limit` is about a window the row shows as `full`: a spent one no column holds is named
-    instead (`month full`), and a dated row with nothing in its columns says its figure too.
+    with no figure has nothing to say here: its absence phrase is its line. It speaks for the
+    windows in the row's columns alone: a window no column holds has a line and a slot of its
+    own (`_window_slot`), dated by the row's.
     """
     if row.silent:
         return []
-    shown = [cell for cell in row_cells(row) if cell is not None]
-    beside = row.nearer if nearer else None
-    named = "" if beside is None else f"{beside.name or beside.label} {_percent_text(beside)}"
     if row.stale_for is not None:
-        dated = f"as of {row.stale_for}"
-        return [(dated if shown or not named else f"{named} {dated}", MUTED)]
-    drawn = [cell for cell in shown if isinstance(cell, LimitWindow)] if nearer else row.windows
-    if any(window.percent >= 100 for window in drawn):
-        return [("■ at limit", "$error")]
-    if beside is not None:
-        return [(named, _percent_style(beside.percent))]
+        return [(f"as of {row.stale_for}", MUTED)]
+    if any(isinstance(cell, LimitWindow) and cell.percent >= 100 for cell in row_cells(row)):
+        return [_AT_LIMIT]
     paced = pace_cell(row)
     return [] if paced is None else [(pace_text(paced.pace_delta), pace_style(paced.pace_delta))]
 
 
-def _slot_window(row: LimitRow) -> LimitWindow | None:
-    """The window a row draws in its slot as a gauge: a fresh one no column holds, however full."""
-    return None if row.stale_for is not None else undrawn_window(row.layout, row.windows)
-
-
-def _slot_gauge(row: LimitRow, window: LimitWindow, room: int, *, reset: bool) -> _Segments:
-    """`mo ██┃█ 70% 12d`: a window no column holds, as a gauge in the slot.
-
-    The bar takes what the label, the figure and the countdown leave of `room`, up to the wide
-    week bar's sixteen cells and never below `_SLOT_GAUGE_LEAST`. A spent window's may be one
-    shorter: `full` is a cell longer than `70%`, and the cell comes from a bar that has nothing
-    left to show rather than from the countdown.
-    """
-    label = window.name or (window.label if window.counted else summary_label(row, window))
-    left = _reset(row, window) if reset else ""
-    tail: _Segments = [(f" {_percent_text(window)}", None)]
-    if left:
-        tail.append((f" {left}", MUTED))
-    head: _Segments = [(f"{label} ", MUTED)]
-    least = _SLOT_GAUGE_LEAST - (window.percent >= 100)
-    cells = min(_WIDE_WEEK_GAUGE, max(least, room - _width(head) - _width(tail)))
-    return [*head, *_window_gauge(row, window, cells), *tail]
+def _window_slot(row: LimitRow, window: LimitWindow) -> _Segments:
+    """The slot of a line one window has to itself: at its limit, else its own pace."""
+    if row.stale_for is not None:
+        return []
+    if window.percent >= 100:
+        return [_AT_LIMIT]
+    delta = window.pace_delta
+    return [] if delta is None else [(pace_text(delta), pace_style(delta))]
 
 
 def _window_label(window: LimitWindow) -> str:
@@ -715,11 +695,7 @@ class _LimitColumns:
     week_gauge: int = _GAUGE_WIDTH
     """How many cells the week column's bar is drawn in: `_WIDE_WEEK_GAUGE` where the table fits."""
     slot: int = 0
-    """The slot after the bars: the widest of `vs pace` and what every row says in it, 0 if none."""
-    gauges: bool = False
-    """Whether a fresh window no column holds is a gauge in the slot (`_slot_gauge`), not words."""
-    slot_reset: bool = False
-    """Whether that gauge has its countdown."""
+    """The slot after the bars: the widest of `vs pace` and what each line says there, or 0."""
 
     def cells(self, column: int) -> int:
         """A column's bar: the week's may be doubled, and a row of named cells borrows both."""
@@ -729,6 +705,12 @@ class _LimitColumns:
         """One window's cell: bar, one space, the percent, two spaces, the countdown."""
         return self.cells(column) + 1 + _PERCENT_CELLS + 2 + self.reset
 
+    def long_cells(self) -> int:
+        """The bar of a window no column holds: from where the first column's bar starts to where
+        the last one's ends, so what follows it stands in the last column's own cells."""
+        last = len(FIXED_LIMIT_WINDOWS) - 1
+        return sum(self.cell(at) + _GROUP_GUTTER for at in range(last)) + self.cells(last)
+
 
 def _table_width(columns: _LimitColumns) -> int:
     """How wide the table is: the profile and both columns, at their widths, and the slot."""
@@ -736,66 +718,18 @@ def _table_width(columns: _LimitColumns) -> int:
     return columns.profile + windows + ((_GROUP_GUTTER + columns.slot) if columns.slot else 0)
 
 
-def _gauge_columns(
-    rows: Sequence[LimitRow], words: _LimitColumns, width: int | None
-) -> _LimitColumns | None:
-    """The columns with a gauge in the slot, or None when no row has one or none fits.
-
-    **Only room to spare is spent on it.** Every name is whole and the week bar has its eight
-    cells, or the slot says words: so the gauge never cuts a name and never decides whether the
-    table stacks. Its countdown goes before the gauge does. The week bar doubles only where the
-    gauge beside it still has a bar of `_GAUGE_WIDTH`.
-    """
-    gauged = [(row, window) for row in rows if (window := _slot_window(row)) is not None]
-    if not gauged:
-        return None
-    names = max(len(row.shown) for row in rows)
-    others = max((_width(_slot(row)) for row in rows if _slot_window(row) is None), default=0)
-
-    def slot(more: int, reset: bool) -> int:
-        """The slot's width with every gauge's shortest bar, and `more` cells beside it."""
-        shortest = max(_width(_slot_gauge(row, window, 0, reset=reset)) for row, window in gauged)
-        return max(len(_PACE_HEADING), others, shortest + more)
-
-    base = replace(words, profile=names, week_gauge=_GAUGE_WIDTH, gauges=True)
-    eight = _GAUGE_WIDTH - _SLOT_GAUGE_LEAST
-    if width is None:
-        return replace(base, slot=slot(eight, True), slot_reset=True)
-    for week, more, reset in (
-        (_WIDE_WEEK_GAUGE, eight, True),
-        (_GAUGE_WIDTH, 0, True),
-        (_GAUGE_WIDTH, 0, False),
-    ):
-        least = replace(base, week_gauge=week, slot=slot(more, reset), slot_reset=reset)
-        spare = width - _table_width(least)
-        if spare >= 0:
-            widest = slot(_WIDE_WEEK_GAUGE - _SLOT_GAUGE_LEAST, reset)
-            return replace(least, slot=min(least.slot + spare, widest))
-    return None
-
-
 def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _LimitColumns:
-    """The column widths, measured across every row: with a gauge in the slot where there is
-    room for one, else with words."""
-    words = _word_columns(rows, width)
-    return _gauge_columns(rows, words, width) or words
-
-
-def _word_columns(rows: Sequence[LimitRow], width: int | None) -> _LimitColumns:
-    """The column widths with words in the slot, and the profile narrowed to fit."""
+    """The column widths, measured across every line, and the profile narrowed to fit."""
     reset = max(
         [
             3,
-            *(
-                len(_reset(row, window))
-                for row in rows
-                for window in row_cells(row)
-                if isinstance(window, LimitWindow)
-            ),
+            *(len(_reset(row, window)) for row in rows for window in row.windows),
         ]
     )
     profile = max((len(row.shown) for row in rows), default=0)
-    slot = max((_width(_slot(row)) for row in rows), default=0)
+    slots = [_slot(row) for row in rows]
+    slots += [_window_slot(row, window) for row in rows for window in long_windows(row)]
+    slot = max(map(_width, slots), default=0)
     columns = _LimitColumns(
         profile=0, reset=reset, slot=max(slot, len(_PACE_HEADING)) if slot else 0
     )
@@ -849,7 +783,8 @@ def _fits_wide(rows: Sequence[LimitRow], columns: _LimitColumns, width: int) -> 
 def _opened(row: LimitRow, width: int) -> list[_Segments]:
     """The opened row (R12): every window, and the facts the resting pane does not say.
 
-    A window is its share used, its pace in full where it has one, and its reset. After them,
+    A window is its share used, its pace in full where it has one, and its reset. A month has the
+    day of its reset too, and the even daily share of what is left of it. After them,
     the switch that would fill a silent row, the reading's age and source, and the banked
     resets.
 
@@ -882,8 +817,12 @@ def _opened(row: LimitRow, width: int) -> list[_Segments]:
             ]
         left = _reset(row, window)
         if left:
-            said.append((f" · resets in {left}", None))
+            on = f", on {window.resets_on}" if window.resets_on else ""
+            said.append((f" · resets in {left}{on}", None))
         fact(window.name or window.label, *said)
+        if left and window.spare_a_day is not None:
+            even = f"{100 - window.percent}% for {left} · {window.spare_a_day:.1f}% a day"
+            fact("left", (f"{even} spends it evenly", None))
     for amount in row.amounts:
         fact(amount.label, (amount.full, None))
     if row.switch is not None:
@@ -1011,10 +950,35 @@ def _amount(
     return text.ljust(cell), MUTED if row.stale_for is not None else None
 
 
+def _long_line(row: LimitRow, window: LimitWindow, columns: _LimitColumns) -> _Segments:
+    """`  month  ████████┃██░░░  71%  12d  ▲ 10 over`: a window no column holds, under its row.
+
+    One bar over both columns; its figure, its countdown and its slot stand in the cells the
+    last column's stand in, so every edge of the table is where it is without this line.
+    """
+    label = window.name or window.label
+    label = " " * max(0, min(_GROUP_GUTTER, columns.profile - cell_len(label))) + label
+    if cell_len(label) > columns.profile:
+        label = label[: columns.profile - 1] + "…"
+    left = "" if is_pooled(row) else _reset(row, window)
+    line: _Segments = [
+        (label.ljust(columns.profile + _GROUP_GUTTER), MUTED),
+        *_window_gauge(row, window, columns.long_cells()),
+        (
+            " " + _percent_text(window).rjust(_PERCENT_CELLS),
+            MUTED if row.stale_for is not None else TEXT,
+        ),
+        (" " * _GROUP_GUTTER + left.rjust(columns.reset), MUTED),
+    ]
+    slot = _window_slot(row, window)
+    return [*line, (" " * _GROUP_GUTTER, None), *slot] if slot else line
+
+
 def _wide(
     rows: Sequence[LimitRow], columns: _LimitColumns, width: int, expanded: str | None
 ) -> _Sheet:
-    """R6-R8: the table. Name, then the two columns, then the slot.
+    """R6-R8: the table. Name, then the two columns, then the slot; and under a row, a line for
+    each window no column holds (`_long_line`).
 
     One header names the fixed grid, and it is drawn once: every such row comes first. A row of
     named cells borrows the columns under a small header that names what it put in them.
@@ -1062,12 +1026,7 @@ def _wide(
         pooled = is_pooled(row)
         stale = row.stale_for is not None
         line: _Segments = [(_name(row, name_w).ljust(name_w + _GROUP_GUTTER), None)]
-        beside = _slot_window(row) if columns.gauges else None
-        slot = (
-            _slot(row)
-            if beside is None
-            else _slot_gauge(row, beside, columns.slot, reset=columns.slot_reset)
-        )
+        slot = _slot(row)
         for at, window in enumerate(row_cells(row)):
             if at:
                 line.append((" " * _GROUP_GUTTER, None))
@@ -1090,6 +1049,7 @@ def _wide(
         if slot:
             line += [(" " * _GROUP_GUTTER, None), *slot]
         sheet.add(line, row)
+        sheet.extend(_long_line(row, window, columns) for window in long_windows(row))
         if expanded == row.account:
             sheet.extend(_opened(row, width), row.account)
     return sheet
@@ -1097,26 +1057,20 @@ def _wide(
 
 def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _Sheet:
     """R13: a line for the account, its slot right-aligned, and a line per published window and
-    for the amount its row draws."""
+    for the amount its row draws.
+
+    An account with a window no column holds has two paces to say, so each stands at the end of
+    its own window's line. Where that does not fit, the account's line says the worse of them.
+    """
     sheet = _Sheet()
     for row in rows:
-        slot = [(row.absence or "", MUTED)] if row.silent else _slot(row, nearer=False)
-        style = MUTED if row.silent else None
-        name = row.shown
-        if cell_len(name) + 1 + _width(slot) <= width:
-            gap = width - cell_len(name) - _width(slot)
-            sheet.add([(name, style), (" " * gap, None), *slot], row)
-        elif not row.silent:  # a long name gives way to the slot, never the other way round
-            sheet.add([*_cut([(name, style)], width - 1 - _width(slot)), (" ", None), *slot], row)
-        else:  # a phrase too long to sit beside the name takes the next line
-            sheet.add(_cut([(name, style)], width), row)
-            sheet.extend(_wrap([("  ", None), *slot], width, 2))
         labels = [_window_label(window) for window in row.windows]
         amounts = row.amounts[:1]
         named = [*labels, *(amount.label for amount in amounts)]
         label_w = max(map(cell_len, named), default=0)  # within the agent
         pooled = is_pooled(row)
         stale = row.stale_for is not None
+        lines: list[_Segments] = []
         for index, (label, window) in enumerate(zip(labels, row.windows, strict=True)):
             line: _Segments = [
                 ("  " + label.ljust(label_w) + " ", MUTED),
@@ -1130,7 +1084,29 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
                 line.append((gap + left, MUTED))
                 if room < 1:  # beside a scroll bar at 80 columns: the indent gives its cells
                     line[0] = (line[0][0][min(2, 1 - room) :], MUTED)
-            sheet.extend([line])
+            lines.append(line)
+        slot = [(row.absence or "", MUTED)] if row.silent else _slot(row)
+        if not stale and not pooled and long_windows(row):
+            marks = [_short_pace(row, window) for window in row.windows]
+            if all(_width(line) + _GROUP_GUTTER + _MARK_CELLS <= width for line in lines):
+                slot = []
+                for line, mark in zip(lines, marks, strict=True):
+                    if mark is not None:
+                        gap = width - _width(line) - cell_len(mark[0])
+                        line += [(" " * gap, None), mark]
+            else:
+                slot = _worst_slot(row)
+        style = MUTED if row.silent else None
+        name = row.shown
+        if cell_len(name) + 1 + _width(slot) <= width:
+            gap = width - cell_len(name) - _width(slot)
+            sheet.add([(name, style), (" " * gap, None), *slot], row)
+        elif not row.silent:  # a long name gives way to the slot, never the other way round
+            sheet.add([*_cut([(name, style)], width - 1 - _width(slot)), (" ", None), *slot], row)
+        else:  # a phrase too long to sit beside the name takes the next line
+            sheet.add(_cut([(name, style)], width), row)
+            sheet.extend(_wrap([("  ", None), *slot], width, 2))
+        sheet.extend(lines)
         for amount in amounts:
             label = "  " + amount.label.ljust(label_w) + " "
             fits = cell_len(label + amount.text) <= width
@@ -1141,8 +1117,21 @@ def _stacked(rows: Sequence[LimitRow], width: int, expanded: str | None) -> _She
     return sheet
 
 
+def _worst_slot(row: LimitRow) -> _Segments:
+    """The one slot of an account with two paces, where only its own line has room: a spent
+    window's, else the pace furthest over. It names a window no column holds (`mo ▲ 10 over`)."""
+    long = long_windows(row)
+    said = [window for window in row.windows if _window_slot(row, window)]
+    if not said:
+        return []
+    worst = max(said, key=lambda window: (window.percent >= 100, window.pace_delta or 0))
+    slot = _window_slot(row, worst)
+    return [(_window_label(worst) + " ", MUTED), *slot] if worst in long else slot
+
+
 def _short_pace(row: LimitRow, shown: LimitWindow) -> tuple[str, str] | None:
-    """The compact layout's mark (`summary_mark`, shared with the bot) and this surface's colour."""
+    """A window's pace in a few cells (`summary_mark`, shared with the bot), in this surface's
+    colour."""
     mark = summary_mark(row, shown)
     if mark is None:
         return None

@@ -34,9 +34,10 @@ whichever agent spends it. Human review is still required before these become ca
   2. One press writes the next value and asks nothing. The rules of a press are WF-SET-001's.
   3. The next reading follows the switch. Nothing is restarted.
   4. An account that was switched off has no row in the limits. Its row in Settings stays.
-- **OpenCode Go is asked one thing**, `/zen/go/v1/usage`, which sends no prompt. OpenCode does not document it:
-  what it answered on 2026-12-26 is in [its record](../acceptance-opencode-go-usage.md). A window that is not
-  what was measured then is left out, and with none left the row reads `unreadable`. No figure is guessed.
+- **OpenCode Go is asked one thing**, `/zen/go/v1/usage`, which sends no prompt. OpenCode documents the
+  call at another address: what this one answered on 2026-12-26, and what the page says, are in
+  [its record](../acceptance-opencode-go-usage.md). A window whose status is `rate-limited` is used up and reads
+  `full`. Any other that is not what was measured then is left out, and with none left the row reads `unreadable`. No figure is guessed.
 - **OpenRouter is asked two things**, `/api/v1/key` and `/api/v1/credits`. Neither sends a prompt. Where the
   second refuses the key, the row says what was spent and not what is left. The credit and the free requests are
   the whole account's. What was spent `today` and this `month`, and the spend shown where the second refuses, are
@@ -60,10 +61,11 @@ whichever agent spends it. Human review is still required before these become ca
 - **Invariants:**
   - An account whose switch is off is never asked, and no login or key is read for its limits.
   - No key is logged, drawn or put in an error.
-  - A provider account's reading starts and lifts no limit stop. While one of its windows is full, a rollover of
-    a session waits for the reset if that agent's login store holds the account's key.
+  - A provider account's reading starts and lifts no limit stop. While its `5h` or `week` window is full, a
+    rollover of a session waits for the reset if that agent's login store holds the account's key. A full month
+    holds no rollover: the session may run another provider's model, and the wait would be weeks.
 - **Rollback:** delete the `[limit_accounts]` table before going below 0.97.0: an older version refuses the file.
-- **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200.
+- **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200, DEC-214.
 - **Last verified:** 2026-12-26 on branch `account-keys`, by `tests/account_contract`,
   `tests/integration/test_limit_accounts_composition.py`,
   `tests/frontend_contract/test_provider_settings_surfaces.py`,
@@ -82,20 +84,23 @@ whichever agent spends it. Human review is still required before these become ca
      the agents come first and the provider accounts after them, always in the same order.
   2. On a wide pane one header, `5h`, `week`, stands over the first group. Each account of the second has a
      header of its own. `↻` is in the headers and marks the time left to a reset.
-  3. After the bars is one slot. It says the first of these that holds: `as of 3h` for an old reading, a
-     window that has no column as a gauge (`mo ██┃█ 70% 12d`: its bar with the pace mark, its share or `full`,
-     the time to its reset), `■ at limit` when a window drawn is full, the pace of the week. Where the pane is
-     too narrow for the gauge, first its time to the reset goes. Then the window is named after `■ at limit`,
-     and only when it is nearer its limit than those drawn (`month 71%`).
-  4. Enter opens a row: every window with its reset, a count in full (`312 of 1,000 free requests used today ·
+  3. After the bars is one slot. It says the first of these that holds: `as of 3h` for an old reading,
+     `■ at limit` when a window in the row's columns is full, the pace of the week. A window that has no column
+     (OpenCode Go's month) has a line of its own under the row, whatever its figure: one bar from the start of the
+     `5h` bar to the end of the `week` bar, then its share, its time to the reset and its own slot, each in the
+     cells the week's stand in. It costs a line of height. The slot is as wide as the
+     longest words in it, the month's included, so at some widths those words shorten the other rows' week bars.
+  4. Enter opens a row: every window with its reset, for a month the day it resets and an even daily share of
+     what is left, a count in full (`312 of 1,000 free requests used today ·
      688 left`), the dollars, how old the reading is, where it came from and whose key was read, and the
      banked resets. For a withheld reading it lists what else the switch can be. Enter again closes it.
      A row that has none of these, such as `no key found, set one in Settings`, has nothing to open: the cursor
      steps over it.
-  5. A narrow pane stacks the same rows in the same order, one window to a line, so there the slot names no
-     extra window. A low one draws one line for each account.
-  6. `/limits` has one section for each row and says what an opened row says. The Sessions block has one line
-     for each row, with its fullest window.
+  5. A narrow pane stacks the same rows in the same order, one window to a line. An account with a window
+     that has no column says each pace beside its own window (`▼9`, `▲10`), or where that does not fit the worse
+     of them after its name (`mo ▲ 10 over`). A low one draws one line for each account.
+  6. `/limits` has one section for each row and says what an opened row says, but for the month's day and daily
+     share. The Sessions block has one line for each row, with its fullest window and that window's own pace.
 - **An account with no figures** keeps its place and says why in words: `no reading yet`, `unreadable`,
   `sign in to …`, `… limits: withheld, see Settings`, or what is wrong with its key (WF-LIM-001).
 - **Postconditions:** none.
@@ -105,8 +110,8 @@ whichever agent spends it. Human review is still required before these become ca
   - The order never follows what was read.
   - Both surfaces draw the same accounts in the same order, with the same figures.
   - One account that fails costs no other account its row.
-- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210.
-- **Last verified:** 2026-12-29 on branch `review-fixes`, by
+- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210, DEC-214.
+- **Last verified:** 2026-12-29 on branch `ra/876470c3`, by
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.

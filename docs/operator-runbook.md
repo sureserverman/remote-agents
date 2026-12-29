@@ -937,9 +937,9 @@ section is the operator summary.
 - **The OpenCode Go plan.** Settings **OpenCode Go** toggles `opencode-go` in `[limit_accounts]` (`off`
   default). On reads the `opencode-go` key from the same places as Ollama Cloud's, in the same order, and asks
   `https://opencode.ai/zen/go/v1/usage` at most once a minute in each process that shows limits. The row has the
-  five hours and the week, and after them the month as a bar with its reset. **OpenCode does not document
-  this call, and it may stop answering**: the row then reads `unreadable`, and nothing here needs repair. What
-  it answered on 2026-12-26, and what was not seen, is in
+  five hours and the week, and under them the month on a line of its own. A window that is used up reads `full`.
+  **OpenCode documents this call at another address, so this one may stop answering**: the row then reads
+  `unreadable`, and nothing here needs repair. What it answered on 2026-12-26, and what OpenCode's page says, is in
   [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md). It is not OpenCode's own switch below, which
   asks OpenCode's service.
 - **The OpenRouter credit.** Settings **OpenRouter** toggles `openrouter` in `[limit_accounts]` (`off` default). On
@@ -3425,7 +3425,7 @@ For a developer: a provider whose limits are read with a bare key. The pattern t
    `config/remote-agents.example.toml`, and its line in the table under [Settings](#settings).
 
 While one of its windows is full, a rollover waits for the reset if that agent's store holds the account's key.
-Check that this is right for the new account.
+A window labelled `month` is the exception and holds none. Check that this is right for the new account.
 
 ## Project creation and de-registration
 
