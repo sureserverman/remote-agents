@@ -272,8 +272,8 @@ Settings groups machine-wide controls under **Remote Control**, **Launch permiss
 limits** and **Recovery**, on the bot and in the console, which adds **This terminal**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
-**Launch permissions** lists the agents, and each opens its default picker. The agents under New
-session also offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
+**Launch permissions** lists the agents, and each opens its default picker. On the bot, the agents
+under New session also offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
 `/help` describes the controls this deployment offers. Search, renaming, and
 project creation ask their question on the screen, with a Cancel button: type the answer, or
 send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
@@ -1054,9 +1054,10 @@ The closed values are `approve_for_me`, `ask`, `full_access` and `provider_defau
 invalid value or an unknown agent is refused. Neither surface changes an agent's own configuration
 or hook trust.
 
-The agent list under New session has an optional permissions control for each agent but Pi.
-Choose there to override one new session of that agent, or leave the normal launch unchanged.
-Cancel saves nothing. A project's history has no such control: a session resumed from it takes
+On the bot, the agent list under New session has an optional permissions control for each agent but
+Pi. Choose there to override one new session of that agent, or leave the normal launch unchanged.
+Cancel saves nothing. The console's list has no such control: a session started there takes the
+default from Settings. A project's history has none either: a session resumed from it takes
 the current default. A restart or a rollover keeps the preset of its source session; a new
 Settings default does not replace that snapshot. A legacy session with
 no recorded preset uses the current default for its next process. Resuming an already running

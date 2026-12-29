@@ -8,7 +8,7 @@ qualification remains an independent final gate.
 
 - **Entry:** Telegram Settings tab or `/settings` → Launch permissions → the agent → `SettingsScreens._settings_permissions_reply` and
   the agent choice in `adapters/telegram/launch_resume.py`; terminal Settings →
-  `SettingsScreen.choose_permissions` and `ProfilesScreen`.
+  `SettingsScreen.choose_permissions`. The terminal has no override (DEC-212).
 - **Preconditions:** A descriptor declares the provider's permission capability; the persisted
   setting can be read. The four values are `approve_for_me`, `ask`, `full_access` and
   `provider_default`.
@@ -19,13 +19,14 @@ qualification remains an independent final gate.
      for is not drawn, and the row names it. Saving uses
      `PermissionSettings.set` → `ConfigPermissionSetting` → the atomic config writer,
      serialized with cooperating writers; re-read the result. A refused save reports failure.
-  3. A launch offers an optional picker without a new required confirmation step. A project's
+  3. A launch on the bot offers an optional picker without a new required confirmation step. A
+     launch on the terminal takes the default as it is when the agent is chosen. A project's
      history offers none: a resume takes the current default (WF-CONT-002).
      Cancel leaves the flow unchanged; an explicit choice overrides only the next new process
      of the agent it was picked for, and never reaches another agent. Each agent keeps its own pick.
-  4. Keep a terminal override on its flow object; keep a Telegram override in opaque durable
-     callback state. Re-check provider capability before acting; stale/unavailable choices
-     receive a named refusal. A claimed mutation cannot launch twice on redelivery.
+  4. Keep a Telegram override in opaque durable callback state. Re-check provider capability
+     before acting; stale/unavailable choices receive a named refusal. A claimed mutation cannot
+     launch twice on redelivery.
   5. `SessionService` resolves the choice, then saves the session, its launch snapshot and a
      pending `session_permission_state` row in one SQLite transaction before starting a pane
      for every agent that declares live changes (Codex, OpenCode, Claude, Grok). Antigravity

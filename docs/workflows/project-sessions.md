@@ -53,9 +53,10 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   (`launch.profile`) → `LaunchResumeScreens._launch_reply`. Terminal: `ProfilesScreen.choose`.
 - **Preconditions:** The project is still in the catalogue. The agent is available on this host.
 - **Steps:**
-  1. Draw the curated agents (Claude, Codex, OpenCode, Grok, Pi, Antigravity), with permissions
-     and scheduling where the host offers them. Pi has no permission row (DEC-193). An agent that cannot be
-     launched says why on the terminal.
+  1. Draw the curated agents (Claude, Codex, OpenCode, Grok, Pi, Antigravity), with scheduling
+     where the host offers it. Permission rows are drawn on the bot only, and Pi has none (DEC-212,
+     DEC-193). The terminal starts each agent with its default from Settings. An agent that cannot
+     be launched says why on the terminal.
   2. Choosing an agent launches it. No name is asked for.
   3. Where another session is working in the project, ask first: its folder, or a worktree of
      its own. The bot's agent press spends nothing in that case.
@@ -71,7 +72,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - The terminal's agent list rests on Back, so a repeated enter launches nothing.
   - A second press of the same bot button is dropped.
   - A failed check claims nothing, so the button can be pressed again.
-- **Last verified:** 2026-12-22 against commit `f9e828b4`. Pi: 2026-12-23 on branch `pi-agent`.
+- **Last verified:** 2026-12-22 against commit `f9e828b4`. The terminal's list with no permission
+  row: 2026-12-29 on branch `review-fixes`. Pi: 2026-12-23 on branch `pi-agent`.
   Antigravity: 2026-12-23 on branch `agy-agent`, `tests/live/test_agy_profile.py`.
 
 ## WF-PROJ-003 — An earlier session is resumed from the history
