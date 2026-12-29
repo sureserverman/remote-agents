@@ -297,7 +297,9 @@ class CodexThreadPermissions:
         return LoadedThread(
             Path(os.path.realpath(folder)),
             parent=parent or None,
-            in_a_terminal=thread.get("originator") == _TERMINAL_ORIGINATOR,
+            # One Codex does not keep is its own: it opens one after a first turn, for the title.
+            in_a_terminal=thread.get("originator") == _TERMINAL_ORIGINATOR
+            and thread.get("ephemeral") is not True,
         )
 
     async def running_turn(self, thread_id: str) -> tuple[str, int] | None:

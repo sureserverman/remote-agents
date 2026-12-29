@@ -611,6 +611,12 @@ async def test_a_socket_owned_by_another_user_is_never_spoken_to(monkeypatch) ->
         ({"originator": "codex-tui", "parentThreadId": None}, (None, True)),
         ({"originator": "codex-tui", "parentThreadId": "T0"}, ("T0", True)),
         ({"originator": "codex_chatgpt_android_remote"}, (None, False)),
+        # What Codex opens after a first turn, to write the conversation's title.
+        (
+            {"originator": "codex-tui", "ephemeral": True, "threadSource": "thread_title"},
+            (None, False),
+        ),
+        ({"originator": "codex-tui", "threadSource": "tui_side_chat"}, (None, True)),
     ],
 )
 async def test_a_thread_says_its_folder_its_parent_and_where_it_was_opened(

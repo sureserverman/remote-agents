@@ -44,6 +44,12 @@ names its parent (Codex's own schema, `codex app-server generate-json-schema --e
 the headers of this computer's rollouts). A conversation started from the phone has another
 `originator`, `codex_chatgpt_android_remote`.
 
+After the first turn of a conversation Codex opens a thread of its own to write the title. It is on
+the daemon's list, in the same folder, with `originator` `codex-tui` and no parent. It is told apart
+by `ephemeral` `true` (`threadSource` `thread_title`). A side chat (`/side`) is a conversation the pane
+shows: `ephemeral` `false`, `threadSource` `tui_side_chat`, `forkedFromId` the main one, and its first
+turn moves the mark.
+
 One listing over the daemon's socket took 0.03 s.
 
 Not measured: `/fork`, the `/new` picker's choice of a separate worktree, a thread the daemon has
