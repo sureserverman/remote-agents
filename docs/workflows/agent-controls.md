@@ -22,9 +22,9 @@ still required before these become canonical.
   3. The choice is saved with the session before anything starts.
   4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set
-     on its daemon once the session is known; the preset follows the conversation the pane runs now
-     (DEC-202): a trusted hook mark within its two bounds, else the resumed conversation, else the
-     bound thread.
+     on its daemon once the pane has said which conversation it shows (DEC-207). After `/new` or
+     `/resume` the service asks again, with one `!` line in the empty, idle pane, and then gives that
+     conversation the same permissions.
   5. A running session's mode is changed by WF-CONT-006, only for the choices its agent declares
      live. An agent declaring none (Antigravity) offers no live choice and its page says to change
      it in the pane; Pi has no permission modes.
@@ -38,22 +38,33 @@ still required before these become canonical.
   - Codex is given no permission argument at launch (DEC-139).
   - An agent with no permission modes is never drawn with a choice, and a pick for it is refused.
   - The detail says what was asked for at launch. A change made inside the agent is not seen,
-    except a `/new` or `/resume` conversation a trusted hook mark addresses, which the pass follows
-    (DEC-202).
-  - A mark that cannot be trusted sets nothing and records why on the session's page.
-  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only, and
-    Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
+    except that a Codex pane now shows another conversation (DEC-207), and that picking a mode
+    for a running Claude, Grok or OpenCode session reads the session first (DEC-208).
+  - While a Codex pane is still to be asked (it is busy, or holds a draft or a dialog), nothing is
+    set, the page says it waits for an empty, idle pane, and Codex's own settings hold in the new
+    conversation. A pane that was asked and did not answer is said on the page with the reason.
+  - A Codex started by hand in the same folder is given nothing, and takes nothing from the session.
+  - A Codex conversation a pane has left is still that session's to go back to, also beside another
+    session in the folder. Another pane there may open it too, also after that session was closed.
+    Its first turn, each time, makes the service ask again. Until the panes have answered, neither
+    page offers a control, and a busy one does not keep the other waiting. One case is missed
+    (BL-203): a pane opened an older conversation and left it before it could be asked, and then
+    another pane, which had said it was not its own, opens it.
+  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only.
+    Nothing is typed into that pane until the change ends, and one that stops halfway ends on the
+    stricter of its two modes (DEC-208). Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
     choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
-  running session, DEC-191, DEC-193, DEC-196, DEC-202, DEC-204.
-- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+  running session, DEC-191, DEC-193, DEC-196, DEC-204, DEC-207, DEC-208.
+- **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 2): Codex's permissions
+  reach only the conversation the pane has proven, by
+  `tests/integration/test_codex_conversation_ownership.py`,
+  `tests/unit/application/test_thread_rebinding.py` and `docs/acceptance-codex-rebinding.md`. Before
+  that: 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   per-agent live mode changes and the page's "change it in the pane" for Antigravity, by
   `tests/architecture/test_live_permissions_are_declared.py`,
   `tests/frontend_contract/test_permission_presets.py` and the four measured records. Before
-  that: 2026-12-27 (Sub-plan 3, Task 1.4): the Codex permission pass follows a trusted mark on
-  the conversation the pane runs now, within its two bounds, by
-  `tests/unit/application/test_permission_apply.py` and
-  `docs/acceptance-codex-present-conversation.md`. Before that: 2026-12-22 on branch
+  that: 2026-12-22 on branch
   `agent-controls` (project-first Sub-plan 6, Stages 1 and 4), by the tests of both surfaces and the
   records it cites: `docs/acceptance-2026-12-21-opencode-permission-rules.md`. Pi: 2026-12-23 on
   branch `pi-agent`, by the tests of both surfaces. Antigravity: 2026-12-24 on branch `agy-agent`,
@@ -65,8 +76,8 @@ still required before these become canonical.
   control that declares `interrupts_subagents`, `Interrupt all` beside it, above the stops.
 - **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
   known. Otherwise the button is not drawn. For Codex both come from its daemon and the pane must
-  read busy, not a dialog: the turn is looked up in the conversation the pane runs now (DEC-202), a
-  trusted hook mark within its two bounds, else the conversation it resumed, else its bound thread.
+  read busy, not a dialog: the turn is looked up in the conversation the pane itself said it shows
+  (DEC-207). While the pane is still to be asked there is no button.
   For the others the start comes from the agent's hook (OpenCode's plugin), so without their hooks
   installed there is no button. `Interrupt all` is drawn only for a RUNNING session whose agent's
   control declares `interrupts_subagents` and whose family is at work (`at_work`: the session or a
@@ -106,12 +117,13 @@ still required before these become canonical.
     then answered "not confirmed".
   - "Interrupted" is said only when the turn was seen to end, or its daemon or server said so. A press
     that ended a wait of Pi's own is answered "not confirmed".
-  - For Codex the turn is addressed in the conversation the pane runs now; a mark that cannot be
-    trusted offers no Interrupt, and the owner acts in the pane.
+  - For Codex only a turn of the conversation the pane has proven is ended. A Codex started by hand in
+    the same folder is never interrupted, and two sessions in one folder each keep their own
+    (DEC-207).
   - `Interrupt all` is offered only for a declaring control with family work, is bound to the
     family it drew and refuses another, leaves a same-folder sibling alone, and is a separate
     action: plain `Interrupt` keeps its one-conversation behaviour and queue (DEC-203).
-- **See also:** DEC-177, DEC-191, DEC-202, DEC-203; the runbook's "Interrupting a turn".
+- **See also:** DEC-177, DEC-191, DEC-203, DEC-207; the runbook's "Interrupting a turn".
 - **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 2.4):
   `Interrupt all` and its label, count and queue cost, by
   `tests/unit/adapters/agents/opencode/test_control.py`,
@@ -185,7 +197,10 @@ still required before these become canonical.
   6. A fresh launch of an agent that declares launch words adds its model and effort arguments
      after the permission words, each as its own argument. Codex and OpenCode are told after
      launch once by their own settings route (Codex's thread settings; OpenCode's session model
-     route). A rollover successor starts on the current default. A resume and a reopen add
+     route). OpenCode creates a conversation only at its first prompt, so a launch that owes a
+     default creates it, with no permission rules of its own, before the pane opens; where that
+     failed, the default stays owed until the conversation appears, and no automatic prompt
+     waits for it. A rollover successor starts on the current default. A resume and a reopen add
      nothing: the conversation keeps its model and effort.
 - **Postconditions:** The row shows what was read back from the stored value. The next fresh
   launch or successor uses it; an existing conversation's model and effort are unchanged.

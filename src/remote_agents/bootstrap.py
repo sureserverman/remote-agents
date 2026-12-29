@@ -42,6 +42,7 @@ from remote_agents.adapters.sqlite.database import (
     ui_database_path,
 )
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, UI_MIGRATIONS
+from remote_agents.adapters.sqlite.permission_bindings import PERMISSION_REASON
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.telegram.service import (
     PrivateBotBoundary,
@@ -892,9 +893,9 @@ def _permission_failures(config) -> int | None:
         connection = sqlite3.connect(f"{config.database_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
             return connection.execute(
-                """SELECT COUNT(*) FROM session_permission_state p
+                f"""SELECT COUNT(*) FROM session_permission_state p
                    JOIN sessions s ON s.session_id = p.session_id
-                   WHERE p.failure IS NOT NULL AND s.state = ?""",
+                   WHERE {PERMISSION_REASON} IS NOT NULL AND s.state = ?""",
                 (SessionState.RUNNING.value,),
             ).fetchone()[0]
         finally:

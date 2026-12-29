@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from held_modes import HeldModes
 
 from remote_agents.adapters.agents.cursor.mode_steps import (
     GrokLivePermissions,
@@ -24,6 +25,7 @@ from remote_agents.adapters.agents.cursor.mode_steps import (
 from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.mode_changes import ModeChange
 
 _TESTS = Path(__file__).resolve().parents[4]
 _MODES = _TESTS / "fixtures" / "grok_migration" / "modes"
@@ -349,13 +351,15 @@ async def test_unknown_label_after_always_approve_with_failed_restore_is_retryab
     assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
 
 
-async def test_unknown_label_after_auto_review_restored_is_non_retryable() -> None:
-    pane = FakePane([_mode("auto_review"), _unknown_mode_screen(), _mode("auto_review")])
+async def test_an_unknown_label_on_the_way_to_the_stricter_mode_is_stepped_past() -> None:
+    """Never back to the looser start: the stricter mode is where a stopped change ends."""
+    pane = FakePane(
+        [_mode("auto_review"), _unknown_mode_screen(), _mode("always_approve"), _mode("agent")]
+    )
     outcome = await _step(pane, ASK)
-    assert not outcome.changed and not outcome.retryable
-    assert "turbo mode" in (outcome.reason or "")
-    assert [key for key, _ in pane.presses] == ["BTab", "BTab"]
-    assert read_mode(pane.screens[0]) is GrokMode.AUTO_REVIEW
+    assert outcome.changed and outcome.reason is None
+    assert [key for key, _ in pane.presses] == ["BTab", "BTab", "BTab"]
+    assert read_mode(pane.screens[0]) is GrokMode.AGENT
 
 
 async def test_stepper_refuses_an_unknown_starting_label_without_pressing() -> None:
@@ -378,6 +382,7 @@ def test_grok_declares_only_ask_and_approve_for_me_with_its_note() -> None:
             activity_directory=Path("/nonexistent/grok-live-permissions-activity"),
             pane=None,
             present_conversation=None,
+            mode_changes=HeldModes(),
             servers={},
         )
     )
@@ -396,13 +401,17 @@ def test_grok_declares_only_ask_and_approve_for_me_with_its_note() -> None:
 
 async def test_grok_live_applier_steps_and_refuses_full_access_without_pressing() -> None:
     pane = FakePane([_mode("agent"), _mode("plan"), _mode("ask"), _mode("auto_review")])
-    live = GrokLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, APPROVE)
     assert outcome.changed and outcome.reason is None
     assert [label for _, label in pane.presses] == ["", "plan", "ask"]
 
     pane = FakePane([_mode("agent")])
-    live = GrokLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
     assert "not always-approve" in outcome.reason
@@ -412,7 +421,9 @@ async def test_grok_live_applier_steps_and_refuses_full_access_without_pressing(
 
 async def test_grok_live_applier_confirms_a_full_access_launch_and_refuses_default() -> None:
     pane = FakePane([_mode("always_approve")])
-    live = GrokLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert outcome.changed and outcome.reason is None
     assert pane.presses == []
@@ -430,7 +441,9 @@ async def test_grok_live_applier_confirms_a_full_access_launch_and_refuses_defau
 )
 async def test_full_access_confirmation_is_retryable_until_the_mode_line_is_drawn(screen) -> None:
     pane = FakePane([screen])
-    live = GrokLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and outcome.retryable
     assert pane.presses == []
@@ -443,7 +456,9 @@ async def test_full_access_confirmation_is_retryable_until_the_mode_line_is_draw
 
 async def test_full_access_confirmation_refuses_an_unknown_mode_without_retrying() -> None:
     pane = FakePane([_unknown_mode_screen()])
-    live = GrokLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
     assert "turbo mode" in (outcome.reason or "")
@@ -451,7 +466,9 @@ async def test_full_access_confirmation_refuses_an_unknown_mode_without_retrying
 
 
 async def test_grok_live_applier_refuses_when_pane_is_not_available() -> None:
-    live = GrokLivePermissions(SimpleNamespace(pane=None), sleep=_no_sleep)
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=None, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, ASK)
     assert not outcome.changed and not outcome.retryable
     assert "pane is not available" in outcome.reason
@@ -463,9 +480,42 @@ async def _no_sleep(_seconds: float) -> None:
 
 
 async def _step(pane, preset):
-    return await step_to_mode(pane, SESSION, preset, sleep=_no_sleep)
+    return await step_to_mode(pane, SESSION, preset, changes=HeldModes(), sleep=_no_sleep)
 
 
 def test_read_mode_of_a_fixture_without_a_border_is_none() -> None:
     assert read_mode(_capture("trust_100")) is None
     assert _mode_line(_mode("agent"))[0] == ""
+
+
+async def test_a_held_change_found_in_an_unknown_mode_is_stepped_on_from() -> None:
+    """After a restart nothing but the hold says how the pane came to be there."""
+    changes = HeldModes()
+    changes.begin(SESSION, ModeChange(ASK, APPROVE))
+    pane = FakePane([_unknown_mode_screen(), _mode("always_approve"), _mode("agent")])
+    outcome = await step_to_mode(pane, SESSION, ASK, changes=changes, sleep=_no_sleep)
+    assert outcome.changed and read_mode(pane.screens[0]) is GrokMode.AGENT
+    assert changes.held(SESSION), "whoever records the mode lets it go"
+
+
+@pytest.mark.parametrize(
+    ("mode", "preset", "shown"),
+    [
+        ("agent", ASK, True),
+        ("auto_review", ASK, False),
+        ("plan", ASK, False),
+        ("always_approve", FULL, True),
+    ],
+)
+async def test_shows_reads_the_pane_and_presses_nothing(mode, preset, shown) -> None:
+    pane = FakePane([_mode(mode)])
+    live = GrokLivePermissions(SimpleNamespace(pane=pane, mode_changes=HeldModes()))
+    assert await live.shows(SESSION, preset) is shown
+    assert pane.presses == []
+
+
+async def test_shows_says_nothing_of_a_screen_it_cannot_read() -> None:
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=FakePane([_unknown_mode_screen()]), mode_changes=HeldModes())
+    )
+    assert await live.shows(SESSION, ASK) is None

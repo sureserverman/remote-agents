@@ -365,7 +365,13 @@ def test_a_mark_that_vetoes_the_binding_is_not_called_bound(world: World) -> Non
     from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 
     session = world.session()
-    FileConversationMarks(world.spool).record(str(session), "01a193e8-0e07-7bc0-a39e-1b6af05448f0")
+    marks = FileConversationMarks(world.spool)
+    other = "01a193e8-0e07-7bc0-a39e-1b6af05448f0"
+    marks.record(str(session), other)
+    assert asyncio.run(world.binder.wait_bound(session, ProfileId("codex"))) is True, (
+        "the pane's own line is newer than that mark, and is proof where the mark is a guess"
+    )
+    marks.record(str(session), other)
     assert asyncio.run(world.binder.wait_bound(session, ProfileId("codex"))) is False
 
 

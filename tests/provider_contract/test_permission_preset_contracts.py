@@ -30,6 +30,16 @@ def test_live_permissions_declare_only_choices_offered_at_launch(descriptor):
     assert live.note is None or (isinstance(live.note, str) and live.note)
 
 
+def test_a_shared_servers_threads_are_read_by_the_hook_that_names_them(descriptor):
+    """A list of threads is a sign to ask a pane, so its shells must be able to say theirs."""
+    from remote_agents.adapters.agents.registry import profiles_bound_by_thread
+
+    server = drive_or_skip(descriptor, "loaded_threads")
+    assert callable(server.loaded_threads) and callable(server.thread_about)
+    assert str(descriptor.profile_id) in profiles_bound_by_thread((descriptor,))
+    assert descriptor.thread_permissions is not None
+
+
 def test_codex_declares_the_three_explicit_modes():
     from remote_agents.adapters.agents.codex import descriptor
 

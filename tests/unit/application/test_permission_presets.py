@@ -106,6 +106,9 @@ class _DeclaredLive:
     async def apply(self, session_id, preset):
         raise NotImplementedError
 
+    async def shows(self, session_id, preset):
+        raise NotImplementedError
+
 
 def _settings_with_live(path, profiles, live):
     return PermissionSettings(
@@ -704,7 +707,7 @@ async def test_a_successor_inherits_the_confirmed_mode_while_a_change_is_in_flig
     assert inherited is PermissionPreset.ASK
 
 
-async def test_a_successor_after_a_failed_change_inherits_the_launch_mode(change_rig):
+async def test_a_successor_after_a_failed_change_inherits_the_confirmed_mode(change_rig):
     await change_rig.launch(PermissionPreset.ASK)
     await change_rig.bindings.set_requested(change_rig.session, PermissionPreset.FULL_ACCESS)
     await change_rig.bindings.mark_failed(

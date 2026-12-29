@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.105.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.105.1"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.105.0 bash
+  | REMOTE_AGENTS_VERSION=v0.105.1 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -989,7 +989,9 @@ The contract is [WF-GROK-001](workflows/grok-remote-control.md), and what was me
 [record](acceptance-grok-remote-control.md).
 
 The switch lives in Grok's own `/remote` panel, so the row shows the last reading with its age
-(`read 2m ago`) and a press opens that panel to read it. With no idle Grok session open, the
+(`read 2m ago`) and a press opens that panel to read it. The bot and the console share that reading.
+A press that stops after its key leaves the row unknown with both directions offered: press again, or
+look in Grok's panel. With no idle Grok session open, the
 service starts one short-lived Grok pane on a private tmux server, uses the panel, closes the pane
 and says so in the row's result. That pane runs with the owner's own Grok login in the fixed folder
 `~/.local/state/remote-agents/remote-control/cursor-agent`; Grok's own workspace and trust lists
@@ -1188,7 +1190,7 @@ stays in the inbox and runs on a later turn.
 | Grok | `Ctrl+C` in its pane | Not sent while its input holds text, which the key would delete. |
 | Pi | `Esc` in its pane, once | Not sent while the list a typed `/` opens is drawn: the key would close that. Text you had typed stays. Messages waiting in Pi go back into its input, unsent. While Pi waits to try the model again, or shortens the conversation by itself, the press ends that wait and is answered "did not confirm"; a message you had typed into Pi behind it is then sent. |
 | Antigravity | `Esc` in its pane, once | Text you had typed stays. A message queued in Antigravity goes back into its input, unsent. Not sent while its command list, a card or a question is drawn. |
-| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt follows the conversation the pane runs now: a trusted hook mark (the folder's one live Codex session and its latest mark), else the conversation it resumed, else its bound thread. After `/new` or `/resume` in the pane, Interrupt follows the new conversation; with another live Codex session in the same folder, or a mark it cannot trust, Interrupt is not offered and you act in the pane (DEC-202). |
+| Codex | its shared daemon, by the turn's id | Only for a session whose thread runs on the daemon. One started with a permission flag in its own command runs outside it and is not offered Interrupt. Interrupt ends a turn only in the conversation the pane itself said it shows. After `/new` or `/resume` the service asks the pane again with one `!` line, once the pane is empty and idle; until then Interrupt is not offered and you act in the pane (DEC-207). |
 | OpenCode | its server | A subagent it started may work on: look at the session, or press **Interrupt all** to end the turn together with its subagents. The label warns that queued messages are dropped; plain Interrupt keeps the queue. See the OpenCode section on its queue and interrupt. |
 
 Claude, Grok, OpenCode, Pi and Antigravity need their hooks installed (`remote-agents install-agent-hooks
@@ -1219,9 +1221,8 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
   service stopped, or its hook not acknowledged within 3 seconds, the hook leaves at once and only
   the pane asks.
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
-  ask is read and answered in the conversation the pane runs now (a trusted hook mark within its
-  two bounds, else the resumed conversation, else its bound thread); a mark it cannot trust has no
-  buttons (DEC-202).
+  ask is read and answered in the conversation the pane itself said it shows. After `/new` or
+  `/resume` there are no buttons until the pane, empty and idle, has been asked again (DEC-207).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long

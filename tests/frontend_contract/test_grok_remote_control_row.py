@@ -7,18 +7,22 @@ value the row showed; and a press that had to open a temporary Grok pane says so
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from html import unescape
+from pathlib import Path
 
 import pytest
 import settings_page
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
+from grok_panel_pane import PanelPane, no_wait
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 from tui_feedback import announcements
 from tui_feedback import status as drawn_status
 
+from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
 from remote_agents.adapters.agents.cursor.remote_control import host_remote_control as grok_spec
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
@@ -30,7 +34,12 @@ from remote_agents.adapters.telegram.service import (
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.dashboard import host_settings_row
-from remote_agents.application.host_remote_control import HOST_REMOTE_CONTROL_LABELS
+from remote_agents.application.host_remote_control import (
+    HOST_REMOTE_CONTROL_LABELS,
+    HostRemoteControlCommand,
+    HostRemoteControlService,
+)
+from remote_agents.application.reconcile import SessionLocks
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -242,3 +251,38 @@ async def test_the_help_action_list_uses_the_declared_words() -> None:
     text = _plain(chat.content_messages[0].text)
     assert SPEC.title in text
     assert SPEC.summary in text
+
+
+# --- one reading for both surfaces ----------------------------------------------------------
+
+
+def _own_process(files: Path, pane: PanelPane) -> HostRemoteControlService:
+    """The switch as one process composes it: a control and a pane of its own over shared files."""
+    control = GrokRemoteControl(sleep=no_wait)
+    control.bind_pane(
+        pane, lock=files / "cursor-agent.lock", reading=files / "cursor-agent.reading"
+    )
+    return HostRemoteControlService(replace(SPEC, control=control), _Keys(), SessionLocks())
+
+
+class _Keys:
+    async def claim_idempotency_key(self, _key: str) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("presser", ["telegram", "tui"])
+async def test_a_press_on_one_surface_is_read_on_the_other(presser: str, tmp_path: Path) -> None:
+    bot, console = (_own_process(tmp_path / "files", PanelPane()) for _ in range(2))
+    assert "unknown" in await _telegram_row(bot)
+    assert "unknown" in await _tui_row(console)
+
+    switch = bot if presser == "telegram" else console
+    await switch.set_state(HostRemoteControlCommand(RemoteControlState.ACTIVE, "one press"))
+
+    for surface, text in (
+        ("telegram", await _telegram_row(bot)),
+        ("tui", await _tui_row(console)),
+    ):
+        assert "unknown" not in text, (surface, text)
+        assert re.search(r"(?:·|:) (?:<[^>]*>)?on\b", text), (surface, text)
+        assert "ago" in text, (surface, text)

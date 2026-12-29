@@ -154,6 +154,7 @@ async def _drill_async() -> None:
 
     from remote_agents.adapters.agents.claude import descriptor as claude_descriptor
     from remote_agents.adapters.agents.claude.mode_steps import ClaudeMode, read_mode
+    from remote_agents.adapters.agents.mode_changes import FileModeChanges
     from remote_agents.adapters.sqlite.database import open_database
     from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
     from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
@@ -353,11 +354,13 @@ async def _drill_async() -> None:
             ),
             permissions=PermissionPreset.FULL_ACCESS,
         )
+        changes = FileModeChanges(state_dir)
         live = descriptor.live_permissions(
             LivePermissionsContext(
                 activity_directory=spool,
                 pane=drill_pane,
                 present_conversation=None,
+                mode_changes=changes,
                 servers=None,
             )
         )
@@ -378,6 +381,7 @@ async def _drill_async() -> None:
             activity_directory=spool,
             connection=connection,
             live_appliers={str(claude): live},
+            mode_changes=changes,
         )
 
         async def serve_pass() -> None:

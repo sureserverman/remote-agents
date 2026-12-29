@@ -34,11 +34,17 @@ class ServerPermissions(Protocol):
         conversation: str,
         folder: Path,
         preset: PermissionPreset,
+        *,
+        create: bool = False,
     ) -> bool:
         """Make `conversation` carry `preset`, creating it in `folder` when it is new.
 
         True only once the server has been read back holding it. `PROVIDER_DEFAULT` takes away what
         an earlier launch set here and leaves any other rules alone. False holds the launch: the
         agent would otherwise run with more freedom than the owner chose.
+
+        `create` asks for a new conversation to exist even when the preset gives it no rule,
+        because a default model is owed to it. One that could not be created holds nothing: the
+        agent makes it at its first prompt, on the owner's own configuration either way.
         """
         ...

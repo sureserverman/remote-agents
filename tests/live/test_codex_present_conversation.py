@@ -1,10 +1,11 @@
-"""Live drill: a real Codex pane's `/new` moves the thread its controls address.
+"""Live drill: a real Codex pane's `/new` keeps its permissions, and one started by hand gets none.
 
-Opt-in (`REMOTE_AGENTS_LIVE_ACCEPTANCE=1`). One real Codex 0.180.0 in a short private
-`CODEX_HOME` with the service's generated hooks and a local stand-in model (no login, no
-quota). The pane runs on `scripts/dev/drill_tmux.sh`'s private server with a throwaway HOME and
-`TMUX_TMPDIR`; the root resumes the session to its first thread, then `/new` opens a second
-one, and both the conversation mark and `CodexTurnInterrupt` address that second thread.
+Opt-in (`REMOTE_AGENTS_LIVE_ACCEPTANCE=1`). Real Codex 0.180.0 in a short private `CODEX_HOME` with
+the service's generated hooks and a local stand-in model (no login, no quota). The sessions are
+launched through the service's own composition, and the binder, the conversation prover and the
+permission pass run once a second as `serve` runs them, on `scripts/dev/drill_tmux.sh`'s private
+server with a throwaway HOME and `TMUX_TMPDIR`. What each turn ran with is read from Codex's own
+record of it (`turn_context`).
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -27,7 +27,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_codex_present_conversation_follows_a_mark_written_by_the_real_pane(
+def test_only_the_conversation_a_real_pane_has_proven_is_addressed(
     tmp_path: Path,
 ) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
@@ -421,33 +421,45 @@ def _new_conversation(pane: str) -> None:
 
 
 async def _drill_async() -> None:
-    sys.path.insert(0, str(_ROOT))
-    sys.path.insert(0, str(_ROOT / "tests" / "support"))
+    import asyncio
+    import shlex
+    from dataclasses import replace
+
+    sys.path[:0] = [str(_ROOT), str(_ROOT / "tests" / "support"), str(_ROOT / "tests" / "live")]
     from codex_home import retire_codex_home, short_codex_home
     from native_isolation import confined_command, sharing_daemon
+    from owned_sockets import owned_socket
+    from test_codex_rebinding import _turn, _turn_contexts
 
     from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions
-    from remote_agents.adapters.agents.hook_identity import (
-        RosterEntry,
-        roster_path,
-        write_roster,
-    )
-    from remote_agents.adapters.agents.registry import install_agent_hooks
-    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+    from remote_agents.adapters.agents.registry import install_agent_hooks, provider_descriptors
+    from remote_agents.adapters.agents.thread_binding import FileThreadBindings
     from remote_agents.adapters.sqlite.database import open_database
-    from remote_agents.composition.backend import compose_backend
-    from remote_agents.config import load_config
-    from remote_agents.domain.models import (
-        ProfileId,
-        ProjectId,
-        SessionDisplayIdentity,
-        SessionId,
-        SessionRecord,
-        SessionState,
+    from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.commands import AnswerTrustCommand, LaunchCommand
+    from remote_agents.application.reconcile import SessionLocks
+    from remote_agents.application.session_folders import SessionFolders
+    from remote_agents.composition.backend import (
+        ProjectCatalogueProvider,
+        build_conversation_resolution,
+        compose_backend,
     )
-    from remote_agents.ports.turn_interrupt import InterruptOutcome
+    from remote_agents.composition.service import (
+        build_conversation_prover,
+        build_permission_apply_pass,
+        build_thread_binder,
+    )
+    from remote_agents.composition.tui import _local_runtime
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId, SessionState
+    from remote_agents.domain.profiles import PermissionPreset
+    from remote_agents.ports.terminal import PromptOutcome
+    from remote_agents.ports.turn_interrupt import CONVERSATION_PENDING, InterruptOutcome
     from remote_agents.production import ProductionPaths
 
+    codex_id = ProfileId("codex")
+    full, ask = PermissionPreset.FULL_ACCESS, PermissionPreset.ASK
     home = Path(os.environ["HOME"])
     workspace = home / "workspace"
     workspace.mkdir()
@@ -469,33 +481,38 @@ async def _drill_async() -> None:
         "activity_poll_seconds = 30\n",
         encoding="utf-8",
     )
-    connection = open_database(paths.database_path)
     model = _StandInModel()
-    thread = threading.Thread(target=model.serve_forever, daemon=True)
-    thread.start()
+    serving = threading.Thread(target=model.serve_forever, daemon=True)
+    serving.start()
     codex_home = short_codex_home()
+    connection = open_database(paths.database_path)
+    # The service acts only on a server named for it, so the drill opens a second one beside its
+    # own, under the same throwaway `TMUX_TMPDIR`, and ends it below.
+    os.environ["RA_DRILL_SOCKET"] = owned_socket()
+    stop, go = asyncio.Event(), asyncio.Event()
+    go.set()
+    passes: asyncio.Task | None = None
+    errors: list[str] = []
     try:
-        codex = Path(shutil.which("codex"))
-        base = home / "worker"
-        base.mkdir(mode=0o700)
-        native_home = base / "native-home"
+        native_home = home / "native-home"
         native_home.mkdir(mode=0o700)
         confined = confined_command(
-            codex,
+            Path(shutil.which("codex")),
             home=native_home,
             writable=(home, workspace),
             credentials=(),
             codex_home=codex_home,
         )
         argv = sharing_daemon((*confined[:5], "--tmpfs", "/tmp", *confined[5:]))
-        wrapper = base / "codex"
+        # Where the service looks for the program it launches.
+        wrapper = home / ".local" / "bin" / "codex"
+        wrapper.parent.mkdir(parents=True)
         wrapper.write_text(
-            "#!/bin/sh\nexport STAND_IN_API_KEY=not-a-key\nexec "
-            + __import__("shlex").join(argv)
-            + ' "$@"\n',
+            f'#!/bin/sh\nexport STAND_IN_API_KEY=not-a-key\nexec {shlex.join(argv)} "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
+        # Unlike every preset, so a turn that was given none shows it.
         (codex_home / "config.toml").write_text(
             f"""model = "stand-in-model"
 model_provider = "stand-in"
@@ -521,95 +538,249 @@ hide_rate_limit_model_nudge = true
             provider="codex",
         )
         config = load_config(config_path)
-        backend = compose_backend(config, connection, paths)
-        project = ProjectId(
-            next(item.opaque_id for item in backend.catalogue if item.name == "workspace")
+        projects = ProjectCatalogueProvider(config.registry_path)
+        projects.refresh()
+        daemon = CodexThreadPermissions(
+            _HostSocketWrapper(wrapper, codex_home), home=codex_home, timeout=5.0
         )
-        session_id = SessionId.new()
-        created_at = datetime.now(UTC)
-        record = SessionRecord(
-            session_id,
-            project,
-            ProfileId("codex"),
-            SessionDisplayIdentity("workspace", "codex", "regular", 1),
-            SessionState.RUNNING,
-            created_at,
+        descriptors = tuple(
+            replace(found, thread_permissions=daemon, loaded_threads=daemon)
+            if found.profile_id == codex_id
+            else found
+            for found in provider_descriptors()
         )
-        await backend.sessions._store.save(record)
-        write_roster(
-            roster_path(paths.activity_directory, "codex"),
-            [RosterEntry(str(session_id), str(workspace.resolve()), created_at)],
+        folders = SessionFolders(projects.paths, None)
+        runtime = _local_runtime(
+            config,
+            paths,
+            projects.paths,
+            descriptors,
+            folder_for=folders.folder_for,
+            socket_name=os.environ["RA_DRILL_SOCKET"],
         )
-        marks = FileConversationMarks(paths.activity_directory)
-        present = backend.sessions._interrupts[ProfileId("codex")]._present_conversation
-        interrupt = backend.sessions._interrupts[ProfileId("codex")]
-        interrupt._daemon = CodexThreadPermissions(
-            _HostSocketWrapper(wrapper, codex_home), timeout=5.0
-        )
+        terminal = runtime.terminal
+        lines: list[object] = []
+        types = terminal.send_binding_line
 
-        pane = _open_pane(workspace, wrapper)
-        _prompt(pane, "Reply OK")
-        deadline = time.monotonic() + 60.0
-        first: str | None = None
-        while time.monotonic() < deadline:
-            first = marks.latest(str(session_id))
-            if first is not None:
-                break
-            time.sleep(0.5)
-        assert first is not None, f"no mark written:\n{_capture(pane)}"
-        assert await present(session_id) == first
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline and "STAND_IN_OK" not in _capture(pane):
-            time.sleep(0.4)
-        assert "STAND_IN_OK" in _capture(pane), f"first turn did not finish:\n{_capture(pane)}"
+        async def counted(session_id, line):
+            delivery = await types(session_id, line)
+            if delivery.outcome is not PromptOutcome.REFUSED:
+                lines.append(session_id)
+            return delivery
 
-        # The session resumed its first thread: a /new thread must win over that resumed id.
-        connection.execute(
-            "UPDATE sessions SET resume_profile_id = ?, resume_source_id = ? WHERE session_id = ?",
-            ("codex", first, str(session_id)),
+        terminal.send_binding_line = counted
+        store = SQLiteSessionStore(connection)
+        backend = compose_backend(
+            config,
+            connection,
+            paths,
+            projects=projects,
+            runtime=runtime,
+            store=store,
+            locks=SessionLocks(),
         )
-        connection.commit()
-        assert await present(session_id) == first
+        interrupt = backend.sessions._interrupts[codex_id]
+        interrupt._daemon = daemon
+        common = {
+            "store": store,
+            "descriptors": descriptors,
+            "activity_directory": paths.activity_directory,
+            "connection": connection,
+        }
+        binder = build_thread_binder(terminal=terminal, **common)
+        steps = (
+            binder,
+            build_conversation_prover(
+                binder, terminal=terminal, folder_for=folders.folder_for, **common
+            ),
+            build_permission_apply_pass(binder=binder, **common),
+        )
+        resolve = build_conversation_resolution(store, paths.activity_directory)
+        states = SQLitePermissionBindings(connection)
+        (project,) = projects.paths
 
-        _new_conversation(pane)
-        assert marks.latest(str(session_id)) == first, "mark changed before the new turn"
-        _prompt(pane, "SLOW_TURN Reply eventually")
-        second: str | None = None
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            second = marks.latest(str(session_id))
-            if second is not None and second != first:
-                break
-            time.sleep(0.4)
-        assert second is not None and second != first, f"mark did not move:\n{_capture(pane)}"
-        assert await present(session_id) == second
+        async def serve() -> None:
+            while not stop.is_set():
+                await go.wait()
+                for step in steps:
+                    try:
+                        await step.run_once()
+                    except Exception as error:
+                        errors.append(repr(error))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), 1.0)
 
-        started = None
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            started = await interrupt.running_turn(session_id)
-            if started is not None:
-                break
-            time.sleep(0.4)
-        assert started is not None, f"no turn found in the marked thread:\n{_capture(pane)}"
-        said = await interrupt.interrupt_turn(session_id, started)
+        async def until(what: str, check, pane: str, seconds: float = 25.0):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                if found := await check():
+                    return found
+                await asyncio.sleep(0.3)
+            raise AssertionError(f"never: {what}; pass errors {errors[-3:]}\n{_capture(pane)}")
+
+        async def helped(work, *args):
+            """The pane helpers sleep, and the passes must go on meanwhile."""
+            return await asyncio.to_thread(work, *args)
+
+        async def launch(preset: PermissionPreset) -> tuple[object, str]:
+            launched = await backend.sessions.launch(
+                LaunchCommand(project, codex_id, f"drill-{time.time()}", permissions=preset)
+            )
+            session = launched.record.session_id
+            pane = _tmux(
+                "list-panes", "-t", f"={terminal_name(session)}:", "-F", "#{pane_id}"
+            ).stdout.strip()
+            assert pane, "the service opened no pane"
+
+            async def running() -> bool:
+                text = _capture(pane)
+                if "Hooks need review" in text:
+                    await helped(_select, text, "Trust all and continue", pane)
+                    return False
+                seen = {r.session_id: r for r in await backend.sessions.refresh_readiness()}
+                if session in seen and seen[session].state is SessionState.UNTRUSTED:
+                    await backend.sessions.answer_trust(
+                        AnswerTrustCommand(session, f"trust-{time.time()}")
+                    )
+                record = await store.get(session)
+                return record.state is SessionState.RUNNING
+
+            await until("the session runs", running, pane, 120.0)
+            return session, pane
+
+        def terminal_name(session) -> str:
+            names = _tmux("list-sessions", "-F", "#{session_name}").stdout.split()
+            (name,) = [name for name in names if str(session) in name]
+            return name
+
+        async def shown(session, pane: str, preset: PermissionPreset, *, not_: str | None = None):
+            """The conversation that is proven the pane's and has its preset."""
+
+            async def check() -> str | None:
+                thread = (await resolve(session)).addressable
+                state = await states.state(session)
+                given = steps[2]._applied_threads.get(str(session))
+                ready = state.applied is preset and state.failure is None and given == thread
+                return thread if thread not in (None, not_) and ready else None
+
+            return await until(f"{preset.value} on a proven conversation", check, pane)
+
+        def policy(context: dict) -> tuple[object, object]:
+            return context.get("approval_policy"), context.get("sandbox")
+
+        full_policy, own_policy = ("never", "danger-full-access"), ("on-request", "read-only")
+        ask_policy = ("on-request", "workspace-write")
+
+        async def ran(expected: tuple[str, str], turn, pane: str, *args) -> None:
+            context = await helped(turn, pane, *args)
+            assert policy(context) == expected, f"{context}\n{_capture(pane)}"
+
+        # The service reaches a fresh daemon before any pane does, and every thread then carries
+        # the service's name. With the pane first the order is the easy one.
+        started = await _AsyncRunner().run(
+            (str(wrapper), "app-server", "daemon", "start"), timeout=30
+        )
+        assert started.returncode == 0, started.stderr
+        assert await daemon.loaded_threads() == frozenset()
+
+        passes = asyncio.create_task(serve())
+        session, pane = await launch(full)
+        first = await shown(session, pane, full)
+        await ran(full_policy, _turn, pane, "Reply OK", codex_home, first)
+
+        await asyncio.sleep(3.0)
+        assert lines == [session], "one line for the launch, and none for a turn"
+
+        # `/new`, with a draft left in the box at once: the page waits and it is kept.
+        go.clear()
+        await asyncio.sleep(1.5)
+        await helped(_new_conversation, pane)
+        _tmux("send-keys", "-t", pane, "-l", "half a thought")
+        await asyncio.sleep(0.5)
+        go.set()
+
+        async def waits() -> bool:
+            page = await backend.sessions.permission_state(session)
+            return page.awaiting == CONVERSATION_PENDING
+
+        await until("the page says what it waits for", waits, pane)
+        assert (await resolve(session)).addressable is None
+        await asyncio.sleep(3.0)
+        assert "half a thought" in _capture(pane), "the draft is the owner's"
+        for _ in "half a thought":
+            _tmux("send-keys", "-t", pane, "BSpace")
+
+        second = await shown(session, pane, full, not_=first)
+        assert not _turn_contexts(codex_home, second), "given before its first turn"
+        await ran(full_policy, _turn, pane, "Reply OK", codex_home, second)
+
+        # Interrupt ends the turn of the conversation the pane shows.
+        await helped(_prompt, pane, "SLOW_TURN Reply eventually")
+        started = await until(
+            "a turn to interrupt", lambda: interrupt.running_turn(session), pane, 30.0
+        )
+        said = await interrupt.interrupt_turn(session, started)
         assert said is InterruptOutcome.INTERRUPTED
+
+        # A Codex started by hand in the same folder: its own settings, and nobody's to end.
+        known = await daemon.loaded_threads()
+        by_hand_pane = await helped(_open_pane, workspace, wrapper)
+        (by_hand,) = await until(
+            "the daemon lists the one started by hand",
+            lambda: _others(daemon, known),
+            by_hand_pane,
+        )
+        bindings = FileThreadBindings(paths.activity_directory)
+
+        async def foreign() -> bool:
+            return bindings.aside(by_hand) == "foreign"
+
+        await until("the pane says it is not its own", foreign, pane)
+        context = await helped(_turn, by_hand_pane, "Reply OK", codex_home, by_hand)
+        assert policy(context) == own_policy, "it was given the session's permissions"
+        await helped(_prompt, by_hand_pane, "SLOW_TURN Reply eventually")
+        await asyncio.sleep(3.0)
+        assert await daemon.running_turn(by_hand) is not None
+        assert await interrupt.running_turn(session) is None
+        assert (await resolve(session)).addressable == second
+        assert (await states.state(session)).failure is None
+
+        # A second managed session in the folder: each keeps its own.
+        other, other_pane = await launch(ask)
+        third = await shown(other, other_pane, ask)
+        assert await shown(session, pane, full) == second
+        await ran(ask_policy, _turn, other_pane, "Reply OK", codex_home, third)
+        await ran(full_policy, _turn, pane, "Reply OK", codex_home, second)
+        assert await shown(other, other_pane, ask) == third
+        # Its launch, its `/new` and the one started by hand; and the second one's launch.
+        assert (lines.count(session), lines.count(other)) == (3, 1), lines
+        assert errors == []
     finally:
+        stop.set()
+        go.set()
+        if passes is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(passes, 30)
         with contextlib.suppress(Exception):
-            _tmux("kill-session", "-t", "=ra-codex-present:")
+            for name in _tmux("list-sessions", "-F", "#{session_id}").stdout.split():
+                _tmux("kill-session", "-t", name)
         with contextlib.suppress(Exception):
             model.shutdown()
             model.server_close()
-            thread.join(timeout=5)
+            serving.join(timeout=5)
         with contextlib.suppress(Exception):
             connection.close()
         retire_codex_home(codex_home)
 
 
+async def _others(daemon, known: frozenset[str]) -> list[str]:
+    return sorted(await daemon.loaded_threads() - known)
+
+
 def _drill() -> None:
     import asyncio
 
-    asyncio.run(_drill_async())
+    asyncio.run(asyncio.wait_for(_drill_async(), 270))
 
 
 if __name__ == "__main__":

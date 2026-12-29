@@ -20,10 +20,14 @@ import os
 import time
 from pathlib import Path
 
+from held_modes import HeldModes
+
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
+from remote_agents.ports.mode_changes import ModeChange
+from remote_agents.ports.terminal import PromptReason
 
 from .test_send_prompt import _DRAFTED, _WAITS, PromptPane, _screen, _turn_state
 
@@ -92,4 +96,20 @@ def test_a_send_into_the_idle_pane_ends_the_stuck_marker_for_good(tmp_path) -> N
 
     asyncio.run(_terminal(pane, markers).send_prompt(pane.session_id, _DRAFTED))
 
+    assert markers.started_at(str(pane.session_id)) is None
+
+
+def test_a_refused_send_into_a_held_pane_still_ends_the_stuck_marker(tmp_path) -> None:
+    """A mode change waits for the pane to be idle, and only a send ages a marker out. Refused
+    before that look, the marker would hold the change, and the change every send, for ever."""
+    pane = PromptPane([_screen("claude", "idle_under_plan_band")], title="✳ Project backlog")
+    markers = _stuck(tmp_path, pane)
+    terminal = _terminal(pane, markers)
+    held = HeldModes()
+    held.begin(pane.session_id, ModeChange(None, None))
+    terminal._mode_changes = held
+
+    delivery = asyncio.run(terminal.send_prompt(pane.session_id, _DRAFTED))
+
+    assert delivery.reason is PromptReason.MODE_CHANGING and pane.typed == []
     assert markers.started_at(str(pane.session_id)) is None

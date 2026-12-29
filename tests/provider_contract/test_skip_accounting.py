@@ -130,7 +130,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # measured adopting on 1.12.0, so its skip became a driven contract test.
     # 66 -> 65 the same day: Antigravity declared its adopt_template (Task 2.2), measured
     # adopting on 1.6.4, so its skip became a driven contract test.
-    assert expected_skips() == 65, (
+    # 65 -> 70 on 2026-12-29: `loaded_threads` joined the capability set (review-fixes Task 2.3);
+    # codex declares it, and `test_permission_preset_contracts.py` drives it for the other five.
+    assert expected_skips() == 70, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

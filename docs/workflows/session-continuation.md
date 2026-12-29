@@ -37,9 +37,9 @@ qualification remains an independent final gate.
      daemon and out of Remote Control's reach. The `serve` pass (`PermissionApplyPass`) then
      applies the preset through the agent's live applier (or `thread/settings/update` on the
      daemon for Codex once the thread is bound); `provider_default` sends nothing. For Codex
-     the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
-     `/resume` thread is given the preset once, even when the row already says applied for the old
-     thread; a mark that cannot be trusted sets nothing.
+     the pass addresses the conversation the pane itself said it shows (DEC-207): once the pane has
+     proven a `/new` or `/resume` conversation, that one is given the preset once, even when the row
+     already says applied for the old thread; until then nothing is set and automatic work waits.
   6. A fresh launch also takes the stored default model and effort (WF-CTRL-004): launch agents
      get their model and effort words after the permission words; Codex and OpenCode are told
      after launch once; `the agent's own` adds nothing.
@@ -53,13 +53,13 @@ qualification remains an independent final gate.
 - **Invariants:** Full access is a deliberate named choice. No raw launch arguments,
   model/provider change, installed-profile edit or hook-trust change comes from this control.
   Session inspection reports the stored launch request, not unobserved native in-pane edits, except
-  that the Codex pass follows a trusted mark to the conversation the pane runs now (DEC-202).
+  that the Codex pass follows the pane to the conversation it has proven (DEC-207).
 - **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   the four live agents keep their pending state row at launch while Antigravity has none, by
   `tests/architecture/test_live_permissions_are_declared.py`,
   `tests/unit/application/test_permission_presets.py` and
   `tests/integration/test_composition_lifecycle.py`. Before that: 2026-12-27 (Sub-plan 3,
-  Task 1.4): the Codex pass follows a trusted mark within its two bounds, by
+  Task 1.4): the Codex pass follows the pane to another conversation, by
   `tests/unit/application/test_permission_apply.py` and
   `docs/acceptance-codex-present-conversation.md`. Before that: 2026-10-27 against commit
   `9e86563a`; 163 task tests passed, and disabling override forwarding produced four expected
@@ -72,10 +72,10 @@ qualification remains an independent final gate.
 - **Preconditions:** The source session or provider conversation is attributable to the same
   provider. The normal runtime includes `serve`, which owns reconciliation and restart work.
 - **Steps:**
-  1. For a new process, resolve explicit override → inherited session's confirmed mode
-     (`session_permission_state.applied`, which a live change may have moved; its request when
-     nothing is confirmed yet; its launch snapshot when a failure stands or it has no state
-     row) → current persisted default. A pick still in flight is never inherited. A resume with no pick
+  1. For a new process, resolve explicit override → inherited session's last confirmed mode
+     (`session_permission_state.applied`, which a live change may have moved and a failed or
+     undone one leaves; when none was ever confirmed, the stricter of its launch snapshot and
+     its request) → current persisted default. A pick still in flight is never inherited. A resume with no pick
      takes the current default; the conversation's earlier preset is no longer consulted. An
      inherited legacy row without metadata uses the current default rather than inventing an
      earlier choice.
@@ -346,15 +346,14 @@ qualification remains an independent final gate.
      current request marked and the declared note beside each choice. "Agent's own
      configuration" is launch-only. Each agent changes its running session its own way:
      - **Codex:** `thread/settings/update` on its daemon, addressed to the conversation the pane
-       runs now (DEC-202); a trusted hook mark within its two bounds, else the resumed
-       conversation, else its bound thread.
+       itself said it shows (DEC-207).
      - **OpenCode:** `PATCH /api/session/<id>` session rules through its server, read back; safe
        while the pane is attached, during a turn and with a question pending
        (`docs/acceptance-opencode-live-permissions.md`).
      - **Claude:** guarded `Shift+Tab` steps through `press_when`, one key at a time, on an idle
        empty pane only; live choices are Ask and Approve for me, and Full access stays
        launch-only (OD-2, DEC-133). Accept edits and bypass permissions are passed, never
-       stopped on; an unknown label steps back and fails (DEC-201,
+       stopped on; an unknown label is stepped on from and fails (DEC-201, DEC-208,
        `docs/acceptance-claude-mode-steps.md`).
      - **Grok:** the same guarded `Shift+Tab` steps; live choices are Ask and Approve for me,
        and Full access stays launch-only; the note says Grok keeps the change as its default,
@@ -365,19 +364,30 @@ qualification remains an independent final gate.
   2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
      without presets or without a live declaration; a session ended or not running; a session on
      "Agent's own configuration" for thread-addressed Codex (OD-12); a session whose earlier
-     apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
-     re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
+     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); the mode it already has ("it is already <mode>"). For Claude, Grok and OpenCode
+     that last answer is read off the session itself, its pane or its server, never off the
+     record alone: a session that was changed by hand, or that cannot be read, goes on to
+     step 3. A re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
   3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
      the thread applier for Codex. Wait up to 10 s for `applied == requested` or a recorded
      failure. A stepper reads the mode before the first press and after each one, presses only
      when the screen shows the mode it expected next, and presses nothing on a busy pane, a
-     dialog or a draft.
+     dialog or a draft. The session is held from before the first key until the final mode is
+     recorded (DEC-208): a file in the service's private `mode-changes` folder names both
+     modes, and the terminal's own send refuses to type into a held pane, whichever process
+     asks. A message the owner sends waits and goes out when the change ends; a schedule, a
+     rollover, a limit resume and a binding line are tried again.
   4. On a failure or no outcome, a thread-addressed (Codex) change restores the earlier request
-     with a compare-and-set and clears what the daemon confirmed, so the pass applies the
-     earlier mode afresh. A session-addressed change keeps its request and reason on the
-     session's page as held, and the pass retries it; a permanent refusal stands until a new
-     pick.
+     with a compare-and-set and forgets the mode the daemon last had, so the pass applies the
+     earlier mode afresh. A session-addressed change is tried once more before anything
+     is said, then told once and kept with its reason on the session's page as held, and the
+     pass retries it; a permanent refusal stands until a new pick.
+  5. A Claude or Grok change that stopped after a key (a cancel, an error, a second refusal, a
+     service restart) is stepped to the stricter of its two modes once the pane is idle. Until
+     then the page names the mode the pane is in, or says that it cannot be read, and that
+     nothing is typed into it. A mode picked after that notice is a new change and goes ahead.
+     A change stepped back before anything was told is told then, with the mode it is on.
 - **Postconditions:** The surface says the shared sentence: "now <mode>" or
   "not changed: <reason>". Inspection shows "now <mode>" beside the launch snapshot, or the held
   or failed sentence with its reason. A rollover or restart successor inherits the confirmed
@@ -390,14 +400,19 @@ qualification remains an independent final gate.
   and Grok, Full access stays launch-only and is never a stepper target (DEC-133, OD-2); Codex
   and OpenCode offer their declared Full access live. A stepper sends one key at a time, judged
   on an idle empty composer before and after, never stops on a mode that edits without asking
-  (DEC-201), and steps back on an unknown label. Nothing is typed into the pane as a message.
+  (DEC-201), and never goes back to a looser mode than the change was between. A refusal names the
+  mode the pane is in when it shows one. Nothing is typed into the pane as a message.
   A late confirmation or failure of
   an abandoned request is never recorded against the current one. A failed change never leaves
   a stored mode the daemon was not asked to hold. No global key is added on the console. For
-  Codex a trusted mark moves the apply to the conversation the pane runs now; a mark that
-  cannot be trusted sets nothing and records the reason on the session's page (DEC-202).
-- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204.
-- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+  Codex only the conversation the pane has proven is changed; while the pane is still to be asked
+  nothing is set and the session's page says so (DEC-207).
+- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204, DEC-207, DEC-208.
+- **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 3): the hold, the step
+  back and the answer read off the pane, by `tests/unit/application/test_mode_change_hold.py`,
+  `tests/unit/application/test_mode_change_recovery.py`,
+  `tests/unit/application/test_live_mode_reading.py` and
+  `tests/frontend_contract/test_permission_presets.py`. Before that: 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   Codex, OpenCode, Claude and Grok live changes and Antigravity's none, by
   `tests/unit/application/test_permission_presets.py`, `tests/unit/application/test_permission_apply.py`,
   `tests/unit/adapters/agents/opencode/test_permissions.py`,
@@ -408,7 +423,7 @@ qualification remains an independent final gate.
   and `tests/live/test_grok_mode_steps.py`, and the four records `docs/acceptance-opencode-live-permissions.md`,
   `docs/acceptance-claude-mode-steps.md`, `docs/acceptance-grok-mode-steps.md` and
   `docs/acceptance-agy-live-permissions.md`. Before that: 2026-12-27 (Sub-plan 3, Task 1.4):
-  Codex's trusted mark on the conversation the pane runs now, by `tests/unit/application/test_permission_apply.py`
+  Codex following its pane to another conversation, by `tests/unit/application/test_permission_apply.py`
   and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
   `codex-permissions-daemon` (Stage 3): unit tests of the use case, the bot and the console action,
   each proven by breaking it.

@@ -75,6 +75,7 @@ from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.hook_review import HookAnswer, HookReview
+from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
 from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
@@ -396,6 +397,7 @@ class TmuxTerminal:
         turn_markers: TurnMarkers | None = None,
         started_marks: StartedMarks | None = None,
         conversation_marks: ConversationMarks | None = None,
+        mode_changes: ModeChanges | None = None,
         clock: Callable[[], float] = time.monotonic,
         folder_for: SessionFolderLookup | None = None,
         generation_of: Callable[[SessionId], Awaitable[CliGeneration | None]] | None = None,
@@ -438,6 +440,9 @@ class TmuxTerminal:
         # (DEC-135). None reads the screen alone. A missing mark never fails a session.
         self._started_marks = started_marks
         self._conversation_marks = conversation_marks
+        # Which panes' permission modes are being changed. Read under the key lock, before
+        # anything is typed. None is a terminal whose agents' modes are never changed.
+        self._mode_changes = mode_changes
         # Per session, the transcript last judged under a marker and since when (on `clock`), so
         # a marked turn whose screen has stood still long enough can be seen to be over.
         self._clock = clock
@@ -486,7 +491,9 @@ class TmuxTerminal:
 
         `permissions` adds the arguments the agent's vertical declares for it (`LaunchPermissions`),
         and `model` / `effort` add the stored default's curated arguments (`_MODEL_ARGUMENTS`),
-        each after the permission words. Both add nothing for an agent that is told after launch.
+        each after the permission words. Both add no word for an agent that is told after launch;
+        one whose server holds its conversations has this one created before the pane, so the
+        default can be set on it before its first prompt.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
         # other one, for remote control, nor the one that names an owned server. Skipped
@@ -527,6 +534,7 @@ class TmuxTerminal:
                 effort,
             ),
             permissions=permissions,
+            owes_model=model is not None or effort is not None,
         )
 
     async def resume(
@@ -595,6 +603,7 @@ class TmuxTerminal:
         address: AgentServerAddress | None,
         folder: Path,
         permissions: PermissionPreset | None,
+        owes_model: bool,
     ) -> bool:
         """Whether the session's server holds `permissions`, for an agent told there.
 
@@ -610,7 +619,7 @@ class TmuxTerminal:
         try:
             conversation = await servers.conversation(session_id)
             return conversation is not None and await rules.set(
-                address, conversation, folder, permissions
+                address, conversation, folder, permissions, create=owes_model
             )
         except Exception:
             _LOG.exception("the permissions of %s could not be set on its server", session_id)
@@ -683,6 +692,7 @@ class TmuxTerminal:
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         permissions: PermissionPreset | None = None,
+        owes_model: bool = False,
     ) -> TerminalObservation:
         """Dispose of a failed server launch only when its pane is known to be absent."""
         previously_bound = session_id in self._server_sessions
@@ -695,6 +705,7 @@ class TmuxTerminal:
                 profile,
                 resolve=resolve,
                 permissions=permissions,
+                owes_model=owes_model,
             )
             return outcome
         finally:
@@ -745,6 +756,7 @@ class TmuxTerminal:
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
         permissions: PermissionPreset | None = None,
+        owes_model: bool = False,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -816,7 +828,7 @@ class TmuxTerminal:
                     )
                 self._server_sessions[session_id] = profile_id
             if not await self._permitted_on_server(
-                session_id, profile_id, address, cwd, permissions
+                session_id, profile_id, address, cwd, permissions, owes_model
             ):
                 return TerminalObservation(
                     session_id,
@@ -1996,9 +2008,15 @@ class TmuxTerminal:
         closing = " " if descriptor.composer.space_closes_file_list and names_a_file_last else ""
         judged: list[PaneState] = []
 
+        changing = False
+
         def may_paste(capture: str, title: str) -> bool:
+            nonlocal changing
+            # Judged first, held or not: only a send ages out the marker of a turn that ended
+            # unseen, and the change itself waits for this pane to read idle.
             judged.append(self._judged(session_id, capture, descriptor, title))
-            return judged[-1] is PaneState.IDLE
+            changing = self._mode_changing(session_id)
+            return judged[-1] is PaneState.IDLE and not changing
 
         try:
             steps = await self._gateway.deliver_prompt(
@@ -2025,6 +2043,8 @@ class TmuxTerminal:
             # Raised before the delivery began -- finding the pane -- so nothing was typed.
             _LOG.exception("could not find %s's pane to relay a message", session_id)
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.TMUX_ERROR)
+        if changing:
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
         if not steps.pasted:
             # The state the paste was refused on -- marker included -- not a fresh reading of the
             # screen alone, which would call a marked, streaming turn idle. The gateway calls
@@ -2069,9 +2089,17 @@ class TmuxTerminal:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_COMPOSER)
         judged: list[PaneState] = []
 
+        changing = self._mode_changing(session_id)
+        if changing:
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
+
         def may_paste(capture: str, title: str) -> bool:
+            nonlocal changing
+            # Judged first, held or not: only a send ages out the marker of a turn that ended
+            # unseen, and the change itself waits for this pane to read idle.
             judged.append(self._judged(session_id, capture, descriptor, title))
-            return judged[-1] is PaneState.IDLE
+            changing = self._mode_changing(session_id)
+            return judged[-1] is PaneState.IDLE and not changing
 
         try:
             await self._clear_own_stale_line(session_id, descriptor, line)
@@ -2094,6 +2122,8 @@ class TmuxTerminal:
         except RuntimeError:
             _LOG.exception("could not find %s's pane to send the binding line", session_id)
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.TMUX_ERROR)
+        if changing:
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
         if not steps.pasted:
             state = judged[-1] if judged else classify(steps.before, descriptor, steps.title)
             return PromptDelivery(
@@ -2115,6 +2145,12 @@ class TmuxTerminal:
                 _LOG.exception("could not clear the binding line from %s", session_id)
             return PromptDelivery(PromptOutcome.UNCONFIRMED, reason)
         return PromptDelivery(PromptOutcome.SENT)
+
+    def _mode_changing(self, session_id: SessionId) -> bool:
+        """Whether this pane may be passing through a mode that asks nothing. A change holds
+        before its first key and takes the key lock for it, so asked under that lock this is
+        either seen, or the change's key comes after what is typed now."""
+        return self._mode_changes is not None and self._mode_changes.held(session_id)
 
     async def _clear_own_stale_line(
         self, session_id: SessionId, descriptor: ProviderDescriptor, line: str

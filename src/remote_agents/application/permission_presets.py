@@ -2,20 +2,23 @@
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from remote_agents.domain.models import ProfileId, SessionId, SessionState
-from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.permission_bindings import PermissionBindings
+from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, SessionState
+from remote_agents.domain.profiles import PermissionPreset, stricter
+from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.permission_setting import PermissionSettingPort
 from remote_agents.ports.session_store import SessionStore
 
 if TYPE_CHECKING:
     from remote_agents.ports.live_permissions import LivePermissions
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,12 +243,18 @@ class SessionPermissions:
         bindings: PermissionBindings,
         sessions: SessionStore,
         *,
+        awaited: Callable[[SessionId], Awaitable[str | None]] | None = None,
+        conversation_profiles: Collection[ProfileId] = (),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """`awaited` says what a session's conversation still waits for, asked only for the
+        `conversation_profiles`: the agents whose permissions belong to a conversation."""
         self.settings = settings
         self.bindings = bindings
         self._sessions = sessions
+        self._awaited = awaited
+        self._conversation_profiles = frozenset(conversation_profiles)
         self._sleep = sleep
         self._clock = clock
 
@@ -259,11 +268,10 @@ class SessionPermissions:
 
         A resume with no pick takes the current default, never the conversation's last
         preset: the owner's Settings choice is what a resume follows. A continuation inherits
-        its predecessor's confirmed mode, which a live change may have moved since launch --
-        never a pick still in flight, which the owner may then be told did not take. So a
-        successor started during a change that then succeeds is one mode behind it, and one
-        started while a failure stands on its predecessor takes the launch choice; the
-        owner is told of that failure on the predecessor."""
+        its predecessor's last confirmed mode, which a live change may have moved since launch
+        and a failed one does not -- never a pick still in flight, which the owner may then be
+        told did not take. So a successor started during a change that then succeeds is one mode
+        behind it."""
         supported = self.settings.profiles.get(profile_id)
         if supported is None:
             if override is not None:
@@ -275,27 +283,36 @@ class SessionPermissions:
             source = await self._sessions.get(inherit)
             if source is None or source.profile_id != profile_id:
                 raise ValueError("permission source is missing or belongs to another provider")
-            state = await self.bindings.state(inherit)
-            if state is None:
-                preset = await self.bindings.for_session(inherit)
-            elif state.applied is not None:
-                # What the server confirmed: the current mode, or the one a change in flight
-                # would replace.
-                preset = state.applied
-            elif state.failure is None:
-                # Nothing confirmed yet: the launch's own request, or the earlier mode a failed
-                # change restored.
-                preset = state.requested
-            else:
-                # A failure stands, possibly for a pick about to be undone: the launch choice.
-                preset = await self.bindings.for_session(inherit) or state.requested
-            if preset is None:
-                preset = await self.settings.read(profile_id)
+            preset = await self._inherited(inherit, profile_id)
         else:
             preset = await self.settings.read(profile_id)
         if preset not in supported:
             raise ValueError("permission preset is unavailable for this provider")
         return preset
+
+    async def _inherited(self, source: SessionId, profile_id: ProfileId) -> PermissionPreset:
+        """The mode `source` was last confirmed on. With none ever confirmed, the stricter of
+        what it was launched with and what it asks for now: either may be what its pane runs."""
+        state = await self.bindings.state(source)
+        if state is not None and state.confirmed is not None:
+            return state.confirmed
+        launched = await self.bindings.for_session(source)
+        if launched is None:
+            launched = await self.settings.read(profile_id)
+        return launched if state is None else stricter(launched, state.requested)
+
+    async def state(self, session_id: SessionId) -> PermissionState | None:
+        """The stored state, with what its conversation waits for now."""
+        state = await self.bindings.state(session_id)
+        if state is None:
+            return None
+        record = await self._sessions.get(session_id)
+        return replace(state, awaiting=None if record is None else await self._waits_for(record))
+
+    async def _waits_for(self, record: SessionRecord) -> str | None:
+        if self._awaited is None or record.profile_id not in self._conversation_profiles:
+            return None
+        return await self._awaited(record.session_id)
 
     async def refusal(self, session_id: SessionId) -> str | None:
         """Why no mode can be picked for this session at all, or None when a pick may change it.
@@ -337,7 +354,7 @@ class SessionPermissions:
             # failed change could not be undone. A session-addressed agent reads its pane or
             # sets its session rules and may move from its own configuration to a live choice.
             return "uses the agent's own configuration; relaunch with a mode to change it live"
-        return None
+        return await self._waits_for(record)
 
     async def change(self, session_id: SessionId, preset: PermissionPreset) -> PermissionChange:
         """Change a running session's preset: ask for it, and wait for the service's pass.
@@ -390,13 +407,20 @@ class SessionPermissions:
                 # Already asked for and confirmed. Nothing is touched: forcing a fresh apply
                 # could turn a working pane into a standing failure with nothing to restore.
                 # After a server restart the pass applies it again by itself.
-                return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
-            try:
-                # A re-pick of a mode whose apply failed clears the failure: the pass retries
-                # it.
-                await self.bindings.set_requested(session_id, preset)
-            except LookupError:
-                return PermissionChange(False, preset, "the session has ended")
+                restores = self.settings.restores_on_failure(record.profile_id)
+                if restores or await self._shows(record, preset):
+                    return PermissionChange(
+                        False, preset, f"it is already {permission_label(preset)}"
+                    )
+                # Changed by hand since, or not to be read: the pass reads it and applies it.
+                await self.bindings.restore_requested(session_id, preset, replacing=preset)
+            else:
+                try:
+                    # A re-pick of a mode whose apply failed clears the failure: the pass
+                    # retries it.
+                    await self.bindings.set_requested(session_id, preset)
+                except LookupError:
+                    return PermissionChange(False, preset, "the session has ended")
         try:
             return await self._await_outcome(
                 session_id,
@@ -412,6 +436,17 @@ class SessionPermissions:
                 with contextlib.suppress(Exception):
                     await self.bindings.restore_requested(session_id, earlier, replacing=preset)
             raise
+
+    async def _shows(self, record: SessionRecord, preset: PermissionPreset) -> bool:
+        """Whether the session itself says it is on `preset`, read now."""
+        applier = self.settings.live_permission_appliers.get(record.profile_id)
+        if applier is None:
+            return False
+        try:
+            return await applier.shows(record.session_id, preset) is True
+        except Exception:
+            _LOG.exception("the mode of %s could not be read", record.session_id)
+            return False
 
     async def _await_outcome(
         self,
@@ -429,6 +464,10 @@ class SessionPermissions:
             if state is None:
                 return PermissionChange(False, preset, "the session has ended")
             if state.requested is not preset:
+                if not restores and state.applied is state.requested:
+                    # The change stopped halfway and the pass stepped it back.
+                    now = permission_label(state.requested)
+                    return PermissionChange(False, preset, f"it did not take; it is on {now} now")
                 return PermissionChange(False, preset, "another change replaced it")
             if state.failure is not None:
                 reason = state.failure

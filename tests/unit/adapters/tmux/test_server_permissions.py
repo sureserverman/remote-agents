@@ -19,6 +19,7 @@ ADDRESS = AgentServerAddress("http://127.0.0.1:1", "secret")
 class Rig:
     def __init__(self, tmp_path, answer, *, served=True) -> None:
         self.steps: list[object] = []
+        self.creates: list[bool] = []
         self.answer = answer
         self.folder = tmp_path
         self.intent_directory = tmp_path / "intents"
@@ -56,8 +57,9 @@ class Rig:
         self.steps.append(("stop", failed_launch))
 
     # the permissions
-    async def set(self, address, conversation, folder, preset):
+    async def set(self, address, conversation, folder, preset, *, create=False):
         assert (address, conversation, folder) == (ADDRESS, "ses_a", self.folder)
+        self.creates.append(create)
         self.steps.append(preset)
         if isinstance(self.answer, Exception):
             raise self.answer
@@ -94,3 +96,13 @@ async def test_an_agent_with_no_server_starts_only_with_its_own_configuration(tm
     assert refused.server_hold is ServerHold.PERMISSIONS and rig.steps == []
     await rig.start("launch", PermissionPreset.PROVIDER_DEFAULT)
     assert rig.steps == ["pane"]
+
+
+async def test_only_a_launch_that_owes_a_default_model_creates_the_conversation(tmp_path) -> None:
+    """The model route needs a conversation, and the agent creates one only at its first prompt."""
+    rig = Rig(tmp_path, True)
+    preset = PermissionPreset.PROVIDER_DEFAULT
+    for owed in ({}, {"model": "proof/second"}, {"effort": "high"}):
+        await rig.terminal.launch(SessionId.new(), PROJECT, OPENCODE, permissions=preset, **owed)
+    await rig.start("resume", preset)
+    assert rig.creates == [False, True, True, False]

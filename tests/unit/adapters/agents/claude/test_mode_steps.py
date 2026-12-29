@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from held_modes import HeldModes
 
 from remote_agents.adapters.agents.claude.mode_steps import (
     ClaudeLivePermissions,
@@ -23,6 +24,7 @@ from remote_agents.adapters.agents.claude.mode_steps import (
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.mode_changes import ModeChange
 
 _TESTS = Path(__file__).resolve().parents[4]
 _MODES = _TESTS / "fixtures" / "claude_modes"
@@ -362,7 +364,7 @@ def test_claude_declares_only_ask_and_approve_for_me_live() -> None:
             _mode("auto_mode"),
         ]
     )
-    context = SimpleNamespace(pane=pane)
+    context = SimpleNamespace(pane=pane, mode_changes=HeldModes())
     live = ClaudeLivePermissions(context, sleep=_no_sleep)
     assert tuple(live.choices) == (ASK, APPROVE)
 
@@ -373,7 +375,9 @@ def test_claude_declares_only_ask_and_approve_for_me_live() -> None:
 
 async def test_claude_live_applier_refuses_full_access_without_pressing() -> None:
     pane = FakePane([_mode("manual_mode")])
-    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
     assert "not bypass permissions" in outcome.reason
@@ -392,7 +396,9 @@ async def test_claude_live_applier_refuses_full_access_without_pressing() -> Non
 )
 async def test_full_access_confirmation_is_retryable_until_the_mode_line_is_drawn(screen) -> None:
     pane = FakePane([screen])
-    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and outcome.retryable
     assert pane.presses == []
@@ -405,7 +411,9 @@ async def test_full_access_confirmation_is_retryable_until_the_mode_line_is_draw
 
 async def test_claude_live_applier_confirms_a_session_launched_on_full_access() -> None:
     pane = FakePane([_mode("bypass_permissions")])
-    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert outcome.changed and outcome.reason is None
     assert pane.presses == []
@@ -413,7 +421,9 @@ async def test_claude_live_applier_confirms_a_session_launched_on_full_access() 
 
 async def test_full_access_confirmation_refuses_an_unknown_mode_without_retrying() -> None:
     pane = FakePane([_unknown_mode_screen()])
-    live = ClaudeLivePermissions(SimpleNamespace(pane=pane), sleep=_no_sleep)
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=pane, mode_changes=HeldModes()), sleep=_no_sleep
+    )
     outcome = await live.apply(SESSION, FULL)
     assert not outcome.changed and not outcome.retryable
     assert "turbo mode on" in (outcome.reason or "")
@@ -425,4 +435,37 @@ async def _no_sleep(_seconds: float) -> None:
 
 
 async def _step(pane, preset):
-    return await step_to_mode(pane, SESSION, preset, sleep=_no_sleep)
+    return await step_to_mode(pane, SESSION, preset, changes=HeldModes(), sleep=_no_sleep)
+
+
+async def test_a_held_change_found_in_an_unknown_mode_is_stepped_on_from() -> None:
+    """After a restart nothing but the hold says how the pane came to be there."""
+    changes = HeldModes()
+    changes.begin(SESSION, ModeChange(ASK, APPROVE))
+    pane = FakePane([_unknown_mode_screen(), _mode("auto_mode"), _mode("manual_mode")])
+    outcome = await step_to_mode(pane, SESSION, ASK, changes=changes, sleep=_no_sleep)
+    assert outcome.changed and read_mode(pane.screens[0]) is ClaudeMode.MANUAL
+    assert changes.held(SESSION), "whoever records the mode lets it go"
+
+
+@pytest.mark.parametrize(
+    ("mode", "preset", "shown"),
+    [
+        ("manual_mode", ASK, True),
+        ("auto_mode", ASK, False),
+        ("accept_edits", ASK, False),
+        ("bypass_permissions", FULL, True),
+    ],
+)
+async def test_shows_reads_the_pane_and_presses_nothing(mode, preset, shown) -> None:
+    pane = FakePane([_mode(mode)])
+    live = ClaudeLivePermissions(SimpleNamespace(pane=pane, mode_changes=HeldModes()))
+    assert await live.shows(SESSION, preset) is shown
+    assert pane.presses == []
+
+
+async def test_shows_says_nothing_of_a_screen_it_cannot_read() -> None:
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=FakePane([_unknown_mode_screen()]), mode_changes=HeldModes())
+    )
+    assert await live.shows(SESSION, ASK) is None

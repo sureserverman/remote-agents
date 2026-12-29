@@ -36,6 +36,7 @@ from remote_agents.adapters.agents.codex.remote_control import (
 )
 from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.loaded_threads import LoadedThread
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 
 _WORKSPACE = MappingProxyType({"type": "workspaceWrite"})
@@ -273,6 +274,32 @@ class CodexThreadPermissions:
         if not isinstance(folder, str) or not os.path.isabs(folder):
             raise ThreadPermissionsError("unexpected reply from the Codex daemon")
         return Path(folder)
+
+    async def thread_about(self, thread_id: str) -> LoadedThread:
+        """Where a thread works and whether a pane may show it.
+
+        Its `originator` is not read: it names the client that reached the daemon first, this
+        service included, and not who opened the thread (`docs/acceptance-codex-rebinding.md`).
+        """
+        (result,) = await self._session(
+            thread_id, (("thread/read", {"threadId": thread_id, "includeTurns": False}),)
+        )
+        thread = result.get("thread") if isinstance(result, dict) else None
+        if not isinstance(thread, dict):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        folder, parent = thread.get("cwd"), thread.get("parentThreadId")
+        if (
+            not isinstance(folder, str)
+            or not os.path.isabs(folder)
+            or not isinstance(parent, str | None)
+        ):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        return LoadedThread(
+            Path(os.path.realpath(folder)),
+            parent=parent or None,
+            # One Codex does not keep is its own: it opens one after a first turn, for the title.
+            in_a_terminal=thread.get("ephemeral") is not True,
+        )
 
     async def running_turn(self, thread_id: str) -> tuple[str, int] | None:
         """The id and the start, in Unix seconds, of the turn `thread_id` is running, or None.

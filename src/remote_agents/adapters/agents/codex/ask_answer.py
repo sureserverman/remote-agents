@@ -54,9 +54,8 @@ _READ = frozenset({"availableDecisions", "command", "cwd", "environmentId", "kin
 
 
 class CodexAskAnswers:
-    """`AskAnswers` for Codex. The thread comes from `present_conversation`: the session's
-    trusted hook mark, else the conversation it resumed, else its binding (as
-    `CodexTurnInterrupt`)."""
+    """`AskAnswers` for Codex. The thread comes from `present_conversation`: the
+    conversation the pane has proven, or none (as `CodexTurnInterrupt`)."""
 
     def __init__(
         self,

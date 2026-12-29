@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from held_modes import HeldModes
 
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
@@ -40,6 +41,7 @@ class Server:
         self.deaf = False
         self.status = None
         self.patch_status: int | None = None
+        self.create_status: int | None = None
 
     async def call(self, method, path, body):
         self.calls.append((method, path))
@@ -48,7 +50,9 @@ class Server:
         name = path.rsplit("/", 1)[-1]
         if method == "POST":
             row = {"id": body["id"], "location": body["location"]}
-            if not self.deaf:
+            if self.create_status is not None:
+                return self.create_status, None
+            if not self.deaf and "permissions" in body:
                 row["permissions"] = body["permissions"]
             return 200, {"data": self.sessions.setdefault(body["id"], row)}
         if name not in self.sessions:
@@ -61,9 +65,9 @@ class Server:
             return 204, None
         return 200, {"data": self.sessions[name]}
 
-    async def set(self, preset, conversation="ses_a"):
+    async def set(self, preset, conversation="ses_a", *, create=False):
         rules = OpenCodeSessionRules(lambda address: OpenCodeApi(address, call=self.call))
-        return await rules.set(ADDRESS, conversation, FOLDER, preset)
+        return await rules.set(ADDRESS, conversation, FOLDER, preset, create=create)
 
     def rules(self, conversation="ses_a"):
         return self.sessions[conversation].get("permissions")
@@ -97,6 +101,27 @@ async def test_the_agents_own_configuration_leaves_other_rules_and_new_sessions_
     assert await server.set(DEFAULT) and await server.set(DEFAULT, "ses_new")
     assert server.rules() == theirs and "ses_new" not in server.sessions
     assert {method for method, _ in server.calls} == {"GET"}
+
+
+async def test_a_launch_that_owes_a_model_creates_the_conversation_with_no_rules() -> None:
+    server = Server()
+    assert await server.set(DEFAULT, create=True)
+    assert server.sessions["ses_a"] == {"id": "ses_a", "location": {"directory": str(FOLDER)}}
+
+
+async def test_a_conversation_that_exists_is_not_created_again_and_loses_an_earlier_preset() -> (
+    None
+):
+    server = Server(ses_a=RULES[FULL])
+    assert await server.set(DEFAULT, create=True)
+    assert server.rules() == [] and "POST" not in {method for method, _ in server.calls}
+
+
+async def test_a_refused_create_does_not_hold_a_launch_on_the_agents_own_configuration() -> None:
+    server = Server()
+    server.create_status = 500
+    assert await server.set(DEFAULT, create=True)
+    assert server.sessions == {}
 
 
 @pytest.mark.parametrize("held", [{}, {"ses_a": RULES[FULL]}])
@@ -154,6 +179,7 @@ def _context(servers=None):
         activity_directory=Path("/nonexistent/opencode-live-permissions-activity"),
         pane=None,
         present_conversation=None,
+        mode_changes=HeldModes(),
         servers={} if servers is None else {OPENCODE: servers},
     )
 
@@ -282,3 +308,14 @@ async def test_a_session_with_no_server_or_no_address_is_refused_with_its_reason
     no_address = await _live(server, servers=_Servers(address=None)).apply(LIVE_SESSION, FULL)
     assert not no_address.changed and no_address.retryable and "not running" in no_address.reason
     assert server.calls == []
+
+
+async def test_what_a_session_shows_is_read_off_its_server_and_changes_nothing() -> None:
+    server = Server(ses_live_a=RULES[ASK])
+    live = _live(server)
+    assert await live.shows(LIVE_SESSION, ASK) is True
+    assert await live.shows(LIVE_SESSION, FULL) is False
+    assert {method for method, _ in server.calls} == {"GET"}
+    server.status = 500
+    assert await live.shows(LIVE_SESSION, ASK) is None
+    assert await _live(server, servers=_Servers(address=None)).shows(LIVE_SESSION, ASK) is None

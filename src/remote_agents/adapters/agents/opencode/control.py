@@ -186,9 +186,10 @@ class OpenCodeControl:
         """Give this session its stored default model and variant once, or say why not.
 
         `model` is the owner's `provider/model` spelling. The route is measured on 2.6.7:
-        a nested model envelope with the optional effort as `variant`. A missing server,
-        a session not loaded yet and a 5xx/429 refusal are retryable; a malformed name or
-        another 4xx is a permanent refusal.
+        a nested model envelope with the optional effort as `variant`. A missing server and
+        a 5xx/429 refusal are retryable; a malformed name or another 4xx is a permanent
+        refusal. A conversation the server does not have is neither: OpenCode creates it at
+        its first prompt.
         """
         provider_id, separator, model_id = model.partition("/")
         if not separator or not provider_id or not model_id:
@@ -202,10 +203,12 @@ class OpenCodeControl:
             )
         api, conversation = target
         status = await api.session_status(conversation)
+        if status == 404:
+            return ModelDefaultOutcome.no_conversation_yet()
         if status != 200:
             return ModelDefaultOutcome.refused(
-                "its session is not on the server yet",
-                retryable=status == 0 or status == 404 or status >= 500 or status in (408, 429),
+                f"its session could not be read (status {status})",
+                retryable=status == 0 or status >= 500 or status in (408, 429),
             )
         status = await api.set_model(conversation, model_id, provider_id, variant=effort)
         if status in (200, 204):

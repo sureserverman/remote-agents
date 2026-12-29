@@ -24,6 +24,8 @@ from pathlib import Path
 from remote_agents import __version__
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
+from remote_agents.adapters.agents.hook_identity import thread_created_at
+from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
@@ -46,8 +48,6 @@ from remote_agents.adapters.agents.registry import (
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
-    UntrustedBinding,
-    thread_of,
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -137,6 +137,7 @@ from remote_agents.application.session_actions import notifiable
 from remote_agents.application.session_folders import SessionFolders, live_folder
 from remote_agents.application.session_views import CATALOGUE_GAP_RETRY_SECONDS
 from remote_agents.application.thread_binding import LIVE_STATES, ThreadBinder
+from remote_agents.application.thread_rebinding import ConversationProver
 from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
@@ -185,6 +186,7 @@ from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
 from remote_agents.ports.limit_stop_outcomes import LimitStopOutcomes
 from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
+from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.model_default import SessionModelDefaultApplier
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
@@ -399,6 +401,8 @@ class ServiceComposition:
     """
 
     thread_binder: ThreadBinder | None = None
+    conversation_prover: ConversationProver | None = None
+    """Runs right after `thread_binder`, on its clock: the two never type into one pane at once."""
     """The pass that binds a fresh session's thread, or None. The bot's composition only, as
     `rollover_pass` is: one process types into panes unattended, whichever process launched."""
 
@@ -1029,6 +1033,11 @@ async def _bind_threads_periodically(composition: ServiceComposition, interval: 
             await composition.thread_binder.run_once()
         except Exception:
             _LOG.exception("the thread-binding pass failed; it will be retried")
+        if composition.conversation_prover is not None:
+            try:
+                await composition.conversation_prover.run_once()
+            except Exception:
+                _LOG.exception("the conversation pass failed; it will be retried")
         await _flush_channels(composition)
 
 
@@ -1268,6 +1277,52 @@ def build_thread_binder(
     )
 
 
+def build_conversation_prover(
+    binder: ThreadBinder,
+    *,
+    store: SessionStore,
+    terminal: TmuxTerminal,
+    descriptors: tuple[ProviderDescriptor, ...],
+    activity_directory: Path,
+    connection,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]],
+    notify: Callable[[SessionRecord], Awaitable[None]] | None = None,
+) -> ConversationProver:
+    """The pass beside the binder, for a pane whose conversation changed since it was bound."""
+    by_rollover = reported_by_its_rollover(SQLiteRolloverStore(connection))
+    permissions = SQLitePermissionBindings(connection)
+
+    async def sessions_seen() -> Sequence[SessionRecord]:
+        return await store.list(LIVE_STATES)
+
+    async def folder_of(record: SessionRecord) -> Path | None:
+        folder = await folder_for(record.session_id, record.project_id)
+        return None if folder is None else await asyncio.to_thread(Path(folder).resolve)
+
+    async def told_elsewhere(session_id: SessionId) -> bool:
+        return await by_rollover(session_id) or await preset_owed(permissions, session_id)
+
+    return ConversationProver(
+        FileThreadBindings(activity_directory),
+        sessions=sessions_seen,
+        hooks=profiles_bound_by_thread(descriptors),
+        servers={
+            str(descriptor.profile_id): descriptor.loaded_threads
+            for descriptor in descriptors
+            if descriptor.loaded_threads is not None
+        },
+        folder_of=folder_of,
+        created_at=thread_created_at,
+        # The binder's own door and line: there is one way to type a `!` line into a pane.
+        send_line=binder.send_line,
+        line_for=binder.line_for,
+        idle=terminal.pane_idle,
+        reconsider=binder.reconsider,
+        notify=notify,
+        told_elsewhere=told_elsewhere,
+    )
+
+
 def build_permission_apply_pass(
     *,
     store: SessionStore,
@@ -1276,49 +1331,20 @@ def build_permission_apply_pass(
     connection,
     binder: ThreadBinder | None = None,
     notify: Callable[[SessionRecord, str], Awaitable[None]] | None = None,
-    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]] | None = None,
     live_appliers: Mapping[str, LivePermissions] | None = None,
     model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
     session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
+    mode_changes: ModeChanges | None = None,
+    mode_change_over: Callable[[SessionId], None] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
 
-    hooks = profiles_bound_by_thread(descriptors)
-
     async def sessions_seen() -> Sequence[SessionRecord]:
         return await store.list(LIVE_STATES)
 
-    def bound_thread(session_id: str, profile_id: str) -> str | None:
-        # Only a thread the binder itself would call bound (DEC-138): the file alone is not
-        # that answer, since the session's own mark can still veto it.
-        hook = hooks.get(profile_id)
-        if hook is None:
-            return None
-        try:
-            thread = thread_of(activity_directory, session_id)
-            # Read on both sides of the check, so the thread returned is the one it vetted:
-            # a second try at the binding forgets the first thread.
-            if thread is None or not bindings.names(session_id, hook):
-                return None
-            return thread if thread_of(activity_directory, session_id) == thread else None
-        except (OSError, UntrustedBinding):
-            return None
-
     def gave_up(session_id: str) -> bool:
         return bindings.state(session_id) in (PendingBinding.GAVE_UP, PendingBinding.UNTRUSTED)
-
-    resolve_conversation = None
-    if folder_for is not None:
-
-        async def bound(session_id: SessionId, record: SessionRecord | None) -> str | None:
-            if record is None:
-                return None
-            return await asyncio.to_thread(bound_thread, str(session_id), str(record.profile_id))
-
-        resolve_conversation = build_conversation_resolution(
-            store, folder_for, activity_directory, binding=bound
-        )
 
     return PermissionApplyPass(
         SQLitePermissionBindings(connection),
@@ -1329,7 +1355,6 @@ def build_permission_apply_pass(
             if descriptor.thread_permissions is not None
         },
         live_appliers=live_appliers,
-        thread_of=bound_thread,
         unbound=gave_up,
         bound=None if binder is None else binder.wait_bound,
         notify=notify,
@@ -1337,9 +1362,12 @@ def build_permission_apply_pass(
         told_elsewhere=reported_by_its_rollover(SQLiteRolloverStore(connection)),
         # A cross-project successor may also write its source's handoff folder (BL-144).
         writable_roots=handoff_grants(SQLiteRolloverStore(connection)),
-        resolve_conversation=resolve_conversation,
+        resolve_conversation=build_conversation_resolution(store, activity_directory),
         model_defaults=model_defaults,
         session_model_appliers=session_model_appliers,
+        mode_changes=mode_changes,
+        mode_change_over=mode_change_over,
+        record_of=store.get,
     )
 
 
@@ -2261,6 +2289,17 @@ def compose_service(
         notify=lambda record: channels.notice(BindingNotice(record)),
         turn_running=None if backend.sessions is None else backend.sessions.working,
     )
+    session_folders = SessionFolders(projects.paths, worktrees.store, worktrees.folders)
+    conversation_prover = build_conversation_prover(
+        thread_binder,
+        connection=connection,
+        store=store,
+        terminal=terminal,
+        descriptors=descriptors,
+        activity_directory=paths.activity_directory,
+        folder_for=session_folders.folder_for,
+        notify=lambda record: channels.notice(BindingNotice(record)),
+    )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
     defaults_config = config.path or paths.config_path
@@ -2295,6 +2334,12 @@ def compose_service(
         for profile_id, control in control_map.items()
         if hasattr(control, "set_model_default")
     }
+    relay_rechecks: dict[str, float] = {}
+
+    def mode_change_over(session_id: SessionId) -> None:
+        # A message that waited for the change goes out on the relay's next fast check.
+        relay_rechecks[str(session_id)] = time.monotonic()
+
     permission_apply = build_permission_apply_pass(
         connection=connection,
         store=store,
@@ -2302,7 +2347,6 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
-        folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
         live_appliers=(
             {}
             if backend.permission_presets is None
@@ -2315,6 +2359,8 @@ def compose_service(
         ),
         model_defaults=stored_model_default,
         session_model_appliers=session_model_appliers,
+        mode_changes=FileModeChanges(paths.mode_change_directory),
+        mode_change_over=mode_change_over,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the
@@ -2443,6 +2489,7 @@ def compose_service(
         # the switch, read afresh each pass, keeps workflow rollovers idle until the owner turns
         # it on. A note rollover is walked whatever it says: the owner's press asked for it.
         thread_binder=thread_binder,
+        conversation_prover=conversation_prover,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
         opencode_containment=opencode_server_containment(paths.home, paths.state_directory),
@@ -2459,6 +2506,7 @@ def compose_service(
             resolve=lambda profile: channels.notice(ScreenCheckResolved(profile)),
         ),
         permission_apply=permission_apply,
+        relay_rechecks=relay_rechecks,
         rollover_pass=(
             None
             if backend.sessions is None

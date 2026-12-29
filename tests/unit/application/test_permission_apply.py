@@ -2,7 +2,7 @@
 
 A preset is no longer a launch flag, so a session's pane comes up with the provider's own default
 and the service owes it the preset it was launched with. These tests pin what the pass may act on
-(the reserved id, the binding, or a trusted hook mark within DEC-202's two bounds, never an
+(the reserved id, the binding, or the one the pane itself said it shows, DEC-207, never an
 unbounded folder-or-time guess), when it gives up, and what a caller about to type automatic work
 is told.
 """
@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
+
+import pytest
 
 from remote_agents.application.model_defaults import ModelDefault
 from remote_agents.application.permission_apply import (
@@ -46,6 +48,8 @@ from remote_agents.ports.model_default import ModelDefaultOutcome
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import (
+    CONVERSATION_PENDING,
+    CONVERSATION_REFUSALS,
     UNTRUSTED_CONVERSATION_PREFIX,
     ConversationResolution,
 )
@@ -198,7 +202,7 @@ class FakeBindings:
             return False
         self.model_failures.append((session_id, reason))
         self.states[session_id] = replace(
-            self.states[session_id], model_decided=True, failure=reason
+            self.states[session_id], model_decided=True, model_failure=reason
         )
         return True
 
@@ -207,7 +211,9 @@ class FakeBindings:
     ) -> bool:
         if session_id not in self.states or self.states[session_id].requested is not requested:
             return False
-        self.states[session_id] = replace(self.states[session_id], model_decided=True, failure=None)
+        self.states[session_id] = replace(
+            self.states[session_id], model_decided=True, model_failure=None
+        )
         return True
 
     async def mark_model_decided(
@@ -277,7 +283,6 @@ class Rig:
             sessions=self._sessions,
             appliers={str(PROVIDER): self.server},
             live_appliers={str(LIVE_PROVIDER): self.live},
-            thread_of=self._thread_of,
             unbound=self.gave_up.__contains__,
             bound=self._bound,
             notify=self._notify,
@@ -304,10 +309,6 @@ class Rig:
 
     async def _told_elsewhere(self, session_id: SessionId) -> bool:
         return session_id in self.rollover_successors
-
-    def _thread_of(self, session_id: str, profile_id: str) -> str | None:
-        assert profile_id == str(PROVIDER)
-        return self.threads.get(session_id)
 
     async def _sessions(self) -> Sequence[SessionRecord]:
         return tuple(self.records)
@@ -348,7 +349,7 @@ async def test_a_fresh_session_gets_no_call_until_its_thread_is_bound_then_exact
 async def test_no_folder_or_time_rule_picks_a_thread() -> None:
     """A SECOND thread sits loaded on the server in the session's own folder, opened at the same
     moment. It is never applied to: without a trusted mark only the binding or the resume id
-    names a thread (DEC-128, DEC-134, DEC-202), and the pass has no way to ask the server what is
+    names a thread (DEC-128, DEC-134, DEC-207), and the pass has no way to ask the server what is
     loaded."""
     rig = Rig(_record())
     rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
@@ -723,7 +724,7 @@ async def test_an_applier_that_raises_something_else_is_a_failure_not_a_dead_pas
         rig.bindings,
         sessions=rig._sessions,
         appliers={str(PROVIDER): broken},
-        thread_of=rig._thread_of,
+        resolve_conversation=rig._resolve,
         now=lambda: rig.now,
         sleep=rig._sleep,
     )
@@ -1180,7 +1181,6 @@ async def test_a_thread_addressed_provider_keeps_its_thread_path_when_both_are_d
         sessions=rig._sessions,
         appliers={str(PROVIDER): rig.server},
         live_appliers={str(PROVIDER): rig.live},
-        thread_of=rig._thread_of,
         notify=rig._notify,
         resolve_conversation=rig._resolve,
     )
@@ -1211,8 +1211,10 @@ async def test_a_session_addressed_change_is_handed_once_and_stored() -> None:
 async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> None:
     rig = Rig(_record(profile=LIVE_PROVIDER))
     rig.bindings.pending(SESSION, PermissionPreset.ASK)
-    rig.live.failures = ["the pane is busy"]
+    rig.live.failures = ["the pane is busy", "the pane is busy"]
 
+    await rig.tick()
+    assert rig.bindings.states[SESSION].failure is None and rig.told == [], "one brief refusal"
     await rig.tick()
     state = rig.bindings.states[SESSION]
     assert (state.requested, state.applied, state.failure) == (
@@ -1224,7 +1226,7 @@ async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> 
     assert rig.told == [(SESSION, "the pane is busy")]
 
     await rig.tick()
-    assert rig.live.calls == [(SESSION, PermissionPreset.ASK), (SESSION, PermissionPreset.ASK)]
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)] * 3
     state = rig.bindings.states[SESSION]
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
 
@@ -1484,6 +1486,7 @@ AUTOMATIC_TYPERS = {
 NOT_AUTOMATIC_WORK = {
     "prompt_relay.py": "the owner's own message, relayed when they send it",
     "thread_binding.py": "the binding line, which the apply itself waits on",
+    "thread_rebinding.py": "the same line, asked again; the apply waits on its answer",
     "prompt_delivery.py": "reads what a send came to, and sends nothing",
 }
 
@@ -1606,7 +1609,7 @@ async def test_a_trusted_mark_on_a_new_thread_is_given_the_preset_once() -> None
     assert rig.bindings.states[SESSION].applied is PermissionPreset.FULL_ACCESS
 
     # The pane now runs DECOY; the mark is trusted and names it.
-    rig.resolution = ConversationResolution(thread=DECOY, from_mark=True)
+    rig.resolution = ConversationResolution(thread=DECOY)
     await rig.tick()
     await rig.tick()
     await rig.tick()
@@ -1645,7 +1648,7 @@ async def test_a_refused_mark_is_applied_once_its_bounds_hold_again() -> None:
     assert rig.server.calls == []
     assert rig.bindings.states[SESSION].failure == reason
 
-    rig.resolution = ConversationResolution(thread=DECOY, from_mark=True)
+    rig.resolution = ConversationResolution(thread=DECOY)
     await rig.tick()
     await rig.tick()
 
@@ -1656,7 +1659,7 @@ async def test_a_refused_mark_is_applied_once_its_bounds_hold_again() -> None:
 async def test_a_trusted_mark_naming_the_applied_thread_is_applied_once() -> None:
     rig = Rig(_record(resumed_from=THREAD))
     rig.bindings.pending(SESSION, PermissionPreset.ASK)
-    rig.resolution = ConversationResolution(thread=THREAD, from_mark=True)
+    rig.resolution = ConversationResolution(thread=THREAD)
     for _ in range(4):
         await rig.tick()
     assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
@@ -1670,9 +1673,7 @@ async def test_a_restarted_pass_leaves_a_mark_written_before_the_last_apply_alon
         PermissionPreset.ASK, PermissionPreset.ASK, "daemon-A", None
     )
     rig.bindings.applied_times[SESSION] = START
-    rig.resolution = ConversationResolution(
-        thread=THREAD, from_mark=True, marked_at=START - timedelta(seconds=30)
-    )
+    rig.resolution = ConversationResolution(thread=THREAD, proven_at=START - timedelta(seconds=30))
     await rig.tick()
     await rig.tick()
     assert rig.server.calls == []
@@ -1685,62 +1686,52 @@ async def test_a_mark_written_after_the_last_apply_is_given_the_preset_after_a_r
         PermissionPreset.ASK, PermissionPreset.ASK, "daemon-A", None
     )
     rig.bindings.applied_times[SESSION] = START
-    rig.resolution = ConversationResolution(
-        thread=DECOY, from_mark=True, marked_at=START + timedelta(seconds=30)
-    )
+    rig.resolution = ConversationResolution(thread=DECOY, proven_at=START + timedelta(seconds=30))
     await rig.tick()
     await rig.tick()
     assert rig.server.calls == [(DECOY, PermissionPreset.ASK)]
     assert rig.bindings.states[SESSION].applied is PermissionPreset.ASK
 
 
-async def test_two_live_codex_sessions_in_one_folder_set_nothing_and_say_so(tmp_path) -> None:
-    """The mark is trusted only for the folder's one live session of that agent."""
-    from remote_agents.adapters.agents.registry import provider_descriptors
-    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
-    from remote_agents.adapters.sqlite.database import open_database
-    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
-    from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
-    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
-    from remote_agents.composition.service import build_permission_apply_pass
+async def test_a_pane_still_to_be_asked_waits_and_records_no_failure() -> None:
+    rig = Rig(_record(resumed_from=THREAD))
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    await rig.tick()
+    rig.resolution = ConversationResolution(thread=THREAD, pending=CONVERSATION_PENDING)
+    for _ in range(4):
+        await rig.tick()
+    assert (await rig.apply_pass.wait_ready(SESSION)).unapplied is not None, "nothing automatic"
+    assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert rig.bindings.states[SESSION].failure is None and rig.told == []
 
-    spool = tmp_path / "activity"
-    connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
-    store = SQLiteSessionStore(connection)
-    codex = ProfileId("codex")
-    first, second = _record(profile=codex), _record(SECOND, profile=codex)
-    await store.save(first, permissions=PermissionPreset.ASK)
-    await store.save(second)
-    FileConversationMarks(spool).record(str(first.session_id), THREAD)
+    rig.resolution = ConversationResolution(thread=DECOY, proven_at=rig.now)
+    await rig.tick()
+    await rig.tick()
+    assert rig.server.calls[1:] == [(DECOY, PermissionPreset.ASK)]
 
-    async def folder_for(_session_id, _project_id):
-        return tmp_path
 
-    told: list[tuple[SessionId, str]] = []
-
-    async def notify(record, reason):
-        told.append((record.session_id, reason))
-
-    server = FakeServer()
-    apply_pass = build_permission_apply_pass(
-        store=store,
-        descriptors=provider_descriptors(),
-        activity_directory=spool,
-        connection=connection,
-        folder_for=folder_for,
-        notify=notify,
+@pytest.mark.parametrize("prefix", CONVERSATION_REFUSALS)
+async def test_a_refusal_an_earlier_run_recorded_is_checked_again(prefix: str) -> None:
+    """What 0.105.0 stored for two sessions in one folder clears after the upgrade."""
+    rig = Rig(_record(resumed_from=THREAD))
+    rig.bindings.states[SESSION] = PermissionState(
+        PermissionPreset.ASK, None, "daemon-A", f"{prefix}: 2 sessions share its folder"
     )
-    apply_pass._appliers["codex"] = server
-    await apply_pass.run_once()
-    await apply_pass.run_once()
+    await rig.tick()
+    assert rig.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert rig.bindings.states[SESSION].failure is None
 
-    assert server.calls == []
-    state = await SQLitePermissionBindings(connection).state(first.session_id)
-    assert state is not None and state.failure is not None
-    assert state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX)
-    assert "2 sessions" in state.failure
-    assert [session_id for session_id, _ in told] == [first.session_id]
-    connection.close()
+
+def test_the_page_says_what_the_permissions_wait_for() -> None:
+    ask, full = PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+    waits = PermissionState(ask, ask, "d", None, awaiting=CONVERSATION_PENDING)
+    assert permission_state_line(ask, waits) == CONVERSATION_PENDING
+    assert "empty, idle pane" in CONVERSATION_PENDING
+    assert permission_state_line(full, waits) == f"now Ask me; {CONVERSATION_PENDING}"
+    refused = replace(waits, model_failure="no such model")
+    assert permission_state_line(ask, refused) == (
+        f"default model refused: no such model; {CONVERSATION_PENDING}"
+    )
 
 
 async def test_a_default_preset_with_an_untrusted_mark_says_on_the_page_to_act_in_the_pane() -> (
@@ -1831,7 +1822,7 @@ async def test_a_refused_default_model_is_kept_on_the_page_and_never_retried_in_
     await rig.tick()
 
     state = rig.bindings.states[SESSION]
-    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}unknown model"
+    assert (state.failure, state.model_failure) == (None, "unknown model")
     assert rig.server.model_calls == [(THREAD, "second-model", "high")] * 2
     for _ in range(4):
         await rig.tick()
@@ -1841,8 +1832,87 @@ async def test_a_refused_default_model_is_kept_on_the_page_and_never_retried_in_
         "default model refused: unknown model; permissions applied"
     )
     assert "could not be given its default model: unknown model" in permissions_notice(
-        _record(), "orchard", state.failure or ""
+        _record(), "orchard", f"{MODEL_DEFAULT_FAILURE_PREFIX}{state.model_failure}"
     )
+
+
+async def test_a_prompt_is_not_typed_during_the_retry_gap_of_a_default_model() -> None:
+    for preset in (PermissionPreset.ASK, PermissionPreset.PROVIDER_DEFAULT):
+        rig = Rig(_record(), model_defaults=_default())
+        rig.bindings.pending(SESSION, preset)
+        rig.threads[str(SESSION)] = THREAD
+        rig.server.model_failures = ["timed out"]
+        await rig.tick(seconds=1)
+
+        assert await rig.apply_pass.wait_ready(SESSION, PROVIDER) == READY
+        assert rig.bindings.states[SESSION].model_decided is True, "ready before the model was set"
+        assert len(rig.server.model_calls) == 2
+
+
+async def _refused_model(preset: PermissionPreset = PermissionPreset.ASK) -> Rig:
+    rig = Rig(_record(), model_defaults=_default())
+    rig.bindings.pending(SESSION, preset)
+    rig.threads[str(SESSION)] = THREAD
+    rig.server.model_failures = ["unknown model", "unknown model"]
+    await rig.tick()
+    await rig.tick()
+    assert rig.bindings.states[SESSION].model_failure == "unknown model"
+    rig.server.calls.clear()
+    return rig
+
+
+async def test_permissions_are_still_applied_after_a_refused_default_model() -> None:
+    ask, full = PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+
+    changed = await _refused_model()
+    await changed.bindings.set_requested(SESSION, full)
+    await changed.tick()
+    assert changed.server.calls == [(THREAD, full)]
+
+    restarted = await _refused_model()
+    restarted.server.identity = "daemon-B"
+    await restarted.tick()
+    await restarted.tick()
+    assert restarted.server.calls == [(THREAD, ask)], "a new daemon has forgotten the preset"
+
+    for rig in (changed, restarted):
+        state = rig.bindings.states[SESSION]
+        assert state.applied is state.requested
+        assert state.model_failure == "unknown model", "the page still names the refused model"
+        assert "default model refused: unknown model" in permission_state_line(ask, state)
+        assert len(rig.server.model_calls) == 2, "and it is not tried again"
+
+
+async def test_a_refused_default_model_and_a_later_permission_failure_are_both_said() -> None:
+    rig = await _refused_model()
+    watch = PermissionFailureWatch(rig.bindings, rig._sessions)
+    assert await watch.newly_failed() == ()
+    await rig.bindings.set_requested(SESSION, PermissionPreset.FULL_ACCESS)
+    rig.server.failures = ["no Codex daemon", "no Codex daemon"]
+    await rig.tick()
+    await rig.tick()
+
+    state = rig.bindings.states[SESSION]
+    assert permission_state_line(PermissionPreset.FULL_ACCESS, state) == (
+        "default model refused: unknown model; not applied: no Codex daemon"
+    )
+    assert [reason for _, reason in await watch.newly_failed()] == ["no Codex daemon"]
+    assert (await rig.apply_pass.wait_ready(SESSION, PROVIDER)).unapplied == "no Codex daemon"
+
+
+async def test_a_permission_change_follows_a_refused_model_on_a_session_addressed_agent() -> None:
+    default = FakeSessionDefault()
+    default.outcomes = [ModelDefaultOutcome.refused("bad model")]
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    await rig.tick()
+
+    await rig.bindings.set_requested(SESSION, PermissionPreset.FULL_ACCESS)
+    await rig.tick()
+
+    assert rig.live.calls[-1] == (SESSION, PermissionPreset.FULL_ACCESS)
+    state = rig.bindings.states[SESSION]
+    assert (state.applied, state.model_failure) == (PermissionPreset.FULL_ACCESS, "bad model")
 
 
 def _live_rig(*records: SessionRecord, session_default=None, model_defaults=_default()):
@@ -1903,7 +1973,7 @@ async def test_a_refused_session_addressed_default_is_kept_and_not_retried() -> 
 
     await rig.tick()
     state = rig.bindings.states[SESSION]
-    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}bad model"
+    assert (state.failure, state.model_failure) == (None, "bad model")
     assert state.applied is PermissionPreset.ASK
     assert await rig.apply_pass.wait_ready(SESSION, LIVE_PROVIDER) == READY
     for _ in range(4):
@@ -1975,7 +2045,6 @@ async def test_a_sent_default_model_is_not_sent_again_after_a_pass_restart() -> 
         rig.bindings,
         sessions=rig._sessions,
         appliers={str(PROVIDER): rig.server},
-        thread_of=rig._thread_of,
         resolve_conversation=rig._resolve,
         model_defaults=_default(),
     )
@@ -1992,7 +2061,6 @@ async def test_a_sent_default_model_is_not_sent_again_after_a_pass_restart() -> 
         sessions=live._sessions,
         appliers={},
         live_appliers={str(LIVE_PROVIDER): live.live},
-        thread_of=live._thread_of,
         resolve_conversation=live._resolve,
         model_defaults=_default(),
         session_model_appliers={str(LIVE_PROVIDER): live_default},

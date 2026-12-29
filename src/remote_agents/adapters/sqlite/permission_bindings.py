@@ -8,6 +8,30 @@ from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.permission_bindings import PermissionState
 
+#: One column holds both reasons, so no migration was needed to keep them apart: a refused
+#: default model is its first line, under this prefix, and the permissions' own reason is the
+#: rest. 0.103.0 to 0.105.0 wrote the same prefix, so a row of theirs reads the same.
+_MODEL_PREFIX = "default model: "
+_IS_MODEL = f"failure LIKE '{_MODEL_PREFIX}%'"
+_LINE_END = "instr(failure || char(10), char(10))"
+_MODEL_LINE = f"CASE WHEN {_IS_MODEL} THEN substr(failure, 1, {_LINE_END} - 1) END"
+PERMISSION_REASON = (
+    f"CASE WHEN {_IS_MODEL} THEN NULLIF(substr(failure, {_LINE_END} + 1), '') ELSE failure END"
+)
+"""SQL for why a session's permissions were not applied, or NULL; never a refused model."""
+#: The `applied` column keeps the last confirmed preset through a failure and an undone change.
+#: A NULL `daemon` says it must be applied again, and outlives the failure a new request clears;
+#: a confirmation always writes one, if only an empty one.
+_UNSETTLED_DAEMON = f"CASE WHEN {PERMISSION_REASON} IS NULL THEN daemon END"
+
+
+def _reasons(stored: str | None) -> tuple[str | None, str | None]:
+    """The permissions' reason and the default model's, off the one column."""
+    if stored is None or not stored.startswith(_MODEL_PREFIX):
+        return stored, None
+    model, _, permission = stored.removeprefix(_MODEL_PREFIX).partition("\n")
+    return permission or None, model
+
 
 class SQLitePermissionBindings:
     def __init__(
@@ -38,18 +62,23 @@ class SQLitePermissionBindings:
         ).fetchone()
         if row is None:
             return None
+        failure, model_failure = _reasons(row[3])
+        confirmed = None if row[1] is None else PermissionPreset(row[1])
         return PermissionState(
             requested=PermissionPreset(row[0]),
-            applied=None if row[1] is None else PermissionPreset(row[1]),
+            applied=confirmed if failure is None and row[2] is not None else None,
             daemon=row[2],
-            failure=row[3],
+            failure=failure,
             model_decided=bool(row[4]),
+            model_failure=model_failure,
+            confirmed=confirmed,
         )
 
     async def applied_at(self, session_id: SessionId) -> datetime | None:
         row = self._connection.execute(
-            """SELECT updated_at FROM session_permission_state
-               WHERE session_id = ? AND applied IS NOT NULL""",
+            f"""SELECT updated_at FROM session_permission_state
+               WHERE session_id = ? AND applied IS NOT NULL AND daemon IS NOT NULL
+                   AND {PERMISSION_REASON} IS NULL""",
             (str(session_id),),
         ).fetchone()
         if row is None or not isinstance(row[0], str):
@@ -67,8 +96,8 @@ class SQLitePermissionBindings:
         preset = PermissionPreset(preset)
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET applied = ?, daemon = ?, failure = NULL, updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET applied = ?, daemon = ?, failure = {_MODEL_LINE}, updated_at = ?
                    WHERE session_id = ? AND requested = ?""",
                 (preset.value, daemon, self._stamp(), str(session_id), preset.value),
             ).rowcount
@@ -88,8 +117,9 @@ class SQLitePermissionBindings:
         # one from it even when both restarted together.
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET failure = ?, applied = NULL, daemon = ?, updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET failure = COALESCE({_MODEL_LINE} || char(10), '') || ?,
+                       daemon = ?, updated_at = ?
                    WHERE session_id = ? AND requested = ?""",
                 (
                     reason,
@@ -106,10 +136,16 @@ class SQLitePermissionBindings:
     ) -> bool:
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET model_decided = 1, failure = ?, updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET model_decided = 1, updated_at = ?,
+                       failure = ? || COALESCE(char(10) || {PERMISSION_REASON}, '')
                    WHERE session_id = ? AND requested = ?""",
-                (reason, self._stamp(), str(session_id), PermissionPreset(requested).value),
+                (
+                    self._stamp(),
+                    _MODEL_PREFIX + " ".join(reason.split()),
+                    str(session_id),
+                    PermissionPreset(requested).value,
+                ),
             ).rowcount
         return bool(changed)
 
@@ -118,8 +154,8 @@ class SQLitePermissionBindings:
     ) -> bool:
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET model_decided = 1, failure = NULL, updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET model_decided = 1, failure = {PERMISSION_REASON}, updated_at = ?
                    WHERE session_id = ? AND requested = ?""",
                 (self._stamp(), str(session_id), PermissionPreset(requested).value),
             ).rowcount
@@ -140,8 +176,9 @@ class SQLitePermissionBindings:
     async def set_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET requested = ?, failure = NULL, updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET requested = ?, daemon = {_UNSETTLED_DAEMON}, failure = {_MODEL_LINE},
+                       updated_at = ?
                    WHERE session_id = ?""",
                 (PermissionPreset(preset).value, self._stamp(), str(session_id)),
             ).rowcount
@@ -151,12 +188,13 @@ class SQLitePermissionBindings:
     async def seed_requested(self, session_id: SessionId, preset: PermissionPreset) -> None:
         with self._connection:
             self._connection.execute(
-                """INSERT INTO session_permission_state(
+                f"""INSERT INTO session_permission_state(
                        session_id, requested, updated_at, model_decided
                    )
                    VALUES (?, ?, ?, 1)
                    ON CONFLICT(session_id) DO UPDATE SET
-                       requested = excluded.requested, failure = NULL,
+                       requested = excluded.requested, daemon = {_UNSETTLED_DAEMON},
+                       failure = {_MODEL_LINE},
                        updated_at = excluded.updated_at""",
                 (str(session_id), PermissionPreset(preset).value, self._stamp()),
             )
@@ -168,12 +206,14 @@ class SQLitePermissionBindings:
         # meanwhile is never overwritten by this one's undo.
         with self._connection:
             changed = self._connection.execute(
-                """UPDATE session_permission_state
-                   SET requested = ?, applied = NULL, daemon = NULL, failure = NULL,
-                       updated_at = ?
+                f"""UPDATE session_permission_state
+                   SET requested = ?, applied = NULLIF(applied, ?), daemon = NULL,
+                       failure = {_MODEL_LINE}, updated_at = ?
                    WHERE session_id = ? AND requested = ?""",
                 (
                     PermissionPreset(preset).value,
+                    # Confirmed too late: the owner is told it was not changed.
+                    PermissionPreset(replacing).value,
                     self._stamp(),
                     str(session_id),
                     PermissionPreset(replacing).value,

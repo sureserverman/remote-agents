@@ -16,11 +16,11 @@ if p['phase']=='claim':
         os._exit(86)
     binding.os.rename=crash
 else:
-    publish=binding._link_new
+    publish=binding._publish
     def crash(*args):
         if p['phase']=='published': publish(*args)
         os._exit(86)
-    binding._link_new=crash
+    binding._publish=crash
 binding.consume_nonce(Path(p['spool']),p['session'],p['nonce'],p['thread'])
 """
 

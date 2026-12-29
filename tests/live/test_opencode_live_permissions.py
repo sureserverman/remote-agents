@@ -158,6 +158,7 @@ async def _drill_async() -> None:
     sys.path.insert(0, str(_ROOT))
     sys.path.insert(0, str(_ROOT / "tests" / "support"))
 
+    from remote_agents.adapters.agents.mode_changes import FileModeChanges
     from remote_agents.adapters.agents.opencode import descriptor as opencode_descriptor
     from remote_agents.adapters.agents.opencode.permissions import (
         RULES,
@@ -335,11 +336,13 @@ async def _drill_async() -> None:
         await store.save(record, permissions=PermissionPreset.ASK)
 
         descriptor = opencode_descriptor()
+        changes = FileModeChanges(state_dir)
         live = descriptor.live_permissions(
             LivePermissionsContext(
                 activity_directory=spool,
                 pane=None,
                 present_conversation=None,
+                mode_changes=changes,
                 servers={opencode: servers},
             )
         )
@@ -356,6 +359,7 @@ async def _drill_async() -> None:
             activity_directory=spool,
             connection=connection,
             live_appliers={str(opencode): live},
+            mode_changes=changes,
         )
 
         async def serve_pass() -> None:

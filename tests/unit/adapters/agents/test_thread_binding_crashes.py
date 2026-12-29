@@ -51,6 +51,23 @@ def test_a_crash_after_publication_keeps_the_binding_and_refuses_replay(tmp_path
     assert consume_nonce(tmp_path, SESSION, nonce, THREAD) is not None
 
 
+@pytest.mark.parametrize("phase", ["claim", "publish", "published"])
+def test_a_crash_while_asking_again_leaves_exactly_one_binding(tmp_path, phase):
+    """Before the publication the last proof stands; after it, the new one does."""
+    assert consume_nonce(tmp_path, SESSION, mint_nonce(tmp_path, SESSION), THREAD) is None
+    second = "01a193e8-0e07-7bc0-a39e-1b6af05448f0"
+    crash_bind(tmp_path, SESSION, mint_nonce(tmp_path, SESSION), second, phase)
+    prune(tmp_path, {SESSION})
+    threads = tmp_path / BINDING_DIRECTORY / "threads"
+    published = phase == "published"
+    assert [path.name for path in threads.iterdir()] == [second if published else THREAD]
+    assert bound_session(tmp_path, second if published else THREAD) == SESSION
+    # The unanswered attempt is still under way, and never taken for an answer.
+    assert pending_state(tmp_path, SESSION) is (
+        PendingBinding.NONE if published else PendingBinding.TRIED
+    )
+
+
 @pytest.mark.parametrize("malformed", [False, True])
 def test_ambiguous_or_malformed_claims_refuse_instead_of_choosing(tmp_path, malformed):
     mint_nonce(tmp_path, SESSION)
@@ -100,12 +117,12 @@ def test_replacement_waits_for_the_inflight_publisher_across_processes(tmp_path)
 from pathlib import Path
 from remote_agents.adapters.agents import thread_binding as binding
 p=json.load(sys.stdin)
-publish=binding._link_new
+publish=binding._publish
 def held(*args):
     Path(p['entered']).touch()
     while not Path(p['release']).exists(): time.sleep(0.01)
     return publish(*args)
-binding._link_new=held
+binding._publish=held
 assert binding.consume_nonce(Path(p['spool']),p['session'],p['nonce'],p['thread']) is None
 """
     replacement_code = """import json,sys
@@ -158,7 +175,7 @@ print(mint_nonce(Path(p['spool']),p['session'],retry=True))
         assert publisher.returncode == 0, error
         fresh, error = replacement.communicate(timeout=5)
         assert replacement.returncode == 0, error
-        assert bound_session(tmp_path, THREAD) is None, "replacement must revoke the old binding"
+        assert bound_session(tmp_path, THREAD) == SESSION, "a mint alone revokes no proof"
         assert consume_nonce(tmp_path, SESSION, old, THREAD) is not None
         assert consume_nonce(tmp_path, SESSION, fresh.strip(), THREAD) is None
     finally:

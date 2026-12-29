@@ -151,10 +151,11 @@ async def test_an_applied_preset_records_the_daemon_and_clears_an_earlier_failur
         applied=PermissionPreset.ASK,
         daemon="boot-1:62581359",
         failure=None,
+        confirmed=PermissionPreset.ASK,
     )
 
 
-async def test_a_failure_forgets_what_was_applied_before_it(connection) -> None:
+async def test_a_failure_unsettles_what_was_applied_before_it(connection) -> None:
     """An apply that timed out may still have landed, so after a failure what the server holds
     is unknown. Kept, an earlier confirmation would let a later request for that same preset
     read as applied with no apply at all (Stage 2 handoff, item b). Inspection says the
@@ -170,6 +171,7 @@ async def test_a_failure_forgets_what_was_applied_before_it(connection) -> None:
         applied=None,
         daemon=None,
         failure="no Codex daemon",
+        confirmed=PermissionPreset.ASK,
     )
 
 
@@ -198,7 +200,11 @@ async def test_a_new_request_replaces_the_requested_preset_and_clears_the_failur
 
     assert await bindings.requested(SESSION) == PermissionPreset.FULL_ACCESS
     assert await bindings.state(SESSION) == PermissionState(
-        requested=PermissionPreset.FULL_ACCESS, applied=None, daemon=None, failure=None
+        requested=PermissionPreset.FULL_ACCESS,
+        applied=None,
+        daemon=None,
+        failure=None,
+        confirmed=PermissionPreset.ASK,
     )
     # The launch snapshot is history, not the live request: it does not move.
     assert await bindings.for_session(SESSION) == PermissionPreset.ASK
@@ -258,6 +264,7 @@ async def test_only_an_explicit_seed_starts_a_state_row_for_an_older_session(con
         daemon="",
         failure=None,
         model_decided=True,
+        confirmed=PermissionPreset.ASK,
     )
 
 
@@ -306,7 +313,10 @@ async def test_a_restore_asks_for_the_earlier_preset_afresh_only_over_its_own_ch
         SESSION, PermissionPreset.ASK, replacing=PermissionPreset.FULL_ACCESS
     )
     assert await bindings.state(SESSION) == PermissionState(
-        requested=PermissionPreset.ASK, applied=None, daemon=None, failure=None
+        requested=PermissionPreset.ASK,
+        applied=None,
+        daemon=None,
+        failure=None,
     )
 
 
@@ -318,14 +328,16 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
     await bindings.mark_applied(SESSION, PermissionPreset.ASK, "boot-1:1")
 
     assert await bindings.mark_model_failed(
-        SESSION, "default model: unknown model", requested=PermissionPreset.ASK
+        SESSION, "unknown\nmodel", requested=PermissionPreset.ASK
     )
     assert await bindings.state(SESSION) == PermissionState(
         requested=PermissionPreset.ASK,
         applied=PermissionPreset.ASK,
         daemon="boot-1:1",
-        failure="default model: unknown model",
+        failure=None,
         model_decided=True,
+        model_failure="unknown model",
+        confirmed=PermissionPreset.ASK,
     )
     assert await bindings.mark_model_applied(SESSION, requested=PermissionPreset.ASK)
     assert await bindings.state(SESSION) == PermissionState(
@@ -334,12 +346,53 @@ async def test_a_default_model_failure_is_kept_without_clearing_the_applied_pres
         daemon="boot-1:1",
         failure=None,
         model_decided=True,
+        confirmed=PermissionPreset.ASK,
     )
     assert await bindings.mark_model_decided(SESSION, requested=PermissionPreset.ASK)
     assert not await bindings.mark_model_failed(
-        OLD, "default model: unknown model", requested=PermissionPreset.ASK
+        OLD, "unknown model", requested=PermissionPreset.ASK
     )
     assert await bindings.state(OLD) is None
+
+
+async def test_a_refused_model_and_a_permission_failure_are_kept_apart(connection) -> None:
+    ask, full = PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+    await SQLiteSessionStore(connection).save(_record(), permissions=ask)
+    bindings = SQLitePermissionBindings(connection)
+
+    async def reasons() -> tuple[str | None, str | None]:
+        state = await bindings.state(SESSION)
+        return state.failure, state.model_failure
+
+    await bindings.mark_failed(SESSION, "timed out", requested=ask)
+    await bindings.mark_model_failed(SESSION, "unknown model", requested=ask)
+    assert await reasons() == ("timed out", "unknown model")
+    await bindings.mark_failed(SESSION, "no daemon", requested=ask)
+    assert await reasons() == ("no daemon", "unknown model")
+
+    await bindings.set_requested(SESSION, full)
+    assert await reasons() == (None, "unknown model")
+    await bindings.mark_failed(SESSION, "timed out", requested=full)
+    await bindings.restore_requested(SESSION, ask, replacing=full)
+    assert await reasons() == (None, "unknown model")
+    await bindings.mark_failed(SESSION, "timed out", requested=ask)
+    await bindings.mark_applied(SESSION, ask, "boot-1:1")
+    assert await reasons() == (None, "unknown model")
+    await bindings.seed_requested(SESSION, full)
+    assert await reasons() == (None, "unknown model")
+
+    await bindings.mark_failed(SESSION, "timed out", requested=full)
+    await bindings.mark_model_applied(SESSION, requested=full)
+    assert await reasons() == ("timed out", None)
+
+
+async def test_a_refused_model_stored_by_an_earlier_version_is_read_as_one(connection) -> None:
+    await SQLiteSessionStore(connection).save(_record(), permissions=PermissionPreset.ASK)
+    connection.execute(
+        "UPDATE session_permission_state SET failure = 'default model: unknown model'"
+    )
+    state = await SQLitePermissionBindings(connection).state(SESSION)
+    assert (state.failure, state.model_failure) == (None, "unknown model")
 
 
 async def test_migration_31_marks_existing_sessions_decided_and_new_rows_undecided(
@@ -370,7 +423,7 @@ async def test_a_default_model_outcome_does_not_land_on_a_newer_permission_reque
     await bindings.set_requested(SESSION, PermissionPreset.FULL_ACCESS)
 
     assert not await bindings.mark_model_failed(
-        SESSION, "default model: unknown model", requested=PermissionPreset.ASK
+        SESSION, "unknown model", requested=PermissionPreset.ASK
     )
     assert not await bindings.mark_model_applied(SESSION, requested=PermissionPreset.ASK)
     state = await bindings.state(SESSION)

@@ -1227,11 +1227,7 @@ class SessionService:
     async def permission_state(self, session_id: SessionId) -> PermissionState | None:
         """What the session asked for and what its daemon confirmed; None for a session
         launched before presets were applied on the daemon."""
-        return (
-            None
-            if self._permissions is None
-            else await self._permissions.bindings.state(session_id)
-        )
+        return None if self._permissions is None else await self._permissions.state(session_id)
 
     async def list_sessions(self) -> tuple[SessionRecord, ...]:
         return tuple(await self._store.list())

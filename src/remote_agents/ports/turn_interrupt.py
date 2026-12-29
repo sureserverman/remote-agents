@@ -17,24 +17,37 @@ from typing import Protocol
 from remote_agents.domain.models import SessionId
 
 
-#: What the pane's mark or fallback names, and why a mark that exists cannot be addressed.
-#: A refusal never falls back to the resumed conversation or the binding.
 @dataclass(frozen=True, slots=True)
 class ConversationResolution:
+    """Which conversation a pane shows, as far as the pane itself has said.
+
+    With `pending` or `refusal`, `thread` is what was last known, for the record only."""
+
     thread: str | None = None
     refusal: str | None = None
-    from_mark: bool = False
-    marked_at: datetime | None = None
-    """When the trusted mark was written, for the permission pass's restart check."""
+    """Why none can be addressed until something changes."""
+    pending: str | None = None
+    """Why none is addressed yet: the pane is still to be asked, or to answer."""
+    proven_at: datetime | None = None
+    """When the pane first said `thread`, for the permission pass's restart check. None for a
+    conversation known since the session's launch."""
+
+    @property
+    def addressable(self) -> str | None:
+        return None if self.refusal is not None or self.pending is not None else self.thread
 
 
-#: Every refusal reason starts with this, so a transient refusal can be retried once it clears.
+#: What every refusal of a conversation starts with, so it can be tried again once it clears.
+#: The first is also what 0.105.0 and earlier stored for a session that shared its folder.
 UNTRUSTED_CONVERSATION_PREFIX = "its conversation mark cannot be trusted"
+UNPROVEN_CONVERSATION_PREFIX = "its conversation is not proven"
+#: What a session's page says while its pane is still to say which conversation it shows.
+CONVERSATION_PENDING = "waiting for an empty, idle pane to confirm its conversation"
+CONVERSATION_REFUSALS = (UNTRUSTED_CONVERSATION_PREFIX, UNPROVEN_CONVERSATION_PREFIX)
 
 
-#: The conversation the session's pane runs now, or None when no control may address one.
-#: A trusted hook mark wins; with no mark, the resumed conversation and then the thread the
-#: session's binding names are used as before; a mark that cannot be trusted answers None.
+#: The conversation the session's pane has said it shows, or None when no control may address
+#: one: `ConversationResolution.addressable`.
 type PresentConversation = Callable[[SessionId], Awaitable[str | None]]
 
 

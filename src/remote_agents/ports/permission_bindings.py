@@ -14,14 +14,23 @@ class PermissionState:
 
     requested: PermissionPreset
     applied: PermissionPreset | None
-    """The preset the daemon last confirmed. Cleared by a failure: an apply that timed out
-    may still have landed, so what the server holds is then unknown and is applied again."""
+    """The preset known to be on the session now. None after a failure: an apply that timed out
+    may still have landed, so what the session holds is then unknown and is applied again."""
     daemon: str | None
     """The identity of the daemon that confirmed `applied`."""
     failure: str | None
     """Why the last apply failed; cleared by a success or a new request."""
     model_decided: bool = False
     """Whether the session's stored default model was decided -- sent, refused, or none owed."""
+    model_failure: str | None = None
+    """Why the default model was refused. It says nothing about the permissions, and stays
+    through every later permission change: the session still runs on the agent's own model."""
+    awaiting: str | None = None
+    """What the session's conversation waits for before anything is applied to it. Read afresh for
+    a page, never stored."""
+    confirmed: PermissionPreset | None = None
+    """The last preset that was confirmed, kept through a failure or an undone change: what a
+    continuation starts on. Never a reason to skip an apply; that is `applied`."""
 
 
 class PermissionBindings(Protocol):
@@ -62,7 +71,7 @@ class PermissionBindings(Protocol):
     async def mark_model_failed(
         self, session_id: SessionId, reason: str, *, requested: PermissionPreset
     ) -> bool:
-        """Record why giving the session its default model failed, keeping what was applied.
+        """Record why giving the session its default model failed, beside any `failure`.
 
         False, and nothing written, for a session with no permission state row or when the
         session asks for another preset by now: a late refusal must not land on a newer request.
@@ -97,7 +106,7 @@ class PermissionBindings(Protocol):
     async def restore_requested(
         self, session_id: SessionId, preset: PermissionPreset, *, replacing: PermissionPreset
     ) -> bool:
-        """Ask for `preset` again after a change to `replacing` did not take, and forget what
-        the server confirmed, so the earlier preset is applied afresh. False, and nothing
+        """Ask for `preset` again after a change to `replacing` did not take, and apply it
+        afresh: `applied` reads None, and only `confirmed` is kept. False, and nothing
         written, when the session asks for something other than `replacing` by now."""
         ...

@@ -361,6 +361,10 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     binder = composition.thread_binder
     assert isinstance(binder, ThreadBinder)
     assert binder._hooks == {"codex": "codex"}
+    # Its companion asks a bound pane again, over the server the provider declares.
+    prover = composition.conversation_prover
+    assert set(prover._servers) == {"codex"} and prover._profiles == {"codex"}
+    assert prover._reconsider == binder.reconsider
     # The binder tells the owner through the channels, and the bot's binding notifier takes it.
     notifier = bot_boundary(composition).binding_notifier
     assert isinstance(notifier, BindingNotifier)
@@ -2505,10 +2509,10 @@ async def test_the_composed_terminal_resumes_antigravity_connected(
     assert runtime.terminal._launch_permissions == launch_permissions(descriptors) != {}
 
 
-async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its_one_live_session(
+async def test_present_conversation_is_only_ever_one_the_pane_has_proven(
     composed_home, tmp_path
 ) -> None:
-    """BL-180: a mark addresses a Codex control only within its two bounds."""
+    """A hook's mark, placed by folder and time, never says where a control goes."""
     import os
     from datetime import UTC, datetime
 
@@ -2530,6 +2534,7 @@ async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its
         SessionRecord,
         SessionState,
     )
+    from remote_agents.domain.profiles import PermissionPreset
     from remote_agents.production import ProductionPaths
 
     paths = ProductionPaths.for_home(composed_home)
@@ -2557,7 +2562,7 @@ async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its
                 resume_source_id=resume,
             )
 
-        # No mark: the resumed conversation, then the binding, as before.
+        # No mark: the resumed conversation, then the one the pane named.
         resumed = record(resume="01a2b7a4-0000-7000-8000-000000000001", state=SessionState.ENDED)
         await store.save(resumed)
         assert await present(resumed.session_id) == resumed.resume_source_id
@@ -2571,42 +2576,63 @@ async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its
         )
         assert await present(fresh.session_id) == "bound"
 
-        # One live session, whose mark is the folder's latest: trusted, ahead of its resume id.
+        # A mark for the one live session of the folder names another: the pane is to be asked.
         live = record(resume="01a2b7a4-0000-7000-8000-000000000002")
-        await store.save(live)
-        marks.record(str(live.session_id), "marked-now")
-        assert await present(live.session_id) == "marked-now"
+        await store.save(live, permissions=PermissionPreset.ASK)
+        key, moved = str(live.session_id), "01a2b7a4-0000-7000-8000-000000000003"
+        marks.record(key, moved)
+        assert await present(live.session_id) is None
+        page = await backend.sessions.permission_state(live.session_id)
+        assert "empty, idle pane" in page.awaiting, "and the session's page says so"
+        assert await backend.sessions.permission_change_refusal(live.session_id) == page.awaiting
 
-        # A second live session of the same agent in that folder: the mark cannot be trusted.
+        # It answers, and a second live session with a later mark there takes nothing away.
+        request_binding(paths.activity_directory, key)
+        nonce = mint_nonce(paths.activity_directory, key)
+        assert consume_nonce(paths.activity_directory, key, nonce, moved) is None
+        assert await present(live.session_id) == moved
+        assert (await backend.sessions.permission_state(live.session_id)).awaiting is None
+        assert await backend.sessions.permission_change_refusal(live.session_id) is None
         second = record()
         await store.save(second)
-        assert await present(live.session_id) is None
-        connection.execute(
-            "UPDATE sessions SET state = 'ended' WHERE session_id = ?",
-            (str(second.session_id),),
-        )
-        connection.commit()
-        assert await present(live.session_id) == "marked-now"
+        marks.record(str(second.session_id), "01a2b7a4-0000-7000-8000-000000000004")
+        assert await present(live.session_id) == moved
+        assert await present(second.session_id) is None, "nothing names its conversation"
 
-        # Even with one live session, another session's newer mark in the folder wins the tie.
-        marks.record(str(second.session_id), "marked-later")
-        later = paths.activity_directory / "conversations" / str(second.session_id)
-        earlier = paths.activity_directory / "conversations" / str(live.session_id)
-        os.utime(earlier, (1_700_000_000, 1_700_000_000))
-        os.utime(later, (1_700_000_001, 1_700_000_001))
-        assert await present(live.session_id) is None
-        os.utime(earlier, (1_700_000_002, 1_700_000_002))
-        assert await present(live.session_id) == "marked-now"
-
-        # A competing mark in the folder that cannot be read fails closed too.
-        os.chmod(later, 0o644)
-        os.utime(later, (1_700_000_003, 1_700_000_003))
-        assert await present(live.session_id) is None
-        assert await present(live.session_id) is None
-        os.chmod(later, 0o600)
-
-        # An unreadable or planted own mark addresses nothing, never the resumed id.
-        os.chmod(earlier, 0o644)
+        # An unreadable or planted own mark addresses nothing.
+        os.chmod(paths.activity_directory / "conversations" / key, 0o644)
         assert await present(live.session_id) is None
     finally:
         connection.close()
+
+
+async def test_a_composed_launch_knows_which_default_model_it_owes(
+    composed_home: Path, tmp_path: Path
+) -> None:
+    """OpenCode's conversation is made before its pane only when the launch knows a default is
+    owed. Codex's thread exists without that, and is told by the permission pass alone."""
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.model_defaults import ModelDefault
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    path = _config_file(composed_home, paths)
+    with path.open("a", encoding="utf-8") as file:
+        file.write('\n[models]\nclaude = "one"\nopencode = "proof/second"\ncodex = "third"\n')
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        sessions = compose_backend(load_config(path), connection, paths).sessions
+        owed = {
+            agent: await sessions._model_defaults(ProfileId(agent))
+            for agent in ("claude", "opencode", "codex")
+        }
+    finally:
+        connection.close()
+    assert owed == {
+        "claude": ModelDefault("one"),
+        "opencode": ModelDefault("proof/second"),
+        "codex": None,
+    }

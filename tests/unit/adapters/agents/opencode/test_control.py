@@ -18,6 +18,7 @@ from remote_agents.adapters.agents.turn_markers import FileConversationMarks, Fi
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.agent_server import AgentServerAddress
+from remote_agents.ports.model_default import ModelDefaultOutcome
 
 
 class FakeServers:
@@ -501,6 +502,21 @@ def test_set_model_distinguishes_permanent_refusals_from_transient_ones() -> Non
     outcome = asyncio.run(no_server.set_model_default(session, "proof/second", "high"))
     assert not outcome.applied and outcome.retryable
     assert outcome.reason and "server" in outcome.reason
+
+
+def test_a_conversation_the_server_does_not_have_yet_is_no_refusal() -> None:
+    """OpenCode creates it at the first prompt, so there is nothing to refuse until then."""
+    session = SessionId.new()
+    conversation = "ses_" + str(session).replace("-", "")
+    seen: list[tuple[str, str, object]] = []
+    control = _control(
+        seen=seen,
+        responses={("GET", f"/api/session/{conversation}"): (404, {"_tag": "NotFound"})},
+    )
+    outcome = asyncio.run(control.set_model_default(session, "proof/second", "high"))
+    assert outcome == ModelDefaultOutcome.no_conversation_yet()
+    assert not outcome.applied
+    assert not [call for call in seen if call[0] == "POST"]
 
 
 def test_a_resumed_sessions_controls_address_the_launch_conversation(tmp_path) -> None:

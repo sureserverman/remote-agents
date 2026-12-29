@@ -16,6 +16,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import grok_panel_pane
 import pytest
 
 from remote_agents.adapters.agents.cursor import remote_control as remote_control_module
@@ -24,8 +25,14 @@ from remote_agents.adapters.agents.cursor.remote_control import (
     _parse_seen_screen,
     host_remote_control,
 )
+from remote_agents.adapters.agents.cursor.remote_reading import Reading, RemoteReading
+from remote_agents.application.host_remote_control import host_remote_control_directions
 from remote_agents.domain.models import SessionId
-from remote_agents.domain.remote_control import HostConnection, RemoteControlState
+from remote_agents.domain.remote_control import (
+    HostConnection,
+    HostRemoteControlStatus,
+    RemoteControlState,
+)
 from remote_agents.ports.provider_errors import ProviderUnavailable
 
 _FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "grok_migration"
@@ -744,3 +751,508 @@ def test_the_unmeasured_pairing_screen_declares_no_requests_or_approval() -> Non
     assert spec.requests is None
     assert not hasattr(spec.control, "approve")
     assert not hasattr(spec.control, "refuse")
+
+
+# --- unknown from the first key -------------------------------------------------------------
+
+_BOTH = (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+_LONG_AGO = 1_000.0
+
+
+def _reading(tmp_path: Path, connection: HostConnection) -> Path:
+    """The shared reading as an earlier press left it."""
+    path = tmp_path / "remote-control" / "cursor-agent.reading"
+    status = HostRemoteControlStatus.observed(connection, server_name=None)
+    assert RemoteReading(path).write(Reading(status, _LONG_AGO))
+    return path
+
+
+def _sharing(pane, reading: Path, **kwargs) -> GrokRemoteControl:
+    control = _control(pane, clock=lambda: _LONG_AGO + 60, **kwargs)
+    control.bind_pane(pane, lock=reading.with_suffix(".lock"), reading=reading)
+    return control
+
+
+async def _row(reading: Path) -> HostRemoteControlStatus:
+    """What another process shows."""
+    return await _sharing(FakePane(), reading).status()
+
+
+class _StopsAfterKey(FakePane):
+    """A pane whose first read after one key raises: a tmux error, or the press cancelled."""
+
+    def __init__(self, *args, key: str, stop: type[BaseException], **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._key = key
+        self._stop = stop
+        self._stopped = False
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        self._stopped = self._stopped or (pressed and key == self._key)
+        return pressed
+
+    async def screen(self, session_id):
+        if self._stopped:
+            raise self._stop("stopped")
+        return await super().screen(session_id)
+
+
+@pytest.mark.parametrize("stop", [RuntimeError, asyncio.CancelledError])
+@pytest.mark.parametrize(
+    ("desired", "key"),
+    [
+        (RemoteControlState.ACTIVE, "Enter"),
+        (RemoteControlState.INACTIVE, "x"),
+        (RemoteControlState.INACTIVE, "Enter"),
+    ],
+)
+async def test_a_press_stopped_after_its_key_leaves_the_row_unknown(
+    tmp_path: Path, desired, key, stop
+) -> None:
+    turn_on = desired is RemoteControlState.ACTIVE
+    reading = _reading(tmp_path, HostConnection.DISABLED if turn_on else HostConnection.CONNECTED)
+    pane = _StopsAfterKey(
+        after_open=OFF if turn_on else CONNECTED,
+        transitions={"x": REMOVE_CONFIRM, "Enter": CONNECTED if turn_on else OFF},
+        key=key,
+        stop=stop,
+    )
+
+    if stop is asyncio.CancelledError:
+        with pytest.raises(asyncio.CancelledError):
+            await _sharing(pane, reading).set_state(desired)
+    else:
+        answered = await _sharing(pane, reading).set_state(desired)
+        assert answered.state is RemoteControlState.UNKNOWN
+        assert "may have changed" in (answered.reason or "")
+
+    row = await _row(reading)
+    assert row.state is RemoteControlState.UNKNOWN
+    assert host_remote_control_directions(row) == _BOTH
+
+
+@pytest.mark.parametrize("direction", ["on", "off"])
+def test_a_process_killed_after_enter_leaves_the_row_unknown(tmp_path: Path, direction) -> None:
+    before = HostConnection.DISABLED if direction == "on" else HostConnection.CONNECTED
+    reading = _reading(tmp_path, before)
+
+    done = subprocess.run(
+        [
+            sys.executable,
+            grok_panel_pane.__file__,
+            str(reading.with_suffix(".lock")),
+            str(reading),
+            direction,
+            "killed",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == -9, done.stderr
+    row = asyncio.run(_row(reading))
+    assert row.state is RemoteControlState.UNKNOWN
+    assert host_remote_control_directions(row) == _BOTH
+
+
+async def test_a_key_that_may_not_have_been_sent_leaves_the_row_unknown(tmp_path: Path) -> None:
+    class SendFails(FakePane):
+        async def press_when(self, session_id, key, allowed) -> bool:
+            if key == "Enter" and allowed(self.screen_text):
+                return False
+            return await super().press_when(session_id, key, allowed)
+
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+
+    answered = await _sharing(SendFails(after_open=OFF), reading).set_state(
+        RemoteControlState.ACTIVE
+    )
+
+    assert "may have changed" in (answered.reason or "")
+    assert (await _row(reading)).state is RemoteControlState.UNKNOWN
+
+
+async def test_a_state_other_than_the_one_asked_for_leaves_the_row_unknown(tmp_path: Path) -> None:
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+    pane = FakePane(after_open=OFF, transitions={"Enter": OFF})
+
+    await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+    assert (await _row(reading)).state is RemoteControlState.UNKNOWN, (
+        "a panel not redrawn yet still says Off"
+    )
+
+
+class _ChangesBeforeTheKey(FakePane):
+    """The panel is another by the time the key is judged, so no key is sent."""
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        if key == "Enter":
+            self.screen_text = REMOVE_CONFIRM
+        return await super().press_when(session_id, key, allowed)
+
+
+class _ListingFails(FakePane):
+    async def pane_idle(self, session_id):
+        raise RuntimeError("tmux did not answer")
+
+
+@pytest.mark.parametrize(
+    "pane",
+    [
+        pytest.param(lambda: FakePane(idle=False), id="busy pane"),
+        pytest.param(lambda: FakePane(session=None), id="no pane"),
+        pytest.param(lambda: FakePane(fail_between=True), id="no menu"),
+        pytest.param(lambda: FakePane(after_open=SIGNED_OUT), id="signed out"),
+        pytest.param(lambda: FakePane(after_open=OFF.replace("Off", "Maybe")), id="new panel"),
+        pytest.param(lambda: _ChangesBeforeTheKey(after_open=OFF), id="changed before the key"),
+        pytest.param(lambda: _ListingFails(), id="tmux error before a key"),
+    ],
+)
+async def test_a_refusal_before_any_key_is_not_made_unknown(tmp_path: Path, pane) -> None:
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+
+    answered = await _sharing(pane(), reading).set_state(RemoteControlState.ACTIVE)
+
+    assert answered.state is RemoteControlState.UNKNOWN and answered.reason
+    assert "may have changed" not in answered.reason
+    row = await _row(reading)
+    assert row.connection is HostConnection.DISABLED
+    assert row.age_seconds is not None
+
+
+async def test_a_change_that_waited_in_vain_does_not_make_the_reading_unknown(
+    tmp_path: Path,
+) -> None:
+    reading = _reading(tmp_path, HostConnection.CONNECTED)
+    with reading.with_suffix(".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        control = _sharing(FakePane(), reading, lock_wait=0.05)
+        await control.set_state(RemoteControlState.INACTIVE)
+
+    assert (await _row(reading)).connection is HostConnection.CONNECTED
+
+
+async def test_a_panel_read_before_a_refusal_replaces_an_unknown_or_older_reading(
+    tmp_path: Path,
+) -> None:
+    # The row says Off; the panel says On and offers no way to turn it off.
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+    pane = _ChangesBeforeTheKey(after_open=PAUSED)
+
+    await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+    row = await _row(reading)
+    assert row.connection is HostConnection.CONNECTED
+    assert row.age_seconds == 0.0
+
+
+async def test_no_key_is_pressed_when_unknown_cannot_be_written_first(
+    tmp_path: Path, monkeypatch
+) -> None:
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+    monkeypatch.setattr(RemoteReading, "write", lambda _self, _reading: False)
+    pane = FakePane(after_open=OFF, transitions={"Enter": CONNECTED})
+
+    answered = await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.keys == ["/remote", "Enter", "Escape"], "the panel was opened and closed only"
+    assert answered.reason == "The reading could not be written down first. Nothing was changed."
+
+
+async def test_a_reading_that_cannot_be_replaced_is_dropped_to_unknown(
+    tmp_path: Path, monkeypatch
+) -> None:
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+
+    def full(*_arguments):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr("os.write", full)
+    await _sharing(FakePane(after_open=CONNECTED), reading).set_state(RemoteControlState.ACTIVE)
+    monkeypatch.undo()
+
+    assert (await _row(reading)).state is RemoteControlState.UNKNOWN
+
+
+# --- the reopen: bounded, patient, and closed whatever happens -------------------------------
+
+
+class _FlickeringPane(FakePane):
+    """After the switch's Enter the panel shows Loading and closes again, or is never seen."""
+
+    def __init__(self, *args, seen: bool, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+        self._seen = seen
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        self.opens += 1
+        if self.opens > 500:
+            raise AssertionError("reopened without end")
+        return await super().open_command_menu(session_id, command, allowed, between)
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+            self.after_open = LOADING if self._seen else IDLE
+        return pressed
+
+    async def screen(self, session_id):
+        shown = await super().screen(session_id)
+        if shown == LOADING:
+            self.screen_text = IDLE
+        await asyncio.sleep(0.001)
+        return shown
+
+
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_reopen_that_never_settles_ends_at_the_deadline(monkeypatch, seen) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_LOAD_SECONDS", 0.05)
+    pane = _FlickeringPane(after_open=OFF, seen=seen)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert 1 < pane.opens < 500
+    assert status.state is RemoteControlState.UNKNOWN
+    assert "may have changed" in (status.reason or "")
+    assert pane.screen_text == IDLE
+
+
+class _SlowPanelPane(FakePane):
+    """A panel drawn many captures after its `/remote`; anything typed before lands in it."""
+
+    def __init__(self, *args, draws_after: int = 12, slow_from: int = 1, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+        self.typed_into_the_panel = 0
+        self._draws_after = draws_after
+        self._slow_from = slow_from
+        self._left = 0
+        self._then = ""
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        if self._left:
+            self.typed_into_the_panel += 1
+            return True
+        self.opens += 1
+        opened = await super().open_command_menu(session_id, command, allowed, between)
+        if opened and self.opens >= self._slow_from:
+            self._then, self.screen_text = self.screen_text, IDLE
+            self._left = self._draws_after
+        return opened
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+            self.after_open = CONNECTED
+        return pressed
+
+    async def screen(self, session_id):
+        if self._left:
+            self._left -= 1
+            if not self._left:
+                self.screen_text = self._then
+        return await super().screen(session_id)
+
+
+@pytest.mark.parametrize("slow_from", [1, 2], ids=["the first panel", "the reopened one"])
+async def test_a_slowly_drawn_reopen_gets_no_second_command(monkeypatch, slow_from) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_FRAME_GRACE_SECONDS", 0.0)
+    pane = _SlowPanelPane(after_open=OFF, slow_from=slow_from)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.typed_into_the_panel == 0
+    assert pane.opens == 2, "opened once, and once more after the toast"
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.screen_text == IDLE
+
+
+async def test_a_panel_that_never_opens_or_reopens_ends_the_press_and_says_why(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_LOAD_SECONDS", 0.05)
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+    pane = _SlowPanelPane(after_open=OFF, draws_after=10**9)
+
+    status = await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+    assert status.reason == "Grok's Remote Control panel did not open; nothing was changed."
+    assert pane.keys == ["/remote", "Enter"]
+    assert (await _row(reading)).connection is HostConnection.DISABLED
+
+
+class _OneTmuxError(_ClosesAfterEnterPane):
+    """Every step of a change that reopens its panel, with tmux failing at one of them.
+
+    `late` fails once the key or the command has reached the pane, as a timeout does.
+    """
+
+    def __init__(self, *, fails_at: int, how: str, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._left = fails_at
+        self._how = how
+        self.failed = False
+
+    def _fails(self) -> bool:
+        self._left -= 1
+        self.failed = self.failed or self._left == 0
+        return self._left == 0
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        fails = self._fails()
+        if fails and self._how == "draft":
+            self.keys.append(command)
+            self.screen_text = MENU
+        elif not fails or self._how == "late":
+            opened = await super().open_command_menu(session_id, command, allowed, between)
+            if not fails:
+                return opened
+        raise RuntimeError("tmux did not answer")
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        fails = self._fails()
+        if not fails or self._how == "late":
+            pressed = await super().press_when(session_id, key, allowed)
+            if not fails:
+                return pressed
+        raise RuntimeError("tmux did not answer")
+
+    async def screen(self, session_id):
+        if self._fails():
+            if self._how == "unreadable":
+                return None
+            raise RuntimeError("tmux did not answer")
+        return await super().screen(session_id)
+
+
+@pytest.mark.parametrize("how", ["early", "late", "draft", "unreadable"])
+async def test_every_tmux_error_around_a_reopen_closes_what_the_press_opened(
+    tmp_path: Path, how
+) -> None:
+    for fails_at in range(1, 40):
+        reading = _reading(tmp_path, HostConnection.DISABLED)
+        pane = _OneTmuxError(fails_at=fails_at, how=how, after_open=OFF)
+
+        await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+        step = f"{how}, call {fails_at}: {pane.keys}"
+        assert pane.screen_text == IDLE, step
+        if pane.keys.count("Enter") >= 2:
+            assert (await _row(reading)).connection is not HostConnection.DISABLED, step
+        if not pane.failed:
+            break
+    else:
+        pytest.fail("the change never ran to its end")
+    assert fails_at > 8, "each step of the change was failed once"
+
+
+async def test_a_cancelled_reopen_closes_its_panel(tmp_path: Path) -> None:
+    class Cancelled(_ClosesAfterEnterPane):
+        async def screen(self, session_id):
+            if self.opens == 2 and self.screen_text != IDLE and "/cancelled" not in self.keys:
+                self.keys.append("/cancelled")
+                raise asyncio.CancelledError
+            return await super().screen(session_id)
+
+    pane = Cancelled(after_open=OFF)
+
+    with pytest.raises(asyncio.CancelledError):
+        await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert "/cancelled" in pane.keys
+    assert pane.screen_text == IDLE
+
+
+async def test_a_reopen_on_a_tmux_that_stays_down_still_ends(tmp_path: Path) -> None:
+    class Down(FakePane):
+        async def screen(self, session_id):
+            if "Enter" in self.keys:
+                raise RuntimeError("no server running")
+            return await super().screen(session_id)
+
+    status = await asyncio.wait_for(
+        _control(Down(after_open=OFF)).set_state(RemoteControlState.ACTIVE), 5
+    )
+
+    assert status.state is RemoteControlState.UNKNOWN
+
+
+# --- only its own unsent command is cleared --------------------------------------------------
+
+
+def _holding(draft: str) -> str:
+    (box,) = [row for row in IDLE.splitlines() if row.startswith("  │ ❯")]
+    return IDLE.replace(box, f"  │ ❯ {draft}".ljust(len(box) - 1) + "│")
+
+
+class _MenuNeverOpens(FakePane):
+    """The guarded open sends no Enter, and the pane shows `left` from then on."""
+
+    def __init__(self, left: str) -> None:
+        super().__init__()
+        self.left = left
+
+    async def open_command_menu(self, _session, _command, _allowed, _between) -> bool:
+        self.screen_text = self.left
+        return False
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        if not allowed(self.screen_text):
+            self.refused.append(key)
+            return False
+        self.keys.append(key)
+        return True
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        "  ❯ look at ~/dev/infra/remote-agents\n" + IDLE,
+        "  ❯ /remote\n" + IDLE,
+        _holding("fix ~/dev/infra/remote-agents"),
+        _holding("/remote-agents"),
+        "  ❯ /remote\n" + _capture("permission_card_unfocused_100.txt"),
+    ],
+    ids=["a path said earlier", "the command said earlier", "a draft", "a longer word", "a card"],
+)
+async def test_nothing_is_pressed_over_words_that_only_mention_the_command(left: str) -> None:
+    pane = _MenuNeverOpens(left)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == []
+
+
+async def test_an_escape_that_was_not_sent_does_not_count() -> None:
+    class _Flaky(_MenuNeverOpens):
+        failures = 3
+
+        async def press_when(self, session_id, key, allowed) -> bool:
+            if self.failures:
+                self.failures -= 1
+                return False
+            self.screen_text = IDLE
+            return await super().press_when(session_id, key, lambda _screen: True)
+
+    pane = _Flaky(_holding("/remote"))
+
+    await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.keys == ["Escape"] and pane.screen_text == IDLE
+
+
+async def test_a_command_that_will_not_clear_gets_a_few_escapes_at_most() -> None:
+    pane = _MenuNeverOpens(_holding("/remote"))
+
+    await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.keys == ["Escape"] * len(pane.keys)
+    assert 1 <= len(pane.keys) <= 3

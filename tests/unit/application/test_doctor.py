@@ -520,6 +520,13 @@ async def test_doctor_counts_only_running_sessions_whose_permission_failure_stan
     await launch(SessionState.RUNNING, "no Codex daemon")
     await launch(SessionState.RUNNING, None)
     await launch(SessionState.ENDED, "timed out")
+    # A refused default model is not a permission failure; one beside it still counts once.
+    await launch(SessionState.RUNNING, None)
+    connection.execute(
+        "UPDATE session_permission_state SET failure = 'default model: unknown model'"
+        " WHERE failure IS NULL"
+    )
+    connection.commit()
     connection.close()
 
     assert _permission_failures(config) == 2

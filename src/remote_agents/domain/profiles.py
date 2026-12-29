@@ -31,6 +31,20 @@ class PermissionPreset(StrEnum):
     PROVIDER_DEFAULT = "provider_default"
 
 
+_STRICTEST_FIRST = (
+    PermissionPreset.ASK,
+    PermissionPreset.APPROVE_FOR_ME,
+    # What it allows is not known here, so it is never taken over a choice that is.
+    PermissionPreset.PROVIDER_DEFAULT,
+    PermissionPreset.FULL_ACCESS,
+)
+
+
+def stricter(first: PermissionPreset, second: PermissionPreset) -> PermissionPreset:
+    """The one of two choices that lets the agent do less without asking."""
+    return min(first, second, key=_STRICTEST_FIRST.index)
+
+
 class ProfileError(ValueError):
     """Raised when profile data is not one of the reviewed fixed definitions."""
 

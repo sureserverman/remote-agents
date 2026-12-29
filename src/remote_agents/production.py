@@ -112,6 +112,12 @@ class ProductionPaths:
         return self.state_directory / "keys"
 
     @property
+    def mode_change_directory(self) -> Path:
+        """Where `adapters.agents.mode_changes` keeps its `mode-changes` folder: which panes'
+        permission modes are being changed, seen by the service and the console alike."""
+        return self.state_directory
+
+    @property
     def claude_limits_path(self) -> Path:
         """Where the status-line hop records Claude's plan windows, and the reader reads them.
 

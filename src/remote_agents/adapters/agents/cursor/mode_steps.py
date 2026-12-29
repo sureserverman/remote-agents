@@ -15,7 +15,7 @@ Measured on Grok Build 2.0.25 (`docs/acceptance-grok-mode-steps.md`, screens in
 The stepper reads the mode before the first press and after each press, presses one key through
 `AskPane.press_when` only on an idle pane whose mode line it just read, passes modes that edit
 without asking (always-approve and Full access) and never ends on one. An unknown mode label is
-stepped back to the starting mode and reported as a failure.
+stepped on from, to the stricter of the two modes of the change, and reported as a failure.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from remote_agents.adapters.agents.cursor.grok_screens import GROK_COMPOSER
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
+from remote_agents.ports.mode_changes import ModeChange, ModeChanges
 
 LIVE_CHOICES = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
 #: What both surfaces show beside each live choice: Grok's mode survives the session.
@@ -38,7 +39,7 @@ NOTE = "Grok keeps this as its default"
 STEP_SETTLE_SECONDS = 0.4
 #: One full cycle is five states; one more press detects a cycle that does not hold.
 MAX_PRESSES = 6
-#: Bound on stepping back to the starting mode after an unknown label.
+#: Bound on stepping back after an unknown label.
 MAX_RESTORE_PRESSES = 6
 
 
@@ -64,6 +65,12 @@ _TARGET = {
     PermissionPreset.ASK: GrokMode.AGENT,
     PermissionPreset.APPROVE_FOR_ME: GrokMode.AUTO_REVIEW,
 }
+_PRESET = {
+    GrokMode.AGENT: PermissionPreset.ASK,
+    GrokMode.AUTO_REVIEW: PermissionPreset.APPROVE_FOR_ME,
+    GrokMode.ALWAYS_APPROVE: PermissionPreset.FULL_ACCESS,
+}
+"""The choice each mode is; the other modes are no choice of this service."""
 _CYCLE_NEXT = {
     GrokMode.AGENT: GrokMode.PLAN,
     GrokMode.PLAN: GrokMode.ASK,
@@ -208,7 +215,10 @@ async def _pane_idle(pane: ModePane, session_id: SessionId) -> bool | None:
 async def _read_idle(
     pane: ModePane, session_id: SessionId
 ) -> tuple[GrokMode | None, str | None, bool]:
-    """The idle mode, or why not and whether a later pass can clear the refusal."""
+    """The idle mode, or why not and whether a later pass can clear the refusal.
+
+    A known mode is returned beside a refusal too, so a hold can say which mode the pane
+    stayed in."""
     if await pane.shows_dialog(session_id) is True:
         return None, "a dialog is showing", True
     screen = await pane.screen(session_id)
@@ -225,11 +235,11 @@ async def _read_idle(
         return None, f"the mode line showed a mode this service does not know: {label}", False
     idle = await _pane_idle(pane, session_id)
     if idle is False:
-        return None, _screen_refusal(screen) or "the pane is not idle", True
+        return mode, _screen_refusal(screen) or "the pane is not idle", True
     if idle is None:
         refusal = _screen_refusal(screen)
         if refusal is not None:
-            return None, refusal, True
+            return mode, refusal, True
     return mode, None, True
 
 
@@ -246,11 +256,11 @@ def _allowed(expected: str) -> Callable[[str], bool]:
 async def _restore(
     pane: ModePane,
     session_id: SessionId,
-    start: GrokMode,
-    current_label: str,
+    back: GrokMode,
     sleep: Callable[[float], Awaitable[None]],
-) -> bool:
-    """Step Shift+Tab until the starting mode border is drawn again."""
+) -> bool | None:
+    """Step Shift+Tab until the mode border of `back` is drawn. False when the pane stopped it, and
+    None when the keys went round without it."""
     for _ in range(MAX_RESTORE_PRESSES):
         screen = await pane.screen(session_id)
         if screen is None:
@@ -258,7 +268,7 @@ async def _restore(
         label, _line = _mode_line(screen)
         if label is None:
             return False
-        if _mode_from_label(label) is start:
+        if _mode_from_label(label) is back:
             return True
         expected = label
         if not await pane.press_when(session_id, "BTab", _allowed(expected)):
@@ -270,9 +280,9 @@ async def _restore(
         label, _line = _mode_line(screen)
         if label is None:
             return False
-        if _mode_from_label(label) is start:
+        if _mode_from_label(label) is back:
             return True
-    return False
+    return None
 
 
 async def step_to_mode(
@@ -280,25 +290,25 @@ async def step_to_mode(
     session_id: SessionId,
     preset: PermissionPreset,
     *,
+    changes: ModeChanges,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> LivePermissionOutcome:
-    """Change `session_id`'s Grok mode to `preset` by guarded Shift+Tab steps."""
+    """Change `session_id`'s Grok mode to `preset` by guarded Shift+Tab steps.
+
+    The session is held in `changes` from before the first key, and whoever records the final
+    mode lets it go. Only a change that pressed nothing lets go of its own hold here."""
+    held_before = changes.held(session_id)
     preset = PermissionPreset(preset)
     target = _TARGET.get(preset)
     if target is None:
         return LivePermissionOutcome.refused(
             "that choice is not a live Grok choice", retryable=False
         )
+    if held_before:
+        # The last key of the change that stopped may not be drawn yet.
+        await sleep(STEP_SETTLE_SECONDS)
     mode, problem, retryable = await _read_idle(pane, session_id)
-    if mode is None:
-        return LivePermissionOutcome.refused(
-            problem or "its pane could not be read", retryable=retryable
-        )
-    if mode is target:
-        return LivePermissionOutcome.done()
-    start = mode
-    pressed = 0
-    last_from: GrokMode | None = None
+    last_known: GrokMode | None = mode
     # Grok writes the mode it lands on to `$GROK_HOME/config.toml`. Agent and auto-review
     # overwrite the saved value; plan and ask do not. A refusal must never stand as a
     # non-retryable failure while always-approve (Full access, launch-only) may be what the
@@ -306,21 +316,42 @@ async def step_to_mode(
     saved_always_approve = mode is GrokMode.ALWAYS_APPROVE
 
     def refused(
-        reason: str, here: GrokMode | None, *, retryable_flag: bool = True
+        reason: str,
+        here: GrokMode | None,
+        *,
+        retryable_flag: bool = True,
+        spent: bool = False,
     ) -> LivePermissionOutcome:
+        """`spent` is a cycle that went round without the mode: more keys change nothing."""
         if here is GrokMode.ALWAYS_APPROVE:
             return LivePermissionOutcome.refused(
                 f"{reason}; the pane is in always-approve and Grok saved always-approve as "
                 "its default",
-                retryable=True,
+                retryable=not spent,
             )
+        if here is not None:
+            reason = f"{reason}; the pane is in {here.value}"
+        elif last_known is not None:
+            reason = f"{reason}; the pane was last in {last_known.value}"
         if saved_always_approve:
             return LivePermissionOutcome.refused(
                 f"{reason}; always-approve may be saved as Grok's default until the next "
                 "landing mode overwrites it",
-                retryable=True,
+                retryable=not spent,
             )
-        return LivePermissionOutcome.refused(reason, retryable=retryable_flag)
+        return LivePermissionOutcome.refused(reason, retryable=retryable_flag and not spent)
+
+    if problem is not None:
+        if held_before and not retryable and await _restore(pane, session_id, target, sleep):
+            # An unknown mode is where the change stopped: it is stepped on from, as below.
+            return LivePermissionOutcome.done()
+        return refused(problem, mode, retryable_flag=retryable)
+    assert mode is not None
+    if mode is target:
+        return LivePermissionOutcome.done()
+    start = mode
+    pressed = 0
+    last_from: GrokMode | None = None
 
     while True:
         screen = await pane.screen(session_id)
@@ -330,6 +361,8 @@ async def step_to_mode(
         if label is None:
             return refused("its mode line could not be read", None)
         here = _mode_from_label(label)
+        if here is not None:
+            last_known = here
         if here is GrokMode.ALWAYS_APPROVE:
             saved_always_approve = True
         elif here in (GrokMode.AGENT, GrokMode.AUTO_REVIEW) and not (pressed and here is last_from):
@@ -343,14 +376,23 @@ async def step_to_mode(
                 return refused(refusal, here)
         if here is None:
             if pressed:
-                restored = await _restore(pane, session_id, start, label, sleep)
+                standing = changes.read(session_id) or ModeChange(None, preset)
+                back = _TARGET[standing.back]
+                restored = await _restore(pane, session_id, back, sleep)
+                if restored and back is target:
+                    return LivePermissionOutcome.done()
                 reason = f"the mode line showed a mode this service does not know: {label}"
                 if restored:
-                    saved_always_approve = start is GrokMode.ALWAYS_APPROVE
+                    saved_always_approve = False
                 else:
                     reason += "; it could not be stepped back"
                     saved_always_approve = True
-                return refused(reason, None, retryable_flag=False)
+                return refused(
+                    reason,
+                    back if restored else None,
+                    retryable_flag=False,
+                    spent=restored is None,
+                )
             return LivePermissionOutcome.refused(
                 f"the mode line showed a mode this service does not know: {label}",
                 retryable=False,
@@ -360,10 +402,14 @@ async def step_to_mode(
         if pressed and here is last_from:
             return refused("the mode did not change after Shift+Tab", here)
         if here is start and pressed:
-            return refused(f"the mode did not reach {target.value}", here, retryable_flag=False)
+            return refused(f"the mode did not reach {target.value}", here, spent=True)
         if pressed >= MAX_PRESSES:
-            return refused("the mode did not settle", here, retryable_flag=False)
+            return refused("the mode did not settle", here, spent=True)
+        if not pressed and not changes.begin(session_id, ModeChange(_PRESET.get(here), preset)):
+            return refused("the change could not be recorded, so no key was pressed", here)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
+            if not pressed and not held_before:
+                changes.end(session_id)
             return refused("the pane changed before the key could be sent", here)
         if here is GrokMode.AUTO_REVIEW:
             saved_always_approve = True
@@ -387,6 +433,12 @@ class GrokLivePermissions:
         self._context = context
         self._sleep = sleep
 
+    async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
+        pane = self._context.pane
+        screen = None if pane is None else await pane.screen(session_id)
+        mode = None if screen is None else read_mode(screen)
+        return None if mode is None else _PRESET.get(mode) is preset
+
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         preset = PermissionPreset(preset)
         pane = self._context.pane
@@ -396,10 +448,8 @@ class GrokLivePermissions:
             # Launch-only (DEC-133): the pass confirms a session launched on Full access is already
             # in always-approve; it never steps any session into it.
             mode, problem, retryable = await _read_idle(pane, session_id)
-            if mode is None:
-                return LivePermissionOutcome.refused(
-                    problem or "its pane could not be read", retryable=retryable
-                )
+            if problem is not None:
+                return LivePermissionOutcome.refused(problem, retryable=retryable)
             if mode is GrokMode.ALWAYS_APPROVE:
                 return LivePermissionOutcome.done()
             return LivePermissionOutcome.refused(
@@ -410,4 +460,10 @@ class GrokLivePermissions:
             return LivePermissionOutcome.refused(
                 "that choice is not a live Grok choice", retryable=False
             )
-        return await step_to_mode(pane, session_id, preset, sleep=self._sleep)
+        return await step_to_mode(
+            pane,
+            session_id,
+            preset,
+            changes=self._context.mode_changes,
+            sleep=self._sleep,
+        )

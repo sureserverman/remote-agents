@@ -22,6 +22,7 @@ from remote_agents.domain.profiles import PermissionPreset
 if TYPE_CHECKING:
     from remote_agents.ports.agent_server import AgentServers
     from remote_agents.ports.ask_answer import AskPane
+    from remote_agents.ports.mode_changes import ModeChanges
     from remote_agents.ports.turn_interrupt import PresentConversation
 
 
@@ -61,6 +62,11 @@ class LivePermissions(Protocol):
         """Change this session's permissions to `preset` and say what was done or why not."""
         ...
 
+    async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
+        """Whether the session itself, by its screen or its server, is on `preset` now. Reads
+        only. None when that cannot be told."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class LivePermissionsContext:
@@ -69,6 +75,8 @@ class LivePermissionsContext:
     activity_directory: Path
     pane: AskPane
     present_conversation: PresentConversation
+    mode_changes: ModeChanges
+    """Where a change made of keys is held, from before the first one."""
     servers: Mapping[ProfileId, AgentServers] | None = None
 
 
