@@ -70,7 +70,7 @@ features:
     note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered (counts moved from 0/3 to 3/3 and the run reached finish on agy 1.6.4, in a resumed session; provisional: master and multi-plan rows not exercised with a model)'
   - id: statusline
     status: equivalent
-    note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output while capturing usage; offline tests pass (the bar was seen updating in interactive tmux in model runs on agy 1.6.4, set through a session settings file; provisional: other terminals and the IDE window not exercised)'
+    note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output, its filled cells Antigravity''s own blue, #1a73e8, while capturing usage; offline tests pass (the bar was seen updating in interactive tmux in model runs on agy 1.6.4, set through a session settings file; provisional: other terminals and the IDE window not exercised)'
   - id: band-pane-mod
     status: absent
     note: 'probe: test-view.py — lost: no in-client panel or band contribution is documented for agy 1.6.4; plan-view.py provides a static stage/task/agent detail dump without interactive navigation or live worker focus'

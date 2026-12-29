@@ -35,8 +35,8 @@ project's `.pi/settings.json`, add `--local` and trust the project when Pi asks 
    reachability.
 3. Ask for a plan with the `planning-projects` skill, then run it with the
    `executing-plans` skill.
-4. Watch progress in the widget above the editor; open `/plan-view` to keep the
-   whole plan beside the editor, or `/plan-view --text` for plain text.
+4. Watch progress in the widget above the editor; click `[ Plan ]` on it, or open
+   `/plan-view`, to keep the whole plan beside the editor, or `/plan-view --text` for plain text.
 5. Remove: `pi remove git:github.com/sureserverman/staged-planning`, or remove the entry from `.pi/settings.json`
    for project scope.
 
@@ -116,18 +116,22 @@ pointers.
 On session start the extension mounts a single widget key above the editor
 (`setWidget`, placement aboveEditor) drawing the same rows as core
 `plan-progress.py --json`: the tree glyph under a master, aligned names, the 20-cell
-bar, counts and tail in the renderer's colors, cut to the terminal width. It redraws on
+bar, counts and tail in the renderer's colors, cut to the terminal width. The bar's filled
+cells are violet here, so a Pi window is easy to tell from another host's. It redraws on
 writing tool results and polls with a bounded renderer call for external edits, without
 starting a second bar. It never replaces the footer or another extension's widget and
 releases its timer and its own key on reload or shutdown. RPC mode receives plain string
 lines with no terminal escapes; print and JSON modes mount nothing.
 
-`/plan-view` opens a pane at the right of the screen listing every plan in flight with
+`/plan-view`, or a click on `[ Plan ]` at the end of the widget's first row, opens a pane
+at the right of the screen listing every plan in flight with
 the selected plan's stage/task/gate detail and sub-plans. It stays open while you type in
 the editor, and a ticked task shows within a few seconds. It lies over the chat text at the
 right and takes at most half the screen's rows, so the prompt stays clear of it. `/plan-view focus` gives the pane
 the keyboard: ↑/↓ picks a plan, PgUp/PgDn scrolls, Esc returns to the editor and leaves the
-pane open. `q` in the pane, or `/plan-view` again, closes it. In a terminal narrower than
+pane open. `q` in the pane, `/plan-view` again or a second click closes it. The button is
+there in Pi's fullscreen mode, its default, from 24 columns; with `--tui-mode regular` the
+terminal keeps the mouse, so there is no button. In a terminal narrower than
 100 columns it opens as a centred overlay that keeps the keyboard until Esc. In headless modes (and with
 `--text`) it emits the plain text equivalent; `--json` prints the renderer's document.
 `/backlog`, `/decisions` and `/project-maturity` route their arguments to the bundled

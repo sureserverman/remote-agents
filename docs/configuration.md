@@ -108,19 +108,43 @@ its `/plan-view` pane is interactive-only and falls back to plain text when head
 **The whole plan beside the chat.** OpenCode, Pi and Codex can also show every stage and
 task of the plan in flight, and follow the run:
 
-- **OpenCode:** `/plan-view` opens and closes a panel. It needs an open session. The prompt
+- **OpenCode:** `/plan-view`, or a click on `[ Plan ]` at the end of the bar's first row,
+  opens and closes a panel. It needs an open session. The prompt
   keeps the keyboard: `Ctrl+X`, then `→` moves it to the panel, where the arrow and page keys
   scroll and `q` closes. In a terminal narrower than 108 columns the panel fills the screen
-  and has the keyboard. An OpenCode build with no session panels has no such command.
-- **Pi:** `/plan-view` opens and closes a pane beside the editor, which keeps the keyboard;
+  and has the keyboard. An OpenCode build with no session panels has no such command and
+  no button.
+- **Pi:** `/plan-view`, or a click on `[ Plan ]` at the end of the bar's first row, opens
+  and closes a pane beside the editor, which keeps the keyboard;
   `/plan-view focus` moves the keyboard to the pane and Esc moves it back. In a terminal
   narrower than 100 columns it opens as a centred overlay that holds the keyboard until Esc.
+  The button is there in Pi's fullscreen mode, its default. With `--tui-mode regular` the
+  terminal keeps the mouse, so the bar has no button and `/plan-view` is the way in.
 - **Codex:** the plan is a Markdown file, `plan-view.md`, shown in Codex's sidebar. Codex
   lists the file once the chat has linked it, which a run's first report does: press
   `Ctrl+X`, then `t`, move down to the file and press Enter. In any other session ask Codex
   to show the plan; the tab it opens is a snapshot until you press `Ctrl+X`, then `s`, then
   Enter. The sidebar sits beside the chat from 100 columns. The file follows the run only
   while **Plan progress** is picked in `/statusline`.
+
+On both hosts a bar narrower than 24 columns has no button.
+
+**The bar's colour tells the hosts apart.** The filled cells of the progress bar have one
+colour per host:
+
+| Host | Filled cells |
+|---|---|
+| Claude Code | green `#008c2f` |
+| Codex | cyan `#168191` |
+| OpenCode | orange `#c8590f` |
+| Pi | violet `#8b5bd6` |
+| Grok | grey `#767676` |
+| Antigravity | blue `#1a73e8` |
+
+Every other colour means the same on every host: the task marker and `✔` are green, a
+blocked gate is red, a warning is yellow, a repair round is purple and the running plan's
+name is cyan. The colour is not a setting: each host's package carries it in
+`skills/executing-plans/scripts/bar-colour.txt`, and an upgrade writes that file again.
 
 **IDE distinctions.** The Antigravity CLI and its standalone IDE are separate loader
 surfaces for the same built plugin package. The isolated CLI installation and its

@@ -168,7 +168,7 @@ features:
     status: native
   - id: statusline
     status: equivalent
-    note: 'a [ui.status_line] command row in ~/.grok/config.toml runs statusline-chain.sh, which draws the bar from core''s renderer; statusline-install-grok.py writes it, pointing at the Grok install'
+    note: 'a [ui.status_line] command row in ~/.grok/config.toml runs statusline-chain.sh, which draws the bar from core''s renderer, its filled cells Grok''s own grey, #767676; statusline-install-grok.py writes it, pointing at the Grok install'
   - id: band-pane-mod
     status: absent
     note: 'no band or plan pane: they are a Claude Code mod, and Grok has no mod API'

@@ -114,12 +114,14 @@ session; every block is a draft pending observation until reviewed on the host.
      only to keep an existing custom status line and `--remove` to clear it.
   2. Open the whole plan beside the chat, on demand:
      - Claude Code: `/plan-view` opens a pane.
-     - OpenCode: `/plan-view` in an open session opens a panel and leaves the keyboard in
-       the prompt; `Ctrl+X` then `→` gives the panel the keyboard to scroll, and `q` there or
-       `/plan-view` again closes it. Under 108 columns it fills the screen, with the keyboard.
-     - Pi: `/plan-view` opens a pane and leaves the keyboard in the editor;
+     - OpenCode: `/plan-view` in an open session, or a click on `[ Plan ]` at the end of the
+       bar's first row, opens a panel and leaves the keyboard in
+       the prompt; `Ctrl+X` then `→` gives the panel the keyboard to scroll, and `q` there,
+       `/plan-view` again or a second click closes it. Under 108 columns it fills the screen, with the keyboard.
+     - Pi: `/plan-view`, or in fullscreen mode a click on `[ Plan ]` at the end of the bar's
+       first row, opens a pane and leaves the keyboard in the editor;
        `/plan-view focus` gives the pane the keyboard, Esc gives it back, and `q` in the
-       pane or `/plan-view` again closes it. Under 100 columns it is a centred overlay that
+       pane, `/plan-view` again or a second click closes it. Under 100 columns it is a centred overlay that
        has the keyboard until Esc closes it.
      - Codex: `Ctrl+X` then `t`, down to `plan-view.md`, Enter opens the file in the
        sidebar. The run's first report links it; asked to show the plan, Codex opens it as
@@ -131,11 +133,13 @@ session; every block is a draft pending observation until reviewed on the host.
 - **Outcome:** the host shows the current plan, stage, task and status, preserving any
   existing footer or unrelated status-line entries. An open plan view lists each stage with
   its gate count and each task with its mark, and shows a ticked task within 5 seconds; in
-  Codex only while **Plan progress** is the status line.
+  Codex only while **Plan progress** is the status line. The bar's filled cells have the
+  host's own colour (`docs/configuration.md`); every other colour is the same on every host.
 - **Negative case:** with no plan in flight, OpenCode's panel reads `No plan in flight`,
   Codex's file reads `No plan in flight.`, and Pi opens no pane and says
   `no plan in flight`; on OpenCode's home screen `/plan-view` opens nothing and says
-  `Open a session to see the plan view`. A missing or malformed state file and a stale or
+  `Open a session to see the plan view`. Pi in regular mode, an OpenCode with no session
+  panels, and a bar narrower than 24 columns draw no `[ Plan ]` button. A missing or malformed state file and a stale or
   foreign sample produce no bar or `unknown`, never an invented figure; a duplicate status-line installer
   or an already configured custom line is refused unless `--chain` is given; removal
   keeps unrelated settings and later user edits.
