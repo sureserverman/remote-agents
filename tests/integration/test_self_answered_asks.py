@@ -1,0 +1,158 @@
+"""An ask that Grok approved itself is not told to the owner; one that waits always is.
+
+Measured on Grok 2.0.31 (2026-12-29): in always-approve, each permission a helper agent asks for
+fires the `permission_prompt` hook although Grok approved it within 17 ms. One session sent 93 in
+an hour, and no card was drawn for any of them.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from interrupt_pane import FIXTURES, InterruptPane
+from owner_channels import channels_over
+
+from remote_agents.adapters.agents.registry import profiles_answering_their_own_asks
+from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+from remote_agents.application.activity import SelfAnsweredAsks
+from remote_agents.composition.service import ServiceComposition, _watch_activity_once
+from remote_agents.domain.models import ProfileId
+from remote_agents.ports.agent_activity import ActivityKind
+
+_NOW = datetime(2026, 12, 29, 19, 16, tzinfo=UTC)
+
+
+def _screen(name: str) -> str:
+    return (FIXTURES / "grok_migration" / f"{name}.txt").read_text(encoding="utf-8")
+
+
+class _Host:
+    """One managed pane, the service's activity pass over it, and what reached the owner."""
+
+    def __init__(self, tmp_path, screen: str, *, profile: str = "cursor-agent", **pane) -> None:
+        self.pane = InterruptPane(tmp_path, profile, screen, marked=False, **pane)
+        self.spool = tmp_path / "activity"
+        self.spool.mkdir()
+        self.connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
+        self.delivered: list = []
+        self.slept: list[float] = []
+
+    async def get(self, session_id):
+        return SimpleNamespace(session_id=session_id, profile_id=ProfileId(self.pane.profile))
+
+    async def deliver(self, activities) -> None:
+        self.delivered.extend(activities)
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def report(self, kind: str = "needs_answer", *, age: float = 20, number: int = 1) -> None:
+        session = str(self.pane.session_id)
+        (self.spool / f"{session}-20261229T19154000000{number}Z.json").write_text(
+            json.dumps(
+                {
+                    "session_id": session,
+                    "event": "Notification",
+                    "reason": None,
+                    "observed_at": (_NOW - timedelta(seconds=age)).isoformat(),
+                    "detail": None,
+                    "kind": kind,
+                    "confidence": "reported",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    async def run(self, asks_nothing=None) -> list[ActivityKind]:
+        """One pass. What was recorded is what was delivered, in every case here."""
+        store = SQLiteActivityStore(self.connection)
+        await _watch_activity_once(
+            ServiceComposition(
+                channels_over(SimpleNamespace(notifier=self)),
+                None,
+                None,
+                activity_directory=self.spool,
+                activity_store=store,
+                self_answered_asks=SelfAnsweredAsks(
+                    self,
+                    profiles_answering_their_own_asks(),
+                    asks_nothing or self.pane.terminal.asks_nothing,
+                    now=lambda: _NOW,
+                    sleep=self.sleep,
+                ),
+            )
+        )
+        kinds = [activity.kind for activity in self.delivered]
+        assert sorted(row.kind for row in await store.recent(limit=9)) == sorted(kinds)
+        self.connection.close()
+        return kinds
+
+
+@pytest.mark.parametrize("screen", ("signed_in_busy_100", "signed_in_busy_50", "wide_idle_183"))
+async def test_an_ask_with_no_card_on_the_screen_is_not_told(tmp_path, screen) -> None:
+    host = _Host(tmp_path, _screen(screen))
+    host.report(number=1)
+    host.report(number=2)
+    host.report("completed", number=3)
+    assert await host.run() == [ActivityKind.COMPLETED]
+
+
+@pytest.mark.parametrize(
+    "screen",
+    (
+        "permission_card_command_100",
+        "permission_card_command_183",
+        "permission_card_edit_100",
+        # Its keys given away with `Esc`: the question still waits.
+        "permission_card_unfocused_100",
+        # Drawn above an input box that is still there.
+        "signed_in_plan_approval_100",
+        "signed_in_plan_approval_50",
+        # Nothing this project recognises: told, as before.
+        "current_idle_100",
+    ),
+)
+async def test_an_ask_that_waits_or_cannot_be_looked_for_is_told(tmp_path, screen) -> None:
+    host = _Host(tmp_path, _screen(screen))
+    host.report()
+    assert await host.run() == [ActivityKind.NEEDS_ANSWER]
+
+
+async def test_a_pane_not_verified_to_run_grok_is_told(tmp_path) -> None:
+    host = _Host(tmp_path, _screen("signed_in_busy_100"), verified=False)
+    host.report()
+    assert await host.run() == [ActivityKind.NEEDS_ANSWER]
+
+
+async def test_a_look_that_fails_costs_nothing(tmp_path) -> None:
+    async def fails(_session) -> bool:
+        raise RuntimeError("no tmux")
+
+    host = _Host(tmp_path, _screen("signed_in_busy_100"))
+    host.report()
+    assert await host.run(fails) == [ActivityKind.NEEDS_ANSWER]
+
+
+async def test_another_agents_ask_is_told_without_a_look(tmp_path) -> None:
+    async def looked(_session) -> bool:
+        raise AssertionError("only an agent that declares it is looked at")
+
+    host = _Host(tmp_path, "", profile="claude")
+    host.report()
+    assert await host.run(looked) == [ActivityKind.NEEDS_ANSWER]
+
+
+async def test_a_report_just_made_is_given_time_to_draw_its_card(tmp_path) -> None:
+    host = _Host(tmp_path, _screen("signed_in_busy_100"))
+    host.report(age=0.5)
+    await host.run()
+    assert host.slept == [1.5]
+
+
+def test_only_grok_declares_it() -> None:
+    assert profiles_answering_their_own_asks() == {"cursor-agent"}

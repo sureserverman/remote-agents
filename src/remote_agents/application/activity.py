@@ -43,7 +43,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -404,6 +404,69 @@ def observe_codex_action_required(
         detail=None,
         observed_at=now,
         confidence=ActivityConfidence.INFERRED,
+    )
+
+
+#: How old a report is before its pane is looked at: the hook runs beside the drawing of the card.
+_CARD_DRAWN_SECONDS = 2.0
+
+
+class SelfAnsweredAsks:
+    """Drops the reported asks that an agent answered itself, before they are recorded or told.
+
+    For an agent whose hook reports those too, with nothing in the event to tell them by (Grok,
+    DEC-213). The pane tells: a card that waits is on it. **Only a pane that was read and asks
+    nothing drops one.** Any doubt, a failed look included, leaves the report to be told.
+    """
+
+    def __init__(
+        self,
+        store: SessionStore,
+        profiles: Collection[str],
+        asks_nothing: Callable[[SessionId], Awaitable[bool]],
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._store = store
+        self._profiles = profiles
+        self._asks_nothing = asks_nothing
+        self._now = now
+        self._sleep = sleep
+
+    async def dropped(self, activities: Sequence[AgentActivity]) -> list[AgentActivity]:
+        """The activities without those asks, in their order. Each session is looked at once."""
+        asked: dict[str, datetime] = {}
+        for activity in activities:
+            if _reported_ask(activity):
+                last = asked.get(activity.session_id, activity.observed_at)
+                asked[activity.session_id] = max(last, activity.observed_at)
+        over = {session for session, last in asked.items() if await self._over(session, last)}
+        return [
+            activity
+            for activity in activities
+            if not (_reported_ask(activity) and activity.session_id in over)
+        ]
+
+    async def _over(self, session: str, last: datetime) -> bool:
+        try:
+            session_id = SessionId.parse(session)
+            record = await self._store.get(session_id)
+            if record is None or str(record.profile_id) not in self._profiles:
+                return False
+            young = _CARD_DRAWN_SECONDS - (self._now() - last).total_seconds()
+            if young > 0:
+                await self._sleep(min(young, _CARD_DRAWN_SECONDS))
+            return await self._asks_nothing(session_id)
+        except Exception:
+            _LOG.warning("could not look for the question a session reported; it is told")
+            return False
+
+
+def _reported_ask(activity: AgentActivity) -> bool:
+    return (
+        activity.kind is ActivityKind.NEEDS_ANSWER
+        and activity.confidence is ActivityConfidence.REPORTED
     )
 
 

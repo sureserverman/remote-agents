@@ -533,6 +533,11 @@ class HookLicence:
     """A predicate over the whole payload, checked after the event is admitted; None admits
     every listed event. Codex's reviewer rule (DEC-112) and Grok's finished turn."""
 
+    tells_answered_asks: bool = False
+    """Whether the hook also reports asks that the agent answered itself, with nothing in the event
+    to tell them by. The service then drops one whose pane shows no question (DEC-213). Grok's
+    alone; Codex's are told apart in the hook, by `admits` (DEC-112)."""
+
     limit_evidence: LimitEvidence | None = None
     """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
     alone."""

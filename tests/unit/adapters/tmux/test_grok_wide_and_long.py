@@ -58,10 +58,22 @@ def _columns(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
-def _beside_a_sidebar(screen: str, *, dim: bool = False) -> str:
+#: The sidebar's own rows above its titles, on 2.0.25 and on 2.0.31 (2026-12-29).
+_HEADS = {
+    "2.0.25": ("", "  + New Agent", "", "  Sessions"),
+    "2.0.31": (
+        "",
+        "  + New Agent                  [Hide]",
+        "",
+        "  Projects                        [+]",
+    ),
+}
+
+
+def _beside_a_sidebar(screen: str, *, dim: bool = False, build: str = "2.0.25") -> str:
     """The screen drawn to the right of a sidebar, as Grok draws it: 39 columns, then `│`."""
     rows = screen.rstrip("\n").split("\n")
-    panel = ["", "  + New Agent", "", "  Sessions"]
+    panel = list(_HEADS[build])
     panel += [f"  ◇ {_TITLES[n % len(_TITLES)]}" for n in range(len(rows))]
     drawn = []
     for left, row in zip(panel, rows, strict=False):
@@ -71,10 +83,13 @@ def _beside_a_sidebar(screen: str, *, dim: bool = False) -> str:
 
 
 @pytest.mark.parametrize("dim", [False, True])
+@pytest.mark.parametrize("build", _HEADS)
 @pytest.mark.parametrize("name", _NAMES)
-def test_every_recorded_screen_reads_the_same_beside_a_sidebar(name: str, dim: bool) -> None:
+def test_every_recorded_screen_reads_the_same_beside_a_sidebar(
+    name: str, build: str, dim: bool
+) -> None:
     alone = _capture(name)
-    beside = _beside_a_sidebar(alone, dim=dim)
+    beside = _beside_a_sidebar(alone, dim=dim, build=build)
 
     assert classify(beside, _GROK) is classify(alone, _GROK)
     assert composer_draft(beside, _GROK) == composer_draft(alone, _GROK)

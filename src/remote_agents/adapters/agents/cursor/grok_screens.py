@@ -19,8 +19,8 @@ measured on 2026-12-07 in a disposable, signed-out home.
 - **Trust.** The question alone is one other agents ask too; `Grok Build may run` is Grok's,
   and survives the 50-column wrap. No row is marked or movable; `y` trusts and `n` quits.
 - **Sidebar.** At 140 columns and wider, the owner's sessions down the left, 39 columns closed
-  by `│` on every row, with `+ New Agent` on its second (`wide_*_183.txt`, 2.0.25). The trust
-  question is drawn without it.
+  by `│` on every row, with `+ New Agent` on its second (`wide_*_183.txt`, 2.0.25), and
+  `[Hide]` after that since 2.0.31 (2026-12-29). The trust question is drawn without it.
 - **Exit.** `Ctrl+D`, then `Ctrl+D` again while `Ctrl+d:press again to quit` is drawn (under a
   second), from an idle composer or into a running turn (measured on 2.0.25). Never over a draft,
   which is not measured.
@@ -65,7 +65,7 @@ GROK_COMPOSER = ComposerScreen(
     scrolled=r" █ │$",
     # Twelve lines pasted fold; three do not (`draft_folded_80.txt`).
     folded=(r"\[Pasted: \d+ lines\]",),
-    side_panel=r"[ ▏]{2}\+ New Agent +(?=│)",
+    side_panel=r"[ ▏]{2}\+ New Agent +(?:\[Hide\] +)?(?=│)",
     busy=(r"\[stop\]$", _HINT_ROW + r"Ctrl\+c:cancel"),
     dialogs=(
         r"^ *\d+/\d+:select",

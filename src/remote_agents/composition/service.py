@@ -36,6 +36,7 @@ from remote_agents.adapters.agents.registry import (
     profile_limit_screens,
     profile_reported_kinds,
     profile_resume_checks,
+    profiles_answering_their_own_asks,
     profiles_bound_by_thread,
     profiles_busy_outside_a_turn,
     profiles_keeping_a_draft,
@@ -80,7 +81,12 @@ from remote_agents.adapters.workflow.destinations import (
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
-from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
+from remote_agents.application.activity import (
+    CodexApprovalWatcher,
+    NotedAsks,
+    SelfAnsweredAsks,
+    drain_activity,
+)
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
@@ -377,6 +383,9 @@ class ServiceComposition:
     None where nothing wires it -- every composition but the bot's -- and then a stop's line
     stays until later news retires it, exactly as before it existed.
     """
+
+    self_answered_asks: SelfAnsweredAsks | None = None
+    """What drops a reported ask its agent answered itself (DEC-213), or None to tell them all."""
 
     limit_classifier: LimitStopClassifier | None = None
     """What gives each limit stop the window that stopped it before it is recorded, or None.
@@ -1709,6 +1718,8 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
+    if composition.self_answered_asks is not None:
+        activities = await composition.self_answered_asks.dropped(activities)
     asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
@@ -2424,6 +2435,9 @@ def compose_service(
         turn_markers=turn_markers,
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),
+        self_answered_asks=SelfAnsweredAsks(
+            store, profiles_answering_their_own_asks(descriptors), terminal.asks_nothing
+        ),
         # The limits read both surfaces share, and each vertical's own limit sentence: a limit
         # stop is given the window that stopped it before it is recorded or delivered.
         limit_classifier=(
