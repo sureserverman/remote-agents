@@ -88,7 +88,8 @@ whichever agent spends it. Human review is still required before these become ca
      `■ at limit` when a window in the row's columns is full, the pace of the week. A window that has no column
      (OpenCode Go's month) has a line of its own under the row, whatever its figure: one bar from the start of the
      `5h` bar to the end of the `week` bar, then its share, its time to the reset and its own slot, each in the
-     cells the week's stand in. It costs a line of height and no cell of any other line.
+     cells the week's stand in. It costs a line of height. The slot is as wide as the
+     longest words in it, the month's included, so at some widths those words shorten the other rows' week bars.
   4. Enter opens a row: every window with its reset, for a month the day it resets and an even daily share of
      what is left, a count in full (`312 of 1,000 free requests used today ·
      688 left`), the dollars, how old the reading is, where it came from and whose key was read, and the

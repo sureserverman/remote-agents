@@ -145,8 +145,8 @@ def test_a_missing_window_costs_no_other(name: str, instead: object) -> None:
 
 
 @pytest.mark.parametrize("name", list(_LABELS))
-@pytest.mark.parametrize("percent", [100, 99])
-def test_a_window_whose_limit_is_used_up_is_drawn_as_spent(name: str, percent: int) -> None:
+@pytest.mark.parametrize("percent", [100, 99, 101, None])
+def test_a_window_whose_limit_is_used_up_is_drawn_as_spent(name: str, percent: int | None) -> None:
     """OpenCode's page: a spent window's status is `rate-limited`. Red if it is left out, which
     took the one window that stops the owner off the row."""
     said = _document()

@@ -85,6 +85,8 @@ def _measured(section: object) -> tuple[float, datetime] | None:
     if not isinstance(section, dict) or section.get("status") not in ("ok", _SPENT):
         return None
     percent, resets_at = section.get("percent"), section.get("resetsAt")
+    if section["status"] == _SPENT:
+        percent = 100.0
     if isinstance(percent, bool) or not isinstance(percent, int | float) or not _finite(percent):
         return None
     if not 0 <= percent <= 100 or not isinstance(resets_at, str):
@@ -92,4 +94,4 @@ def _measured(section: object) -> tuple[float, datetime] | None:
     instant = _instant(resets_at)
     if instant is None:
         return None
-    return (100.0 if section["status"] == _SPENT else float(percent)), instant
+    return float(percent), instant
