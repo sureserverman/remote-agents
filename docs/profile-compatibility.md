@@ -265,13 +265,16 @@ Fresh unbound conversations, missing/stale evidence, ambiguity and unmanaged she
 the daemon starter's inherited session is never a fallback. The native first cross-repo
 fresh-conversation claim remains open until that independent binding is demonstrated.
 
-**Which programs roll over.** Claude, Codex, OpenCode, and Grok Build behind `cursor-agent`; Pi (BL-183)
-and Antigravity (BL-186) do not yet. Each declares its own adopt command, and a rollover types the one declared for the program the
-successor's pane was read to run. Grok's is Claude Code's spelling,
+**Which programs roll over.** Claude, Codex, OpenCode, Grok Build behind `cursor-agent`, Pi
+and Antigravity. Each declares its own adopt command, and a rollover types the one declared
+for the program the successor's pane was read to run. Grok's is Claude Code's spelling,
 `/planning:executing-plans --adopt-handoff <id>`, measured adopting on Grok 2.0.25 with
 staged-planning 5.1.0 (`docs/acceptance-2026-12-18-grok-rollover.md`). It is typed as one
 bracketed paste, which opens no command menu on 2.0.25; typed one key at a time, Grok's fuzzy
-menu would replace the draft with its highlighted entry. A
+menu would replace the draft with its highlighted entry. Pi's is
+`/skill:executing-plans --adopt-handoff <id>` and Antigravity's is
+`/executing-plans --adopt-handoff <id>`, both measured adopting with staged-planning 6.1.0
+(`docs/acceptance-pi-plan-rollover.md`, `docs/acceptance-agy-plan-rollover.md`). A
 `cursor-agent` session whose program was never read is unverified: Rollover now is not
 offered on it, it is never typed into, and a request on it fails `not-rollable`. A Grok
 predecessor stops on `Ctrl+D` twice, onto a composer its screen reads idle.

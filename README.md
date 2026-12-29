@@ -1070,7 +1070,8 @@ and the [continuation contracts](docs/workflows/session-continuation.md).
 
 ## Session rollover
 
-A managed `claude`, `codex` or `opencode` session can hand work to a fresh session at a plan gate.
+A managed Claude, Codex, OpenCode, Grok Build, Pi or Antigravity session can hand work to a
+fresh session at a plan gate.
 Turn on *Roll over to a fresh session on handoff* in Settings to allow this. **Rollover now**
 asks the workflow to hand off at its next gate; it does not interrupt a turn.
 
@@ -1083,9 +1084,10 @@ the old session. A later folder report or Settings change cannot redirect an ope
 
 The successor waits for any folder-trust question, then receives its agent's adopt command:
 `/planning:executing-plans --adopt-handoff <id>` for Claude and for Grok Build,
-`$planning:executing-plans --adopt-handoff <id>` for Codex, or the plain-text
-`run the executing-plans skill with --adopt-handoff <id>` for OpenCode, with the explicit
-source-root locator.
+`$planning:executing-plans --adopt-handoff <id>` for Codex, the plain-text
+`run the executing-plans skill with --adopt-handoff <id>` for OpenCode,
+`/skill:executing-plans --adopt-handoff <id>` for Pi, or
+`/executing-plans --adopt-handoff <id>` for Antigravity, with the explicit source-root locator.
 The old session stops gracefully only after the successor accepts and the old pane is idle.
 An interrupted launch with an unknown result holds for inspection; it never starts a second
 pane to guess what happened. A verified workflow-finished signal clears only its matching
@@ -1097,8 +1099,8 @@ note, starts a fresh session of the same agent in the same folder, types it the 
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-Claude, Codex, OpenCode and Grok each need a compatible staged-planning writer; Pi (BL-183) and
-Antigravity (BL-186) have none yet. Cross-project destinations require a
+Each of the six needs a compatible staged-planning writer installed in the agent.
+Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
 `cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll

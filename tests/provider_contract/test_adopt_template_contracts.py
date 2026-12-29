@@ -13,9 +13,11 @@ the set is a provider that was ported and then never rolled over.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from string import Formatter
 
+import pytest
 from kit import drive_or_skip
 
 from remote_agents.adapters.agents.registry import (
@@ -36,6 +38,17 @@ def _record_adoption_text(record: str) -> str:
         if line.startswith("Adoption text: "):
             return line.removeprefix("Adoption text: ")
     raise AssertionError(f"{record} carries no Adoption text: line")
+
+
+def _record_verdict(record: str) -> str:
+    """The one `Verdict: adopts|does not adopt` line a measured record declares."""
+    found = re.findall(
+        r"^Verdict: (adopts|does not adopt)$",
+        (_ROOT / "docs" / record).read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert len(found) == 1, f"{record} carries {len(found)} Verdict lines"
+    return found[0]
 
 
 def test_adopt_template_contract(descriptor) -> None:
@@ -105,4 +118,20 @@ def test_agy_adopt_template_is_the_one_its_record_measured() -> None:
     """Antigravity spells the exact line `docs/acceptance-agy-plan-rollover.md` adopted."""
     assert adopt_templates()[ProfileId("agy")] == _record_adoption_text(
         "acceptance-agy-plan-rollover.md"
+    )
+
+
+@pytest.mark.parametrize(
+    ("profile", "record"),
+    [
+        ("pi", "acceptance-pi-plan-rollover.md"),
+        ("agy", "acceptance-agy-plan-rollover.md"),
+    ],
+)
+def test_each_new_agent_rolls_over_exactly_when_its_record_says_adopts(
+    profile: str, record: str
+) -> None:
+    """The record's verdict, not only its text line, decides whether the profile rolls over."""
+    assert (ProfileId(profile) in profiles_that_roll_over()) is (
+        _record_verdict(record) == "adopts"
     )
