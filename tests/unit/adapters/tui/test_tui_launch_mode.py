@@ -17,7 +17,7 @@ from tui_positions import position
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.application.commands import LaunchCommand
-from remote_agents.application.permission_presets import PermissionSettings, permission_label
+from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.services import LaunchOutcome
@@ -102,10 +102,9 @@ async def _to_profiles(app: RemoteAgentsTui, pilot) -> None:
     assert position(app) == "PROFILES"
 
 
-async def test_new_session_offers_the_agents_then_permissions_then_a_schedule() -> None:
-    """Everything a new session can be started with is on one screen, as on the bot. The fourth
-    row the old route had, the worktree, is asked after the agent and only on contention
-    (DEC-124): the tests under this one."""
+async def test_new_session_offers_the_agents_then_a_schedule() -> None:
+    """Permissions are chosen in Settings, though this host offers them. The worktree is asked
+    after the agent and only on contention (DEC-124): the tests under this one."""
     app = _app(
         _Launcher(offered=False),
         "claude",
@@ -129,8 +128,6 @@ async def test_new_session_offers_the_agents_then_permissions_then_a_schedule() 
             "codex",
             "opencode",
             "grok",
-            f"Claude launch permissions · {permission_label(PermissionPreset.ASK)}",
-            f"Codex launch permissions · {permission_label(PermissionPreset.ASK)}",
             "Schedule a session",
             "Back",
         ]

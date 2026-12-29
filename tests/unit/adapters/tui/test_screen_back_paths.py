@@ -219,7 +219,7 @@ _DIRECT: dict[type[Screen], Callable[[], Screen]] = {
     # driven against the host this file already builds.
     SettingsScreen: SettingsScreen,
     AccountKeyScreen: lambda: AccountKeyScreen(AccountId("ollama-cloud")),
-    PermissionsScreen: lambda: PermissionsScreen(None, _save_permission, allow_inherit=True),
+    PermissionsScreen: lambda: PermissionsScreen(None, _save_permission),
     ModelNameScreen: lambda: ModelNameScreen(ProfileId("claude"), None),
     # Reached from a session's detail, so the arrangement is a form the caller would have read.
     SessionFormScreen: lambda: SessionFormScreen(str(_SESSION_ID), _one_field_form()),

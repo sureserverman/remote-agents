@@ -1,4 +1,4 @@
-"""An optional explicit choice, shared by Settings and both start flows."""
+"""An explicit choice, shared by Settings and a running session's detail."""
 
 from collections.abc import Awaitable, Callable, Sequence
 
@@ -7,7 +7,6 @@ from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.application.permission_presets import (
     PERMISSION_CHOICES,
     PERMISSION_EFFECT,
-    PERMISSION_INHERIT_LABEL,
     PERMISSION_TITLE,
     PermissionChoice,
 )
@@ -24,7 +23,6 @@ class PermissionsScreen(ChoiceScreen):
         current: PermissionPreset | None,
         save: Callable[[PermissionPreset | None], Awaitable[None]],
         *,
-        allow_inherit: bool = False,
         choices: Sequence[PermissionChoice] = PERMISSION_CHOICES,
         status: str | None = None,
         title: str | None = None,
@@ -36,7 +34,6 @@ class PermissionsScreen(ChoiceScreen):
         super().__init__()
         self.current = current
         self.save = save
-        self.allow_inherit = allow_inherit
         self.choices = tuple(choices)
         self._status = status
         self._lacks = lacks
@@ -45,21 +42,13 @@ class PermissionsScreen(ChoiceScreen):
 
     async def populate(self) -> None:
         self.hide_entry()
-        said = (
-            self._status
-            if self._status is not None
-            else "Choose for this session only; the Settings default stays unchanged."
-            if self.allow_inherit
-            else PERMISSION_EFFECT
-        )
+        said = self._status if self._status is not None else PERMISSION_EFFECT
         self.set_status(said if self._lacks is None else f"{said} {self._lacks}")
         entries: list[tuple[str, str]] = []
         for choice in self.choices:
             note = f" · {choice.note}" if choice.note else ""
             entries.append((choice.value.value, f"{choice.label}{note} · {choice.description}"))
-        if self.allow_inherit:
-            entries.insert(0, ("inherit", PERMISSION_INHERIT_LABEL))
-        selected = self.current.value if self.current is not None else "inherit"
+        selected = self.current.value if self.current is not None else None
         self.show_choices(
             tuple(entries),
             highlight=next(
@@ -73,10 +62,10 @@ class PermissionsScreen(ChoiceScreen):
             await self.tui.go_back()
             return
         try:
-            value = None if key == "inherit" and self.allow_inherit else PermissionPreset(key)
+            value = PermissionPreset(key)
         except ValueError:
             value = PermissionPreset.PROVIDER_DEFAULT  # refused just below
-        if value is not None and value not in {choice.value for choice in self.choices}:
+        if value not in {choice.value for choice in self.choices}:
             self.announce("That permission choice is no longer available.")
             return
         async with self.holding_the_guard():

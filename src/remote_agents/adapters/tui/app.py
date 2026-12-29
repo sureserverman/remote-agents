@@ -3110,21 +3110,22 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # rather than an `AttributeError`.
             covered = body.awaiting("Launching…") if body is not None else contextlib.nullcontext()
             async with covered:
+                presets = self._services.backend.permission_presets
+                agent = ProfileId(profile.profile_id)
                 outcome = await self._services.backend.sessions.launch(
                     LaunchCommand(
                         ProjectId(project.opaque_id),
-                        ProfileId(profile.profile_id),
+                        agent,
                         _idempotency_key(),
                         # No label at launch, which is now what both surfaces do. Naming a
                         # session happens on the session, from the detail's Rename row, at the
                         # moment the owner can see what they are naming.
                         None,
                         mode=mode,
+                        # The default as it is now: the agent list names none (DEC-212).
                         permissions=(
-                            self.selection.shown_permission
-                            if self._services.backend.permission_presets is not None
-                            and ProfileId(profile.profile_id)
-                            in self._services.backend.permission_presets.profiles
+                            await presets.read(agent)
+                            if presets is not None and agent in presets.profiles
                             else None
                         ),
                     )

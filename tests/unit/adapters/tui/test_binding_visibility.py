@@ -245,7 +245,7 @@ def _arrangements():
         SettingsScreen: SettingsScreen,
         AccountKeyScreen: lambda: AccountKeyScreen(KeyedAccount().account),
         ModelNameScreen: lambda: ModelNameScreen(ProfileId("claude"), None),
-        PermissionsScreen: lambda: PermissionsScreen(None, save_permission, allow_inherit=True),
+        PermissionsScreen: lambda: PermissionsScreen(None, save_permission),
         ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     }
 
