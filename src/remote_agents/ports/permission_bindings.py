@@ -22,6 +22,9 @@ class PermissionState:
     """Why the last apply failed; cleared by a success or a new request."""
     model_decided: bool = False
     """Whether the session's stored default model was decided -- sent, refused, or none owed."""
+    model_failure: str | None = None
+    """Why the default model was refused. It says nothing about the permissions, and stays
+    through every later permission change: the session still runs on the agent's own model."""
 
 
 class PermissionBindings(Protocol):
@@ -62,7 +65,7 @@ class PermissionBindings(Protocol):
     async def mark_model_failed(
         self, session_id: SessionId, reason: str, *, requested: PermissionPreset
     ) -> bool:
-        """Record why giving the session its default model failed, keeping what was applied.
+        """Record why giving the session its default model failed, beside any `failure`.
 
         False, and nothing written, for a session with no permission state row or when the
         session asks for another preset by now: a late refusal must not land on a newer request.

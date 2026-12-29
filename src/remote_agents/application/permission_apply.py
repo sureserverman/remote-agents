@@ -84,15 +84,7 @@ ENDED_REASON = "the session has ended"
 PERMISSIONS_HELD = "permissions"
 _UNEXPECTED_REASON = "the apply failed unexpectedly"
 MODEL_DEFAULT_FAILURE_PREFIX = "default model: "
-"""Stored on the session's page when giving a new session its default model was refused."""
-
-
-def _as_model_failure(reason: str) -> str:
-    return f"{MODEL_DEFAULT_FAILURE_PREFIX}{reason}"
-
-
-def is_model_default_failure(failure: str | None) -> bool:
-    return failure is not None and failure.startswith(MODEL_DEFAULT_FAILURE_PREFIX)
+"""Marks a reason handed to `permissions_notice` as a refused default model's."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +113,7 @@ def permissions_notice(
             f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
             f"permissions change is held: {reason}. It keeps its current mode."
         )
-    if is_model_default_failure(reason):
+    if reason.startswith(MODEL_DEFAULT_FAILURE_PREFIX):
         detail = reason.removeprefix(MODEL_DEFAULT_FAILURE_PREFIX)
         return (
             f"{record.display.agent_label} in {project_name} #{record.display.sequence} could "
@@ -157,17 +149,9 @@ def permission_state_line(
         if launched_with is None or launched_with is PermissionPreset.PROVIDER_DEFAULT:
             return None
         return "not known until changed"
-    if is_model_default_failure(state.failure):
-        detail = state.failure.removeprefix(MODEL_DEFAULT_FAILURE_PREFIX)
-        outcome = f"default model refused: {detail}"
-        if (
-            state.applied is state.requested
-            and state.requested is not PermissionPreset.PROVIDER_DEFAULT
-        ):
-            outcome += "; permissions applied"
-        if launched_with is not state.requested:
-            return f"now {permission_label(state.requested)}; {outcome}"
-        return outcome
+    refused = (
+        None if state.model_failure is None else f"default model refused: {state.model_failure}"
+    )
     if state.failure is not None:
         if retries_failure:
             outcome = (
@@ -184,20 +168,22 @@ def permission_state_line(
         if state.failure.startswith(UNTRUSTED_CONVERSATION_PREFIX):
             outcome += "; act in the pane"
         if launched_with is not state.requested:
-            return f"requested {permission_label(state.requested)}; {outcome}"
-        return outcome
+            outcome = f"requested {permission_label(state.requested)}; {outcome}"
+        return outcome if refused is None else f"{refused}; {outcome}"
     if state.requested is PermissionPreset.PROVIDER_DEFAULT:
         # Nothing is sent for it, so nothing was confirmed: "applied" read as a check that
         # never ran (close-out demo, 2026-11-14).
-        outcome = "nothing to apply"
+        outcome = refused or "nothing to apply"
     elif state.applied is state.requested:
-        outcome = "applied"
+        outcome = "applied" if refused is None else f"{refused}; permissions applied"
     else:
         outcome = (
             f"{agent_label} permissions change is held"
             if agent_label is not None
             else "not applied yet"
         )
+        if refused is not None:
+            outcome = f"{refused}; {outcome}"
     if launched_with is not state.requested:
         # A live change moved it since launch, or no launch snapshot was stored: the launch
         # snapshot no longer says what it asks.
@@ -241,7 +227,7 @@ async def preset_owed(bindings: PermissionBindings, session_id: SessionId) -> bo
 
 
 class PermissionFailureWatch:
-    """Which sessions' presets failed to apply since this surface last looked.
+    """Which sessions' presets or default models were refused since this surface last looked.
 
     The console is another process and is not told by the pass, so it reads the store, as
     `UnboundWatch` does. Its first look only learns what is already there. A session whose
@@ -258,18 +244,22 @@ class PermissionFailureWatch:
         self._seen: set[str] | None = None
 
     async def newly_failed(self) -> tuple[tuple[SessionRecord, str], ...]:
-        failed = []
+        failed = {}
         for record in await self._sessions():
             state = await self._bindings.state(record.session_id)
-            if state is not None and state.failure is not None:
-                failed.append((record, state.failure))
-        keys = {str(record.session_id) for record, _ in failed}
+            if state is None:
+                continue
+            if state.failure is not None:
+                failed[f"{record.session_id}"] = (record, state.failure)
+            if state.model_failure is not None:
+                reason = MODEL_DEFAULT_FAILURE_PREFIX + state.model_failure
+                failed[f"{record.session_id} model"] = (record, reason)
         fresh = (
             ()
             if self._seen is None
-            else tuple(pair for pair in failed if str(pair[0].session_id) not in self._seen)
+            else tuple(pair for key, pair in failed.items() if key not in self._seen)
         )
-        self._seen = keys
+        self._seen = set(failed)
         return fresh
 
 
@@ -441,10 +431,6 @@ class PermissionApplyPass:
         self._resolve_conversation = resolve_conversation
         self._model_defaults = model_defaults
         self._session_model_appliers = dict(session_model_appliers or {})
-        #: Sessions already given their default model in this run, and those whose default was
-        #: refused (so a standing refusal is not tried again every pass).
-        self._model_given: set[str] = set()
-        self._model_failed: dict[str, str] = {}
         self._model_attempts: dict[str, _Attempt] = {}
 
     @property
@@ -457,8 +443,6 @@ class PermissionApplyPass:
             | frozenset(self._locks)
             | frozenset(self._granted)
             | frozenset(self._applied_threads)
-            | frozenset(self._model_given)
-            | frozenset(self._model_failed)
             | frozenset(self._model_attempts)
         )
 
@@ -473,8 +457,6 @@ class PermissionApplyPass:
             self._locks.pop(key, None)
             self._granted.pop(key, None)
             self._applied_threads.pop(key, None)
-            self._model_given.discard(key)
-            self._model_failed.pop(key, None)
             self._model_attempts.pop(key, None)
         for record in records:
             if record.state is not SessionState.RUNNING:
@@ -529,14 +511,6 @@ class PermissionApplyPass:
             if step is not ApplyStep.WAITING or not bound or waited >= APPLY_PATIENCE_SECONDS:
                 state = await self._bindings.state(session_id)
                 failure = None if state is None else state.failure
-                if is_model_default_failure(failure) and (
-                    state is not None
-                    and (
-                        state.requested is PermissionPreset.PROVIDER_DEFAULT
-                        or state.applied is state.requested
-                    )
-                ):
-                    failure = None
                 if step is ApplyStep.OVER and failure is None:
                     return Readiness(bound=bound)
                 return Readiness(bound=bound, unapplied=failure or NOT_IN_TIME_REASON)
@@ -575,8 +549,6 @@ class PermissionApplyPass:
             state = await self._bindings.state(record.session_id)
             if state is None:
                 return ApplyStep.APPLIED
-            if is_model_default_failure(state.failure):
-                self._model_failed[key] = state.failure.removeprefix(MODEL_DEFAULT_FAILURE_PREFIX)
             if state.requested is PermissionPreset.PROVIDER_DEFAULT:
                 # Nothing is sent for this preset, but a conversation mark that cannot be
                 # trusted still leaves the session's controls unoffered; the page must say so.
@@ -591,9 +563,7 @@ class PermissionApplyPass:
                         ):
                             return ApplyStep.WAITING
                     return ApplyStep.OVER
-                if is_model_default_failure(state.failure):
-                    return ApplyStep.OVER
-                resolved = await self._owed_model_default(record, state, key)
+                resolved = await self._owed_model_default(record, state)
                 if resolved is not None:
                     thread = resolution.thread
                     if thread is None:
@@ -637,7 +607,7 @@ class PermissionApplyPass:
                     self._attempts.pop(key, None)
                     if resolution.from_mark and thread is not None:
                         self._applied_threads[key] = thread
-                    resolved = await self._owed_model_default(record, state, key)
+                    resolved = await self._owed_model_default(record, state)
                     if resolved is not None and thread is not None:
                         return await self._apply_thread_model(
                             record, state, applier, thread, resolved
@@ -706,7 +676,7 @@ class PermissionApplyPass:
                     # Another preset was asked for during the apply: that one is owed now.
                     return ApplyStep.WAITING
                 self._applied_threads[key] = thread
-                resolved = await self._owed_model_default(record, state, key)
+                resolved = await self._owed_model_default(record, state)
                 if resolved is not None:
                     return await self._apply_thread_model(record, state, applier, thread, resolved)
                 return ApplyStep.APPLIED
@@ -748,7 +718,7 @@ class PermissionApplyPass:
             return ()
 
     async def _owed_model_default(
-        self, record: SessionRecord, state: PermissionState, key: str
+        self, record: SessionRecord, state: PermissionState
     ) -> ModelDefault | None:
         """The stored default model and effort this fresh session is still owed, or None.
 
@@ -757,29 +727,15 @@ class PermissionApplyPass:
         """
         if self._model_defaults is None or record.resume_source_id is not None:
             return None
-        if (
-            state.model_decided
-            or key in self._model_given
-            or key in self._model_failed
-            or is_model_default_failure(state.failure)
-        ):
+        if state.model_decided:
             return None
-        attempt = self._model_attempts.get(key)
-        if attempt is not None and attempt.requested is state.requested:
-            if attempt.failed_at is not None:
-                since = (self._now() - attempt.failed_at).total_seconds()
-                if 0 <= since < RETRY_SECONDS:
-                    return None
         try:
             resolved = await self._model_defaults(record.profile_id)
         except Exception:
             _LOG.exception("reading the default model for %s failed", record.profile_id)
             return None
         if resolved is None or resolved.adds_nothing:
-            if await self._bindings.mark_model_decided(
-                record.session_id, requested=state.requested
-            ):
-                self._model_given.add(key)
+            await self._bindings.mark_model_decided(record.session_id, requested=state.requested)
             return None
         return resolved
 
@@ -822,7 +778,6 @@ class PermissionApplyPass:
                 record.session_id, requested=state.requested
             ):
                 return ApplyStep.WAITING
-            self._model_given.add(key)
             return ApplyStep.APPLIED
         attempt.failures += 1
         attempt.failed_at = self._now()
@@ -834,12 +789,11 @@ class PermissionApplyPass:
     async def _fail_model_only(
         self, session_id: SessionId, state: PermissionState, reason: str
     ) -> ApplyStep:
-        key = str(session_id)
+        """Record a refused default model. It holds nothing: the session runs on its agent's own."""
         if not await self._bindings.mark_model_failed(
-            session_id, _as_model_failure(reason), requested=state.requested
+            session_id, reason, requested=state.requested
         ):
             return ApplyStep.WAITING
-        self._model_failed[key] = reason
         return ApplyStep.OVER
 
     async def _apply_session_model(
@@ -878,7 +832,6 @@ class PermissionApplyPass:
                 record.session_id, requested=state.requested
             ):
                 return ApplyStep.WAITING
-            self._model_given.add(key)
             return ApplyStep.APPLIED
         reason = outcome.reason or _UNEXPECTED_REASON
         if outcome.retryable:
@@ -907,9 +860,6 @@ class PermissionApplyPass:
             self._failed_under.pop(key, None)
             return ApplyStep.WAITING
         self._failed_under[key] = identity
-        if is_model_default_failure(reason):
-            self._model_failed[key] = reason.removeprefix(MODEL_DEFAULT_FAILURE_PREFIX)
-            return ApplyStep.OVER
         return ApplyStep.FAILED if state.failure is None else ApplyStep.OVER
 
     async def _live_step(self, record: SessionRecord, applier: LivePermissions) -> ApplyStep:
@@ -926,13 +876,8 @@ class PermissionApplyPass:
             state = await self._bindings.state(record.session_id)
             if state is None:
                 return ApplyStep.APPLIED
-            if is_model_default_failure(state.failure):
-                self._model_failed[key] = state.failure.removeprefix(MODEL_DEFAULT_FAILURE_PREFIX)
-                return ApplyStep.OVER
             resolved = (
-                await self._owed_model_default(record, state, key)
-                if model_applier is not None
-                else None
+                await self._owed_model_default(record, state) if model_applier is not None else None
             )
             if state.requested is PermissionPreset.PROVIDER_DEFAULT:
                 if resolved is not None and model_applier is not None:

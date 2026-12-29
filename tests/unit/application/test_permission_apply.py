@@ -198,7 +198,7 @@ class FakeBindings:
             return False
         self.model_failures.append((session_id, reason))
         self.states[session_id] = replace(
-            self.states[session_id], model_decided=True, failure=reason
+            self.states[session_id], model_decided=True, model_failure=reason
         )
         return True
 
@@ -207,7 +207,9 @@ class FakeBindings:
     ) -> bool:
         if session_id not in self.states or self.states[session_id].requested is not requested:
             return False
-        self.states[session_id] = replace(self.states[session_id], model_decided=True, failure=None)
+        self.states[session_id] = replace(
+            self.states[session_id], model_decided=True, model_failure=None
+        )
         return True
 
     async def mark_model_decided(
@@ -1831,7 +1833,7 @@ async def test_a_refused_default_model_is_kept_on_the_page_and_never_retried_in_
     await rig.tick()
 
     state = rig.bindings.states[SESSION]
-    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}unknown model"
+    assert (state.failure, state.model_failure) == (None, "unknown model")
     assert rig.server.model_calls == [(THREAD, "second-model", "high")] * 2
     for _ in range(4):
         await rig.tick()
@@ -1841,8 +1843,87 @@ async def test_a_refused_default_model_is_kept_on_the_page_and_never_retried_in_
         "default model refused: unknown model; permissions applied"
     )
     assert "could not be given its default model: unknown model" in permissions_notice(
-        _record(), "orchard", state.failure or ""
+        _record(), "orchard", f"{MODEL_DEFAULT_FAILURE_PREFIX}{state.model_failure}"
     )
+
+
+async def test_a_prompt_is_not_typed_during_the_retry_gap_of_a_default_model() -> None:
+    for preset in (PermissionPreset.ASK, PermissionPreset.PROVIDER_DEFAULT):
+        rig = Rig(_record(), model_defaults=_default())
+        rig.bindings.pending(SESSION, preset)
+        rig.threads[str(SESSION)] = THREAD
+        rig.server.model_failures = ["timed out"]
+        await rig.tick(seconds=1)
+
+        assert await rig.apply_pass.wait_ready(SESSION, PROVIDER) == READY
+        assert rig.bindings.states[SESSION].model_decided is True, "ready before the model was set"
+        assert len(rig.server.model_calls) == 2
+
+
+async def _refused_model(preset: PermissionPreset = PermissionPreset.ASK) -> Rig:
+    rig = Rig(_record(), model_defaults=_default())
+    rig.bindings.pending(SESSION, preset)
+    rig.threads[str(SESSION)] = THREAD
+    rig.server.model_failures = ["unknown model", "unknown model"]
+    await rig.tick()
+    await rig.tick()
+    assert rig.bindings.states[SESSION].model_failure == "unknown model"
+    rig.server.calls.clear()
+    return rig
+
+
+async def test_permissions_are_still_applied_after_a_refused_default_model() -> None:
+    ask, full = PermissionPreset.ASK, PermissionPreset.FULL_ACCESS
+
+    changed = await _refused_model()
+    await changed.bindings.set_requested(SESSION, full)
+    await changed.tick()
+    assert changed.server.calls == [(THREAD, full)]
+
+    restarted = await _refused_model()
+    restarted.server.identity = "daemon-B"
+    await restarted.tick()
+    await restarted.tick()
+    assert restarted.server.calls == [(THREAD, ask)], "a new daemon has forgotten the preset"
+
+    for rig in (changed, restarted):
+        state = rig.bindings.states[SESSION]
+        assert state.applied is state.requested
+        assert state.model_failure == "unknown model", "the page still names the refused model"
+        assert "default model refused: unknown model" in permission_state_line(ask, state)
+        assert len(rig.server.model_calls) == 2, "and it is not tried again"
+
+
+async def test_a_refused_default_model_and_a_later_permission_failure_are_both_said() -> None:
+    rig = await _refused_model()
+    watch = PermissionFailureWatch(rig.bindings, rig._sessions)
+    assert await watch.newly_failed() == ()
+    await rig.bindings.set_requested(SESSION, PermissionPreset.FULL_ACCESS)
+    rig.server.failures = ["no Codex daemon", "no Codex daemon"]
+    await rig.tick()
+    await rig.tick()
+
+    state = rig.bindings.states[SESSION]
+    assert permission_state_line(PermissionPreset.FULL_ACCESS, state) == (
+        "default model refused: unknown model; not applied: no Codex daemon"
+    )
+    assert [reason for _, reason in await watch.newly_failed()] == ["no Codex daemon"]
+    assert (await rig.apply_pass.wait_ready(SESSION, PROVIDER)).unapplied == "no Codex daemon"
+
+
+async def test_a_permission_change_follows_a_refused_model_on_a_session_addressed_agent() -> None:
+    default = FakeSessionDefault()
+    default.outcomes = [ModelDefaultOutcome.refused("bad model")]
+    rig = _live_rig(_record(profile=LIVE_PROVIDER), session_default=default)
+    rig.bindings.pending(SESSION, PermissionPreset.ASK)
+    await rig.tick()
+
+    await rig.bindings.set_requested(SESSION, PermissionPreset.FULL_ACCESS)
+    await rig.tick()
+
+    assert rig.live.calls[-1] == (SESSION, PermissionPreset.FULL_ACCESS)
+    state = rig.bindings.states[SESSION]
+    assert (state.applied, state.model_failure) == (PermissionPreset.FULL_ACCESS, "bad model")
 
 
 def _live_rig(*records: SessionRecord, session_default=None, model_defaults=_default()):
@@ -1903,7 +1984,7 @@ async def test_a_refused_session_addressed_default_is_kept_and_not_retried() -> 
 
     await rig.tick()
     state = rig.bindings.states[SESSION]
-    assert state.failure == f"{MODEL_DEFAULT_FAILURE_PREFIX}bad model"
+    assert (state.failure, state.model_failure) == (None, "bad model")
     assert state.applied is PermissionPreset.ASK
     assert await rig.apply_pass.wait_ready(SESSION, LIVE_PROVIDER) == READY
     for _ in range(4):
