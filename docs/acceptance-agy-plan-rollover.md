@@ -79,11 +79,25 @@ with the successor's managed session id, and the run resumes to `phase: task`,
 disposition `working`. Under Ask the adoption needs someone (or the service) to approve
 its command cards; the typed text itself starts it in both modes.
 
+## 4. The service's live plan rollover (Task 3.2)
+
+Result (live): not run
+Quota after the live run: `agy usage --json` in the owner's HOME and login, 2026-12-29
+01:57Z, Gemini Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left,
+reset 2026-12-30T20:28:14Z; the command's text shows `Weekly Limit Remaining 0%`) — unchanged;
+no Antigravity turn was started.
+
+The live Antigravity plan rollover was not run: the quota before it was 0.4% of the week,
+under Task 3.2's one-tenth floor. No Antigravity session or daemon was started and no quota
+was spent. The outcome is listed for the owner on 0.105.0: run a staged plan on Antigravity
+to its handoff gate when the weekly limit allows (it resets 2026-12-30T20:28:14Z); the Task
+1.2 measurement and Stage 2 declaration predict it adopts.
+
 ## Not measured
 
 Not measured: an Antigravity session or successor launched by the remote-agents service
-or bot (no service ran; the managed environment was supplied by hand); whether the
-service's own card-answering path approves the Ask command cards; any Agy version other
-than 1.6.4 or model other than `deepseek/deepseek-v4.1-flash` on OpenRouter; a real run
-beyond the Stage 1 handoff to close-out; a refused or timed-out adoption; more than one
-consecutive handoff.
+or bot (no service ran for Task 1.2; Task 3.2's service live rollover was not run on the
+0.4% weekly quota); whether the service's own card-answering path approves the Ask command
+cards; any Agy version other than 1.6.4 or model other than
+`deepseek/deepseek-v4.1-flash` on OpenRouter; a real run beyond the Stage 1 handoff to
+close-out; a refused or timed-out adoption; more than one consecutive handoff.
