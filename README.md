@@ -352,10 +352,10 @@ that point: fill past it is overspend. Where the pane is wide enough for one lin
 header row names the columns, `↻` marks the countdown column, and the slot after the bars
 says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agent's name has a line
 of its own with the same words at its end. A five-hour window has no pace, and neither does a
-stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
+stale reading. Where the pane has the room the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
 stale: that row's bars dim and lose their countdown. A window with no column of its own is a bar there,
-`mo ██┃█ 70% 12d`. Where the dashboard's limits region has too
+`mo ██┃█ 70% 12d`, or its name and share where the pane is too narrow for it. Where the dashboard's limits region has too
 few rows for the layout its width selects, it shows one line per agent instead, and so does the
 console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.

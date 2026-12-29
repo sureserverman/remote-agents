@@ -661,8 +661,10 @@ def _slot_window(row: LimitRow) -> LimitWindow | None:
 def _slot_gauge(row: LimitRow, window: LimitWindow, room: int, *, reset: bool) -> _Segments:
     """`mo ██┃█ 70% 12d`: a window no column holds, as a gauge in the slot.
 
-    The bar takes what the label, the figure and the countdown leave of `room`, between
-    `_SLOT_GAUGE_LEAST` cells and the wide week bar's sixteen.
+    The bar takes what the label, the figure and the countdown leave of `room`, up to the wide
+    week bar's sixteen cells and never below `_SLOT_GAUGE_LEAST`. A spent window's may be one
+    shorter: `full` is a cell longer than `70%`, and the cell comes from a bar that has nothing
+    left to show rather than from the countdown.
     """
     label = window.name or (window.label if window.counted else summary_label(row, window))
     left = _reset(row, window) if reset else ""
@@ -670,7 +672,8 @@ def _slot_gauge(row: LimitRow, window: LimitWindow, room: int, *, reset: bool) -
     if left:
         tail.append((f" {left}", MUTED))
     head: _Segments = [(f"{label} ", MUTED)]
-    cells = min(_WIDE_WEEK_GAUGE, max(_SLOT_GAUGE_LEAST, room - _width(head) - _width(tail)))
+    least = _SLOT_GAUGE_LEAST - (window.percent >= 100)
+    cells = min(_WIDE_WEEK_GAUGE, max(least, room - _width(head) - _width(tail)))
     return [*head, *_window_gauge(row, window, cells), *tail]
 
 
@@ -749,26 +752,25 @@ def _gauge_columns(
     names = max(len(row.shown) for row in rows)
     others = max((_width(_slot(row)) for row in rows if _slot_window(row) is None), default=0)
 
-    def slot(bar: int, reset: bool) -> int:
-        """The slot's width with a bar of at least `bar` cells in every gauge."""
-        fixed = max(
-            _width(_slot_gauge(row, window, 0, reset=reset)) - _SLOT_GAUGE_LEAST
-            for row, window in gauged
-        )
-        return max(len(_PACE_HEADING), others, fixed + bar)
+    def slot(more: int, reset: bool) -> int:
+        """The slot's width with every gauge's shortest bar, and `more` cells beside it."""
+        shortest = max(_width(_slot_gauge(row, window, 0, reset=reset)) for row, window in gauged)
+        return max(len(_PACE_HEADING), others, shortest + more)
 
     base = replace(words, profile=names, week_gauge=_GAUGE_WIDTH, gauges=True)
+    eight = _GAUGE_WIDTH - _SLOT_GAUGE_LEAST
     if width is None:
-        return replace(base, slot=slot(_GAUGE_WIDTH, True), slot_reset=True)
-    for week, bar, reset in (
-        (_WIDE_WEEK_GAUGE, _GAUGE_WIDTH, True),
-        (_GAUGE_WIDTH, _SLOT_GAUGE_LEAST, True),
-        (_GAUGE_WIDTH, _SLOT_GAUGE_LEAST, False),
+        return replace(base, slot=slot(eight, True), slot_reset=True)
+    for week, more, reset in (
+        (_WIDE_WEEK_GAUGE, eight, True),
+        (_GAUGE_WIDTH, 0, True),
+        (_GAUGE_WIDTH, 0, False),
     ):
-        least = replace(base, week_gauge=week, slot=slot(bar, reset), slot_reset=reset)
+        least = replace(base, week_gauge=week, slot=slot(more, reset), slot_reset=reset)
         spare = width - _table_width(least)
         if spare >= 0:
-            return replace(least, slot=min(least.slot + spare, slot(_WIDE_WEEK_GAUGE, reset)))
+            widest = slot(_WIDE_WEEK_GAUGE - _SLOT_GAUGE_LEAST, reset)
+            return replace(least, slot=min(least.slot + spare, widest))
     return None
 
 

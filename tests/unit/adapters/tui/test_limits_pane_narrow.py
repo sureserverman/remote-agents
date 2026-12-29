@@ -607,3 +607,16 @@ def test_a_month_gauge_never_cuts_a_name_or_moves_where_the_table_stacks() -> No
 def test_the_consoles_own_width_has_room_for_the_whole_gauge() -> None:
     """The pane the owner quoted: 73 cells with its border and padding, 69 to draw in."""
     assert re.fullmatch(r"mo [█┃░]{4} 71% 12d", _month_slots(MIXED_ROWS)[69])
+
+
+def test_a_spent_month_keeps_its_countdown_at_the_consoles_own_width() -> None:
+    """`full` is a cell longer than `71%`. Red if that cell comes from the countdown, which is
+    what the owner reads a spent month for."""
+    spent = tuple(
+        replace(row, windows=(*row.windows[:2], replace(row.windows[2], percent=100)))
+        if row.account == "opencode-go"
+        else row
+        for row in MIXED_ROWS
+    )
+
+    assert re.fullmatch(r"mo [█┃]{3} full 12d", _month_slots(spent)[69])
