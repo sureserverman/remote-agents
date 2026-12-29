@@ -746,6 +746,10 @@ def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path
     assert temporary.environment["TERM"] == "xterm-256color"
     assert temporary.environment["GROK_CLAUDE_HOOKS_ENABLED"] == "0"
     assert spec.control._lock == paths.state_directory / "remote-control" / f"{_PROFILE}.lock"
+    kept = paths.state_directory / "remote-control" / f"{_PROFILE}.reading"
+    kept.parent.mkdir(parents=True, mode=0o700)
+    kept.write_text("not a reading")
+    assert "could not be read" in (asyncio.run(spec.control.status()).reason or "")
 
 
 def test_a_temporary_pane_process_that_ignores_hangup_is_killed(

@@ -6,8 +6,8 @@ computer: its switch is a row in a panel opened by `/remote`, and the panel's fo
 what each key does. So:
 
 - **`status()` sends no key.** A surface reads status on every redraw and once a minute; each
-  call opens nothing and answers with the last reading this control made, with its age, or
-  that it has not been read yet.
+  call opens nothing and answers with the last reading made on this computer, by the service
+  or the console (`remote_reading.py`), with its age, or that it has not been read yet.
 - **A change reads before every key.** It opens the panel on an idle, empty, verified Grok
   pane; presses Enter only when the selected row is the switch and the footer names the
   action that turns it toward the wanted state; reads the panel again; and closes the panel.
@@ -42,6 +42,7 @@ from remote_agents.adapters.agents.cursor.remote_panel import (
     RemotePanel,
     parse_remote_panel,
 )
+from remote_agents.adapters.agents.cursor.remote_reading import Reading, RemoteReading, Unreadable
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import (
     HostConnection,
@@ -211,7 +212,7 @@ class GrokRemoteControl:
         *,
         lock: Path | None = None,
         lock_wait: float = LOCK_WAIT_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._pane = pane
@@ -220,44 +221,53 @@ class GrokRemoteControl:
         self._clock = clock
         self._sleep = sleep
         self._local_turn = asyncio.Lock()
-        self._last: tuple[HostRemoteControlStatus, float] | None = None
+        self._shared: RemoteReading | None = None
+        #: The reading of a control no composition gave a file to share it in.
+        self._last: Reading | None = None
 
-    def bind_pane(self, pane: RemoteControlPane, *, lock: Path | None = None) -> None:
-        """Bind the pane adapter and lock the composition root builds once its runtime exists."""
+    def bind_pane(
+        self, pane: RemoteControlPane, *, lock: Path | None = None, reading: Path | None = None
+    ) -> None:
+        """Bind the pane adapter, lock and shared reading the composition root builds once its
+        runtime exists."""
         self._pane = pane
         if lock is not None:
             self._lock = lock
+        if reading is not None:
+            self._shared = RemoteReading(reading)
 
     async def status(self) -> HostRemoteControlStatus:
-        """The last reading this control made, with its age; no key is sent."""
-        if self._last is None:
-            return HostRemoteControlStatus.observed(
-                HostConnection.UNREACHABLE,
-                server_name=None,
-                reason="Not read yet.",
+        """The last reading made on this computer, with its age; no key is sent."""
+        last = self._last if self._shared is None else self._shared.read()
+        if last is None:
+            return _unknown("Not read yet.")
+        if isinstance(last, Unreadable):
+            return _unknown(
+                "The last reading of Grok's Remote Control could not be read. "
+                "A press reads it again."
             )
-        reading, at = self._last
-        return replace(reading, age_seconds=max(0.0, self._clock() - at))
+        return replace(last.status, age_seconds=max(0.0, self._clock() - last.at))
 
     async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         if desired not in {RemoteControlState.ACTIVE, RemoteControlState.INACTIVE}:
             raise ValueError(f"{desired!r} is not a direction to set")
         try:
             async with self._local_turn:
-                if self._lock is None:
-                    status = await self._change(desired)
-                else:
-                    async with _turn(self._lock, self._lock_wait):
-                        status = await self._change(desired)
+                async with _turn(self._lock, self._lock_wait):
+                    return self._remember(await self._change(desired))
         except _Busy as busy:
-            return self._remember(_unknown(str(busy)))
-        return self._remember(status)
+            # Not kept: the reading is the other change's to write while it holds the lock.
+            return _unknown(str(busy))
 
     async def pair(self) -> PairingCode:
         raise ProviderUnavailable("Grok's Remote Control has no pairing code")
 
     def _remember(self, status: HostRemoteControlStatus) -> HostRemoteControlStatus:
-        self._last = (status, self._clock())
+        reading = Reading(status, self._clock())
+        if self._shared is None:
+            self._last = reading
+        else:
+            self._shared.write(reading)
         return replace(status, age_seconds=0.0)
 
     async def _change(self, desired: RemoteControlState) -> HostRemoteControlStatus:

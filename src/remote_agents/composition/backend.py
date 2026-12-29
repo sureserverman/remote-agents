@@ -1115,7 +1115,11 @@ def _bind_control_panes(descriptors, runtime, paths: ProductionPaths) -> None:
                 environment=temp_environment,
             ),
         )
-        bind(pane, lock=folder / f"{descriptor.profile_id}.lock")
+        bind(
+            pane,
+            lock=folder / f"{descriptor.profile_id}.lock",
+            reading=folder / f"{descriptor.profile_id}.reading",
+        )
 
 
 def _host_remote_controls(
