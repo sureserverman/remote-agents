@@ -2,12 +2,14 @@
 
 Backlog-sweep Sub-plan 7, Task 1.1 — BL-183's plan half. Master OD-26 allows real Pi turns
 for this measurement; the recorded real successor turn is below, the rest ran on a
-stand-in model at no cost.
+stand-in model at no cost. Task 3.1 adds the service's live rollover in section 4 (master
+OD-32).
 
 Reap: `python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap`.
 
 Verdict: adopts
 Adoption text: /skill:executing-plans --adopt-handoff {handoff_id}
+Result (live): passed
 
 ## What ran
 
@@ -83,10 +85,44 @@ accepted envelope was on disk.
   to `phase: task`, disposition `working`.
 - It then follows the plan's `RESUME HERE` block and starts the named task (`Task 2.1`).
 
+## 4. The service's live plan rollover (Task 3.1)
+
+The live drill ran on 2026-12-29 with the checkout's Pi package at 6.1.0:
+
+```text
+RA_STAGED_PLANNING=/home/user/dev/ai-tools/staged-planning \
+REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q \
+  tests/live/test_rollover_live.py -k pi
+```
+
+One test passed in 215.60 s (`test_pi_rollover_live`). In a throwaway HOME and git
+repository holding the two-stage fixture plan, `pi install` installed the checkout's Pi
+package and the activity extension pointed at the throwaway spool. Only the static
+`opencode-go` API-key entry was copied into the throwaway agent folder (mode 600), removed
+afterwards; the owner's `~/.pi/agent/auth.json` stayed sha256
+`a6a3c864fe9da868d575084cf01c3e5c005dc69cd158137d95ba1ff902572731`, inode 16157220,
+size 300, mtime 1798382498647141949. Pi's default model was
+`opencode-go/deepseek-v4.1-flash`.
+
+The drill composed the service's own rollover pass and reconciler (without a Telegram
+boundary), pressed `Backend.rollovers.press` for Rollover now, then typed
+`/skill:executing-plans <fixture plan>` into the real Pi predecessor. Pi ran the fixture
+plan through Stage 1 (its marker file held `done`), wrote the version-1 ready envelope at
+`<repo>/.claude/handoffs/<id>.ready.json`, and the pass launched a real Pi successor and
+typed `/skill:executing-plans --adopt-handoff <id>`. The successor wrote `accepted`; the
+pass then stopped the predecessor by Pi's own keys. Asserted: the rollover row is
+COMPLETED, the history has SUCCESSOR_ACCEPTED and the one-shot claim file exists, the
+predecessor is ENDED by the pass's stop, its tmux session is gone, and its row says
+`continued as #N`.
+
+Cost: two real Pi sessions (`opencode-go/deepseek-v4.1-flash`), 58 assistant messages from
+Pi's session JSONL: input 115,387, output 20,744, cache read 2,446,592, cache write 0;
+$0.0371 computed by Pi from the model catalog. Reap: `nothing to reap`.
+
 ## Not measured
 
-Not measured: a handoff launched or typed by the remote-agents service or bot (no service
-ran; the pane environment was supplied by hand); any Pi version other than 1.12.0 or
-staged-planning version other than 6.1.0; a real-model predecessor writing the envelope
-(the writer call was scripted on the stand-in model; only the successor's real turn was
-spent); a complete real Pi plan run to its finish; a successor that refuses or times out.
+Not measured: a handoff launched by a full `serve` with its Telegram bot boundary (the
+drill composes the service's own pass and loops without the bot); any Pi version other than
+1.12.0 or staged-planning version other than 6.1.0; a complete real Pi plan run to its
+finish; a successor that refuses or times out; a real-model predecessor writing the
+envelope by hand outside section 4 (Task 1.1's scripted predecessor is above).

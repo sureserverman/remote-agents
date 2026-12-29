@@ -1,5 +1,5 @@
 """Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude, Codex,
-OpenCode and Grok.
+OpenCode, Grok and Pi.
 
 The master plan's gate runs this on a real host:
 
@@ -98,6 +98,16 @@ stat compared after. It is confined as the OpenCode case is, so the program read
 Grok's own process. The predecessor is read as Grok before anything is typed, its folder-trust
 question is answered by the service's own answer, the successor is typed Grok's adopt line, and
 the old session stops by Grok's own keys (backlog-sweep Sub-plan 3 Task 3.4, master OD-21).
+
+**The Pi case** (`-k pi`) launches `pi` through a wrapper that runs it in a throwaway HOME and
+agent folder (`PI_CODING_AGENT_DIR`), where the checkout's Pi package (6.0.0 or later) is
+installed with `pi install` and the activity extension reports through the throwaway spool. The
+only credential is the owner's static `opencode-go` API-key entry copied into a mode-600
+`auth.json` (never a refreshable login; the owner's file is compared after) and removed in
+cleanup, and the default model is `deepseek-v4.1-flash` (backlog-sweep Sub-plan 7 Task 1.1,
+master OD-32). The real predecessor runs the fixture plan to its Stage 1 gate, the service
+starts a real successor and types `/skill:executing-plans --adopt-handoff <id>`, the successor
+adopts, and the predecessor stops by Pi's own keys.
 
 **The binding cases** (`-k "each_preset or mangled"`) spend no model turn. They launch through the
 service under each permission preset, with the whole operator home under `~/.cache`, because the
@@ -1049,6 +1059,267 @@ async def test_grok_rollover_live(
                         shutil.rmtree(made, ignore_errors=True)
 
 
+#: Pi's planning package release that writes and adopts handoff envelopes (backlog-sweep
+#: Sub-plan 7 Preflight).
+_PI_PLANNING_AT_LEAST = (6, 0, 0)
+_PI_MODEL_PROVIDER = "opencode-go"
+_PI_MODEL = "deepseek-v4.1-flash"
+
+
+def _pi_login() -> Path:
+    return Path.home() / ".pi" / "agent" / "auth.json"
+
+
+def _pi_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
+    """The real `pi` and the Pi planning package of `RA_STAGED_PLANNING`, or a failure naming
+    the gap."""
+    if not _opted_in(config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    for needed in ("tmux", "git"):
+        if shutil.which(needed) is None:
+            _blocked(f"executable_missing: {needed}")
+    pi = _resolve_profile_executable("pi", Path.home())
+    if pi is None:
+        _blocked("executable_missing: pi")
+    login = _pi_login()
+    if not login.is_file() or login.stat().st_size == 0:
+        _blocked("Pi is not logged in (no ~/.pi/agent/auth.json)")
+    checkout = os.environ.get("RA_STAGED_PLANNING")
+    package = Path(checkout or "") / "packages" / "pi"
+    manifest = package / "package.json"
+    writer = package / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
+    if not checkout or not manifest.is_file() or not writer.is_file():
+        _blocked("RA_STAGED_PLANNING must name a checkout with the built Pi package")
+    version = str(json.loads(manifest.read_text(encoding="utf-8")).get("version", "0"))
+    parts = tuple(int(piece) for piece in version.split(".")[:3] if piece.isdigit())
+    if parts < _PI_PLANNING_AT_LEAST:
+        _blocked(f"the Pi planning package at {package} is {version}; the rollover needs 6.0.0+")
+    return pi, package.resolve()
+
+
+def _copy_pi_login(agent_folder: Path) -> Path:
+    """Copy only the owner's static `opencode-go` API-key entry into a throwaway agent folder.
+
+    One provider, an entry of `type: "api_key"` only (never the refreshable login), mode 600,
+    never a link, never logged, and removed by `_drop_pi_login` however the drill ends. The
+    owner's file is read and compared, never written.
+    """
+    source = _pi_login()
+    details = source.lstat()
+    if not stat.S_ISREG(details.st_mode) or details.st_uid != os.getuid():
+        _blocked("the Pi login must be an owned regular file")
+    try:
+        document = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _blocked("Pi is not logged in (no readable ~/.pi/agent/auth.json)")
+    entry = document.get(_PI_MODEL_PROVIDER) if isinstance(document, dict) else None
+    if not (
+        isinstance(entry, dict)
+        and entry.get("type") == "api_key"
+        and isinstance(entry.get("key"), str)
+        and entry["key"]
+    ):
+        _blocked(f"Pi has no static {_PI_MODEL_PROVIDER} API-key entry to copy")
+    agent_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = agent_folder / "auth.json"
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump({_PI_MODEL_PROVIDER: entry}, handle)
+    except BaseException:
+        target.unlink(missing_ok=True)  # never a partial login left in a retained tmp_path
+        raise
+    return target
+
+
+def _drop_pi_login(copy: Path) -> None:
+    copy.unlink(missing_ok=True)
+    if copy.exists() or copy.is_symlink():
+        raise RuntimeError(f"the copied Pi login is still at {copy}")
+
+
+def _isolated_pi_home(
+    root: Path, repo: Path, pi: Path, package: Path
+) -> tuple[ProductionPaths, Path, Path]:
+    """`_isolated_home` for Pi: a throwaway HOME and agent folder (`PI_CODING_AGENT_DIR`) with
+    the checkout's package installed by `pi install`, the activity extension installed, and only
+    the static `opencode-go` key copied in (removed by the caller)."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    agent = root / ".pi" / "agent"
+    (root / ".claude").mkdir(parents=True, exist_ok=True)
+    copied = _copy_pi_login(agent)
+    (agent / "settings.json").write_text(
+        json.dumps({"defaultProvider": _PI_MODEL_PROVIDER, "defaultModel": _PI_MODEL}, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    # The planning skills' portfolio files under the wrapper's HOME, as the OpenCode case writes.
+    vault = repo.parent / "vault"
+    (vault / "Portfolio").mkdir(parents=True)
+    (root / ".claude" / "portfolio-config.yaml").write_text(
+        f"version: 1\nvault_dir: {json.dumps(str(vault))}\n", encoding="utf-8"
+    )
+    (root / ".claude" / "projects-registry.yaml").write_text(
+        "version: 1\nprojects: []\n", encoding="utf-8"
+    )
+    paths = _isolated_home(
+        root,
+        repo,
+        {
+            "pi": f"HOME={shlex.quote(str(root))} "
+            f"PI_CODING_AGENT_DIR={shlex.quote(str(agent))} PI_OFFLINE=1 "
+            f'PATH={shlex.quote(str(root / ".local" / "bin"))}:"$PATH" '
+            f'exec {shlex.quote(str(pi))} "$@"',
+            "remote-agents": f'exec {shlex.quote(sys.executable)} -m remote_agents "$@"',
+        },
+    )
+    install_agent_hooks(
+        agent / "extensions" / "remote-agents.js",
+        executable=Path(sys.executable),
+        activity_directory=paths.activity_directory,
+        provider="pi",
+    )
+    scratch = repo.parent / "tmp"
+    scratch.mkdir(exist_ok=True)
+    installed = subprocess.run(
+        [str(pi), "install", str(package)],
+        cwd=repo,
+        env={
+            "HOME": str(root),
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "PI_CODING_AGENT_DIR": str(agent),
+            "PI_OFFLINE": "1",
+            "TMPDIR": str(scratch),
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert installed.returncode == 0, (
+        f"pi install {package} failed: {installed.stdout}\n{installed.stderr}"
+    )
+    settings = json.loads((agent / "settings.json").read_text(encoding="utf-8"))
+    assert any(str(package) in str(entry) for entry in settings.get("packages", [])), settings
+    assert (agent / "extensions" / "remote-agents.js").is_file(), (
+        "the Pi activity extension is missing"
+    )
+    return paths, agent, copied
+
+
+def _pi_usage(agent_folder: Path) -> dict[str, float]:
+    """What every Pi session in the throwaway agent folder recorded: assistant messages, tokens
+    and their computed cost (Pi's session JSONL `message.usage`)."""
+    totals = {
+        "messages": 0,
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_usd": 0.0,
+    }
+    sessions = agent_folder / "sessions"
+    if not sessions.is_dir():
+        return totals
+    for path in sorted(sessions.rglob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            message = record.get("message") if record.get("type") == "message" else None
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            usage = message.get("usage")
+            if not isinstance(usage, dict):
+                continue
+            totals["messages"] += 1
+            totals["input"] += int(usage.get("input", 0) or 0)
+            totals["output"] += int(usage.get("output", 0) or 0)
+            totals["cache_read"] += int(usage.get("cacheRead", 0) or 0)
+            totals["cache_write"] += int(usage.get("cacheWrite", 0) or 0)
+            cost = usage.get("cost")
+            if isinstance(cost, dict):
+                totals["cost_usd"] += float(cost.get("total", 0) or 0)
+    return totals
+
+
+@pytest.mark.live_acceptance
+async def test_pi_rollover_live(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BL-183's plan half: the same drive, on a real Pi (backlog-sweep Sub-plan 7 Task 3.1,
+    master OD-32). Real Pi turns on the owner's static `opencode-go` key copied into a throwaway
+    agent folder; the owner's auth file is compared after, and the copy is removed."""
+    pi, package = _pi_prerequisites(request.config)
+    login = _pi_login()
+    login_before = _stat(login)
+    login_digest = hashlib.sha256(login.read_bytes()).hexdigest()
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir="/tmp"))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
+    repo: Path | None = None
+    copied: Path | None = None
+    connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        repo = _fixture_repository(tmp_path)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700, exist_ok=True)
+        # Known before the setup, so a failure partway through still removes the copy.
+        copied = home / ".pi" / "agent" / "auth.json"
+        paths, agent, copied = _isolated_pi_home(home, repo, pi, package)
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(config, connection, paths, pi_home=home)
+        await _drive(
+            harness,
+            repo,
+            periodic,
+            ProfileId("pi"),
+            "/skill:executing-plans",
+            socket,
+            trust_successor=True,
+        )
+        assert (repo / "stage-1.txt").read_text(encoding="utf-8").strip() == "done", (
+            "the real Pi did not take the fixture plan through its Stage 1 task"
+        )
+        usage = _pi_usage(agent)
+        assert usage["messages"] > 0, "the real Pi sessions recorded no model usage"
+        print(
+            "Pi sessions: "
+            f"{usage['messages']} assistant messages, input {usage['input']}, "
+            f"output {usage['output']}, cache read {usage['cache_read']}, "
+            f"cache write {usage['cache_write']}; cost ${usage['cost_usd']:.4f}"
+        )
+        assert _owner_fingerprint() == owners_before, (
+            "the run changed the owner's project registry, Portfolio roll-ups or root reports"
+        )
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        _kill_server(socket)
+        if connection is not None:
+            connection.close()
+        try:
+            if copied is not None:
+                _drop_pi_login(copied)
+            assert _stat(login) == login_before, (
+                "the owner's Pi login changed during the run, by this run or the owner's own Pi"
+            )
+            assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
+                "the owner's Pi login content changed during the run"
+            )
+        finally:
+            if repo is not None:
+                shutil.rmtree(repo, ignore_errors=True)
+            shutil.rmtree(tmux_directory, ignore_errors=True)
+
+
 #: Set in the inner run of `test_opencode_rollover_live`, which `_run_confined` starts.
 _CONFINED = "RA_OPENCODE_LIVE_CONFINED"
 #: The inner run's writable root, where `_run_confined` put the login placeholders.
@@ -1279,6 +1550,7 @@ def _compose(
     apply_presets_in: Path | None = None,
     applier_tries: list[str] | None = None,
     note_rollable: frozenset[ProfileId] = frozenset(),
+    pi_home: Path | None = None,
 ) -> _Harness:
     """`_private_boundary`'s wiring of everything the rollover needs, with no bot boundary.
 
@@ -1296,6 +1568,7 @@ def _compose(
         limits_switch_for=limits_switch_from_config(config.path or paths.config_path),
         claude_home=paths.home,
         cursor_home=paths.home,
+        pi_home=pi_home,
     )
     if apply_presets_in is not None:
         applier = CodexThreadPermissions(
