@@ -1209,8 +1209,8 @@ def console_bar_click_args(keys: Sequence[StatusBarKey]) -> tuple[str, ...]:
 
     - **Each key is named here**, one condition per key: the one-line form, where `-F` expands
       `#{mouse_status_range}` into the key, ran nothing.
-    - **The binding is the whole server's**, so it asks for the console by name. Every other
-      session keeps tmux's own answer to the click, which selects the window under it.
+    - **The binding is the whole server's**, so it asks for the console by name. In every
+      other session a click selects the window under it, as tmux's own binding does up to 3.5.
     - `F11`, the gaps and the right end are in no range, and tmux sends a click there to
       `MouseDown1StatusDefault`, which is not bound.
     - A second click within 300 ms is tmux's `SecondClick1Status`, also not bound: a double
