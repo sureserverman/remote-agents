@@ -162,7 +162,7 @@ _NOT_RESUMED_WORDS: dict[str, str] = {
     NotResumed.DIALOG: f"didn't send “{NUDGE}”: a dialog was open",
     NotResumed.COMPOSING: f"didn't send “{NUDGE}”: its composer held a draft",
     NotResumed.UNRECOGNISED: f"didn't send “{NUDGE}”: its screen wasn't recognised",
-    NotResumed.UNCONFIRMED: f"“{NUDGE}” was typed but not seen to land",
+    NotResumed.UNCONFIRMED: f"“{NUDGE}” was sent but not seen to land",
     NotResumed.PERMISSIONS: f"didn't send “{NUDGE}”: its permissions could not be applied",
 }
 """What a lifted stop's line says when the service's nudge was not sent (DEC-043: the

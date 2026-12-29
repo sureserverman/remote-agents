@@ -161,6 +161,7 @@ from remote_agents.ports.message_relay import (
 )
 from remote_agents.ports.standing_notification import StandingNotificationPort
 from remote_agents.ports.terminal import (
+    PromptReason,
     TerminalTargetMissing,
 )
 
@@ -1957,6 +1958,11 @@ class PrivateBotBoundary:
         )
         if result.outcome is RelayOutcome.SENT:
             text = f"{_MESSAGE_EMOJI} Sent queued message to {name}.{late}"
+        elif result.reason is PromptReason.NOT_CONFIRMED:
+            text = (
+                f"{_MESSAGE_EMOJI} Handed queued message to {name}, but not confirmed — {why}. "
+                f"It may have arrived; check the session before sending it again.{late}"
+            )
         elif result.outcome is RelayOutcome.UNCONFIRMED:
             text = (
                 f"{_MESSAGE_EMOJI} Typed queued message into {name}, but not confirmed — {why}. "

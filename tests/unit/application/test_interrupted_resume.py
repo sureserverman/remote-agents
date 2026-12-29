@@ -646,14 +646,13 @@ def _refused(reason: PromptReason) -> PromptDelivery:
     return PromptDelivery(PromptOutcome.REFUSED, reason)
 
 
-async def test_a_turn_running_on_screen_at_the_first_look_is_never_nudged() -> None:
+@pytest.mark.parametrize("reason", [PromptReason.BUSY_ON_SCREEN, PromptReason.TURN_RUNNING])
+async def test_a_running_turn_at_the_first_look_is_never_nudged(reason: PromptReason) -> None:
     """A turn that survived in the agent's daemon was not cut off: nothing is typed, and the
     send is never tried again once the screen goes idle."""
     record, resumed, snapshot = _cut_off()
     outcomes = _Outcomes()
-    resume_pass, sends, sleeps = _nudging_pass(
-        outcomes, resumed, [_refused(PromptReason.BUSY_ON_SCREEN)]
-    )
+    resume_pass, sends, sleeps = _nudging_pass(outcomes, resumed, [_refused(reason)])
 
     (report,) = await resume_pass.run(snapshot)
 

@@ -268,6 +268,7 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     ),
     PromptReason.BUSY: "the agent is working",
     PromptReason.BUSY_ON_SCREEN: "the agent is working",
+    PromptReason.TURN_RUNNING: "the agent is working",
     PromptReason.COMPOSING: "the agent's input already holds text",
     PromptReason.DIALOG: "the agent is asking a question",
     PromptReason.STUCK_PANE: (
@@ -1372,6 +1373,13 @@ class SessionScreens(ScreenActions):
                         self._callback("session.unqueue", session_value),
                     ),
                 ),
+            )
+        elif result.reason is PromptReason.NOT_CONFIRMED:
+            # Nobody typed it, so the input says nothing about it: sent again from an empty input,
+            # it could run twice.
+            text = (
+                f"Handed to {name}, but not confirmed — {why}. It may have arrived; check the "
+                "session before sending it again."
             )
         elif result.outcome is RelayOutcome.UNCONFIRMED:
             # Not "Sent": `Enter` may never have been pressed, and the text may be sitting in

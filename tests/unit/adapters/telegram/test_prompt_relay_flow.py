@@ -362,6 +362,24 @@ async def test_an_unconfirmed_reply_never_opens_with_sent() -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_unconfirmed_message_no_one_typed_is_not_said_to_be_in_the_input() -> None:
+    """Handed over by the agent's own route: the owner would find an empty input and send it
+    again, and the agent may hold the first one."""
+    result = RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Relay(result))
+    boundary.attach_bot(chat.bot)
+
+    anchor = await _send(chat, boundary, "hello")
+    reply = chat.messages[anchor].text
+    await boundary.announce_relayed(str(_SESSION), result)
+
+    for text in (reply, chat.bot_messages[-1].text):
+        assert "not confirmed" in text and "check the session" in text.lower()
+        assert "input" not in text and "yped" not in text
+
+
+@pytest.mark.asyncio
 async def test_cancelling_a_message_already_being_typed_says_it_may_still_arrive() -> None:
     relay = _Relay()
     relay.waiting = QueuedPrompt(

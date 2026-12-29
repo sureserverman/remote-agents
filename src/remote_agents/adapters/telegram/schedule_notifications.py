@@ -38,7 +38,7 @@ _GIVE_UP_AFTER = timedelta(minutes=10)
 _NOT_TYPED = {
     "dialog": "a dialog is open on the new session",
     "composing": "its composer already held text",
-    "unconfirmed": "it may have been typed and was not seen to land; check it before sending again",
+    "unconfirmed": "it may have arrived and was not seen to land; check it before sending again",
     "not_ready": f"the agent was not ready within {int(STARTUP_PATIENCE.total_seconds())} seconds",
     "unrecognised": "the new session's screen was not recognised",
     "shell": "it would run as a shell command",

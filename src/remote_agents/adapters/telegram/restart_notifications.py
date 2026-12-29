@@ -67,6 +67,7 @@ _WHY_NOT_NUDGED = {
     "composing": "its input already held text",
     "busy": "the agent was busy",
     "busy_on_screen": "the agent was busy",
+    "turn_running": "the agent was busy",
     "turn_survived": "its turn was still running",
     "keys_busy": "someone else was typing into it",
     "not_confirmed": "the agent did not confirm that it took the message",

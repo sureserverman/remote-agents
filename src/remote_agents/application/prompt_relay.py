@@ -47,6 +47,7 @@ WAITABLE: frozenset[PromptReason] = frozenset(
     {
         PromptReason.BUSY,
         PromptReason.BUSY_ON_SCREEN,
+        PromptReason.TURN_RUNNING,
         PromptReason.DIALOG,
         PromptReason.MODE_CHANGING,
     }

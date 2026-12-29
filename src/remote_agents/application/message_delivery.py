@@ -32,6 +32,8 @@ READY_BOUND = 5.0
 SEND_BOUND = 15.0
 """Seconds a route has to answer a send. With `READY_BOUND` no longer than one paste, and far
 inside `CLAIM_ABANDONED_AFTER`."""
+TURN_BOUND = READY_BOUND + SEND_BOUND
+"""Seconds a second sender waits for the one before it: as long as a route can take to answer."""
 
 
 class MessageDelivery:
@@ -45,13 +47,15 @@ class MessageDelivery:
         mode_changing: Callable[[SessionId], bool] | None = None,
         ready_bound: float = READY_BOUND,
         send_bound: float = SEND_BOUND,
+        turn_bound: float = TURN_BOUND,
     ) -> None:
         self._terminal = terminal
         self._routes = dict(routes or {})
         self._mode_changing = mode_changing
         self._ready_bound = ready_bound
         self._send_bound = send_bound
-        self._sending: set[SessionId] = set()
+        self._turn_bound = turn_bound
+        self._turns: dict[SessionId, asyncio.Lock] = {}
 
     async def send(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Deliver one message, once. The signature and answers are `TerminalPort.send_prompt`'s."""
@@ -64,21 +68,22 @@ class MessageDelivery:
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
         cleaned = prompt_text(text)
-        if cleaned.startswith("/"):
-            return await self._terminal.send_prompt(session_id, text)
-        if session_id in self._sending:
-            # What the pane's key lock answers a second paste. Both senders would find the session
-            # idle, and the second message would land in the turn the first one starts.
-            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
-        self._sending.add(session_id)
+        turn = self._turns.setdefault(session_id, asyncio.Lock())
         try:
-            if await self._is_ready(route, session_id):
-                if self._mode_changing is not None and self._mode_changing(session_id):
-                    return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
-                return await self._send_by(route, session_id, cleaned)
-            return await self._terminal.send_prompt(session_id, text)
+            await asyncio.wait_for(turn.acquire(), self._turn_bound)
+        except TimeoutError:
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
+        try:
+            # One message at a time, as the pane's key lock has it for the paste. Two senders at
+            # once would both find the session idle, and the second message would land in the turn
+            # the first one starts.
+            if cleaned.startswith("/") or not await self._is_ready(route, session_id):
+                return await self._terminal.send_prompt(session_id, text)
+            if self._mode_changing is not None and self._mode_changing(session_id):
+                return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
+            return await self._send_by(route, session_id, cleaned)
         finally:
-            self._sending.discard(session_id)
+            turn.release()
 
     async def _route_of(self, session_id: SessionId) -> MessageRoute | None:
         """The route of the agent in this session's live pane, or None.
@@ -105,9 +110,12 @@ class MessageDelivery:
         self, route: MessageRoute, session_id: SessionId, text: str
     ) -> PromptDelivery:
         try:
-            return await asyncio.wait_for(
+            delivery = await asyncio.wait_for(
                 route.send(session_id, text, token=uuid4().hex), self._send_bound
             )
         except Exception:
             _LOG.exception("the message route of %s did not say what became of it", session_id)
             return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+        if delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY):
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.TURN_RUNNING)
+        return delivery

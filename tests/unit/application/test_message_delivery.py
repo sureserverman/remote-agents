@@ -99,7 +99,6 @@ async def test_another_agent_s_route_is_not_taken(session: SessionId) -> None:
     "answer",
     [
         _SENT,
-        PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY),
         PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG),
         PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED),
     ],
@@ -112,6 +111,16 @@ async def test_a_ready_route_carries_the_message_and_nothing_is_pasted(
     assert await _delivery(terminal, route).send(session, "hello") == answer
     assert [(at, text) for at, text, _token in route.sent] == [(session, "hello")]
     assert terminal.pasted == []
+
+
+async def test_a_route_s_busy_is_the_agent_s_own_word_that_a_turn_runs(session: SessionId) -> None:
+    """Told apart from a busy screen, which a booting agent draws too: the restart nudge waits a
+    boot out, and must never wait out a turn that survived the restart (BL-137)."""
+    route = _Route(answer=PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY))
+
+    delivery = await _delivery(_Terminal(), route).send(session, "hello")
+
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.TURN_RUNNING)
 
 
 async def test_every_message_has_a_token_of_its_own(session: SessionId) -> None:
@@ -242,9 +251,9 @@ async def test_a_message_waits_while_the_permission_mode_is_being_changed(
     assert route.sent == [] and terminal.pasted == []
 
 
-async def test_two_senders_at_once_are_not_both_let_through(session: SessionId) -> None:
-    """The paste holds the pane's key lock. Without the same here, a nudge and the owner's
-    message would both find the session idle, and the second would start in a running turn."""
+async def test_a_second_sender_waits_and_then_asks_the_route(session: SessionId) -> None:
+    """As the pane's key lock makes a second paste wait. Refused at once instead, a queued message
+    being retried would be dropped; let through at once, both would find the session idle."""
     started, release = asyncio.Event(), asyncio.Event()
 
     async def held() -> PromptDelivery:
@@ -256,16 +265,59 @@ async def test_two_senders_at_once_are_not_both_let_through(session: SessionId) 
     delivery = _delivery(terminal, route)
     first = asyncio.create_task(delivery.send(session, "first"))
     await started.wait()
-
-    second = await delivery.send(session, "second")
+    second = asyncio.create_task(delivery.send(session, "second"))
     elsewhere = asyncio.create_task(delivery.send(SessionId.new(), "another session"))
-    await asyncio.sleep(0)
+    while len(route.sent) < 2:
+        await asyncio.sleep(0)
+
+    assert [text for _at, text, _token in route.sent] == ["first", "another session"]
+    route.answer = PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
     release.set()
 
-    assert second == PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
     assert await first == _SENT and await elsewhere == _SENT
+    assert await second == PromptDelivery(PromptOutcome.REFUSED, PromptReason.TURN_RUNNING)
     assert terminal.pasted == []
-    assert await delivery.send(session, "third") == _SENT
+
+
+async def test_a_command_waits_for_a_message_on_its_way(session: SessionId) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def held() -> PromptDelivery:
+        started.set()
+        await release.wait()
+        return _SENT
+
+    terminal, route = _Terminal(), _Route(answer=held)
+    delivery = _delivery(terminal, route)
+    first = asyncio.create_task(delivery.send(session, "first"))
+    await started.wait()
+    command = asyncio.create_task(delivery.send(session, "/compact"))
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    assert terminal.pasted == []
+    release.set()
+    assert await first == _SENT and await command is _PASTED
+
+
+async def test_a_sender_that_waited_too_long_sends_nothing(session: SessionId) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def held() -> PromptDelivery:
+        started.set()
+        await release.wait()
+        return _SENT
+
+    terminal, route = _Terminal(), _Route(answer=held)
+    delivery = _delivery(terminal, route, turn_bound=0.01)
+    first = asyncio.create_task(delivery.send(session, "first"))
+    await started.wait()
+
+    second = await delivery.send(session, "second")
+
+    release.set()
+    assert second == PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
+    assert await first == _SENT and len(route.sent) == 1 and terminal.pasted == []
 
 
 async def test_a_cancelled_send_frees_the_session_and_pastes_nothing(session: SessionId) -> None:

@@ -61,7 +61,8 @@ def test_the_rows_read_every_capability_the_contract_pins() -> None:
         sys.path.pop(0)
     read = {field for row in _RENDERER["ROWS"] for field in row.fields}
     pinned = {field for declared in DECLARATIONS.values() for field in declared}
-    assert pinned - read == set()
+    # `message_route` until its row exists (message-routes Sub-plan 1 Task 3.1).
+    assert pinned - read == {"message_route"}
 
 
 def test_every_no_has_one_reason_and_no_reason_outlives_its_no() -> None:
