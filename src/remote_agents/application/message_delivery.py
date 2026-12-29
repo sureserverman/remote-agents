@@ -90,8 +90,8 @@ class MessageDelivery:
             turn.release()
 
     async def route_words(self, session_id: SessionId) -> str | None:
-        """How the agent's own route carries a message, in the route's words; None when the next
-        message would be pasted. Sends nothing."""
+        """How the agent's own route carries a message, in the route's words; None when it is not
+        ready. A menu open over the input is not seen: only a send meets it."""
         route = await self._route_of(session_id)
         if route is None or await self._closed(route, session_id) is not None:
             return None

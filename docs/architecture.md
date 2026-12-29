@@ -332,7 +332,8 @@ A schedule is a project, an agent profile, a message and a *when*, and the servi
   the rule `TmuxTerminal.send_prompt` asks before it pastes (DEC-043).
 - `application/schedules.py` (`SchedulePass`) fires what is due: missed, limit-stopped and
   still-working runs are passed over, the rest launched through `SessionService.launch` under
-  the key `sched:<id>:<time>` (DEC-005), recorded, then typed into through `send_prompt`.
+  the key `sched:<id>:<time>` (DEC-005), recorded, then sent its message through
+  `MessageDelivery`.
   `application/prompt_delivery.py` reads the send's answer; `limit_resume` reads it too.
 - `composition/service.py` runs the pass every 30 s in the bot's service only;
   `adapters/telegram/schedule_notifications.py` says what each run came to, one message each.
@@ -360,7 +361,7 @@ OpenCode's plain sentence and Grok Build's `/planning:...` command.
   request, cancel and read rollovers through.
 - `application/rollover.py` (`RolloverPass`) walks each rollover one step a pass, persisting
   each state before the action it licenses: it launches through `SessionService.launch` under
-  `rollover:<handoff_id>`, types the successor's adopt template through `send_prompt`, and stops through
+  `rollover:<handoff_id>`, sends the successor's adopt template through `MessageDelivery`, and stops through
   `SessionService.graceful_stop` -- only behind `may_stop_predecessor`, never by force.
   `TmuxTerminal.pane_idle` is the idle look it launches and stops against.
 - `composition/service.py` builds the pass (`build_rollover_pass`) and runs it every 30 s in
@@ -427,8 +428,8 @@ session once, in its own conversation, and nudges the ones that were mid-turn.
   and it is RUNNING or is FAILED with a conversation mark (`may_be_interrupted`, DEC-135).
 - `application/interrupted_resume.py`: `plan_resumes` is the pure decision over a
   `RestartSnapshot` taken before the first reconcile. `InterruptedResumePass` resumes through
-  `SessionService.resume` under `restart:<session>`, then types `limit_resume.NUDGE` through
-  `send_prompt` into the sessions that had a turn marker.
+  `SessionService.resume` under `restart:<session>`, then sends `limit_resume.NUDGE` through
+  `MessageDelivery` to the sessions that had a turn marker.
 - `adapters/sqlite/interrupted_resumes.py` stores every decision before the first launch
   (migration 20, `ports/interrupted_resumes.py`), so a restart never acts twice (DEC-114).
 - `composition/service.py` (`build_restart_resume`, `_resume_after_restart`) takes the snapshot,
