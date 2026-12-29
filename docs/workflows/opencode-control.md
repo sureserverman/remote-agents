@@ -300,7 +300,7 @@ failure alert remains unclaimed.
   Task 2.4): `docs/acceptance-opencode-interrupt-all.md`, both engines measured on 2.6.7, and
   the control, service and both-surface tests. Updated 2026-12-29 for the relay step
   (message-routes Sub-plan 1): `docs/acceptance-opencode-message-route.md`, measured on 2.6.7 on
-  the shared service and a private server.
+  the shared service and a private server. The queue-race replay passes on 2.6.7 too.
 
 ## WF-OC-004 — OpenCode host pairing
 

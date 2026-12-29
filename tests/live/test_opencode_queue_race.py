@@ -1,7 +1,7 @@
 """Live race: a queued item delivered around replacement must not become a duplicate prompt.
 
 Opt-in only (`REMOTE_AGENTS_LIVE_ACCEPTANCE=1`), disposable home, loopback synthetic model and
-private tmux socket. OpenCode 2.5.1's DELETE inbox route answers 204 for an unavailable item, so
+private tmux socket. OpenCode's DELETE inbox route answers 204 for an unavailable item, so
 the service cannot distinguish a cancellation from a delivery; replacement must be withheld as
 uncertain and the synthetic replacement must never reach the model.
 """
@@ -48,7 +48,8 @@ from remote_agents.domain.profiles import closed_profiles, opencode_session_id
 
 pytestmark = pytest.mark.live_acceptance
 
-VERSION = "opencode v2.5.1"
+VERSION = "opencode v2."
+"""Whichever OpenCode 2 is installed. Pinned to 2.5.1 until 2026-12-29, when it could only skip."""
 OPENCODE = ProfileId("opencode")
 
 
@@ -115,13 +116,13 @@ async def test_a_delivery_racing_replacement_never_receives_the_synthetic_prompt
     request,
 ) -> None:
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1" or not shutil.which("opencode"):
-        pytest.skip("requires live acceptance and installed OpenCode 2.5.1")
+        pytest.skip("requires live acceptance and installed OpenCode 2")
     exe = Path(shutil.which("opencode") or "")
     version = subprocess.run(
         [exe, "--version"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    if version != VERSION:
-        pytest.skip(f"requires {VERSION}, found {version}")
+    if not version.startswith(VERSION):
+        pytest.skip(f"requires OpenCode 2, found {version}")
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
