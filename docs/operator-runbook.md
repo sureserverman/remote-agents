@@ -450,7 +450,10 @@ desktop exported its display has none to give, and a session launched earlier ke
 `systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
 a tool may open a browser or a dialog on the desktop instead of printing a link. Pi's non-secret
 continuation switches `PI_PLAN_CONTINUE`, `PI_PLAN_CONTINUE_MAX` and
-`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment.
+`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment:
+for a console started from a shell export them in that shell; for the service set them with
+`systemctl --user set-environment` or in `~/.config/environment.d/*.conf` followed by
+`systemctl --user daemon-reload`, then restart `remote-agents.service` and launch a new session.
 
 #### Files an agent creates are readable only by the owner
 

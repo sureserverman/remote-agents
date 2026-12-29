@@ -1269,8 +1269,11 @@ A launched pane gets a small, fixed environment: `HOME`, `LANG`, `LC_ALL`, `PATH
 (DEC-158); and Pi's non-secret continuation switches `PI_PLAN_CONTINUE`,
 `PI_PLAN_CONTINUE_MAX`, `PI_PLAN_CONTINUE_HOOK_TIMEOUT` when set — and nothing else — because
 the fixed runner `exec`s the agent with exactly that mapping rather than adding to what it
-inherited. Set those switches in the environment of the process that composes the runtime (for
-example `environment.d`), restart the service or console, then launch a new session. `TERM` is
+inherited. For a console started from a shell, export those switches in that shell before
+starting the console. For the bot service, set them in the systemd user environment—put them in
+`~/.config/environment.d/*.conf` and run `systemctl --user daemon-reload`, or run
+`systemctl --user set-environment PI_PLAN_CONTINUE=1`—then
+`systemctl --user restart remote-agents.service` and launch a new session. `TERM` is
 guaranteed rather than merely passed through: the daemon has no controlling terminal and so no
 `TERM` of its own, and an agent handed no `TERM` renders monochrome, which is why a session
 launched from Telegram used to look different from the identical session launched from the local
