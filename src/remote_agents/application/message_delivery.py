@@ -1,0 +1,113 @@
+"""The one way a message reaches an agent: its declared route, and the pane's paste otherwise.
+
+Every sender calls `MessageDelivery.send` -- the owner's relay, the nudges after a restart and a
+lifted limit, a rollover successor's first line, a schedule's first prompt -- and none chooses.
+
+- **An agent that declares no route is pasted into**, exactly as before (DEC-099).
+- **A route that is not ready is known to be unusable before anything is sent**, so the message is
+  pasted, with every guard the paste has.
+- **Once the route was asked to send, the paste is never tried after it.** A send that raises or
+  does not answer in time may have arrived, so it is UNCONFIRMED: a double submit is worse than a
+  lost message.
+- **A `/` message is always pasted.** Only the pane reads it as a command. A `!` message is
+  refused, as the paste refuses it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from uuid import uuid4
+
+from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.ports.message_route import MessageRoute
+from remote_agents.ports.prompt_rules import prompt_text, text_refusal
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason, TerminalPort
+
+_LOG = logging.getLogger(__name__)
+
+READY_BOUND = 5.0
+"""Seconds a route has to say whether it can be used."""
+SEND_BOUND = 15.0
+"""Seconds a route has to answer a send. With `READY_BOUND` no longer than one paste, and far
+inside `CLAIM_ABANDONED_AFTER`."""
+
+
+class MessageDelivery:
+    """Chooses between an agent's route and the paste. One instance serves every sender."""
+
+    def __init__(
+        self,
+        terminal: TerminalPort,
+        routes: Mapping[ProfileId, MessageRoute] | None = None,
+        *,
+        mode_changing: Callable[[SessionId], bool] | None = None,
+        ready_bound: float = READY_BOUND,
+        send_bound: float = SEND_BOUND,
+    ) -> None:
+        self._terminal = terminal
+        self._routes = dict(routes or {})
+        self._mode_changing = mode_changing
+        self._ready_bound = ready_bound
+        self._send_bound = send_bound
+        self._sending: set[SessionId] = set()
+
+    async def send(self, session_id: SessionId, text: str) -> PromptDelivery:
+        """Deliver one message, once. The signature and answers are `TerminalPort.send_prompt`'s."""
+        if not self._routes:
+            return await self._terminal.send_prompt(session_id, text)
+        route = await self._route_of(session_id)
+        if route is None:
+            return await self._terminal.send_prompt(session_id, text)
+        refusal = text_refusal(text)
+        if refusal is not None:
+            return PromptDelivery(PromptOutcome.REFUSED, refusal)
+        cleaned = prompt_text(text)
+        if cleaned.startswith("/"):
+            return await self._terminal.send_prompt(session_id, text)
+        if session_id in self._sending:
+            # What the pane's key lock answers a second paste. Both senders would find the session
+            # idle, and the second message would land in the turn the first one starts.
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
+        self._sending.add(session_id)
+        try:
+            if await self._is_ready(route, session_id):
+                if self._mode_changing is not None and self._mode_changing(session_id):
+                    return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
+                return await self._send_by(route, session_id, cleaned)
+            return await self._terminal.send_prompt(session_id, text)
+        finally:
+            self._sending.discard(session_id)
+
+    async def _route_of(self, session_id: SessionId) -> MessageRoute | None:
+        """The route of the agent in this session's live pane, or None.
+
+        A server can outlive the pane: a turn started there would run where nobody sees it. So a
+        session with no live pane has no route, and the paste refuses it with its own reason.
+        """
+        observation = await self._terminal.inspect(session_id)
+        if observation is None or not observation.live or observation.profile_id is None:
+            return None
+        return self._routes.get(observation.profile_id)
+
+    async def _is_ready(self, route: MessageRoute, session_id: SessionId) -> bool:
+        try:
+            state = await asyncio.wait_for(route.ready(session_id), self._ready_bound)
+        except Exception:
+            _LOG.exception("could not ask %s's message route whether it is ready", session_id)
+            return False
+        if not state.is_ready:
+            _LOG.info("the message to %s is typed: its route is %s", session_id, state.reason)
+        return state.is_ready
+
+    async def _send_by(
+        self, route: MessageRoute, session_id: SessionId, text: str
+    ) -> PromptDelivery:
+        try:
+            return await asyncio.wait_for(
+                route.send(session_id, text, token=uuid4().hex), self._send_bound
+            )
+        except Exception:
+            _LOG.exception("the message route of %s did not say what became of it", session_id)
+            return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
