@@ -38,7 +38,8 @@ still required before these become canonical.
   - Codex is given no permission argument at launch (DEC-139).
   - An agent with no permission modes is never drawn with a choice, and a pick for it is refused.
   - The detail says what was asked for at launch. A change made inside the agent is not seen,
-    except that a Codex pane now shows another conversation (DEC-207).
+    except that a Codex pane now shows another conversation (DEC-207), and that picking a mode
+    for a running Claude, Grok or OpenCode session reads the session first (DEC-208).
   - While a Codex pane is still to be asked (it is busy, or holds a draft or a dialog), nothing is
     set, the page says it waits for an empty, idle pane, and Codex's own settings hold in the new
     conversation. A pane that was asked and did not answer is said on the page with the reason.
@@ -49,11 +50,12 @@ still required before these become canonical.
     page offers a control, and a busy one does not keep the other waiting. One case is missed
     (BL-203): a pane opened an older conversation and left it before it could be asked, and then
     another pane, which had said it was not its own, opens it.
-  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only, and
-    Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
+  - A live mode change by a stepper is made by guarded steps on an idle, empty pane only.
+    Nothing is typed into that pane until the change ends, and one that stops halfway ends on the
+    stricter of its two modes (DEC-208). Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
     choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
-  running session, DEC-191, DEC-193, DEC-196, DEC-204, DEC-207.
+  running session, DEC-191, DEC-193, DEC-196, DEC-204, DEC-207, DEC-208.
 - **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 2): Codex's permissions
   reach only the conversation the pane has proven, by
   `tests/integration/test_codex_conversation_ownership.py`,

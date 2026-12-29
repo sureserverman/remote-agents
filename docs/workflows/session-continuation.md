@@ -353,7 +353,7 @@ qualification remains an independent final gate.
      - **Claude:** guarded `Shift+Tab` steps through `press_when`, one key at a time, on an idle
        empty pane only; live choices are Ask and Approve for me, and Full access stays
        launch-only (OD-2, DEC-133). Accept edits and bypass permissions are passed, never
-       stopped on; an unknown label steps back and fails (DEC-201,
+       stopped on; an unknown label is stepped on from and fails (DEC-201, DEC-208,
        `docs/acceptance-claude-mode-steps.md`).
      - **Grok:** the same guarded `Shift+Tab` steps; live choices are Ask and Approve for me,
        and Full access stays launch-only; the note says Grok keeps the change as its default,
@@ -364,19 +364,30 @@ qualification remains an independent final gate.
   2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
      without presets or without a live declaration; a session ended or not running; a session on
      "Agent's own configuration" for thread-addressed Codex (OD-12); a session whose earlier
-     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); the mode it already has, confirmed ("it is already <mode>"). A
-     re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
+     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); the mode it already has ("it is already <mode>"). For Claude, Grok and OpenCode
+     that last answer is read off the session itself, its pane or its server, never off the
+     record alone: a session that was changed by hand, or that cannot be read, goes on to
+     step 3. A re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
   3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
      the thread applier for Codex. Wait up to 10 s for `applied == requested` or a recorded
      failure. A stepper reads the mode before the first press and after each one, presses only
      when the screen shows the mode it expected next, and presses nothing on a busy pane, a
-     dialog or a draft.
+     dialog or a draft. The session is held from before the first key until the final mode is
+     recorded (DEC-208): a file in the service's private `mode-changes` folder names both
+     modes, and the terminal's own send refuses to type into a held pane, whichever process
+     asks. A message the owner sends waits and goes out when the change ends; a schedule, a
+     rollover, a limit resume and a binding line are tried again.
   4. On a failure or no outcome, a thread-addressed (Codex) change restores the earlier request
      with a compare-and-set and clears what the daemon confirmed, so the pass applies the
-     earlier mode afresh. A session-addressed change keeps its request and reason on the
-     session's page as held, and the pass retries it; a permanent refusal stands until a new
-     pick.
+     earlier mode afresh. A session-addressed change is tried once more before anything
+     is said, then told once and kept with its reason on the session's page as held, and the
+     pass retries it; a permanent refusal stands until a new pick.
+  5. A Claude or Grok change that stopped after a key (a cancel, an error, a second refusal, a
+     service restart) is stepped to the stricter of its two modes once the pane is idle. Until
+     then the page names the mode the pane is in, or says that it cannot be read, and that
+     nothing is typed into it. A mode picked after that notice is a new change and goes ahead.
+     A change stepped back before anything was told is told then, with the mode it is on.
 - **Postconditions:** The surface says the shared sentence: "now <mode>" or
   "not changed: <reason>". Inspection shows "now <mode>" beside the launch snapshot, or the held
   or failed sentence with its reason. A rollover or restart successor inherits the confirmed
@@ -389,14 +400,19 @@ qualification remains an independent final gate.
   and Grok, Full access stays launch-only and is never a stepper target (DEC-133, OD-2); Codex
   and OpenCode offer their declared Full access live. A stepper sends one key at a time, judged
   on an idle empty composer before and after, never stops on a mode that edits without asking
-  (DEC-201), and steps back on an unknown label. Nothing is typed into the pane as a message.
+  (DEC-201), and never goes back to a looser mode than the change was between. A refusal names the
+  mode the pane is in when it shows one. Nothing is typed into the pane as a message.
   A late confirmation or failure of
   an abandoned request is never recorded against the current one. A failed change never leaves
   a stored mode the daemon was not asked to hold. No global key is added on the console. For
   Codex only the conversation the pane has proven is changed; while the pane is still to be asked
   nothing is set and the session's page says so (DEC-207).
-- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204, DEC-207.
-- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
+- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204, DEC-207, DEC-208.
+- **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 3): the hold, the step
+  back and the answer read off the pane, by `tests/unit/application/test_mode_change_hold.py`,
+  `tests/unit/application/test_mode_change_recovery.py`,
+  `tests/unit/application/test_live_mode_reading.py` and
+  `tests/frontend_contract/test_permission_presets.py`. Before that: 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   Codex, OpenCode, Claude and Grok live changes and Antigravity's none, by
   `tests/unit/application/test_permission_presets.py`, `tests/unit/application/test_permission_apply.py`,
   `tests/unit/adapters/agents/opencode/test_permissions.py`,
