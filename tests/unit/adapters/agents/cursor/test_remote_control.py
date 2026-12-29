@@ -976,3 +976,209 @@ async def test_a_reading_that_cannot_be_replaced_is_dropped_to_unknown(
     monkeypatch.undo()
 
     assert (await _row(reading)).state is RemoteControlState.UNKNOWN
+
+
+# --- the reopen: bounded, patient, and closed whatever happens -------------------------------
+
+
+class _FlickeringPane(FakePane):
+    """After the switch's Enter the panel shows Loading and closes again, or is never seen."""
+
+    def __init__(self, *args, seen: bool, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+        self._seen = seen
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        self.opens += 1
+        if self.opens > 500:
+            raise AssertionError("reopened without end")
+        return await super().open_command_menu(session_id, command, allowed, between)
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+            self.after_open = LOADING if self._seen else IDLE
+        return pressed
+
+    async def screen(self, session_id):
+        shown = await super().screen(session_id)
+        if shown == LOADING:
+            self.screen_text = IDLE
+        await asyncio.sleep(0.001)
+        return shown
+
+
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_reopen_that_never_settles_ends_at_the_deadline(monkeypatch, seen) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_LOAD_SECONDS", 0.05)
+    pane = _FlickeringPane(after_open=OFF, seen=seen)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert 1 < pane.opens < 500
+    assert status.state is RemoteControlState.UNKNOWN
+    assert "may have changed" in (status.reason or "")
+    assert pane.screen_text == IDLE
+
+
+class _SlowPanelPane(FakePane):
+    """A panel drawn many captures after its `/remote`; anything typed before lands in it."""
+
+    def __init__(self, *args, draws_after: int = 12, slow_from: int = 1, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.opens = 0
+        self.typed_into_the_panel = 0
+        self._draws_after = draws_after
+        self._slow_from = slow_from
+        self._left = 0
+        self._then = ""
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        if self._left:
+            self.typed_into_the_panel += 1
+            return True
+        self.opens += 1
+        opened = await super().open_command_menu(session_id, command, allowed, between)
+        if opened and self.opens >= self._slow_from:
+            self._then, self.screen_text = self.screen_text, IDLE
+            self._left = self._draws_after
+        return opened
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        pressed = await super().press_when(session_id, key, allowed)
+        if pressed and key == "Enter":
+            self.screen_text = IDLE
+            self.after_open = CONNECTED
+        return pressed
+
+    async def screen(self, session_id):
+        if self._left:
+            self._left -= 1
+            if not self._left:
+                self.screen_text = self._then
+        return await super().screen(session_id)
+
+
+@pytest.mark.parametrize("slow_from", [1, 2], ids=["the first panel", "the reopened one"])
+async def test_a_slowly_drawn_reopen_gets_no_second_command(monkeypatch, slow_from) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_FRAME_GRACE_SECONDS", 0.0)
+    pane = _SlowPanelPane(after_open=OFF, slow_from=slow_from)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.typed_into_the_panel == 0
+    assert pane.opens == 2, "opened once, and once more after the toast"
+    assert status.connection is HostConnection.CONNECTED
+    assert pane.screen_text == IDLE
+
+
+async def test_a_panel_that_never_opens_or_reopens_ends_the_press_and_says_why(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(remote_control_module, "PANEL_LOAD_SECONDS", 0.05)
+    reading = _reading(tmp_path, HostConnection.DISABLED)
+    pane = _SlowPanelPane(after_open=OFF, draws_after=10**9)
+
+    status = await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+    assert status.reason == "Grok's Remote Control panel did not open; nothing was changed."
+    assert pane.keys == ["/remote", "Enter"]
+    assert (await _row(reading)).connection is HostConnection.DISABLED
+
+
+class _OneTmuxError(_ClosesAfterEnterPane):
+    """Every step of a change that reopens its panel, with tmux failing at one of them.
+
+    `late` fails once the key or the command has reached the pane, as a timeout does.
+    """
+
+    def __init__(self, *, fails_at: int, how: str, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._left = fails_at
+        self._how = how
+        self.failed = False
+
+    def _fails(self) -> bool:
+        self._left -= 1
+        self.failed = self.failed or self._left == 0
+        return self._left == 0
+
+    async def open_command_menu(self, session_id, command, allowed, between) -> bool:
+        fails = self._fails()
+        if fails and self._how == "draft":
+            self.keys.append(command)
+            self.screen_text = MENU
+        elif not fails or self._how == "late":
+            opened = await super().open_command_menu(session_id, command, allowed, between)
+            if not fails:
+                return opened
+        raise RuntimeError("tmux did not answer")
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        fails = self._fails()
+        if not fails or self._how == "late":
+            pressed = await super().press_when(session_id, key, allowed)
+            if not fails:
+                return pressed
+        raise RuntimeError("tmux did not answer")
+
+    async def screen(self, session_id):
+        if self._fails():
+            if self._how == "unreadable":
+                return None
+            raise RuntimeError("tmux did not answer")
+        return await super().screen(session_id)
+
+
+@pytest.mark.parametrize("how", ["early", "late", "draft", "unreadable"])
+async def test_every_tmux_error_around_a_reopen_closes_what_the_press_opened(
+    tmp_path: Path, how
+) -> None:
+    for fails_at in range(1, 40):
+        reading = _reading(tmp_path, HostConnection.DISABLED)
+        pane = _OneTmuxError(fails_at=fails_at, how=how, after_open=OFF)
+
+        await _sharing(pane, reading).set_state(RemoteControlState.ACTIVE)
+
+        step = f"{how}, call {fails_at}: {pane.keys}"
+        assert pane.screen_text == IDLE, step
+        if pane.keys.count("Enter") >= 2:
+            assert (await _row(reading)).connection is not HostConnection.DISABLED, step
+        if not pane.failed:
+            break
+    else:
+        pytest.fail("the change never ran to its end")
+    assert fails_at > 8, "each step of the change was failed once"
+
+
+async def test_a_cancelled_reopen_closes_its_panel(tmp_path: Path) -> None:
+    class Cancelled(_ClosesAfterEnterPane):
+        async def screen(self, session_id):
+            if self.opens == 2 and self.screen_text != IDLE and "/cancelled" not in self.keys:
+                self.keys.append("/cancelled")
+                raise asyncio.CancelledError
+            return await super().screen(session_id)
+
+    pane = Cancelled(after_open=OFF)
+
+    with pytest.raises(asyncio.CancelledError):
+        await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert "/cancelled" in pane.keys
+    assert pane.screen_text == IDLE
+
+
+async def test_a_reopen_on_a_tmux_that_stays_down_still_ends(tmp_path: Path) -> None:
+    class Down(FakePane):
+        async def screen(self, session_id):
+            if "Enter" in self.keys:
+                raise RuntimeError("no server running")
+            return await super().screen(session_id)
+
+    status = await asyncio.wait_for(
+        _control(Down(after_open=OFF)).set_state(RemoteControlState.ACTIVE), 5
+    )
+
+    assert status.state is RemoteControlState.UNKNOWN
