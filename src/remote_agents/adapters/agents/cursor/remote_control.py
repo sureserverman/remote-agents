@@ -600,7 +600,6 @@ class GrokRemoteControl:
                     elif self._drafted and _own_command_visible(screen):
                         if escapes == _DRAFT_ESCAPES:
                             return
-                        escapes += 1
                         ours = _own_command_visible
                     elif self._opening:
                         ours = None
@@ -608,7 +607,8 @@ class GrokRemoteControl:
                         return
                     if ours is not None:
                         self._opening = False
-                        await pane.press_when(session, "Escape", ours)
+                        pressed = await pane.press_when(session, "Escape", ours)
+                        escapes += pressed and ours is _own_command_visible
                         waited = SETTLE_SECONDS
             except Exception:
                 _LOG.warning("Grok's Remote Control panel could not be closed yet", exc_info=True)

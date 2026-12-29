@@ -1231,6 +1231,24 @@ async def test_nothing_is_pressed_over_words_that_only_mention_the_command(left:
     assert pane.keys == []
 
 
+async def test_an_escape_that_was_not_sent_does_not_count() -> None:
+    class _Flaky(_MenuNeverOpens):
+        failures = 3
+
+        async def press_when(self, session_id, key, allowed) -> bool:
+            if self.failures:
+                self.failures -= 1
+                return False
+            self.screen_text = IDLE
+            return await super().press_when(session_id, key, lambda _screen: True)
+
+    pane = _Flaky(_holding("/remote"))
+
+    await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.keys == ["Escape"] and pane.screen_text == IDLE
+
+
 async def test_a_command_that_will_not_clear_gets_a_few_escapes_at_most() -> None:
     pane = _MenuNeverOpens(_holding("/remote"))
 
