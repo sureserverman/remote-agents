@@ -379,7 +379,7 @@ qualification remains an independent final gate.
      asks. A message the owner sends waits and goes out when the change ends; a schedule, a
      rollover, a limit resume and a binding line are tried again.
   4. On a failure or no outcome, a thread-addressed (Codex) change restores the earlier request
-     with a compare-and-set and clears what the daemon confirmed, so the pass applies the
+     with a compare-and-set and forgets the mode the daemon last had, so the pass applies the
      earlier mode afresh. A session-addressed change is tried once more before anything
      is said, then told once and kept with its reason on the session's page as held, and the
      pass retries it; a permanent refusal stands until a new pick.
