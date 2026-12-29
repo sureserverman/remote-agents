@@ -43,7 +43,10 @@ def _context(tmp_path: Path) -> MessageRouteContext:
         raise AssertionError("building a route asks nothing")
 
     return MessageRouteContext(
-        activity_directory=tmp_path, present_conversation=no_conversation, servers={}
+        activity_directory=tmp_path,
+        present_conversation=no_conversation,
+        servers={},
+        pane_title=no_conversation,
     )
 
 

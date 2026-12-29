@@ -12,7 +12,7 @@ and nobody sends it again.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -22,6 +22,9 @@ from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.terminal import PromptDelivery
 from remote_agents.ports.turn_interrupt import PresentConversation
+
+#: The terminal title of the session's pane. Raises when it cannot be read.
+type PaneTitle = Callable[[SessionId], Awaitable[str]]
 
 
 class RouteStatus(StrEnum):
@@ -89,3 +92,5 @@ class MessageRouteContext:
     present_conversation: PresentConversation
     servers: Mapping[str, AgentServers]
     """The servers this service owns, by profile. An agent with none is absent."""
+    pane_title: PaneTitle
+    """For an agent whose server also runs conversations its pane does not show."""

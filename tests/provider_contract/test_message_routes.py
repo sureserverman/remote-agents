@@ -1,0 +1,182 @@
+"""What every declared message route holds to, driven over each one the registry has.
+
+`application.message_delivery` pastes a message only while a route is not ready, and the relay
+queues and sends again what a route REFUSED. So a route that says REFUSED after its request left,
+or that posts while the agent works, sends a message twice or into the wrong turn.
+
+A provider that declares a route adds its rig to `RIGS`: its real route over a fake of the one
+thing it talks to.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from pathlib import Path
+from typing import Protocol
+
+import pytest
+from kit import drive_or_skip
+
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.domain.models import SessionId
+from remote_agents.domain.profiles import opencode_session_id
+from remote_agents.ports.agent_server import AgentServerAddress
+from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+
+
+class Rig(Protocol):
+    session: SessionId
+    route: MessageRoute
+    sent: list[tuple[str, str]]
+    """Each message that reached the agent's side: its id and its text."""
+
+    def unusable(self) -> None: ...
+    def ask(self) -> None: ...
+    def work(self) -> None: ...
+    def answer(self, how: str) -> None:
+        """How the next message is answered: `taken`, `other` (an answer that names no such
+        message) or `lost` (no answer)."""
+
+
+class _Servers:
+    def __init__(self) -> None:
+        self.running = True
+
+    async def address(self, session_id: SessionId) -> AgentServerAddress | None:
+        del session_id
+        return AgentServerAddress("http://127.0.0.1:9", "pw") if self.running else None
+
+    async def conversation(self, session_id: SessionId) -> str:
+        return opencode_session_id(str(session_id))
+
+
+class _OpenCodeRig:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from remote_agents.adapters.agents.opencode.api import OpenCodeApi
+
+        self.session = SessionId.new()
+        self.sent: list[tuple[str, str]] = []
+        self._own = opencode_session_id(str(self.session))
+        self._servers = _Servers()
+        self._asking = self._working = False
+        self._how = "taken"
+
+        async def request(_api, method: str, path: str, body=None):
+            return self._answered(method, path, body)
+
+        monkeypatch.setattr(OpenCodeApi, "_request", request)
+
+        async def pane_title(session_id: SessionId) -> str:
+            assert session_id == self.session
+            return "OC | Fix the tabs"
+
+        async def present(session_id: SessionId) -> None:
+            del session_id
+
+        (declared,) = (
+            each.message_route
+            for each in provider_descriptors()
+            if str(each.profile_id) == "opencode"
+        )
+        self.route = declared(
+            MessageRouteContext(tmp_path, present, {"opencode": self._servers}, pane_title)
+        )
+
+    def _answered(self, method: str, path: str, body):
+        own = f"/api/session/{self._own}"
+        row = {"id": self._own, "title": "Fix the tabs"}
+        if (method, path) == ("POST", f"{own}/prompt"):
+            self.sent.append((body["id"], body["text"]))
+            item = {"id": body["id"], "sessionID": self._own, "type": "user"}
+            return {
+                "taken": (200, {"data": item}),
+                "other": (200, {"data": item | {"sessionID": "ses_another"}}),
+                "lost": (0, None),
+            }[self._how]
+        assert method == "GET", (method, path)
+        if path == own:
+            return 200, {"data": row}
+        if path.startswith("/api/session?"):
+            return 200, {"data": [row]}
+        if path == "/api/session/active":
+            return 200, {"data": {self._own: {"type": "running"}} if self._working else {}}
+        if path in (f"{own}/permission", f"{own}/form"):
+            asked = self._asking and path.endswith("permission")
+            return 200, {"data": [{"id": "per_1"}] if asked else []}
+        raise AssertionError(path)
+
+    def unusable(self) -> None:
+        self._servers.running = False
+
+    def ask(self) -> None:
+        self._asking = self._working = True
+
+    def work(self) -> None:
+        self._working = True
+
+    def answer(self, how: str) -> None:
+        self._how = how
+
+
+RIGS: dict[str, Callable[[Path, pytest.MonkeyPatch], Rig]] = {"opencode": _OpenCodeRig}
+
+
+@pytest.fixture(params=sorted(RIGS))
+def rig(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Rig:
+    return RIGS[request.param](tmp_path, monkeypatch)
+
+
+def _send(rig: Rig, text: str = "hello\nthere") -> PromptDelivery:
+    return asyncio.run(rig.route.send(rig.session, text, token=TOKEN))
+
+
+def test_every_declared_route_has_a_rig(descriptor) -> None:
+    drive_or_skip(descriptor, "message_route")
+    assert str(descriptor.profile_id) in RIGS, "a route no claim here is checked on"
+
+
+def test_a_route_is_ready_only_while_it_can_be_used(rig: Rig) -> None:
+    assert asyncio.run(rig.route.ready(rig.session)).is_ready
+    rig.unusable()
+
+    state = asyncio.run(rig.route.ready(rig.session))
+
+    assert not state.is_ready and state.reason
+    assert rig.sent == [], "asking whether it is ready sent something"
+
+
+def test_a_question_and_a_running_turn_are_refused_before_anything_is_sent(rig: Rig) -> None:
+    rig.work()
+    assert _send(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+    rig.ask()
+    assert _send(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+    assert rig.sent == []
+
+
+def test_an_answer_that_names_the_message_is_sent(rig: Rig) -> None:
+    assert _send(rig) == PromptDelivery(PromptOutcome.SENT)
+    assert [text for _id, text in rig.sent] == ["hello\nthere"]
+
+
+@pytest.mark.parametrize("how", ["other", "lost"])
+def test_any_other_answer_is_unconfirmed_and_never_refused(rig: Rig, how: str) -> None:
+    """REFUSED here would make the relay queue the message and send it a second time."""
+    rig.answer(how)
+
+    assert _send(rig) == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert len(rig.sent) == 1
+
+
+def test_the_message_is_known_by_the_caller_s_token(rig: Rig) -> None:
+    _send(rig)
+
+    ((identity, _text),) = rig.sent
+    assert TOKEN in identity
+
+
+def test_a_route_says_how_a_message_travels(rig: Rig) -> None:
+    assert rig.route.words and rig.route.words == rig.route.words.strip().rstrip(".")

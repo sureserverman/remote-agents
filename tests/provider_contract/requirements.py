@@ -183,7 +183,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "after launch: session model route, measured 2026-12-28",
         ),
-        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "message_route": (SUPPORTED, "a prompt posted to its server, measured 2026-12-29"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),

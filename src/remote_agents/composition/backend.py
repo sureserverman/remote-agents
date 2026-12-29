@@ -965,7 +965,10 @@ def compose_backend(
             runtime.terminal,
             message_routes(
                 MessageRouteContext(
-                    paths.activity_directory, present_conversation, getattr(runtime, "servers", {})
+                    paths.activity_directory,
+                    present_conversation,
+                    getattr(runtime, "servers", {}),
+                    lambda session_id: runtime.terminal.pane_title(session_id),
                 ),
                 descriptors,
             ),

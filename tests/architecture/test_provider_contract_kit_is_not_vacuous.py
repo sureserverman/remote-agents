@@ -67,9 +67,8 @@ def test_no_capability_is_universally_absent() -> None:
         if all(getattr(descriptor, name) is None for descriptor in descriptors)
     ]
     # `activity` was a declared placeholder and the one sanctioned exception here, until every
-    # vertical that takes hooks declared its hook licence in it (BL-050). `message_route` is one
-    # until OpenCode declares its route (message-routes Sub-plan 1 Task 2.2).
-    assert dead == ["message_route"], (
+    # vertical that takes hooks declared its hook licence in it (BL-050).
+    assert dead == [], (
         f"capabilities {dead} have zero non-None instances; their contract rows would pass "
         "without ever exercising anything"
     )

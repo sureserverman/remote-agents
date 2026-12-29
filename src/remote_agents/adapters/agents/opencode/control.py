@@ -108,6 +108,11 @@ class OpenCodeControl:
             self._apis[address.base_url] = api
         return api, conversation
 
+    async def target(self, session_id: SessionId) -> tuple[OpenCodeApi, str] | None:
+        """The server and conversation the session was launched on, for this vertical's message
+        route. None when there is none, or the evidence disagrees."""
+        return await self._target(session_id)
+
     async def working(self, session_id: SessionId) -> bool | None:
         """Whether this session's conversation has work running: True, False, or unknown.
 
