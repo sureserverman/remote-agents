@@ -450,10 +450,17 @@ desktop exported its display has none to give, and a session launched earlier ke
 `systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
 a tool may open a browser or a dialog on the desktop instead of printing a link. Pi's non-secret
 continuation switches `PI_PLAN_CONTINUE`, `PI_PLAN_CONTINUE_MAX` and
-`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment:
-for a console started from a shell export them in that shell; for the service set them with
-`systemctl --user set-environment` or in `~/.config/environment.d/*.conf` followed by
-`systemctl --user daemon-reload`, then restart `remote-agents.service` and launch a new session.
+`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment.
+For a console, either export them in the shell before starting a console when its
+`tmux -L remote-agents` server is not already running, or set them on the running server with
+`tmux -L remote-agents set-environment -g PI_PLAN_CONTINUE 1` (likewise the other two), then
+`remote-agents console close` and re-enter the console so new panes inherit them. For the
+Linux service, put them in `~/.config/environment.d/*.conf` and run
+`systemctl --user daemon-reload` (durable), or run `systemctl --user set-environment
+PI_PLAN_CONTINUE=1` (temporary until logout or reboot), then
+`systemctl --user restart remote-agents.service` and launch a new session. On macOS the
+LaunchAgent carries only `PATH` by design, so these switches reach only a console environment,
+not bot-launched sessions.
 
 #### Files an agent creates are readable only by the owner
 

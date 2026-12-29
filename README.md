@@ -1270,10 +1270,17 @@ A launched pane gets a small, fixed environment: `HOME`, `LANG`, `LC_ALL`, `PATH
 `PI_PLAN_CONTINUE_MAX`, `PI_PLAN_CONTINUE_HOOK_TIMEOUT` when set — and nothing else — because
 the fixed runner `exec`s the agent with exactly that mapping rather than adding to what it
 inherited. For a console started from a shell, export those switches in that shell before
-starting the console. For the bot service, set them in the systemd user environment—put them in
-`~/.config/environment.d/*.conf` and run `systemctl --user daemon-reload`, or run
-`systemctl --user set-environment PI_PLAN_CONTINUE=1`—then
-`systemctl --user restart remote-agents.service` and launch a new session. `TERM` is
+starting the console when its `tmux -L remote-agents` server is not already running. If that
+server is running (the normal state beside the bot), set them on it with
+`tmux -L remote-agents set-environment -g PI_PLAN_CONTINUE 1` (and likewise for
+`PI_PLAN_CONTINUE_MAX` and `PI_PLAN_CONTINUE_HOOK_TIMEOUT`), then run
+`remote-agents console close` and re-enter the console so new panes inherit them. For the bot
+service on Linux (systemd), set them in the systemd user environment: put them in
+`~/.config/environment.d/*.conf` and run `systemctl --user daemon-reload` (durable), or use
+`systemctl --user set-environment PI_PLAN_CONTINUE=1` (temporary until logout or reboot), then
+`systemctl --user restart remote-agents.service` and launch a new session. On macOS the
+LaunchAgent carries only `PATH` by design, so those switches are not passed to bot-launched
+sessions; launch Pi from a console whose environment has them instead. `TERM` is
 guaranteed rather than merely passed through: the daemon has no controlling terminal and so no
 `TERM` of its own, and an agent handed no `TERM` renders monochrome, which is why a session
 launched from Telegram used to look different from the identical session launched from the local
