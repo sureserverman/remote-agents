@@ -336,8 +336,13 @@ class FileConversationMarks:
         if directory is None:
             return False
         # Every turn's start records its conversation, and it is usually the one already
-        # marked: no temporary, no fsync, no rename then (BL-138).
+        # marked: no temporary, no fsync, no rename then (BL-138). Its time is the latest turn's,
+        # because a pane can leave a conversation and come back to it.
         if _holds(directory / name, conversation):
+            try:
+                os.utime(directory / name, follow_symlinks=False)
+            except OSError:
+                pass
             return True
         temporary = directory / f".pending-{os.urandom(6).hex()}"
         try:

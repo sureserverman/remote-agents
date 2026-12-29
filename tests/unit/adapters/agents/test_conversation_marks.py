@@ -229,10 +229,11 @@ def _fsyncs(monkeypatch) -> list[int]:
     return calls
 
 
-def test_recording_the_conversation_a_mark_already_holds_touches_nothing(
+def test_recording_the_conversation_a_mark_already_holds_renews_only_its_time(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Every turn's start records its conversation; the same id again is a no-op (BL-138)."""
+    """Every turn's start records its conversation; the same id again writes nothing
+    (BL-138). Its time moves: a pane may have left that conversation and come back to it."""
     directory = _spool(tmp_path)
     marks = FileConversationMarks(directory)
     marks.record(_SESSION, _PARENT)
@@ -253,7 +254,8 @@ def test_recording_the_conversation_a_mark_already_holds_touches_nothing(
     marks.record(_SESSION, _PARENT)
 
     after = os.lstat(target)
-    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert after.st_ino == before.st_ino
+    assert after.st_mtime > an_hour_ago + 3000
     assert not [name for name in created if name.startswith(".pending-")]
     assert fsyncs == []
 

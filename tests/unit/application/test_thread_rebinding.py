@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -593,3 +594,153 @@ def test_a_question_that_waited_a_moment_is_answered_for_good(world: World) -> N
     world.run()
     assert world.sent == [key]
     assert world.bindings.aside(by_hand) == "foreign"
+
+
+def test_what_a_closed_session_left_can_be_opened_in_another_pane(world: World) -> None:
+    """The other pane had said the conversation was not its own, while that was so."""
+    first, _ = world.session()
+    second, _ = world.session()
+    thread = world.new(first)
+    world.run()
+    world.records = [record for record in world.records if str(record.session_id) != first]
+    world.run(5)
+    assert world.bindings.aside(thread) is None, "a pane has shown it"
+    lines = world.sent.count(second)
+    world.resume(second, thread)
+    world.run()
+    assert world.sent.count(second) == lines + 1
+    assert thread_of(world.spool, second) == thread
+
+
+def test_closing_a_session_asks_nobody_about_its_conversation(world: World) -> None:
+    world.session()
+    second, _ = world.session()
+    world.new(second)
+    world.run()
+    world.sent.clear()
+    world.records.pop()
+    world.run(5)
+    assert world.sent == []
+
+
+@pytest.mark.parametrize("why", ["busy", "not-running", "gave-up"])
+def test_a_pane_that_opens_what_another_left_does_not_wait_for_that_one(
+    world: World, why: str
+) -> None:
+    first, _ = world.session()
+    second, kept = world.session()
+    left = world.new(first)
+    world.run()
+    world.new(first)
+    world.run()
+    if why == "busy":
+        world.refuses[first] = PromptReason.BUSY
+    elif why == "not-running":
+        world.records[0] = replace(world.records[0], state=SessionState.STOP_REQUESTED)
+    else:
+        world.bindings.give_up(first)
+        world.refuses[first] = PromptReason.DIALOG
+    world.resume(second, left)
+    world.run(1)
+    assert world.sent[-1] == second or world.bindings.state(second).owed
+    world.run(2)
+    assert thread_of(world.spool, second) == left != kept
+
+
+def test_the_other_pane_is_held_while_the_one_that_left_is_asked(world: World) -> None:
+    """Which of the two shows it is unknown until then, so neither may be addressed."""
+    first, _ = world.session()
+    second, kept = world.session()
+    left = world.new(first)
+    world.run()
+    world.new(first)
+    world.run()
+    lines = world.sent.count(second)
+    world.shell_runs = False
+    world.resume(first, left)
+    world.run(1)
+    assert world.sent[-1] == first
+    assert world.bindings.state(second) is PendingBinding.WANTED
+    assert world.sent.count(second) == lines
+    world.clock += timedelta(seconds=11)
+    world.shell_runs = True
+    world.run()
+    assert world.sent.count(second) == lines + 1, "it does not wait for a silent pane"
+    assert thread_of(world.spool, second) == kept
+    assert world.bindings.state(second) is PendingBinding.NONE
+
+
+@pytest.mark.parametrize("minutes", [1, 60], ids=["made-between", "older-than-both"])
+@pytest.mark.parametrize("sibling", ["busy", "gave-up", "not-running", "answers"])
+def test_a_second_visit_is_seen_whatever_the_other_pane_does(
+    world: World, minutes: int, sibling: str
+) -> None:
+    """Opened and left before its line was typed, then opened again."""
+    first, own = world.session()
+    second, kept = world.session()
+    thread = world.opens(_thread(time.time() - 60 * minutes))
+    world.refuses[first] = PromptReason.BUSY
+    if sibling == "busy":
+        world.refuses[second] = PromptReason.BUSY
+    elif sibling == "gave-up":
+        world.shell_runs = False
+    elif sibling == "not-running":
+        world.records[1] = replace(world.records[1], state=SessionState.STOP_REQUESTED)
+    world.resume(first, thread)
+    world.run()
+    world.clock += timedelta(minutes=1)
+    world.run()
+    world.shell_runs = True
+    world.shows[first] = own
+    del world.refuses[first]
+    world.run()
+    assert thread_of(world.spool, first) == own
+    world.resume(first, thread)
+    world.run()
+    assert thread_of(world.spool, first) == thread
+    assert world.bindings.marked_elsewhere(first, thread) is None
+    world.refuses.clear()
+    world.records[1] = replace(world.records[1], state=SessionState.RUNNING)
+    world.run()
+    assert thread_of(world.spool, second) == kept
+    assert max(world.sent.count(first), world.sent.count(second)) <= 2
+
+
+def test_turns_of_one_started_by_hand_do_not_ask_the_free_pane_again(world: World) -> None:
+    """Beside a busy one, which keeps the question open."""
+    free, _ = world.session()
+    busy, _ = world.session()
+    world.refuses[busy] = PromptReason.BUSY
+    by_hand = world.opens(_thread())
+    for _ in range(5):
+        world.turn(by_hand)
+        world.run()
+        world.clock += timedelta(minutes=1)
+    assert world.sent == [free]
+    del world.refuses[busy]
+    for _ in range(3):
+        world.turn(by_hand)
+        world.run()
+        world.clock += timedelta(minutes=1)
+    assert world.sent.count(free) == 1 and world.sent.count(busy) <= 2
+    assert world.bindings.aside(by_hand) == "foreign"
+
+
+def test_a_question_taken_back_is_no_answer_from_a_pane_that_gave_none(world: World) -> None:
+    """Its own new conversation is still unproven when the other pane's is claimed."""
+    first, _ = world.session()
+    second, _ = world.session()
+    world.new(second)
+    world.shell_runs = False
+    world.run()
+    for _ in range(2):
+        world.clock += timedelta(seconds=SEEN_PATIENCE_SECONDS)
+        world.run()
+    assert world.bindings.state(second) is PendingBinding.GAVE_UP
+    world.shell_runs = True
+    world.refuses[second] = PromptReason.BUSY
+    thread = world.new(first)
+    world.run()
+    assert thread_of(world.spool, first) == thread
+    assert world.bindings.state(second) is PendingBinding.GAVE_UP
+    assert world.bindings.aside(world.shows[second]) is None

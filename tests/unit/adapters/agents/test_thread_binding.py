@@ -18,9 +18,11 @@ from remote_agents.adapters.agents.thread_binding import (
     UntrustedBinding,
     bound_session,
     consume_nonce,
+    left_by,
     mint_nonce,
     pending_state,
     prune,
+    record_asked,
     request_binding,
     thread_of,
 )
@@ -202,6 +204,23 @@ def test_an_answer_from_another_sessions_thread_moves_neither_binding(spool: Pat
     assert consume_nonce(spool, _OTHER, nonce, _THREAD) == "this thread is already bound"
     assert thread_of(spool, _SESSION) == _THREAD
     assert thread_of(spool, _OTHER) == third
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["moves-on", "is-closed"])
+def test_one_damaged_file_stops_neither_a_proof_nor_the_cleaning(spool: Path, ends: bool) -> None:
+    """What a third session was asked about says nothing of this one."""
+    assert consume_nonce(spool, _SESSION, mint_nonce(spool, _SESSION), _THREAD) is None
+    record_asked(spool, _OTHER, [_THREAD])
+    damaged = spool / BINDING_DIRECTORY / "asked" / _OTHER
+    damaged.chmod(0o644)
+    if ends:
+        prune(spool, [_OTHER])
+        assert thread_of(spool, _SESSION) is None
+    else:
+        nonce = mint_nonce(spool, _SESSION)
+        assert consume_nonce(spool, _SESSION, nonce, _SECOND_THREAD) is None
+        assert thread_of(spool, _SESSION) == _SECOND_THREAD
+    assert left_by(spool, _THREAD) == _SESSION
 
 
 def test_a_binding_directory_that_cannot_be_read_is_untrusted(spool: Path) -> None:

@@ -315,7 +315,7 @@ def _why_aside(activity_directory: Path, thread_id: object) -> str | None:
 def add_sign(activity_directory: Path, thread_id: str, session_id: str) -> None:
     """A hook named `thread_id` beside `session_id`, and the panes there have yet to answer.
 
-    One already there keeps its time: a pane that has answered since it is not asked again.
+    Each hook renews it: a pane that answered since the last one may have opened the thread again.
     """
     if safe_session_id(thread_id) is None or safe_session_id(session_id) is None:
         raise ValueError("not an id")
@@ -323,8 +323,7 @@ def add_sign(activity_directory: Path, thread_id: str, session_id: str) -> None:
     if signs is None:
         raise UntrustedBinding("cannot make the binding directory")
     with _transaction(signs):
-        if _read_private(signs / thread_id) is None:
-            _replace(signs / thread_id, session_id)
+        _replace(signs / thread_id, session_id)
 
 
 def drop_sign(activity_directory: Path, thread_id: str) -> None:
@@ -551,7 +550,8 @@ def prune(activity_directory: Path, live_sessions: Collection[str]) -> None:
     """Forget what belongs to sessions off the roster. Links are removed, never followed.
 
     A thread bound to an ended session must not outlive it: a later session may resume that thread
-    by its resume id. An untrusted directory is left alone, for the refusals to report.
+    by its resume id, and another pane may open it, so it counts as left. An untrusted directory
+    is left alone, for the refusals to report.
     """
     try:
         for name, belongs in (
@@ -589,9 +589,20 @@ def prune(activity_directory: Path, live_sessions: Collection[str]) -> None:
                             ):
                                 _unlink(Path(entry.path))
                         elif not belongs(entry, live_sessions):
+                            if name == _THREADS:
+                                _leave_ended(activity_directory, Path(entry.path))
                             _unlink(Path(entry.path))
     except (OSError, UntrustedBinding):
         return
+
+
+def _leave_ended(activity_directory: Path, published: Path) -> None:
+    try:
+        session = safe_session_id(_read_private(published))
+    except (OSError, UntrustedBinding):
+        return
+    if session is not None and safe_session_id(published.name) is not None:
+        _leave(activity_directory, session, published.name)
 
 
 def _pending_is_live(entry: os.DirEntry[str], live_sessions: Collection[str]) -> bool:
@@ -741,7 +752,11 @@ def _leave(activity_directory: Path, session: str, thread: str) -> None:
         with os.scandir(asked) as entries:
             names = [entry.name for entry in entries if not entry.name.startswith(_WORK_PREFIX)]
         for name in names:
-            earlier = asked_about(activity_directory, name)
+            try:
+                earlier = asked_about(activity_directory, name)
+            except UntrustedBinding:
+                # Another session's file must not stop this pane's proof.
+                continue
             if earlier is not None and earlier[0] & {thread, thread + LATE}:
                 kept = earlier[0] - {thread, thread + LATE}
                 restore_asked(activity_directory, name, (kept, earlier[1]))
@@ -913,12 +928,18 @@ class FileThreadBindings:
             for session in sessions:
                 FileTurnMarkers(self._activity_directory).end_if_owned_by(session, thread_id)
 
-    def marked_elsewhere(self, session_id: str, thread_id: str | None) -> str | None:
-        """The thread a hook marked for this session that its pane has not answered for."""
+    def marked_elsewhere(
+        self, session_id: str, thread_id: str | None, *, filed_under: str | None = None
+    ) -> str | None:
+        """The thread a hook marked for this session that its pane has not answered for.
+
+        `filed_under` reads another session's mark: folder and time can file this pane's there."""
         from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
 
         try:
-            marked = FileConversationMarks(self._activity_directory).latest_strict_entry(session_id)
+            marked = FileConversationMarks(self._activity_directory).latest_strict_entry(
+                filed_under or session_id
+            )
         except UntrustedMark:
             return None
         if marked is None or not speaks_against(

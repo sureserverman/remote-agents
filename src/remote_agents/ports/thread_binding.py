@@ -92,8 +92,15 @@ class ThreadBindings(Protocol):
         """The threads a hook named beside these sessions that some pane has yet to answer for."""
         ...
 
-    def sign(self, thread_id: str, session_id: str) -> None: ...
+    def sign(self, thread_id: str, session_id: str) -> None:
+        """A hook named the thread just now. Asks again whoever may be asked about it again."""
+        ...
+
     def drop_sign(self, thread_id: str) -> None: ...
-    def marked_elsewhere(self, session_id: str, thread_id: str | None) -> str | None:
-        """The thread a hook marked for the session that its pane has not answered for."""
+    def marked_elsewhere(
+        self, session_id: str, thread_id: str | None, *, filed_under: str | None = None
+    ) -> str | None:
+        """The thread a hook marked for the session that its pane has not answered for.
+
+        `filed_under` reads another session's mark: a hook may file this pane's turn there."""
         ...

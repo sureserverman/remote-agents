@@ -58,7 +58,6 @@ class _Pane:
     asked: frozenset[str]
     since: datetime
     """When it was last asked or bound: a thread made before then is no news to it."""
-    marked: str | None
 
     @property
     def key(self) -> str:
@@ -196,13 +195,7 @@ class ConversationProver:
                 for thread in unproven
                 if (made := self._created_at(thread)) is None or self._now() - made > patience
             }
-        for pane in panes:
-            if (
-                not pane.starting
-                and pane.marked is not None
-                and await self._could_be_a_panes(profile, pane.marked, None)
-            ):
-                await asyncio.to_thread(self._bindings.sign, pane.marked, pane.key)
+        await self._sign(profile, panes)
         signs = await self._signs(profile, panes)
         by_key = {pane.key: pane for pane in panes}
         for pane in panes:
@@ -213,14 +206,48 @@ class ConversationProver:
                 for thread in unproven
                 if (made := self._created_at(thread)) is not None and made > pane.since
             }
-            for thread, at in signs.items():
+            about |= {thread for thread, at in signs.items() if at > pane.since}
+            about -= pane.asked | {pane.thread}
+            after = 0
+            for thread in about & set(signs):
                 # The pane that left it is the likeliest to have gone back, so it is asked first.
                 left = by_key.get(self._bindings.left_by(thread) or "", pane)
-                if at > pane.since and (left is pane or (left.since >= at and not left.state.owed)):
-                    about.add(thread)
-            await self._ask(pane, about - pane.asked - {pane.thread}, sure=listed is not None)
+                after += left is not pane and await self._can_answer(left, thread, signs[thread])
+            await self._ask(pane, about, sure=listed is not None, after=after == len(about))
         if not starting:
-            await self._settle(panes, unproven, signs)
+            await self._settle(panes, unproven, set(signs))
+
+    async def _sign(self, profile: str, panes: list[_Pane]) -> None:
+        """Turn the marks a pane here has not answered for into signs newer than its last answer.
+
+        Each pane is held against each mark: a hook files a turn by folder and time."""
+        asked = [pane for pane in panes if not pane.starting]
+        seen = await asyncio.to_thread(self._bindings.signs, [pane.key for pane in panes])
+        for filed in asked:
+            for pane in asked:
+                thread = await asyncio.to_thread(
+                    self._bindings.marked_elsewhere, pane.key, pane.thread, filed_under=filed.key
+                )
+                if (
+                    thread is not None
+                    and (thread not in seen or seen[thread] <= pane.since)
+                    and await asyncio.to_thread(self._unclaimed, thread, panes)
+                    and await self._could_be_a_panes(profile, thread, None)
+                ):
+                    await asyncio.to_thread(self._bindings.sign, thread, filed.key)
+                    seen[thread] = datetime.max.replace(tzinfo=UTC)
+
+    async def _can_answer(self, pane: _Pane, thread: str, at: datetime) -> bool:
+        """Whether this pane is being asked about the sign of `at`, or is free to be."""
+        if pane.state in (PendingBinding.TRIED, PendingBinding.RETRIED):
+            return True
+        return (
+            pane.since < at
+            and thread not in pane.asked
+            and pane.state is not PendingBinding.UNTRUSTED
+            and pane.record.state is SessionState.RUNNING
+            and await self._is_idle(pane)
+        )
 
     async def _signs(self, profile: str, panes: list[_Pane]) -> dict[str, datetime]:
         """The signs still open here. One whose thread has been claimed or set aside is not."""
@@ -243,14 +270,12 @@ class ConversationProver:
             since.append(proven.since)
         if asked is not None:
             since.append(asked[1])
-        thread = record.resume_source_id if proven is None else proven.thread
         return _Pane(
             record,
             self._bindings.state(key),
             proven,
             frozenset() if asked is None else asked[0],
             max(since),
-            self._bindings.marked_elsewhere(key, thread),
         )
 
     def _unclaimed(self, thread: str, panes: list[_Pane]) -> bool:
@@ -279,8 +304,11 @@ class ConversationProver:
             return False
         return folder is None or (about.in_a_terminal and about.folder == folder)
 
-    async def _ask(self, pane: _Pane, about: set[str], *, sure: bool) -> None:
-        """Take this pane's question one step further. `sure`: `about` is all there is to ask."""
+    async def _ask(self, pane: _Pane, about: set[str], *, sure: bool, after: bool) -> None:
+        """Take this pane's question one step further.
+
+        `sure`: `about` is all there is to ask. `after`: another pane may answer it first, so the
+        line waits a moment, and only the line: this pane's conversation is in doubt already."""
         key = pane.key
         if pane.thread is None:
             # A launch that gave up. Its own line is the binder's to type, once there is room.
@@ -303,18 +331,26 @@ class ConversationProver:
             if sure and pane.state is PendingBinding.WANTED:
                 await asyncio.to_thread(self._bindings.withdraw, key)
             return
+        if pane.state is PendingBinding.GAVE_UP and not await self._is_idle(pane):
+            # Owed again, it could be taken back, and that would read as the answer it never gave.
+            return
         if pane.state is not PendingBinding.WANTED:
             await asyncio.to_thread(self._bindings.ask_again, key)
             self._owed_since[key] = self._now()
+        if after and pane.state is not PendingBinding.GAVE_UP and self._waited(key) <= LATE_SECONDS:
+            return
         if await self._is_idle(pane):
             await self._type(pane, about)
+
+    def _waited(self, key: str) -> float:
+        owed = self._owed_since.get(key)
+        return float("inf") if owed is None else (self._now() - owed).total_seconds()
 
     async def _type(self, pane: _Pane, about: set[str]) -> None:
         key = pane.key
         earlier = await asyncio.to_thread(self._bindings.asked, key)
         nonce = await asyncio.to_thread(self._bindings.mint, key)
-        owed = self._owed_since.get(key)
-        late = owed is None or (self._now() - owed).total_seconds() > LATE_SECONDS
+        late = self._waited(key) > LATE_SECONDS
         await asyncio.to_thread(self._bindings.record_asked, key, about, late=late)
         try:
             delivery = await self._send_line(pane.record.session_id, self._line_for(key, nonce))
@@ -329,12 +365,16 @@ class ConversationProver:
         await asyncio.to_thread(self._bindings.release, key)
         await asyncio.to_thread(self._bindings.restore_asked, key, earlier)
 
-    async def _settle(
-        self, panes: list[_Pane], unproven: set[str], signs: dict[str, datetime]
-    ) -> None:
+    async def _settle(self, panes: list[_Pane], unproven: set[str], signed: set[str]) -> None:
         """Close what every pane has answered. A thread that is none of theirs is foreign."""
         panes = [await asyncio.to_thread(self._pane, pane.record) for pane in panes]
         keys = [pane.key for pane in panes]
+        # Read again: a hook may have named one while the lines were typed.
+        signs = {
+            thread: at
+            for thread, at in (await asyncio.to_thread(self._bindings.signs, keys)).items()
+            if thread in signed
+        }
         asked = {thread for pane in panes for thread in pane.asked if not thread.endswith(LATE)}
         for thread in unproven | asked | set(signs):
             news = [at for at in (self._created_at(thread), signs.get(thread)) if at is not None]
@@ -344,7 +384,10 @@ class ConversationProver:
             ) and await asyncio.to_thread(self._unclaimed, thread, panes):
                 await asyncio.to_thread(self._bindings.set_aside, thread, sessions=keys)
         for thread, at in signs.items():
-            if all(pane.state is PendingBinding.NONE and at <= pane.since for pane in panes):
+            if all(
+                pane.state is PendingBinding.NONE and (at <= pane.since or thread in pane.asked)
+                for pane in panes
+            ):
                 await asyncio.to_thread(self._bindings.drop_sign, thread)
 
     async def _is_idle(self, pane: _Pane) -> bool:
