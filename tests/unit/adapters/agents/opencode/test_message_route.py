@@ -60,16 +60,13 @@ class Rig:
         self.agent: str | None = "build"
         self.model: dict | None = {"id": "one", "providerID": "drill", "variant": "default"}
         self.names = {
-            "agent": [
-                {"id": "build", "name": "Build"},
-                {"id": "my-reviewer", "name": "my-reviewer"},
-            ],
             "model": [
                 {"id": "one", "providerID": "other", "name": "Not this one"},
                 {"id": "one", "providerID": "drill", "name": "Drill One"},
             ],
             "provider": [{"id": "drill", "name": "Drill"}],
         }
+        self.searched = lambda: None
         self.waits = 0.0
         self.active: tuple[int, object] = (200, {"data": {}})
         self.asked: list[str] = []
@@ -111,6 +108,7 @@ class Rig:
             return 200, {"data": self.names[kind]}
         if path.startswith("/api/session?"):
             (text,) = parse_qs(urlsplit(path).query)["search"]
+            self.searched()
             return 200, {"data": [{"id": i, "title": self.titles[i]} for i in self.search(text)]}
         if path == "/api/session/active":
             return self.active
@@ -238,7 +236,56 @@ async def test_a_draft_and_a_side_panel_do_not_hide_the_choice(rig: Rig) -> None
     assert await rig.why_not() is None
 
 
-@pytest.mark.parametrize("missing", ["agent", "model", "provider"])
+async def test_an_agent_is_drawn_by_its_id(rig: Rig) -> None:
+    """The pane capitalises the id. The server's own name for the agent is never drawn."""
+    rig.agent, rig.line = "docs-writer", "Docs-Writer · Drill One Drill"
+    assert await rig.why_not() is None
+
+
+@pytest.mark.parametrize("left", ["$1.25 left", "$1,250 left", "<$0.01 left", "Limit reached"])
+async def test_what_is_left_of_a_usage_limit_is_no_part_of_the_choice(rig: Rig, left) -> None:
+    rig.line = f"Build · Drill One Drill  {left}"
+    assert await rig.why_not() is None
+    rig.line = f"Plan · Drill One Drill  {left}"
+    assert await rig.why_not() == "another_choice"
+
+
+async def test_a_pane_that_approves_by_itself_is_unavailable(rig: Rig) -> None:
+    rig.line = "Build auto · Drill One Drill"
+    assert await rig.why_not() == "another_choice"
+
+
+@pytest.mark.parametrize(
+    ("model", "provider"),
+    [
+        ({"id": "two", "providerID": "drill", "name": "Drill One"}, None),
+        (
+            {"id": "one", "providerID": "copy", "name": "Drill One"},
+            {"id": "copy", "name": "Drill"},
+        ),
+        ({"id": "one", "providerID": "Drill", "name": "Drill One"}, None),
+    ],
+)
+async def test_two_models_that_are_drawn_alike_prove_nothing(rig: Rig, model, provider) -> None:
+    rig.names["model"].append(model)
+    if provider is not None:
+        rig.names["provider"].append(provider)
+    assert await rig.why_not() == "another_choice"
+
+
+async def test_a_pane_that_moves_during_the_search_is_not_posted_past(rig: Rig) -> None:
+    """The title is read after the slow questions to the server, beside the screen."""
+
+    def leave() -> None:
+        rig.pane = "OpenCode"
+
+    rig.searched = leave
+    with pytest.raises(RouteUnusable):
+        await rig.route.send(rig.session, "hello", token="abc")
+    assert rig.posted == []
+
+
+@pytest.mark.parametrize("missing", ["model", "provider"])
 async def test_a_choice_that_cannot_be_named_is_unavailable(rig: Rig, missing: str) -> None:
     rig.names[missing] = []
     assert await rig.why_not() == "another_choice"

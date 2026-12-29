@@ -55,9 +55,17 @@ The pane keeps its choice to itself until something is typed there. The server's
 
 The same message typed in the pane ran under the choice shown, and a message posted after that one
 did too. The line under the input is `<agent> · <model> <provider>`, then ` · <variant>` unless it
-is `default`. The names are the server's, the agent's capitalised:
-`GET /api/{agent,model,provider}?location[directory]=<folder>`. Without the folder they leave out
-what the project's configuration adds.
+is `default`. The agent is its id, capitalised. The model's and the provider's names are the
+server's: `GET /api/{model,provider}?location[directory]=<folder>`. Without the folder they leave
+out what the project's configuration adds.
+
+Read in the program's own code, not seen on a pane:
+
+- A model with a usage limit adds two spaces and `$1.25 left`, `<$0.01 left` or `Limit reached`.
+  That says nothing about the choice, and is left out of the comparison.
+- A pane that approves by itself draws `Build auto · `, and a narrow one leaves out the provider,
+  then the agent. Neither line matches, so those messages stay pasted.
+- Two models can be drawn alike. Then the line proves nothing, and the message is pasted.
 
 Verdict: the pane's own choice -- a message may be posted only when the line under the input names
 the agent, model and variant the server holds.

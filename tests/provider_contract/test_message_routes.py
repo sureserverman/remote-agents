@@ -65,7 +65,7 @@ class _OpenCodeRig:
         self._asking = self._working = False
         self._how = "taken"
 
-        async def request(_api, method: str, path: str, body=None):
+        async def request(_api, method: str, path: str, body=None, **_bounds):
             return self._answered(method, path, body)
 
         monkeypatch.setattr(OpenCodeApi, "_request", request)
@@ -102,7 +102,6 @@ class _OpenCodeRig:
             "location": {"directory": "/project"},
         }
         named = {
-            "/api/agent": {"id": "build", "name": "Build"},
             "/api/model": {"id": "one", "providerID": "drill", "name": "Drill One"},
             "/api/provider": {"id": "drill", "name": "Drill"},
         }

@@ -43,6 +43,8 @@ there, so fewer characters can be left here. A shorter one that ends in the mark
 _CHOICE = re.compile(r"^[ \t]*┃[ \t]+(?P<choice>\S[^\n]*)\n[ \t]*╹▀", re.MULTILINE)
 """The last line of the input box: `<agent> · <model> <provider>`, and ` · <variant>` when it is
 not the default one. A side panel may stand to its right, after a gap."""
+_LIMIT = re.compile(r"[ \t]{2}(?:Limit reached|<?\$[\d.,]+ left)[ \t]*$")
+"""What the pane adds to that line for a model with a usage limit, after a gap of two."""
 _COVERED = "input_covered"
 _CHECK_BOUND = 6.0
 """Seconds everything before the post may take, well inside the chooser's bound on a send. Past
@@ -120,13 +122,18 @@ class OpenCodeMessageRoute:
             return "no_conversation"
         if status != 200:
             return "no_answer"
-        choice = await _held_choice(api, held)
-        shown, title = await self._pane_title(session_id), held.get("title")
-        if not isinstance(title, str) or not _shows(shown, title):
+        title = held.get("title")
+        if not isinstance(title, str):
             return "another_conversation"
-        if not await _only_match(api, conversation, title, shown):
-            return "ambiguous_title"
+        choice = await _held_choice(api, held)
+        found = await api.titled(title[:_CUT_AT_LEAST])
+        # The pane last, after every question to the server: the owner may move it meanwhile.
+        shown = await self._pane_title(session_id)
         drawn = _drawn_choice(await self._pane_screen(session_id))
+        if not _shows(shown, title):
+            return "another_conversation"
+        if not _only_match(found, conversation, shown):
+            return "ambiguous_title"
         if drawn is None:
             return _COVERED
         return None if drawn == choice else "another_choice"
@@ -139,46 +146,54 @@ def message_route(context: MessageRouteContext) -> OpenCodeMessageRoute:
 
 
 async def _held_choice(api: OpenCodeApi, held: Mapping[str, Any]) -> str | None:
-    """The line the pane draws for the agent and model the server holds, or None when any part of
-    it has no name."""
-    model, location = held.get("model"), held.get("location")
+    """The line the pane draws for the agent and model the server holds. None when any part of it
+    has no name, or when another model is drawn the same."""
+    agent, model, location = held.get("agent"), held.get("model"), held.get("location")
     if not isinstance(model, Mapping) or not isinstance(location, Mapping):
         return None
     folder, provider_id = location.get("directory"), model.get("providerID")
-    if not isinstance(folder, str):
+    if not isinstance(folder, str) or not isinstance(agent, str):
         return None
-    agents, models, providers = await asyncio.gather(
-        *(api.named(kind, folder) for kind in ("agent", "model", "provider"))
+    models, providers = await asyncio.gather(
+        api.named("model", folder), api.named("provider", folder)
     )
-    agent = _name(agents, id=held.get("agent"))
-    name = _name(models, id=model.get("id"), providerID=provider_id)
-    provider = _name(providers, id=provider_id)
-    if agent is None or name is None or provider is None:
+    names = {row.get("id"): row.get("name") for row in providers}
+    if not names.get(provider_id):
+        return None
+    labels = [
+        ((row.get("providerID"), row.get("id")), _label(row, names))
+        for row in models
+        if row.get("name")
+    ]
+    label = dict(labels).get((provider_id, model.get("id")))
+    if label is None or [each for _, each in labels].count(label) != 1:
         return None
     variant = model.get("variant")
     chosen = f" · {variant}" if variant and variant != "default" else ""
-    return _flat(f"{agent} · {name} {provider}{chosen}").casefold()
+    return _flat(f"{agent} · {label}{chosen}").casefold()
 
 
-def _name(rows: Sequence[Mapping[str, Any]], **identity: object) -> str | None:
-    for row in rows:
-        if all(row.get(key) == value for key, value in identity.items()):
-            name = row.get("name")
-            return name if isinstance(name, str) and name else None
-    return None
+def _label(model: Mapping[str, Any], providers: Mapping[Any, Any]) -> str:
+    """A model as the pane draws it. A provider with no name is drawn by its id."""
+    provider = model.get("providerID")
+    return _flat(f"{model.get('name')} {providers.get(provider) or provider}").casefold()
 
 
 def _drawn_choice(screen: str) -> str | None:
     """The agent and model the pane would send with, off the input box: the last box drawn. The
-    pane capitalises an agent's name, so the case says nothing."""
+    pane draws an agent by its id, capitalised, so the case says nothing."""
     boxes = _CHOICE.findall(screen)
-    return _flat(re.split(r"\s{3,}", boxes[-1])[0]).casefold() if boxes else None
+    if not boxes:
+        return None
+    line = re.split(r"\s{3,}", boxes[-1])[0]
+    return _flat(_LIMIT.sub("", line)).casefold()
 
 
-async def _only_match(api: OpenCodeApi, conversation: str, title: str, shown: str) -> bool:
+def _only_match(
+    found: Sequence[tuple[str, str | None]] | None, conversation: str, shown: str
+) -> bool:
     """Whether the pane's title can be no other conversation's. A search that does not find this
     one, or that may have more to show, answers nothing."""
-    found = await api.titled(title[:_CUT_AT_LEAST])
     if found is None or len(found) >= SEARCH_LIMIT:
         return False
     return [each for each, other in found if other and _shows(shown, other)] == [conversation]
