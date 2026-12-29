@@ -123,7 +123,10 @@ def test_a_missing_store_stops_the_guide_before_any_change(tmp_path: Path) -> No
 
     assert done.returncode != 0
     assert "no store at" in done.stderr
-    assert list(tmp_path.iterdir()) == [], "neither a copy nor a new store is left"
+    # Not an empty home: macOS puts a `Library` of its own there.
+    left = [path for path in tmp_path.rglob("*") if "sqlite" in path.name]
+    assert left == [], "neither a copy nor a new store is left"
+    assert not (tmp_path / ".local").exists()
 
 
 def test_a_store_at_a_schema_the_guide_does_not_know_is_left_alone(tmp_path: Path) -> None:
