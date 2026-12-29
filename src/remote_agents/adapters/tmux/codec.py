@@ -1050,11 +1050,11 @@ _TYPING_HINT = "esc cancels"
 
 
 def _bar_entry(key: StatusBarKey, palette: StatusBarPalette, *, full: bool) -> str:
-    """One key as the bar draws it: its number in the key colour, its words in the text colour,
+    """One key as the bar draws it: its name in the key colour, its words in the text colour,
     or both dim while the key would be refused."""
-    words = f" {key.label}" if full else key.short
-    lit = f"#[fg={palette.key}]{key.number}#[fg={palette.text}]{words}"
-    dim = f"#[fg={palette.dim}]{key.number}{words}"
+    name, words = _key_name(key), f" {key.label}" if full else key.short
+    lit = f"#[fg={palette.key}]{name}#[fg={palette.text}]{words}"
+    dim = f"#[fg={palette.dim}]{name}{words}"
     if not key.bound:
         return dim
     refusals = []
@@ -1074,8 +1074,13 @@ def _bar_entry(key: StatusBarKey, palette: StatusBarPalette, *, full: bool) -> s
     return f"#{{?{condition},{dim},{lit}}}"
 
 
+def _key_name(key: StatusBarKey) -> str:
+    """The key as the bar writes it and as tmux names it: `F6`."""
+    return f"F{key.number}"
+
+
 def _key_text(key: StatusBarKey, *, full: bool) -> str:
-    return f"{key.number} {key.label}" if full else f"{key.number}{key.short}"
+    return f"{_key_name(key)} {key.label}" if full else f"{_key_name(key)}{key.short}"
 
 
 def _fits(width: str, beside: int) -> str:

@@ -36,11 +36,12 @@ _SGR = re.compile(r"\x1b\[([0-9;]*)m")
 
 #: The design's two key rows (handoff README § 2), text only.
 _FULL_KEYS = (
-    "1 help  2 settings  3 panes  4 waiting  5 refresh  6 fresh  7 add project  8 stop  "
-    "9 force stop  10 close console  11 terminal  12 projects"
+    "F1 help  F2 settings  F3 panes  F4 waiting  F5 refresh  F6 fresh  F7 add project  F8 stop  "
+    "F9 force stop  F10 close console  F11 terminal  F12 projects"
 )
 _COMPACT_KEYS = (
-    "1help 2setup 3panes 4waiting 5refresh 6fresh 7addproj 8stop 9kill 10close 12projects"
+    "F1help F2setup F3panes F4waiting F5refresh F6fresh F7addproj F8stop F9kill F10close "
+    "F12projects"
 )
 
 #: Each agent with a Remote Control, as Settings names it and as the bar does, in the bar's order.
@@ -157,7 +158,7 @@ def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
 
 def test_the_compact_bar_at_100_has_no_f11(drill) -> None:
     drill.resize(100, 30)
-    row = _wait(lambda: (bar := drill.bar()).startswith("1help") and bar)
+    row = _wait(lambda: (bar := drill.bar()).startswith("F1help") and bar)
     drill.resize(200, 50)
 
     assert row.rstrip() == _COMPACT_KEYS or row.startswith(_COMPACT_KEYS + " "), row
@@ -169,14 +170,14 @@ def test_session_keys_carry_the_dim_colour_with_no_row_selected(drill) -> None:
     drill.resize(200, 50)
     styled = _wait(lambda: drill.bar(styled=True) if drill.bar().startswith(_FULL_KEYS) else None)
     assert styled, drill.bar()
-    dim = _fg_at(styled, "11 terminal")
-    key = _fg_at(styled, "1 help")
+    dim = _fg_at(styled, "F11 terminal")
+    key = _fg_at(styled, "F1 help")
 
     assert dim != key
     for entry in status_bar_keys():
         if not entry.bound:
             continue
-        colour = _fg_at(styled, f"{entry.number} {entry.label}")
+        colour = _fg_at(styled, f"F{entry.number} {entry.label}")
         assert (colour == dim) is entry.needs_selection, (entry.label, colour, dim, key)
 
 
@@ -187,7 +188,7 @@ def test_a_selected_row_lights_the_keys_and_the_rename_box_says_esc_cancels(dril
 
     def lit_row() -> str | None:
         styled = drill.bar(styled=True)
-        return styled if _fg_at(styled, "8 stop") != _fg_at(styled, "11 terminal") else None
+        return styled if _fg_at(styled, "F8 stop") != _fg_at(styled, "F11 terminal") else None
 
     lit = _wait(lit_row, bound=40)
     assert lit, drill.screen()
@@ -248,7 +249,7 @@ def test_the_bar_takes_only_the_row_tmux_s_own_status_line_took_at_80x24(drill) 
                 "display-message", "-p", "-t", f"{CONSOLE_SESSION_NAME}:",
                 "#{window_height} #{client_height}",
             ).split()
-            if drill.bar().startswith("1help")
+            if drill.bar().startswith("F1help")
             else None
         ),
         bound=15,

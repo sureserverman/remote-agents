@@ -52,7 +52,7 @@ class FunctionKey(NamedTuple):
     console's tmux status row supplies its function-key legend.
 
     `short` is the one word the console's compact status bar draws (DEC-105), where `label`
-    would not fit: `1help 2setup 3view …`. Three are the borrowed sources' own words
+    would not fit: `F1help F2setup F3panes …`. Three are the borrowed sources' own words
     (DEC-095) -- htop's Setup and Kill, mc's View; the rest are the label, shortened.
     """
 
@@ -93,7 +93,7 @@ FUNCTION_KEYS: tuple[FunctionKey, ...] = (
 
 #: F11 as the console's status bar draws it: dim, labelled, and **bound nowhere** (DEC-093).
 #:
-#: Drawn so the owner reading `10 close console  12 projects` does not wonder where 11 went;
+#: Drawn so the owner reading `F10 close console  F12 projects` does not wonder where 11 went;
 #: kept out of `FUNCTION_KEYS` so no binding list built from that table can ever reach it --
 #: which is the construction the module docstring argues for, unchanged. `action` is empty
 #: because there is nothing to run. The compact bar drops it first.
