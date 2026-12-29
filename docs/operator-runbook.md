@@ -673,6 +673,13 @@ A running session's screen offers **✉️ Send message** when its agent declare
 project can read (DEC-099). Tap it, send the message, and the bot answers on the same
 screen. Send Cancel or Back instead to leave the step without sending.
 
+The `messages` line on a running session's page says which way a message goes now (DEC-215). An
+OpenCode 2 session takes it *through its server*: a draft in its input does not refuse the message
+and stays where it is. Every other session has it *typed into its pane*, by the rules below. So has
+an OpenCode session whose server does not answer, whose conversation has no title yet, or whose
+pane shows another conversation, or an agent or model picked there but not used yet. What was
+measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md).
+
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
   `Enter` is pressed only once the text shows in the composer and no dialog is on screen. The
@@ -711,10 +718,12 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
-  retried, because a double submit is worse than an unconfirmed one.
+  retried, because a double submit is worse than an unconfirmed one. For a message that went
+  through a server the reply is *Handed to …, but not confirmed*: it may have arrived, so look at
+  the session before sending it again.
 - **Cancel.** A queued reply carries **Cancel queued message**, and so does the session screen,
   under the waiting message's first line (`queued` fact). A stop or an end clears it too. There
-  is no expiry. A Cancel that lands while the message is already being typed cannot stop it: the
+  is no expiry. A Cancel that lands while the message is already being sent cannot stop it: the
   reply says it may still arrive, and the delivery notice says it overtook the cancel. A claim
   older than two minutes is one a crashed retry left behind, not one being typed, so a Cancel
   then answers *Queued message cancelled.*

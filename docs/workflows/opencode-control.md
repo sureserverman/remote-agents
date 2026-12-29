@@ -191,20 +191,27 @@ failure alert remains unclaimed.
   replacement, **Interrupt** and **Interrupt all** rows and stop actions on both surfaces;
   `application/prompt_relay.py`, `application/session_queue.py`, `application/services.py`
   (`queued`, `cancel_queued`, `replace_queued`, `interrupt`, `at_work`, `interrupt_all`),
-  `ports/prompt_rules.py` and `adapters/agents/opencode/{control,api}.py`.
+  `application/message_delivery.py`, `ports/prompt_rules.py` and
+  `adapters/agents/opencode/{control,api,message_route}.py`.
 - **Preconditions:** A running managed OpenCode 2 session with a verified conversation root and
-  a reachable server for provider routes; the relay additionally needs a readable composer
+  a reachable server for provider routes; the relay's paste additionally needs a readable composer
   and an empty idle composer to type; interrupt needs a verified running turn marker and busy
   screen; interrupt all needs a control that declares `interrupts_subagents` and a family at
   work (`at_work`, including when the session's own turn has ended); stop uses the existing
   lifecycle. OpenCode 1 keeps the relay's existing screen rules
   and has no provider queue/interrupt routes.
 - **Steps:**
-  1. **Relay.** An idle session pastes the bounded text into a freshly captured empty composer
-     under the key lock and reports Sent only after the composer clears. A busy or asking
-     session queues one local deferred message (newest replaces older) in `ui.sqlite3`, typed
-     only after that session's next `completed` event when the pane is checked again; a Cancel
-     is honest about a message already being typed. Refusals name the reason (`!` shell,
+  1. **Relay.** A message to an idle session goes through its server, or is pasted when the server
+     cannot be reached (DEC-215). It is pasted too when the pane shows another conversation than
+     the session's own, a title that another conversation shares or none yet, or an agent, model
+     or variant the server was not told. Through the server it is Sent once the server's answer
+     names it, and a draft in the composer stays; any other answer is unconfirmed, and nothing is
+     sent again. Pasted, the bounded text goes into a freshly captured empty composer
+     under the key lock and is Sent only after the composer clears. A busy or asking
+     session queues one local deferred message (newest replaces older) in `ui.sqlite3`, sent
+     only after that session's next `completed` event when the session is checked again; a Cancel
+     is honest about a message already being sent. The session's page says which way a message
+     goes now. Refusals of the paste name the reason (`!` shell,
      `/` command with no readable menu, draft, dialog, unreadable screen); an unconfirmed paste
      is never retried.
   2. **Provider queue.** Provider inbox items are listed separately from, and never mirrored
@@ -254,7 +261,7 @@ failure alert remains unclaimed.
   confirmation OpenCode cannot give; a stale interrupt affects no newer turn; `Interrupt all`
   ends the session and every descendant and answers with the count or that nothing ran; no
   command is run from a message.
-- **Side effects:** Existing guarded paste/Enter, local deferred row, one provider inbox delete
+- **Side effects:** One prompt posted to the server or one guarded paste/Enter, local deferred row, one provider inbox delete
   and/or enqueue where the provider allows it, one interrupt call, or one refusal with text
   retained. `Interrupt all` issues one or more interrupt calls until the family is quiet; it
   leaves a same-folder sibling alone and its label warns that queued messages are dropped. No
@@ -291,7 +298,9 @@ failure alert remains unclaimed.
   (`tests/live/test_opencode_queue_race.py`) pass. Positive command execution remains not
   covered by design. Updated 2026-12-27 for `Interrupt all` (backlog-sweep Sub-plan 3,
   Task 2.4): `docs/acceptance-opencode-interrupt-all.md`, both engines measured on 2.6.7, and
-  the control, service and both-surface tests.
+  the control, service and both-surface tests. Updated 2026-12-29 for the relay step
+  (message-routes Sub-plan 1): `docs/acceptance-opencode-message-route.md`, measured on 2.6.7 on
+  the shared service and a private server.
 
 ## WF-OC-004 — OpenCode host pairing
 

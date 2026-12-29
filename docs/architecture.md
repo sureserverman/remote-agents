@@ -283,7 +283,7 @@ Two consequences a reader should carry: the module is **clock-free but not side-
 caller's container), and encapsulation cannot enforce the split, so the guard is a test that
 sweeps for the *write into the container* rather than for the type of what is written.
 
-## DEC-099 — the one path that types an owner's text into a pane
+## DEC-099 and DEC-215 — the one path a message takes to an agent
 
 The Telegram adapter drives lifecycle actions, one message relay and the owner's answer to a
 permission request (`application/ask_answers.py`); it takes no keystrokes, paths,
@@ -296,7 +296,16 @@ action on managed panes, and is built so the bot never decides anything about a 
 - `application/prompt_relay.py` decides send, queue or refuse. It names no provider: which
   agents can queue is read off the descriptors that install a "finished" hook
   (`registry.profiles_with_finished_events`).
-- `TerminalPort.send_prompt` is the only way in, and `adapters/tmux/composer.py` is its judge.
+- `application/message_delivery.py` (`MessageDelivery`) is the only way to an agent, for the relay
+  and for every message the service sends itself. It asks the agent's own route
+  (`ports/message_route.py`, declared as `ProviderDescriptor.message_route`) whether it is ready,
+  and pastes otherwise. A `/` message is always pasted. A routed send whose answer proves nothing
+  is unconfirmed and never pasted after it. `tests/architecture/test_one_message_door.py` keeps
+  every other module off the paste.
+- OpenCode declares the one route there is: `adapters/agents/opencode/message_route.py` posts to
+  the server the session runs on, while the pane shows that conversation under the agent and model
+  the server holds.
+- `TerminalPort.send_prompt` is the paste, and `adapters/tmux/composer.py` is its judge.
   Each vertical declares a `ComposerScreen` (idle composer, busy and dialog marks, optional
   command menu); a vertical that declares none is never offered the button. The gateway pastes,
   captures again, and presses `Enter` only on a draft with no dialog. Every key sender to a pane
