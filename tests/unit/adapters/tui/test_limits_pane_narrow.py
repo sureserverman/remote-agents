@@ -31,11 +31,13 @@ layout; what is here is the property each of its rules was written for.
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
+from account_rows import MIXED_ROWS
 from backends import SessionUseCaseDouble, backend_for
 from rich.cells import cell_len
 from textual.widgets import OptionList
@@ -552,3 +554,69 @@ async def test_an_opened_long_inventory_can_be_scrolled_to_in_a_short_pane() -> 
         assert app.screen._expanded is None
         assert pane.highlighted is not None
         assert pane.get_option_at_index(pane.highlighted).id == "limits:row:claude"
+
+
+def _month_slots(rows: tuple[LimitRow, ...]) -> dict[int, str]:
+    """What OpenCode Go's row says after its two columns, at every width that has the table."""
+    slots = {}
+    for width in range(28, 140):
+        header, *lines = _plain(rows, width)
+        if "vs pace" not in header:
+            continue
+        (line,) = [line for line in lines if line.startswith("openc")]
+        assert all(len(each) <= width for each in (header, *lines)), (width, lines)
+        assert "…" not in line[header.index("vs pace") :], (width, line)
+        slots[width] = line[header.index("vs pace") :]
+    return slots
+
+
+def test_a_month_gauge_loses_its_countdown_first_and_then_gives_way_to_words() -> None:
+    """Red if a narrower pane clips the slot, or the words come before the countdown goes."""
+    forms = [
+        "gauge and countdown"
+        if re.fullmatch(r"mo [█┃░]{4,} 71% 12d", slot)
+        else "gauge"
+        if re.fullmatch(r"mo [█┃░]{4,} 71%", slot)
+        else slot
+        for _width, slot in sorted(_month_slots(MIXED_ROWS).items())
+    ]
+
+    assert [form for form, _run in itertools.groupby(forms)] == [
+        "month 71%",
+        "gauge",
+        "gauge and countdown",
+    ]
+
+
+def test_a_month_gauge_never_cuts_a_name_or_moves_where_the_table_stacks() -> None:
+    """The room for the gauge is room to spare: without it the table is the one drawn before."""
+    plain = tuple(
+        replace(row, windows=row.windows[:2], nearer=None) if row.nearer else row
+        for row in MIXED_ROWS
+    )
+    for width in range(28, 140):
+        with_month, without = _plain(MIXED_ROWS, width), _plain(plain, width)
+        assert ("vs pace" in with_month[0]) == ("vs pace" in without[0]), width
+        if "vs pace" not in with_month[0]:
+            continue
+        names = [line.split("  ")[0] for line in with_month[1:]]
+        if any("mo " in line for line in with_month):
+            assert not [name for name in names if name.endswith("…")], (width, names)
+
+
+def test_the_consoles_own_width_has_room_for_the_whole_gauge() -> None:
+    """The pane the owner quoted: 73 cells with its border and padding, 69 to draw in."""
+    assert re.fullmatch(r"mo [█┃░]{4} 71% 12d", _month_slots(MIXED_ROWS)[69])
+
+
+def test_a_spent_month_keeps_its_countdown_at_the_consoles_own_width() -> None:
+    """`full` is a cell longer than `71%`. Red if that cell comes from the countdown, which is
+    what the owner reads a spent month for."""
+    spent = tuple(
+        replace(row, windows=(*row.windows[:2], replace(row.windows[2], percent=100)))
+        if row.account == "opencode-go"
+        else row
+        for row in MIXED_ROWS
+    )
+
+    assert re.fullmatch(r"mo [█┃]{3} full 12d", _month_slots(spent)[69])

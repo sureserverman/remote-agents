@@ -7,9 +7,10 @@ still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
 
-- **Entry:** Settings → Launch permissions → the agent, for its default. The agent choice behind
-  `New session`, for one launch. Both on the bot and on the terminal. A running session's detail
-  offers `Permissions` for an agent that declares a live choice (WF-CONT-006).
+- **Entry:** Settings → Launch permissions → the agent, for its default, on the bot and on the
+  terminal. The agent choice behind `New session`, for one launch, on the bot only (DEC-212). A
+  running session's detail offers `Permissions` for an agent that declares a live choice
+  (WF-CONT-006).
 - **Preconditions:** The agent's descriptor declares `permission_presets` and exactly one way to say
   them: `launch_permissions`, `server_permissions` or `thread_permissions`.
 - **Steps:**
@@ -17,8 +18,10 @@ still required before these become canonical.
      not drawn, and the row names it (OpenCode and Antigravity have no "Approve for me"). An agent with no permission
      modes (Pi) has no choice: the bot's page has a line, and the terminal a row, saying that it runs
      with the access Pi gives.
-  2. The agent choice offers a permissions row for that agent, and none for Pi. A pick is for the next launch of that
-     agent only. No pick means the default that the list shows, also when it was changed since.
+  2. The bot's agent choice offers a permissions row for each agent, and none for Pi. A pick is for the next launch of
+     that agent only. No pick means the default that the list shows, also when it was changed since.
+     The terminal's agent choice offers none. A launch there takes the default as it is when the
+     launch starts, and one that cannot be read starts nothing.
   3. The choice is saved with the session before anything starts.
   4. It reaches the agent its own way. Claude, Grok and Antigravity get launch arguments. OpenCode's session
      gets its rules from the server, which are read back before the pane opens. Codex's thread is set
@@ -56,7 +59,10 @@ still required before these become canonical.
     choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
   running session, DEC-191, DEC-193, DEC-196, DEC-204, DEC-207, DEC-208.
-- **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 2): Codex's permissions
+- **Last verified:** 2026-12-29 on branch `review-fixes` (console polish, Stage 3): the pick for one
+  launch is the bot's, by `tests/unit/adapters/tui/test_launch_list_has_no_permission_rows.py` and
+  `tests/frontend_contract/test_permission_presets.py`. Before that: the same day and branch (review
+  fixes, Stage 2): Codex's permissions
   reach only the conversation the pane has proven, by
   `tests/integration/test_codex_conversation_ownership.py`,
   `tests/unit/application/test_thread_rebinding.py` and `docs/acceptance-codex-rebinding.md`. Before

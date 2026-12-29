@@ -7,14 +7,12 @@ data, and `app.py` re-exports them so existing importers keep working.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import selectable_area, session_lines, session_row
-from remote_agents.domain.models import ProfileId, normalize_label
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.models import normalize_label
 
 # Re-exported rather than re-implemented. Both of these used to be defined here *and* in
 # `adapters/telegram/service.py`, byte for byte, which is how the two surfaces rendered both
@@ -39,8 +37,7 @@ _EMPTY = "\x00empty"
 class LaunchSelection:
     """What the wizard has gathered so far, and nothing the surface has not been given.
 
-    The optional permission override accompanies the project and agent. `label`, set by
-    a launch-time step that no longer exists, is intentionally absent.
+    `label`, set by a launch-time step that no longer exists, is intentionally absent.
     A `review()` method went with it — three lines of gathered summary that no caller in `src/`
     or `tests/` ever read, because the breadcrumb took over naming the project and the agent
     and the one part it could not carry was the label.
@@ -48,11 +45,6 @@ class LaunchSelection:
 
     project: CatalogProject | None = None
     profile: ProfileAvailability | None = None
-    permissions: Mapping[ProfileId, PermissionPreset] = field(default_factory=dict)
-    """What was picked for each agent for this launch: a pick for one never reaches another."""
-    shown_permission: PermissionPreset | None = None
-    """What the list said for `profile` when its row was pressed: that is what starts, though the
-    default was changed on the other surface since. None where the list had nothing to say."""
 
 
 @dataclass(frozen=True, slots=True)

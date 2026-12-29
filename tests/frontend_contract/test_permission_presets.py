@@ -1,4 +1,4 @@
-"""Owner journeys preserve one shared default and an optional session override."""
+"""Owner journeys preserve one shared default, and the bot's optional session override."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -244,7 +244,7 @@ async def test_settings_on_both_surfaces_persist_the_same_explicit_choices(
 
 @pytest.mark.parametrize("resume", [False, True], ids=["fresh", "resume"])
 @pytest.mark.parametrize("choice", PERMISSION_CHOICES, ids=lambda item: item.value)
-async def test_both_flows_carry_only_the_deliberate_override(settings, choice, resume):
+async def test_only_the_bots_launch_carries_a_deliberate_override(settings, choice, resume):
     sessions = Sessions()
     bot, chat = bot_for(settings, sessions), FakeChat()
     if resume:
@@ -286,14 +286,16 @@ async def test_both_flows_carry_only_the_deliberate_override(settings, choice, r
             rows = app.screen.query_one("#choices", OptionList).options
             assert not any(str(row.id).startswith("permissions") for row in rows)
         else:
+            # The console's agent list offers no pick (the owner, 2026-12-29).
             app.selection = LaunchSelection(project=PROJECT)
             await app.push_screen(ProfilesScreen())
             await pilot.pause()
-            await select(app, pilot, "permissions:codex")
-            await select(app, pilot, choice.value)
+            assert _app_rows(app) == {}
         await select(app, pilot, str(SUMMARY.reference) if resume else "codex")
         assert len(sessions.commands) == 1
-        assert sessions.commands[0].permissions == (None if resume else choice.value)
+        assert sessions.commands[0].permissions == (
+            None if resume else PermissionPreset.APPROVE_FOR_ME
+        )
         assert await settings.read(CODEX) == PermissionPreset.APPROVE_FOR_ME
 
 
@@ -337,7 +339,7 @@ async def test_failed_save_is_visible_on_both_surfaces(settings):
         assert any("fixture write refused" in item for item in announcements(app))
 
 
-async def test_optional_picker_cancel_starts_the_default_that_the_list_shows(settings):
+async def test_a_cancelled_pick_on_the_bot_starts_the_default_the_console_starts(settings):
     bot_sessions = Sessions()
     bot, chat = bot_for(settings, bot_sessions), FakeChat()
     await bot.launch_command(chat.message_update("/launch"), None)
@@ -354,8 +356,6 @@ async def test_optional_picker_cancel_starts_the_default_that_the_list_shows(set
         app.selection = LaunchSelection(project=PROJECT)
         await app.push_screen(ProfilesScreen())
         await pilot.pause()
-        await select(app, pilot, "permissions:codex")
-        await pilot.press("escape")
         await select(app, pilot, "codex")
         assert sessions.commands[0].permissions is default
 
@@ -615,11 +615,14 @@ async def test_both_surfaces_draw_each_agent_with_its_own_default_and_what_it_la
 
     app = _every_app(every, Sessions())
     async with app.run_test() as pilot:
-        app.selection = LaunchSelection(project=PROJECT)
-        await app.push_screen(ProfilesScreen())
+        await app.show_settings()
         await pilot.pause()
-        assert _app_rows(app) == ROWS
-        await select(app, pilot, "permissions:cursor-agent")
+        assert {title: settings_page.row(app, title).word for title in ROWS} == {
+            "Claude launch permissions": "Full access",
+            "Codex launch permissions": "Ask me",
+            "Grok launch permissions": "agent's own",
+        }
+        await select(app, pilot, "settings:cursor-agent-permissions")
         from tui_feedback import status
 
         assert "Grok has no Approve for me." in status(app)
@@ -628,7 +631,7 @@ async def test_both_surfaces_draw_each_agent_with_its_own_default_and_what_it_la
 
 
 async def test_both_surfaces_draw_for_antigravity_what_its_descriptor_declares(tmp_path):
-    """At the launch and in Settings. The choice it lacks is named and never drawn."""
+    """In Settings, and at the bot's launch. The choice it lacks is named and never drawn."""
     from tui_feedback import status
 
     (agy,) = [one for one in provider_descriptors() if str(one.profile_id) == "agy"]
@@ -670,18 +673,12 @@ async def test_both_surfaces_draw_for_antigravity_what_its_descriptor_declares(t
     app = app_for(settings)
     app = RemoteAgentsTui(replace(app._services, profiles=profiles))
     async with app.run_test() as pilot:
-        for start, key in (("settings", "settings:agy-permissions"), ("launch", "permissions:agy")):
-            if start == "settings":
-                await app.show_settings()
-            else:
-                app.selection = LaunchSelection(project=PROJECT)
-                await app.push_screen(ProfilesScreen())
-            await pilot.pause()
-            await select(app, pilot, key)
-            rows = {row.id for row in app.screen.query_one("#choices", OptionList).options}
-            assert rows & set(PermissionPreset) == set(agy.permission_presets)
-            assert lacks in status(app)
-            await pilot.press("escape")
+        await app.show_settings()
+        await pilot.pause()
+        await select(app, pilot, "settings:agy-permissions")
+        rows = {row.id for row in app.screen.query_one("#choices", OptionList).options}
+        assert rows & set(PermissionPreset) == set(agy.permission_presets)
+        assert lacks in status(app)
 
 
 @pytest.mark.parametrize("picked", list(AGENTS), ids=str)
@@ -701,21 +698,11 @@ async def test_a_choice_for_one_agent_never_reaches_another(every, picked, start
     await press(bot, chat, AGENTS[started])
     assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
 
-    sessions = Sessions()
-    app = _every_app(every, sessions)
-    async with app.run_test() as pilot:
-        app.selection = LaunchSelection(project=PROJECT)
-        await app.push_screen(ProfilesScreen())
-        await pilot.pause()
-        await select(app, pilot, f"permissions:{picked}")
-        await select(app, pilot, "full_access")
-        await select(app, pilot, str(started))
-        assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
-
 
 @pytest.mark.parametrize("agent", list(AGENTS), ids=str)
-async def test_a_list_starts_what_it_says_though_the_default_changed_since(every, agent):
-    """The other surface's Settings, or a message drawn days ago."""
+async def test_a_list_that_names_a_default_starts_it_though_it_changed_since(every, agent):
+    """The bot's list says the default, so a message drawn days ago starts what it says. The
+    console's says none, so a launch from it takes the default as it is now."""
     said = await every.read(agent)
     row = f"{AGENTS[agent]} launch permissions"
     other = next(preset for preset in every.profiles[agent] if preset is not said)
@@ -734,7 +721,10 @@ async def test_a_list_starts_what_it_says_though_the_default_changed_since(every
         await every.set(agent, other)
         await press(bot, chat, AGENTS[agent])
         await select(app, pilot, str(agent))
-    assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(agent, said)] * 2
+    assert [(c.profile_id, c.permissions) for c in sessions.commands] == [
+        (agent, said),
+        (agent, other),
+    ]
 
 
 async def test_a_second_pick_keeps_the_first(every):
@@ -759,19 +749,9 @@ async def test_a_second_pick_keeps_the_first(every):
         "Claude launch permissions": "Ask me",
     }
     await press(bot, chat, "Claude")
-
-    app = _every_app(every, sessions)
-    async with app.run_test() as pilot:
-        app.selection = LaunchSelection(project=PROJECT)
-        await app.push_screen(ProfilesScreen())
-        await pilot.pause()
-        for key in ("permissions:claude", "ask", "permissions:codex", "full_access"):
-            await select(app, pilot, key)
-        assert _app_rows(app)["Claude launch permissions"] == "Ask me"
-        await select(app, pilot, "claude")
     assert [(c.profile_id, c.permissions) for c in sessions.commands] == [
         (CLAUDE, PermissionPreset.ASK)
-    ] * 2
+    ]
 
 
 async def test_what_an_agent_says_about_its_choices_is_on_both_pickers(every):
@@ -786,10 +766,9 @@ async def test_what_an_agent_says_about_its_choices_is_on_both_pickers(every):
     assert "Mind this." in chat.content_messages[-1].text
     app = _every_app(limited, Sessions())
     async with app.run_test() as pilot:
-        app.selection = LaunchSelection(project=PROJECT)
-        await app.push_screen(ProfilesScreen())
+        await app.show_settings()
         await pilot.pause()
-        await select(app, pilot, "permissions:codex")
+        await select(app, pilot, "settings:codex-permissions")
         from tui_feedback import status
 
         assert "Mind this." in status(app)
@@ -807,10 +786,9 @@ async def test_the_console_draws_all_of_what_an_agent_says_about_its_choices(eve
     )
     app = _every_app(said, Sessions())
     async with app.run_test(size=(columns, 40)) as pilot:
-        app.selection = LaunchSelection(project=PROJECT)
-        await app.push_screen(ProfilesScreen())
+        await app.show_settings()
         await pilot.pause()
-        await select(app, pilot, "permissions:codex")
+        await select(app, pilot, "settings:codex-permissions")
         await pilot.pause()
         assert LIMITS in drawn(app)
 

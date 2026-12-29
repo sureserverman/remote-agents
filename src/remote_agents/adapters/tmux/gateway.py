@@ -17,6 +17,7 @@ from remote_agents.adapters.tmux.codec import (
     active_agent_args,
     binding_occupied,
     console_background_hook_args,
+    console_bar_click_args,
     console_binding_args,
     console_bindings_listing_args,
     console_border_drag_args,
@@ -1070,7 +1071,8 @@ class TmuxGateway:
     async def install_status_bar(
         self, keys: Sequence[StatusBarKey], palette: StatusBarPalette
     ) -> None:
-        """Set the console session's status options: the function-key bar (DEC-105).
+        """Set the console session's status options, the function-key bar (DEC-105), and the
+        binding that makes a click on a key that key.
 
         Idempotent, so every `ensure` and every theme switch may issue it again. Raises; the
         composer and the theme switch each log, because a bar that will not draw costs the
@@ -1086,6 +1088,8 @@ class TmuxGateway:
         clients = await self._runner.run(*self._base_argv(), *console_clients_args())
         for tty in clients.split():
             await self._runner.run(*self._base_argv(), *paint_client_args(tty, palette.window))
+        # Last, so a tmux that refuses it still has the bar.
+        await self._runner.run(*self._base_argv(), *console_bar_click_args(keys))
 
     async def fit_pane_height(self, pane_id: str, rows: int) -> int | None:
         """Resize one console pane to *rows* rows; tmux takes them from the pane below. Raises.

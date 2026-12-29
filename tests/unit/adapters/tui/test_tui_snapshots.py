@@ -1221,10 +1221,13 @@ def _cursor_reader(cursor: AgentLimits):
 
 
 def _cursor_pools_reader():
-    """Cursor's month with the switch on: two pools, one full, and a cycle end.
+    """Cursor's month with the switch on: two pools, one full, and a cycle's two ends.
 
-    The reset is an hour past four days for the reason the Codex one above is past three.
+    The reset is an hour past four days for the reason the Codex one above is past three. The
+    start is stated, as Cursor states it: with none, the pace is over the calendar month
+    (DEC-210), and the picture would change with that month's length.
     """
+    resets = _in_days(4)
     return _cursor_reader(
         AgentLimits(
             ProfileId("cursor-agent"),
@@ -1232,8 +1235,9 @@ def _cursor_pools_reader():
                 UsageWindow(
                     "month",
                     100.0,
-                    resets_at=datetime.now(UTC) + timedelta(days=4, hours=1),
+                    resets_at=resets,
                     parts=(UsagePart("cursor", 100.0, "Cursor"), UsagePart("other", 50.0)),
+                    starts_at=resets - timedelta(days=30),
                 ),
             ),
             stale_source="Cursor API",
@@ -1271,6 +1275,7 @@ def _accounts_context() -> TuiContext:
                     76.0,
                     resets_at=_in_days(6),
                     parts=(UsagePart("cursor", 76.0, "Cursor"), UsagePart("other", 0.0)),
+                    starts_at=_in_days(-24),
                 ),
             ),
         ),

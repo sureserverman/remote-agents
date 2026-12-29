@@ -2,7 +2,7 @@
 
 Sub-plan 2 (console facelift) Task 1.4. The format is checked twice: as a string, for the
 properties no rendering can show (numeric width switch, no shell-out, colours from the theme),
-and through a real tmux client, for the text the owner actually reads at 200 and 100 columns.
+and through a real tmux client, for the text the owner actually reads, wide and compact.
 
 The real-tmux half attaches a nested client inside an outer scratch pane, as
 `tests/integration/tmux/test_status_bar_probe.py` does and for the reason it records: only a
@@ -17,7 +17,11 @@ import time
 import pytest
 from bar_console import BarConsole
 
-from remote_agents.adapters.tmux.codec import CONSOLE_SESSION_NAME, status_format_args
+from remote_agents.adapters.tmux.codec import (
+    CONSOLE_SESSION_NAME,
+    console_bar_click_args,
+    status_format_args,
+)
 from remote_agents.adapters.tui.keys import BAR_KEYS, FUNCTION_KEYS, status_bar_keys
 from remote_agents.adapters.tui.theme import THEMES, status_bar_palette
 from remote_agents.ports.console import (
@@ -31,16 +35,21 @@ _NIGHT, _DAY = (status_bar_palette(theme) for theme in THEMES)
 
 #: The design's two lines (handoff README § 2), keys half, text only.
 _FULL_KEYS = (
-    "1 help  2 settings  3 panes  4 waiting  5 refresh  6 fresh  7 add project  8 stop  "
-    "9 force stop  10 close console  11 terminal  12 projects"
+    "F1 help  F2 settings  F3 panes  F4 waiting  F5 refresh  F6 fresh  F7 add project  F8 stop  "
+    "F9 force stop  F10 close console  F11 terminal  F12 projects"
 )
 _COMPACT_KEYS = (
-    "1help 2setup 3panes 4waiting 5refresh 6fresh 7addproj 8stop 9kill 10close 12projects"
+    "F1help F2setup F3panes F4waiting F5refresh F6fresh F7addproj F8stop F9kill F10close "
+    "F12projects"
 )
 
 #: What `remote_control_words_args` publishes for "claude on · codex on", written by hand here
 #: so this file checks the format and not the publisher (Task 1.5 checks that).
 _RC_ON_FULL = "Remote Control  claude on · codex on"
+
+
+#: What stands before an entry's last character: tmux 3.4 to 3.7 end a range one cell late.
+_RANGE_END = "#{?#{m/r:^3[.][4-7],#{version}},#[norange],}"
 
 
 def _format(palette=_NIGHT) -> str:
@@ -65,15 +74,15 @@ def test_the_bar_names_every_function_key_in_order() -> None:
     Order on screen is proven by the real-client lines below; this pins the source.
     """
     keys = status_bar_keys()
-    text = re.sub(r"#\[[^]]*\]", "", _format())
+    text = re.sub(r"#\[[^]]*\]", "", _format().replace(_RANGE_END, ""))
 
     assert [entry.number for entry in keys] == [int(entry.key[1:]) for entry in BAR_KEYS]
     assert [entry.short for entry in keys if entry.bound] == [e.short for e in FUNCTION_KEYS]
     for entry in keys:
-        assert f"{entry.number} {entry.label}" in text, entry.label
+        assert f"F{entry.number} {entry.label}" in text, entry.label
         if entry.bound:
-            assert f"{entry.number}{entry.short}" in text, entry.short
-    assert "10 close console" in text, "F10 reads the console's own label (DEC-096)"
+            assert f"F{entry.number}{entry.short}" in text, entry.short
+    assert "F10 close console" in text, "F10 reads the console's own label (DEC-096)"
 
 
 def test_the_width_switch_is_numeric() -> None:
@@ -139,16 +148,45 @@ def test_stop_keys_dim_while_typing() -> None:
     assert typing == {2, 4, 6, 7, 8, 9}
 
 
+def test_every_bound_key_is_one_range_and_f11_is_in_none() -> None:
+    """In the wide form and in the compact one, each range closed before the next opens."""
+    value = _format().replace(_RANGE_END, "")
+    parts = re.findall(r"#\[range=user\|(\w+)\](.*?)#\[norange\]", value)
+    bound = [entry.key.upper() for entry in FUNCTION_KEYS]
+
+    assert [name for name, _ in parts] == bound * 2
+    assert value.count("#[range=") == value.count("#[norange]") == len(parts)
+    for name, inside in parts:
+        assert set(re.findall(r"(?<=\])F\d+", inside)) == {name}
+
+
+def test_the_click_binding_names_each_bound_key_and_runs_no_shell() -> None:
+    argv = console_bar_click_args(status_bar_keys())
+
+    assert argv[:4] == ("bind-key", "-T", "root", "MouseDown1Status")
+    keys, otherwise = argv[-2:]
+    assert re.findall(r"send-keys -K (F\d+)", keys) == [e.key.upper() for e in FUNCTION_KEYS]
+    assert otherwise == "select-window -t ="
+    assert f"#{{==:#{{session_name}},{CONSOLE_SESSION_NAME}}}" in " ".join(argv)
+    assert "run-shell" not in " ".join(argv) and "#(" not in " ".join(argv)
+
+
+def test_the_click_binding_needs_a_key_to_name() -> None:
+    with pytest.raises(ValueError):
+        console_bar_click_args([entry for entry in status_bar_keys() if not entry.bound])
+
+
 # --- a real tmux client ----------------------------------------------------------------------
 
 
 def _style_of(expanded: str, number: int, words: str) -> str:
     """The `fg=` a key's number is drawn in, in an expanded format.
 
-    A lit key carries a style between its number and its words (`3#[fg=…] inspect`), and a dim
-    one does not (`3 inspect`), so the key is found with or without one.
+    A lit key carries a style between its number and its words (`F3#[fg=…] panes`), and a dim
+    one does not (`F3 panes`), so the key is found with or without one.
     """
-    found = re.search(rf"(?<![0-9]){number}(?:#\[[^]]*\])?{re.escape(words)}", expanded)
+    expanded = re.sub(r"#\[(?:range=[^]]*|norange)\]", "", expanded)
+    found = re.search(rf"F{number}(?:#\[[^]]*\])?{re.escape(words)}", expanded)
     assert found, (number, words)
     return re.findall(r"#\[fg=(#[0-9A-Fa-f]{6})\]", expanded[: found.start()])[-1]
 
@@ -166,29 +204,31 @@ def console():
         each.close()
 
 
-def test_status_full_line_at_200_selected_and_rc_on(console) -> None:
-    bar = console(200)
+def test_status_full_line_at_201_selected_and_rc_on(console) -> None:
+    bar = console(201)
     bar.start()
     bar.set(SESSION_SELECTED_OPTION, "1")
     bar.set(REMOTE_CONTROL_OPTION, _RC_ON_FULL)
 
     row = bar.settled_row(lambda row: "codex on" in row)
 
-    assert len(row) == 200
+    assert len(row) == 201
     assert row.startswith(_FULL_KEYS + " ")
     assert row.endswith(f"{_RC_ON_FULL}  {CONSOLE_SESSION_NAME}"), repr(row)
 
 
-def test_status_compact_line_at_100_has_no_f11(console) -> None:
-    bar = console(100)
+@pytest.mark.parametrize("width", [100, 101])
+def test_status_compact_line_has_no_f11(console, width) -> None:
+    """The keys take 95 cells, so the marks' five and a gap fit from 101 columns."""
+    bar = console(width)
     bar.start()
     bar.set(REMOTE_CONTROL_COMPACT_OPTION, "RC ●●")
 
-    row = bar.settled_row(lambda row: "RC" in row)
+    row = bar.settled_row(lambda row: ("RC" in row) is (width == 101))
 
-    assert row.startswith(_COMPACT_KEYS + " ")
+    assert row.startswith(_COMPACT_KEYS)
     assert "11" not in row
-    assert row.rstrip().endswith("RC ●●"), repr(row)
+    assert row[len(_COMPACT_KEYS) :].strip() == ("RC ●●" if width == 101 else ""), repr(row)
 
 
 @pytest.mark.parametrize("width", [200, 100])
@@ -211,7 +251,7 @@ def test_status_session_keys_take_the_dim_colour_with_nothing_selected(console, 
         assert (_style_of(selected, entry.number, words) == _NIGHT.dim) is (not entry.bound), words
 
 
-@pytest.mark.parametrize("width", [200, 100])
+@pytest.mark.parametrize("width", [200, 110])
 def test_status_typing_dims_f2_f7_f8_f9_and_says_esc_cancels(console, width) -> None:
     bar = console(width)
     bar.start()
@@ -236,7 +276,7 @@ def test_status_typing_dims_f2_f7_f8_f9_and_says_esc_cancels(console, width) -> 
 
 @pytest.mark.parametrize("marks", ["RC ●●", "RC ○●", "RC ?○"])
 def test_status_compact_rc_marks_are_drawn_as_published(console, marks) -> None:
-    bar = console(100)
+    bar = console(110)
     bar.start()
     bar.set(REMOTE_CONTROL_COMPACT_OPTION, marks)
 
@@ -270,13 +310,13 @@ def _whole_right_ends(full: bool, typing: bool, words: str) -> set[str]:
     return {"RC ??", ""}
 
 
-@pytest.mark.parametrize("width", [84, 100, 130, 160, 161, 165, 170, 185, 200, 215, 240])
+@pytest.mark.parametrize("width", [95, 100, 110, 130, 160, 161, 165, 170, 185, 200, 215, 240])
 @pytest.mark.parametrize("words", [_RC_ON_FULL, _RC_LONG_FULL, _RC_THREE_FULL])
 @pytest.mark.parametrize("typing", [False, True])
 def test_status_right_end_is_whole_or_absent_at_every_width(console, width, words, typing) -> None:
     """At any width the right end is one whole candidate, never a fragment clipped at its left.
 
-    The live drill found `12 projectsol  claude …`: at 200 columns the full keys take 145 cells,
+    The live drill found `12 projectsol  claude …`: at 200 columns the full keys took 145 cells,
     and `Claude's default · codex unreachable` does not fit beside them, so tmux cut the right
     end from the left. The class is every right end against every width, so it is swept here.
     """

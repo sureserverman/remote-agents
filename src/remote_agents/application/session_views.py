@@ -1067,8 +1067,8 @@ class LimitWindow:
     expected_percent: int | None = None
     """Where an even spend would stand today, in whole percent, or None when there is no pace.
 
-    Only a window whose length is known has pace -- one that states its start, or one
-    `_PACED_WINDOWS` names a duration for -- and only on a live reading with a reset time
+    Only a window whose length is known has pace -- one that states its start, or one whose
+    label names a length (`_length`) -- and only on a live reading with a reset time
     (DEC-106, DEC-117): a figure hours old says nothing about where the account is *today*, the
     same reason `_stale_for` dates it. Defaulted so a fixture that builds a window
     positionally keeps meaning "no pace".
@@ -1126,11 +1126,17 @@ def column_cells(
     return tuple(published.get(kind) for kind in FIXED_LIMIT_WINDOWS)
 
 
+def undrawn_window(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
+    """The window no column holds, the fullest where there are several; None when all have one."""
+    drawn = column_cells(layout, windows)
+    rest = [window for window in windows if window not in drawn]
+    return max(rest, key=lambda window: window.percent, default=None)
+
+
 def _nearer(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
     """The window outside the columns that is nearer its limit than every one in them."""
+    fullest = undrawn_window(layout, windows)
     drawn = [window for window in column_cells(layout, windows) if window is not None]
-    rest = [window for window in windows if window not in drawn]
-    fullest = max(rest, key=lambda window: window.percent, default=None)
     if fullest is None or any(window.percent >= fullest.percent for window in drawn):
         return None
     return fullest
@@ -1142,7 +1148,7 @@ def _placed(windows: tuple[LimitWindow, ...]) -> tuple[LimitWindow, ...]:
     The owner's layout (2026-10-01): the first pool is drawn under `5h` and the second under
     `week`, each a cell like any other -- its own percent, the window's one reset, the window's
     expected share with the pool's own distance from it (DEC-117; none when the month states no
-    start) -- and named for its pool, so a line that labels itself says `Cursor` rather than
+    reset) -- and named for its pool, so a line that labels itself says `Cursor` rather than
     `5h`. A third pool follows the fixed columns under its own
     name. The total is drawn nowhere: it decides a stop (DEC-110), and each pool's percent is
     of its own pool, so no cell could hold a sum.
@@ -1326,13 +1332,34 @@ _PACED_WINDOWS = {"week": timedelta(days=7), "day": timedelta(days=1)}
 
 Codex's reader turns its `window_minutes` into the label and stops there. A window that states
 its start -- Cursor's month, 28 to 31 days -- is measured over its own two ends instead
-(DEC-117). A 5h window has no pace -- it is gone before an even spend means anything -- and an
-unknown label with no start is left without one rather than guessed.
+(DEC-117), and a `month` that states none over the calendar month before its reset
+(`_month_before`). A 5h window has no pace -- it is gone before an even spend means anything --
+and an unknown label with no start is left without one rather than guessed.
 """
 
 
 _UNPACED_WINDOWS = frozenset({"5h"})
 """Windows that never have pace, even when their start is known (DEC-106)."""
+
+
+def _month_before(resets: datetime) -> datetime:
+    """The same day of the month before, or that month's last day when it has no such day.
+
+    An inference, not a figure: OpenCode Go says only that its allowance resets "every month of
+    your billing cycle", never when a month began.
+    """
+    ends = resets.astimezone(UTC)
+    last = ends.replace(day=1) - timedelta(days=1)
+    return last.replace(day=min(ends.day, last.day))
+
+
+def _length(window: UsageWindow, resets: datetime) -> timedelta | None:
+    """How long a window lasts: by its own two ends, else by its label; None when unknown."""
+    if window.starts_at is not None:
+        return resets - window.starts_at
+    if window.label == "month":
+        return resets - _month_before(resets)
+    return _PACED_WINDOWS.get(window.label)
 
 
 def _pace(window: UsageWindow, percent: int, live: bool) -> tuple[int | None, int | None]:
@@ -1341,11 +1368,7 @@ def _pace(window: UsageWindow, percent: int, live: bool) -> tuple[int | None, in
     # states about its start.
     if window.resets_at is None or not live or window.label in _UNPACED_WINDOWS:
         return None, None
-    duration = (
-        window.resets_at - window.starts_at
-        if window.starts_at is not None
-        else _PACED_WINDOWS.get(window.label)
-    )
+    duration = _length(window, window.resets_at)
     if duration is None:
         return None, None
     elapsed = duration - (window.resets_at - datetime.now(UTC))

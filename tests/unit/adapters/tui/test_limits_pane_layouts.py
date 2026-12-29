@@ -237,13 +237,16 @@ def test_each_header_is_drawn_once_and_the_reset_arrow_only_in_a_header() -> Non
     assert lines[counts[0]].count("↻") == 1, "dollars have no countdown to head"
 
 
-def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
+def test_a_third_window_takes_the_last_slot_and_no_column() -> None:
     lines = _drawn(MIXED_ROWS, 73)
     slot = lines[0].index("vs pace")
     said = {line[:slot].split("  ")[0]: line[slot:] for line in lines[1:]}
 
-    assert said["opencode go"] == "month 71%"
+    assert said["opencode go"].startswith("mo ") and said["opencode go"].endswith(" 71% 12d")
+    assert "┃" in said["opencode go"]
     assert said["ollama cloud"] == "▼ 3 under" and said["codex"] == "on pace"
+    # The gauge's room comes from the doubled week bar: every week bar is eight cells here.
+    assert slot - lines[0].index("week") == 20, lines
     # The stacked layout gives the month a line of its own, so its slot keeps the pace.
     stacked = _drawn(MIXED_ROWS, 38)
     name = next(at for at, line in enumerate(stacked) if line.startswith("opencode go"))
@@ -255,7 +258,7 @@ def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
     "windows, stale, said",
     [
         ((LimitWindow("month", 71, None),), "3h", "month 71% as of 3h"),
-        ((LimitWindow("month", 100, "9d"),), None, "month full"),
+        ((LimitWindow("month", 100, "9d"),), None, " full 9d"),
         (
             (
                 LimitWindow("5h", 10, "2h"),
@@ -263,9 +266,9 @@ def test_a_nearer_third_window_takes_the_last_slot_and_no_column() -> None:
                 LimitWindow("month", 100, "9d"),
             ),
             None,
-            "month full",
+            " full 9d",
         ),
-        ((LimitWindow("5h", 100, "2h"), LimitWindow("month", 100, "9d")), None, "■ at limit"),
+        ((LimitWindow("5h", 100, "2h"), LimitWindow("month", 100, "9d")), None, " full 9d"),
     ],
 )
 def test_a_figure_no_column_holds_is_never_lost_from_the_resting_row(windows, stale, said) -> None:

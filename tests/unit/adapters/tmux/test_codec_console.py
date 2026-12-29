@@ -809,7 +809,7 @@ def test_remote_control_words_with_tmux_metacharacters_draw_literally() -> None:
     from remote_agents.ports.console import RemoteControlTone
 
     word = "a#[fg=red]b,c}d#{e}"
-    bar = BarConsole(200)
+    bar = BarConsole(220)
     try:
         bar.start()
         full, _ = remote_control_words_args(

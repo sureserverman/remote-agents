@@ -28,6 +28,7 @@ from account_rows import agent_accounts, agent_rows
 
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+from remote_agents.application import session_views
 from remote_agents.application.limit_accounts import LimitAccountSetting, agent_account
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.relative_time import age, age_short
@@ -1124,10 +1125,10 @@ def test_a_cursor_pool_is_placed_in_the_5h_column_and_the_other_pool_in_week() -
     resets = datetime.now(UTC) + timedelta(days=4, hours=2)
     (row,) = agent_rows((_account("cursor-agent", _cursor_month(resets), stale="Cursor API"),))
 
-    assert row.windows == (
-        LimitWindow("5h", 62, "4d", name="Cursor"),
-        LimitWindow("week", 18, "4d", name="other"),
-    )
+    assert [(w.label, w.percent, w.resets_in, w.name) for w in row.windows] == [
+        ("5h", 62, "4d", "Cursor"),
+        ("week", 18, "4d", "other"),
+    ]
     assert row.borrowed == "Cursor API"
 
 
@@ -1183,12 +1184,14 @@ def test_a_cycle_of_another_length_is_paced_over_that_length() -> None:
     assert [w.expected_percent for w in row.windows] == [32, 32]
 
 
-def test_a_month_without_its_start_has_no_pace() -> None:
-    """No start, no length: the label `month` names no duration, and none is guessed."""
+def test_a_pooled_month_without_its_start_is_paced_over_its_calendar_month() -> None:
+    """The label `month` and the reset name the length (superseding DEC-117's "none is guessed"),
+    so every pool carries the same share as a month that states the same start."""
     resets = datetime.now(UTC) + timedelta(days=10)
     (row,) = agent_rows((_account("cursor-agent", _cursor_month(resets)),))
 
-    assert [(w.expected_percent, w.pace_delta) for w in row.windows] == [(None, None)] * 2
+    assert [w.expected_percent for w in row.windows] == [row.windows[0].expected_percent] * 2
+    assert 60 <= row.windows[0].expected_percent <= 70, "18 to 21 days of 28 to 31 are gone"
 
 
 def test_a_stale_cycle_has_no_pace() -> None:
@@ -1481,6 +1484,56 @@ def test_pace_delta_is_percent_minus_expected() -> None:
     assert behind.pace_delta == 7 - 14 == -7
     assert ahead.expected_percent == 57
     assert ahead.pace_delta == 71 - 57 == 14
+
+
+def _month_read_at(
+    monkeypatch: pytest.MonkeyPatch, now: datetime, resets: datetime, **stated
+) -> LimitWindow:
+    """A `month` at 71%, read and drawn at `now`."""
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(session_views, "datetime", _Clock)
+    observed = stated.pop("observed", now)
+    window = UsageWindow("month", 71.0, resets_at=resets, **stated)
+    (row,) = agent_rows((_account("claude", window, observed=observed),))
+    return row.windows[0]
+
+
+@pytest.mark.parametrize(
+    ("now", "resets", "expected"),
+    [
+        # 16.5 of the 31 days from 31 December.
+        (datetime(2027, 1, 16, 12, tzinfo=UTC), datetime(2027, 1, 31, tzinfo=UTC), 53),
+        # February has no 31st, so the month began on the 28th: 1 of 31 days.
+        (datetime(2027, 3, 1, tzinfo=UTC), datetime(2027, 3, 31, tzinfo=UTC), 3),
+        # The month before January is the December of another year.
+        (datetime(2027, 1, 1, 9, 15, tzinfo=UTC), datetime(2027, 1, 7, 9, 15, tzinfo=UTC), 81),
+    ],
+)
+def test_a_month_with_no_start_is_paced_over_the_calendar_month_before_its_reset(
+    monkeypatch: pytest.MonkeyPatch, now: datetime, resets: datetime, expected: int
+) -> None:
+    window = _month_read_at(monkeypatch, now, resets)
+
+    assert (window.expected_percent, window.pace_delta) == (expected, 71 - expected)
+
+
+def test_a_month_that_states_its_start_keeps_its_own_span(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, resets = datetime(2027, 1, 16, 12, tzinfo=UTC), datetime(2027, 1, 31, tzinfo=UTC)
+    window = _month_read_at(monkeypatch, now, resets, starts_at=resets - timedelta(days=29))
+
+    assert window.expected_percent == 50
+
+
+def test_a_stale_month_has_no_pace(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, resets = datetime(2027, 1, 16, 12, tzinfo=UTC), datetime(2027, 1, 31, tzinfo=UTC)
+    window = _month_read_at(monkeypatch, now, resets, observed=now - timedelta(hours=8))
+
+    assert (window.expected_percent, window.pace_delta) == (None, None)
 
 
 def test_pace_expected_is_clamped_to_0_100() -> None:

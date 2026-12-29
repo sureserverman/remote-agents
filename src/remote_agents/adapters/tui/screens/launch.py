@@ -67,8 +67,7 @@ from remote_agents.application.project_catalog import (
     search_catalogue,
 )
 from remote_agents.application.relative_time import age
-from remote_agents.domain.models import ProfileId, ProjectId
-from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.domain.models import ProjectId
 
 #: What the status line says about each order, on the positions that describe the list in
 #: their status (the dashboard puts the sessions' counts there instead). The sentence names the
@@ -97,10 +96,6 @@ PROJECTS_PLACEHOLDER = "filter projects"
 #: 120ms is under the ~200ms at which a pause starts to read as lag, and above a fast typist's
 #: inter-key interval, so an ordinary word searches once.
 _FILTER_DEBOUNCE = 0.12
-
-
-#: A permissions row's key, before the id of the agent it is for.
-_PERMISSIONS = "permissions:"
 
 
 class ProjectsScreen(ChoiceScreen):
@@ -489,6 +484,9 @@ class ProfilesScreen(ChoiceScreen):
       second selection once a launch has succeeded. Neither covers a launch that *failed* —
       `_busy` is cleared before the FAILED return and `_leaving` is never set — so `choose`
       refuses any selection arriving while the cursor rests on nothing.
+
+    **It offers no permission choice**, and the bot's agent list does: the owner chose "Settings
+    default only" for the console (2026-12-29). A launch takes the default stored for its agent.
     """
 
     #: The curated profile list is the host's own configuration; a host offering none could
@@ -530,13 +528,6 @@ class ProfilesScreen(ChoiceScreen):
 
     async def populate(self) -> None:
         self.hide_entry()
-        self._permission_defaults: dict[ProfileId, PermissionPreset] = {}
-        settings = self.services.backend.permission_presets
-        for profile_id in settings.profiles if settings is not None else ():
-            try:
-                self._permission_defaults[profile_id] = await settings.read(profile_id)
-            except Exception as error:
-                self.announce(f"{settings.title(profile_id)} could not be read: {error}")
         self.render_profiles()
 
     async def on_reveal(self) -> None:
@@ -573,18 +564,6 @@ class ProfilesScreen(ChoiceScreen):
             )
             for profile in self.services.profiles
         )
-        settings = self.services.backend.permission_presets
-        if settings is not None:
-            for profile in self.services.profiles:
-                agent = ProfileId(profile.profile_id)
-                if profile.available and agent in settings.profiles:
-                    shown = self._picked(agent) or self._permission_defaults.get(agent)
-                    entries += (
-                        (
-                            f"{_PERMISSIONS}{agent}",
-                            f"{settings.title(agent)} · {settings.value_label(agent, shown)}",
-                        ),
-                    )
         if self.services.backend.schedules is not None and self.tui.selection.project is not None:
             # Beside launching, not instead of it: the same agents, started later (DEC-114).
             entries += (("schedule", "Schedule a session"),)
@@ -593,10 +572,6 @@ class ProfilesScreen(ChoiceScreen):
             highlight=len(entries) if resting else None,
             trailing=((_BACK, "Back"),),
         )
-
-    def _picked(self, profile_id: ProfileId) -> PermissionPreset | None:
-        """The preset picked for this agent for this launch, or None for its default."""
-        return self.tui.selection.permissions.get(profile_id)
 
     def _resting_on_nothing(self) -> bool:
         """Whether the list is drawn with no row under the cursor.
@@ -642,37 +617,6 @@ class ProfilesScreen(ChoiceScreen):
             # in flight", and after a failed launch none is. The true statement is about the
             # cursor, so that is what is checked.
             return
-        if key.startswith(_PERMISSIONS):
-            from remote_agents.adapters.tui.screens.permissions import PermissionsScreen
-
-            agent = ProfileId(key.removeprefix(_PERMISSIONS))
-            settings = self.services.backend.permission_presets
-            if settings is None or agent not in settings.profiles:
-                self.announce("Launch permissions are unavailable.")
-                return
-            try:
-                current = self._picked(agent) or await settings.read(agent)
-            except Exception as error:
-                self.announce(f"Launch permissions could not be read: {error}")
-                return
-
-            async def save(value: PermissionPreset | None) -> None:
-                picks = {k: v for k, v in self.tui.selection.permissions.items() if k != agent}
-                if value is not None:
-                    picks[agent] = value
-                self.tui.selection = replace(self.tui.selection, permissions=picks)
-
-            await self.advance_to(
-                PermissionsScreen(
-                    current,
-                    save,
-                    allow_inherit=True,
-                    choices=settings.choices(agent),
-                    title=settings.title(agent),
-                    lacks=settings.lacks(agent),
-                )
-            )
-            return
         if key == "schedule":
             from remote_agents.adapters.tui.screens.schedule import ScheduleScreen
 
@@ -684,12 +628,7 @@ class ProfilesScreen(ChoiceScreen):
             reason = profile.blocked_reason if profile is not None else "unknown profile"
             self.announce(f"That agent cannot be launched here: {reason}", severity="warning")
             return
-        agent = ProfileId(profile.profile_id)
-        self.tui.selection = replace(
-            self.tui.selection,
-            profile=profile,
-            shown_permission=self._picked(agent) or self._permission_defaults.get(agent),
-        )
+        self.tui.selection = replace(self.tui.selection, profile=profile)
         project = self.tui.selection.project
         if project is not None and await self.services.backend.sessions.worktree_offered(
             ProjectId(project.opaque_id)

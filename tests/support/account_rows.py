@@ -53,7 +53,7 @@ def agent_rows(
     return limit_rows(map(agent_account, readings), agent_accounts(wanted, names, switches))
 
 
-_GO_MONTH = LimitWindow("month", 71, "12d")
+_GO_MONTH = LimitWindow("month", 71, "12d", 61, 10)
 
 #: Five accounts on the fixed grid, one with a third window nearer its limit, and two whose cells
 #: are named, the last a count and dollars, as `limit_rows` orders them (DEC-200).

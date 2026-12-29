@@ -1045,7 +1045,7 @@ async def test_every_screen_answers_every_f_key_or_refuses_it_with_a_sentence() 
 
 
 def test_every_entry_carries_a_one_word_short_label() -> None:
-    """The compact bar prints `1help 2setup …`, so a short with a space would split a cell."""
+    """The compact bar prints `F1help F2setup …`, so a short with a space would split a cell."""
     for entry in FUNCTION_KEYS:
         assert entry.short, f"{entry.key} has no short label"
         assert " " not in entry.short, f"{entry.key}: {entry.short!r} is not one word"

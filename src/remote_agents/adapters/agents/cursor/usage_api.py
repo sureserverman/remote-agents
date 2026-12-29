@@ -288,7 +288,7 @@ class CursorUsageApiReader:
             )
         # The cycle's start makes the month pace-able over its own length (DEC-117). A start is
         # kept only before a readable end: one without an end measures nothing, and one at or
-        # after it is not a cycle. Either way the window still draws, just without pace.
+        # after it is not a cycle. The window still draws, paced by its label where it has an end.
         start = _epoch_millis(document.get("billingCycleStart"))
         if start is None or window.resets_at is None or start >= window.resets_at:
             start = None
