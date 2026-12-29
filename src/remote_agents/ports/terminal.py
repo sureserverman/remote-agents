@@ -256,6 +256,9 @@ class PromptReason(StrEnum):
     """Another sender was typing into this pane and did not finish in time."""
     TMUX_ERROR = "tmux_error"
     """tmux failed partway through; whether anything landed is unknown."""
+    MODE_CHANGING = "mode_changing"
+    """The pane's permission mode is being changed, and the way there can pass a mode that asks
+    nothing (`ports.mode_changes`). Ends with the change, not with a turn."""
 
 
 #: How much of a screen a reader keeps (R12): its last rows, and at most this many characters.

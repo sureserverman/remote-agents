@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
+from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
     ProfileUsageReaders,
     ask_answers,
@@ -799,6 +800,7 @@ def compose_backend(
                 activity_directory=paths.activity_directory,
                 pane=runtime.terminal,
                 present_conversation=present_conversation,
+                mode_changes=FileModeChanges(paths.mode_change_directory),
                 servers=server_map,
             )
         )

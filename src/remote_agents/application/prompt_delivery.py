@@ -16,8 +16,9 @@ from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptRe
 class DeliveryVerdict(StrEnum):
     SENT = "sent"
     WAIT = "wait"
-    """Nothing was typed, and a later try may land: busy, another sender at the keys, or tmux
-    failing before the paste (a partway failure is UNCONFIRMED)."""
+    """Nothing was typed, and a later try may land: busy, another sender at the keys, a
+    permission change under way, or tmux failing before the paste (a partway failure is
+    UNCONFIRMED)."""
     NOT_RUNNING = "not_running"
     DIALOG = "dialog"
     """A dialog is up, or a command menu would run something other than what was typed."""
@@ -38,6 +39,7 @@ _WAITS = frozenset(
         PromptReason.BUSY_ON_SCREEN,
         PromptReason.KEYS_BUSY,
         PromptReason.TMUX_ERROR,
+        PromptReason.MODE_CHANGING,
     }
 )
 _DIALOGS = frozenset({PromptReason.DIALOG, PromptReason.MENU})

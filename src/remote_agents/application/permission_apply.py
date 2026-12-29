@@ -49,6 +49,7 @@ from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, Ses
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverKind
 from remote_agents.ports.live_permissions import LivePermissions
+from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.model_default import (
     ModelDefaultOutcome,
     SessionModelDefaultApplier,
@@ -378,6 +379,8 @@ class PermissionApplyPass:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
         session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
+        mode_changes: ModeChanges | None = None,
+        mode_change_over: Callable[[SessionId], None] | None = None,
     ) -> None:
         """`appliers` maps each profile that takes a preset after launch to its port.
 
@@ -390,6 +393,8 @@ class PermissionApplyPass:
         session on a `told after launch` agent gets it once, after it is bound, by this pass.
         `session_model_appliers` are the providers whose default is applied by session id over
         their own server (OpenCode); thread-addressed providers apply it with `apply_model`.
+        `mode_changes` are the holds a change made of keys takes; this pass ends one when the
+        final mode is recorded, and then calls `mode_change_over`: a message may have waited.
         """
         self._bindings = bindings
         self._sessions = sessions
@@ -428,6 +433,8 @@ class PermissionApplyPass:
         self._model_defaults = model_defaults
         self._session_model_appliers = dict(session_model_appliers or {})
         self._model_attempts: dict[str, _Attempt] = {}
+        self._mode_changes = mode_changes
+        self._mode_change_over = mode_change_over
 
     @property
     def tracked(self) -> frozenset[str]:
@@ -879,6 +886,7 @@ class PermissionApplyPass:
                 self._live_standing.pop(key, None)
                 if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
                     return ApplyStep.WAITING
+                self._end_mode_change(record.session_id)
                 if resolved is not None and model_applier is not None:
                     return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
@@ -892,6 +900,13 @@ class PermissionApplyPass:
             ):
                 return ApplyStep.WAITING
             return ApplyStep.FAILED
+
+    def _end_mode_change(self, session_id: SessionId) -> None:
+        """Let go of a session whose final mode is recorded, and say so for what waited."""
+        if self._mode_changes is None or not self._mode_changes.held(session_id):
+            return
+        if self._mode_changes.end(session_id) and self._mode_change_over is not None:
+            self._mode_change_over(session_id)
 
     @staticmethod
     async def _identity(applier: ThreadPermissions) -> str | None:

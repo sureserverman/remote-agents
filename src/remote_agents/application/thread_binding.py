@@ -270,7 +270,11 @@ class ThreadBinder:
             await asyncio.to_thread(self._bindings.release, key, retry=attempt.retry)
         except Exception:
             _LOG.exception("could not record that %s typed nothing", session_id)
-        if delivery.reason in (PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN):
+        if delivery.reason in (
+            PromptReason.BUSY,
+            PromptReason.BUSY_ON_SCREEN,
+            PromptReason.MODE_CHANGING,
+        ):
             # A turn the owner started can run for an hour and says nothing against the pane.
             # The thread is the same when it ends, so the patience starts again then.
             attempt.started_at = self._now()

@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from held_modes import HeldModes
 
 from remote_agents.adapters.agents.opencode import descriptor
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
@@ -178,6 +179,7 @@ def _context(servers=None):
         activity_directory=Path("/nonexistent/opencode-live-permissions-activity"),
         pane=None,
         present_conversation=None,
+        mode_changes=HeldModes(),
         servers={} if servers is None else {OPENCODE: servers},
     )
 

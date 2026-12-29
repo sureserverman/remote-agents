@@ -16,8 +16,8 @@ Measured on Claude Code 2.1.358 (`docs/acceptance-claude-mode-steps.md`, screens
 
 The stepper reads the mode before the first press and after each press, presses one key through
 `AskPane.press_when` only on an idle pane whose mode line it just read, passes modes that edit
-without asking, and never ends on one. An unknown mode label is stepped back to the starting
-mode and reported as a failure.
+without asking, and never ends on one. An unknown mode label is stepped on from,
+to the stricter of the two modes of the change, and reported as a failure.
 """
 
 from __future__ import annotations
@@ -31,13 +31,14 @@ from typing import Protocol
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.live_permissions import LivePermissionOutcome, LivePermissionsContext
+from remote_agents.ports.mode_changes import ModeChange, ModeChanges
 
 LIVE_CHOICES = (PermissionPreset.ASK, PermissionPreset.APPROVE_FOR_ME)
 #: How long to let the mode line redraw after one Shift+Tab before reading it again.
 STEP_SETTLE_SECONDS = 0.4
 #: One full cycle is at most five modes; one more press detects a cycle that does not hold.
 MAX_PRESSES = 6
-#: Bound on stepping back to the starting mode after an unknown label.
+#: Bound on stepping back after an unknown label.
 MAX_RESTORE_PRESSES = 6
 
 
@@ -56,6 +57,12 @@ _TARGET = {
     PermissionPreset.ASK: ClaudeMode.MANUAL,
     PermissionPreset.APPROVE_FOR_ME: ClaudeMode.AUTO,
 }
+_PRESET = {
+    ClaudeMode.MANUAL: PermissionPreset.ASK,
+    ClaudeMode.AUTO: PermissionPreset.APPROVE_FOR_ME,
+    ClaudeMode.BYPASS: PermissionPreset.FULL_ACCESS,
+}
+"""The choice each mode is; the other modes are no choice of this service."""
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 #: The mode line is the last drawn line: `⏸ manual mode on · ...` or
@@ -215,11 +222,10 @@ def _allowed(expected: str) -> Callable[[str], bool]:
 async def _restore(
     pane: ModePane,
     session_id: SessionId,
-    start: ClaudeMode,
-    current_label: str,
+    back: ClaudeMode,
     sleep: Callable[[float], Awaitable[None]],
 ) -> bool:
-    """Step Shift+Tab until the starting mode line is drawn again."""
+    """Step Shift+Tab until the mode line of `back` is drawn."""
     for _ in range(MAX_RESTORE_PRESSES):
         screen = await pane.screen(session_id)
         if screen is None:
@@ -227,7 +233,7 @@ async def _restore(
         label, _line = _mode_line(screen)
         if label is None:
             return False
-        if _MODE_BY_LABEL.get(label) is start:
+        if _MODE_BY_LABEL.get(label) is back:
             return True
         expected = label
         if not await pane.press_when(session_id, "BTab", _allowed(expected)):
@@ -239,7 +245,7 @@ async def _restore(
         label, _line = _mode_line(screen)
         if label is None:
             return False
-        if _MODE_BY_LABEL.get(label) is start:
+        if _MODE_BY_LABEL.get(label) is back:
             return True
     return False
 
@@ -249,9 +255,14 @@ async def step_to_mode(
     session_id: SessionId,
     preset: PermissionPreset,
     *,
+    changes: ModeChanges,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> LivePermissionOutcome:
-    """Change `session_id`'s Claude mode to `preset` by guarded Shift+Tab steps."""
+    """Change `session_id`'s Claude mode to `preset` by guarded Shift+Tab steps.
+
+    The session is held in `changes` from before the first key, and whoever records the final
+    mode lets it go. Only a change that pressed nothing lets go of its own hold here."""
+    held_before = changes.held(session_id)
     preset = PermissionPreset(preset)
     target = _TARGET.get(preset)
     if target is None:
@@ -302,7 +313,11 @@ async def step_to_mode(
                 return refused(refusal, here)
         if here is None:
             if pressed:
-                restored = await _restore(pane, session_id, start, label, sleep)
+                standing = changes.read(session_id) or ModeChange(None, preset)
+                back = _TARGET[standing.back]
+                restored = await _restore(pane, session_id, back, sleep)
+                if restored and back is target:
+                    return LivePermissionOutcome.done()
                 reason = f"the mode line showed a mode this service does not know: {label}"
                 if not restored:
                     reason += "; it could not be stepped back"
@@ -320,7 +335,11 @@ async def step_to_mode(
             return refused(f"the mode did not reach {target.value}", here, retryable_flag=False)
         if pressed >= MAX_PRESSES:
             return refused("the mode did not settle", here, retryable_flag=False)
+        if not pressed and not changes.begin(session_id, ModeChange(_PRESET.get(here), preset)):
+            return refused("the change could not be recorded, so no key was pressed", here)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
+            if not pressed and not held_before:
+                changes.end(session_id)
             return refused("the pane changed before the key could be sent", here)
         last_from = here
         pressed += 1
@@ -365,4 +384,10 @@ class ClaudeLivePermissions:
             return LivePermissionOutcome.refused(
                 "that choice is not a live Claude choice", retryable=False
             )
-        return await step_to_mode(pane, session_id, preset, sleep=self._sleep)
+        return await step_to_mode(
+            pane,
+            session_id,
+            preset,
+            changes=self._context.mode_changes,
+            sleep=self._sleep,
+        )

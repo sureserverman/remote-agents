@@ -25,6 +25,7 @@ from remote_agents import __version__
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.hook_identity import thread_created_at
+from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
@@ -185,6 +186,7 @@ from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
 from remote_agents.ports.limit_stop_outcomes import LimitStopOutcomes
 from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
+from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.model_default import SessionModelDefaultApplier
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
@@ -1332,6 +1334,8 @@ def build_permission_apply_pass(
     live_appliers: Mapping[str, LivePermissions] | None = None,
     model_defaults: Callable[[ProfileId], Awaitable[ModelDefault | None]] | None = None,
     session_model_appliers: Mapping[str, SessionModelDefaultApplier] | None = None,
+    mode_changes: ModeChanges | None = None,
+    mode_change_over: Callable[[SessionId], None] | None = None,
 ) -> PermissionApplyPass:
     """The permission pass `serve` runs beside the binder, and only `serve` (DEC-115)."""
     bindings = FileThreadBindings(activity_directory)
@@ -1361,6 +1365,8 @@ def build_permission_apply_pass(
         resolve_conversation=build_conversation_resolution(store, activity_directory),
         model_defaults=model_defaults,
         session_model_appliers=session_model_appliers,
+        mode_changes=mode_changes,
+        mode_change_over=mode_change_over,
     )
 
 
@@ -2327,6 +2333,12 @@ def compose_service(
         for profile_id, control in control_map.items()
         if hasattr(control, "set_model_default")
     }
+    relay_rechecks: dict[str, float] = {}
+
+    def mode_change_over(session_id: SessionId) -> None:
+        # A message that waited for the change goes out on the relay's next fast check.
+        relay_rechecks[str(session_id)] = time.monotonic()
+
     permission_apply = build_permission_apply_pass(
         connection=connection,
         store=store,
@@ -2346,6 +2358,8 @@ def compose_service(
         ),
         model_defaults=stored_model_default,
         session_model_appliers=session_model_appliers,
+        mode_changes=FileModeChanges(paths.mode_change_directory),
+        mode_change_over=mode_change_over,
     )
     # The fire pass (DEC-114): launches through the one session use case, types through the
     # terminal's guarded send, and tells the owner through the channels. Wired only where the
@@ -2491,6 +2505,7 @@ def compose_service(
             resolve=lambda profile: channels.notice(ScreenCheckResolved(profile)),
         ),
         permission_apply=permission_apply,
+        relay_rechecks=relay_rechecks,
         rollover_pass=(
             None
             if backend.sessions is None

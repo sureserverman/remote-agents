@@ -9,6 +9,8 @@ The owner's rulings, in order:
   a composer holding text, a screen not recognised, or another sender holding the keys can sit
   on an idle agent indefinitely, and a message queued behind one would fire hours later, out of
   context, on whatever turn next finished. Those are refused with their reason.
+- **Queued too while the pane's permission mode is being changed**, for every agent that has one:
+  the end of that change delivers it, so no "finished" event is needed.
 - **An agent with no "finished" event this project drains refuses rather than queues**, because
   nothing would ever deliver the message. Which agents those are is the composition's to say
   (`queues_for`), read off what each provider installs -- never a provider's name here.
@@ -45,9 +47,11 @@ WAITABLE: frozenset[PromptReason] = frozenset(
         PromptReason.BUSY,
         PromptReason.BUSY_ON_SCREEN,
         PromptReason.DIALOG,
+        PromptReason.MODE_CHANGING,
     }
 )
-"""The refusals a later "finished" event resolves -- the only ones worth queueing for."""
+"""The refusals a later event resolves -- the only ones worth queueing for: "finished", or for
+`MODE_CHANGING` the end of the change, which the service tries the waiting message on."""
 
 
 class PromptRelay:
@@ -81,7 +85,9 @@ class PromptRelay:
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
         delivery = await self._send(session_id, text)
         if delivery.outcome is PromptOutcome.REFUSED:
-            if delivery.reason in WAITABLE and self._will_finish(session_id, record.profile_id):
+            if delivery.reason is PromptReason.MODE_CHANGING or (
+                delivery.reason in WAITABLE and self._will_finish(session_id, record.profile_id)
+            ):
                 replaced = self._queue.queue(str(session_id), text)
                 return RelayResult(RelayOutcome.QUEUED, delivery.reason, replaced=replaced)
             return RelayResult(RelayOutcome.REFUSED, delivery.reason)

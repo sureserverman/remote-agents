@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from remote_agents.adapters.agents.executables import resolve_profile_executable
+from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
     connected_resumes,
     launch_permissions,
@@ -274,6 +275,8 @@ def _local_runtime(
         # The agent's own word that it came up (DEC-135), read beside the screen's.
         started_marks=FileStartedMarks(paths.activity_directory),
         conversation_marks=FileConversationMarks(paths.activity_directory),
+        # Nothing is typed into a pane whose permission mode is being changed (DEC-204).
+        mode_changes=FileModeChanges(paths.mode_change_directory),
         # Where each pane starts: the session's worktree when it has one (BL-116).
         folder_for=folder_for,
         generation_of=generation_of,
