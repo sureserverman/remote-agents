@@ -19,8 +19,12 @@ from remote_agents.adapters.agents.thread_binding import (
     bound_session,
     consume_nonce,
     mint_nonce,
+    pending_state,
     prune,
+    request_binding,
+    thread_of,
 )
+from remote_agents.ports.thread_binding import PendingBinding
 
 _SESSION = "a" * 32
 _OTHER = "b" * 32
@@ -164,12 +168,40 @@ def test_a_nonce_replaced_before_the_claim_is_given_back(
     assert consume_nonce(spool, _SESSION, fresh[0], _THREAD) is None
 
 
-def test_a_new_launchs_nonce_ends_the_sessions_earlier_binding_before_it_binds(
-    spool: Path,
-) -> None:
+def test_a_new_launch_ends_the_sessions_earlier_binding_before_it_binds(spool: Path) -> None:
     assert consume_nonce(spool, _SESSION, mint_nonce(spool, _SESSION), _THREAD) is None
-    mint_nonce(spool, _SESSION)
+    request_binding(spool, _SESSION)
     assert bound_session(spool, _THREAD) is None
+
+
+def test_asking_again_keeps_the_old_thread_until_the_new_one_is_published(spool: Path) -> None:
+    """The pane is asked which conversation it shows; until it answers, the last proof stands."""
+    assert consume_nonce(spool, _SESSION, mint_nonce(spool, _SESSION), _THREAD) is None
+    nonce = mint_nonce(spool, _SESSION)
+    assert bound_session(spool, _THREAD) == _SESSION
+    assert consume_nonce(spool, _SESSION, nonce, _SECOND_THREAD) is None
+    assert bound_session(spool, _THREAD) is None
+    assert thread_of(spool, _SESSION) == _SECOND_THREAD
+
+
+def test_an_answer_from_the_thread_already_bound_says_it_is_still_this_one(spool: Path) -> None:
+    assert consume_nonce(spool, _SESSION, mint_nonce(spool, _SESSION), _THREAD) is None
+    nonce = mint_nonce(spool, _SESSION)
+    assert consume_nonce(spool, _SESSION, nonce, _THREAD) is None
+    assert thread_of(spool, _SESSION) == _THREAD
+    assert pending_state(spool, _SESSION) is PendingBinding.NONE
+    # Spent like any other: the line can be read off the pane.
+    assert consume_nonce(spool, _SESSION, nonce, _SECOND_THREAD) is not None
+
+
+def test_an_answer_from_another_sessions_thread_moves_neither_binding(spool: Path) -> None:
+    third = "01a193e9-8545-78d2-b7c5-4750a9514be8"
+    assert consume_nonce(spool, _SESSION, mint_nonce(spool, _SESSION), _THREAD) is None
+    assert consume_nonce(spool, _OTHER, mint_nonce(spool, _OTHER), third) is None
+    nonce = mint_nonce(spool, _OTHER)
+    assert consume_nonce(spool, _OTHER, nonce, _THREAD) == "this thread is already bound"
+    assert thread_of(spool, _SESSION) == _THREAD
+    assert thread_of(spool, _OTHER) == third
 
 
 def test_a_binding_directory_that_cannot_be_read_is_untrusted(spool: Path) -> None:

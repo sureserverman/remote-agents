@@ -122,6 +122,20 @@ def test_a_second_thread_replaying_a_used_nonce_leaves_the_first_binding(
     assert _named(spool, capsys) == (0, f"{session}\n")
 
 
+def test_the_same_pane_answers_again_from_its_new_conversation(
+    spool: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _bound_session(spool)
+    assert _bind(spool, session, mint_nonce(spool, session)) == 0
+    assert capsys.readouterr() == ("", ""), "still this conversation, and nothing to say"
+    assert _named(spool, capsys) == (0, f"{session}\n")
+    monkeypatch.setenv("CODEX_THREAD_ID", _SECOND_THREAD)
+    assert _bind(spool, session, mint_nonce(spool, session)) == 0
+    assert _named(spool, capsys) == (0, f"{session}\n")
+    monkeypatch.setenv("CODEX_THREAD_ID", _THREAD)
+    assert _named(spool, capsys) == (3, ""), "the conversation the pane left"
+
+
 def test_a_shell_with_no_thread_cannot_bind(
     spool: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

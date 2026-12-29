@@ -127,6 +127,15 @@ def _claimed_record(pending: Path, session: str) -> str | None:
     return recorded
 
 
+def _claim_mark(thread: str) -> str:
+    """The end of a claim's name: it says which thread the claim was about to publish.
+
+    The session keeps its earlier thread until then, so a published file alone would not say
+    whether a crashed shell got as far as its own.
+    """
+    return hashlib.sha256(thread.encode()).hexdigest()[:16]
+
+
 def _claim_was_published(activity_directory: Path, session: str) -> bool:
     threads = _directory(activity_directory, _THREADS, create=False)
     if threads is None:
@@ -142,7 +151,11 @@ def _claim_was_published(activity_directory: Path, session: str) -> bool:
                 matches.append(entry.name)
     if len(matches) > 1:
         raise UntrustedBinding("more than one published thread names this session")
-    return bool(matches)
+    claims = threads.parent / _PENDING
+    return any(
+        (claims / f"{_CLAIMED_PREFIX}{session}-{_claim_mark(thread)}").exists()
+        for thread in matches
+    )
 
 
 def _retire_claims(pending: Path, session: str) -> None:
@@ -159,7 +172,18 @@ def request_binding(activity_directory: Path, session_id: str) -> None:
     is installed never gets a line it did not expect. A launch in any process can ask; only the
     service types.
     """
-    _record_pending(activity_directory, session_id, _WANTED)
+    if safe_session_id(session_id) is None:
+        raise ValueError("not a session id")
+    pending = _directory(activity_directory, _PENDING, create=True)
+    if pending is None:
+        raise UntrustedBinding("cannot make the binding directory")
+    with _transaction(pending):
+        _claimed_record(pending, session_id)
+        # A new launch's conversation is not the old one, even before it binds.
+        threads = _directory(activity_directory, _THREADS, create=False)
+        if threads is not None:
+            _forget_threads_of(threads, session_id)
+        _record_pending(activity_directory, session_id, _WANTED)
 
 
 def release_nonce(activity_directory: Path, session_id: str, *, retry: bool = False) -> None:
@@ -225,6 +249,9 @@ def thread_of(activity_directory: Path, session_id: str) -> str | None:
 def mint_nonce(activity_directory: Path, session_id: str, *, retry: bool = False) -> str:
     """A fresh nonce for `session_id`, replacing any earlier one. Only its hash is kept.
 
+    The thread bound so far stays bound until the answer is published: asking is not evidence
+    that the pane moved.
+
     Hexadecimal, never URL-safe base64: that alphabet can begin with `-`, which reads as a flag
     on the command line the nonce is typed into.
     """
@@ -238,8 +265,6 @@ def mint_nonce(activity_directory: Path, session_id: str, *, retry: bool = False
         raise UntrustedBinding("cannot make the binding directory")
     with _transaction(pending):
         _claimed_record(pending, session_id)
-        # A new launch's conversation is not the old one, even before it binds.
-        _forget_threads_of(threads, session_id)
         nonce = secrets.token_hex(32)
         temporary = _written(pending, (_RETRY_MARK if retry else "") + _hash(nonce))
         try:
@@ -259,6 +284,7 @@ def consume_nonce(
     The pending file is claimed by rename before the thread is written, so of two shells holding
     one nonce exactly one proceeds. A wrong nonce spends nothing. The claim remains until
     publication: a crashed shell leaves the attempt's original retry state for the service.
+    From the thread already bound, the answer is that the pane still shows this conversation.
     """
     session = safe_session_id(session_id)
     thread = safe_session_id(thread_id)
@@ -283,9 +309,9 @@ def consume_nonce(
             if threads is None:
                 return "the binding directory cannot be trusted"
             # Before the claim, so a refused bind leaves the session's nonce for its own thread.
-            if _read_private(threads / thread) is not None:
+            if _read_private(threads / thread) not in (None, session):
                 return "this thread is already bound"
-            claimed = pending / f"{_CLAIMED_PREFIX}{session}-{secrets.token_hex(8)}"
+            claimed = pending / f"{_CLAIMED_PREFIX}{session}-{_claim_mark(thread)}"
             try:
                 os.rename(pending / session, claimed)
             except FileNotFoundError:
@@ -295,9 +321,8 @@ def consume_nonce(
             if not _holds(_read_private(claimed) or "", nonce):
                 _give_back(claimed, pending / session)
                 return "the nonce does not match"
-            why = _link_new(threads, thread, session)
+            why = _publish(threads, thread, session)
             if why is None:
-                _forget_threads_of(threads, session, keep=thread)
                 _unlink(claimed)
             return why
     except (OSError, UntrustedBinding):
@@ -484,6 +509,25 @@ def _written(directory: Path, content: str) -> Path:
     return Path(temporary)
 
 
+def _publish(threads: Path, thread: str, session: str) -> str | None:
+    """Make `thread` the session's one bound thread, in a single step when it had another.
+
+    The file is moved, not written beside the old one, so a crash leaves one binding: never two,
+    and never none. Called under the transaction, with `thread` free or this session's.
+    """
+    earlier = [name for name in _threads_of(threads, session) if name != thread]
+    if _read_private(threads / thread) == session:
+        for name in earlier:
+            _unlink(threads / name)
+        return None
+    if earlier:
+        for name in earlier[1:]:
+            _unlink(threads / name)
+        os.replace(threads / earlier[0], threads / thread)
+        return None
+    return _link_new(threads, thread, session)
+
+
 def _link_new(threads: Path, thread: str, session: str) -> str | None:
     """Publish the whole file under the thread's name, or refuse if the name is taken."""
     temporary = _written(threads, session)
@@ -505,17 +549,25 @@ def _give_back(claimed: Path, pending: Path) -> None:
     _unlink(claimed)
 
 
-def _forget_threads_of(threads: Path, session: str, keep: str | None = None) -> None:
-    """A session has one bound thread: its newest. An earlier launch's must stop naming it."""
+def _threads_of(threads: Path, session: str) -> list[str]:
+    """The threads whose files name `session`; one that cannot be trusted names nobody."""
+    named = []
     with os.scandir(threads) as entries:
-        for entry in list(entries):
-            if entry.name == keep or entry.name.startswith(_WORK_PREFIX):
+        for entry in entries:
+            if entry.name.startswith(_WORK_PREFIX):
                 continue
             try:
                 if _read_private(Path(entry.path)) == session:
-                    _unlink(Path(entry.path))
+                    named.append(entry.name)
             except (OSError, UntrustedBinding):
                 continue
+    return named
+
+
+def _forget_threads_of(threads: Path, session: str) -> None:
+    """An earlier launch's threads must stop naming this session."""
+    for name in _threads_of(threads, session):
+        _unlink(threads / name)
 
 
 def _unlink(path: Path) -> None:
