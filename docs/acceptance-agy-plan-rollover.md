@@ -79,7 +79,7 @@ with the successor's managed session id, and the run resumes to `phase: task`,
 disposition `working`. Under Ask the adoption needs someone (or the service) to approve
 its command cards; the typed text itself starts it in both modes.
 
-## 4. The service's live plan rollover (Task 3.2)
+## 3. The service's live plan rollover (Task 3.2)
 
 Result (live): not run
 Quota after the live run: `agy usage --json` in the owner's HOME and login, 2026-12-29

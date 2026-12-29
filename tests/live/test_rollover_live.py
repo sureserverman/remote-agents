@@ -101,13 +101,15 @@ the old session stops by Grok's own keys (backlog-sweep Sub-plan 3 Task 3.4, mas
 
 **The Pi case** (`-k pi`) launches `pi` through a wrapper that runs it in a throwaway HOME and
 agent folder (`PI_CODING_AGENT_DIR`), where the checkout's Pi package (6.0.0 or later) is
-installed with `pi install` and the activity extension reports through the throwaway spool. The
-only credential is the owner's static `opencode-go` API-key entry copied into a mode-600
-`auth.json` (never a refreshable login; the owner's file is compared after) and removed in
-cleanup, and the default model is `deepseek-v4.1-flash` (backlog-sweep Sub-plan 7 Task 1.1,
-master OD-32). The real predecessor runs the fixture plan to its Stage 1 gate, the service
-starts a real successor and types `/skill:executing-plans --adopt-handoff <id>`, the successor
-adopts, and the predecessor stops by Pi's own keys.
+installed with `pi install` and the activity extension reports through the throwaway spool. It
+runs confined as the OpenCode and Grok cases are, with the host read-only and only its private
+scratch root writable. The only credential is the owner's static `opencode-go` API-key entry
+copied into a mode-600 `auth.json` (never a refreshable login; the owner's file is compared
+after) and removed in cleanup, and the default model is `deepseek-v4.1-flash` (backlog-sweep
+Sub-plan 7 Task 1.1, master OD-32). The real predecessor runs the fixture plan to its Stage 1
+gate, the service starts a real successor and types
+`/skill:executing-plans --adopt-handoff <id>`, the successor adopts, and the predecessor stops
+by Pi's own keys.
 
 **The binding cases** (`-k "each_preset or mangled"`) spend no model turn. They launch through the
 service under each permission preset, with the whole operator home under `~/.cache`, because the
@@ -1059,9 +1061,10 @@ async def test_grok_rollover_live(
                         shutil.rmtree(made, ignore_errors=True)
 
 
-#: Pi's planning package release that writes and adopts handoff envelopes (backlog-sweep
-#: Sub-plan 7 Preflight).
+#: Pi's planning package release that writes and adopts handoff envelopes and the Pi CLI tested
+#: for the lockstep (backlog-sweep Sub-plan 7).
 _PI_PLANNING_AT_LEAST = (6, 0, 0)
+_PI_CLI_AT_LEAST = (1, 11, 0)
 _PI_MODEL_PROVIDER = "opencode-go"
 _PI_MODEL = "deepseek-v4.1-flash"
 
@@ -1070,20 +1073,57 @@ def _pi_login() -> Path:
     return Path.home() / ".pi" / "agent" / "auth.json"
 
 
+def _pi_login_snapshot() -> tuple[tuple[int, int, int], str]:
+    """The owner's Pi auth file's stat and digest, refusing anything but an owned regular file."""
+    source = _pi_login()
+    try:
+        details = source.lstat()
+    except OSError:
+        _blocked("Pi is not logged in (no ~/.pi/agent/auth.json)")
+    if not stat.S_ISREG(details.st_mode) or details.st_uid != os.getuid():
+        _blocked("the Pi login must be an owned regular file")
+    if details.st_size == 0:
+        _blocked("Pi is not logged in (no ~/.pi/agent/auth.json)")
+    try:
+        return _stat(source), hashlib.sha256(source.read_bytes()).hexdigest()
+    except OSError:
+        _blocked("Pi is not logged in (no readable ~/.pi/agent/auth.json)")
+
+
 def _pi_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
     """The real `pi` and the Pi planning package of `RA_STAGED_PLANNING`, or a failure naming
     the gap."""
     if not _opted_in(config):
         pytest.skip("BLOCKED: native acceptance was not requested")
-    for needed in ("tmux", "git"):
+    for needed in ("tmux", "git", "bwrap"):
         if shutil.which(needed) is None:
             _blocked(f"executable_missing: {needed}")
     pi = _resolve_profile_executable("pi", Path.home())
     if pi is None:
         _blocked("executable_missing: pi")
-    login = _pi_login()
-    if not login.is_file() or login.stat().st_size == 0:
-        _blocked("Pi is not logged in (no ~/.pi/agent/auth.json)")
+    _pi_login_snapshot()
+    with tempfile.TemporaryDirectory(prefix="ra-piv-") as scratch:
+        completed = subprocess.run(
+            [str(pi), "--version"],
+            env={
+                "HOME": scratch,
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "PI_OFFLINE": "1",
+                "TMPDIR": scratch,
+            },
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    printed = completed.stdout.strip().splitlines()[0] if completed.stdout.strip() else ""
+    parts = tuple(int(piece) for piece in printed.split(".")[:3] if piece.isdigit())
+    if completed.returncode != 0 or len(parts) < 3 or parts < _PI_CLI_AT_LEAST:
+        _blocked(
+            f"Pi 1.11.0 or later is needed for the rollover, not "
+            f"{printed or completed.stderr.strip()!r}"
+        )
     checkout = os.environ.get("RA_STAGED_PLANNING")
     package = Path(checkout or "") / "packages" / "pi"
     manifest = package / "package.json"
@@ -1100,9 +1140,10 @@ def _pi_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
 def _copy_pi_login(agent_folder: Path) -> Path:
     """Copy only the owner's static `opencode-go` API-key entry into a throwaway agent folder.
 
-    One provider, an entry of `type: "api_key"` only (never the refreshable login), mode 600,
-    never a link, never logged, and removed by `_drop_pi_login` however the drill ends. The
-    owner's file is read and compared, never written.
+    One provider, an entry of `type: "api_key"` only (never the refreshable login) whose key is
+    plain like PiKeyStore's, mode 600, never a link, never logged, and removed by
+    `_drop_pi_login` however the drill ends. The owner's file is read and compared, never
+    written.
     """
     source = _pi_login()
     details = source.lstat()
@@ -1113,13 +1154,17 @@ def _copy_pi_login(agent_folder: Path) -> Path:
     except (OSError, ValueError):
         _blocked("Pi is not logged in (no readable ~/.pi/agent/auth.json)")
     entry = document.get(_PI_MODEL_PROVIDER) if isinstance(document, dict) else None
+    key = entry.get("key") if isinstance(entry, dict) and entry.get("type") == "api_key" else None
     if not (
-        isinstance(entry, dict)
-        and entry.get("type") == "api_key"
-        and isinstance(entry.get("key"), str)
-        and entry["key"]
+        isinstance(key, str)
+        and key
+        and key[0] not in "!$"
+        and "$" not in key
+        and key.isascii()
+        and key.isprintable()
+        and " " not in key
     ):
-        _blocked(f"Pi has no static {_PI_MODEL_PROVIDER} API-key entry to copy")
+        _blocked(f"Pi has no static plain {_PI_MODEL_PROVIDER} API-key entry to copy")
     agent_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = agent_folder / "auth.json"
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -1252,15 +1297,31 @@ async def test_pi_rollover_live(
 ) -> None:
     """BL-183's plan half: the same drive, on a real Pi (backlog-sweep Sub-plan 7 Task 3.1,
     master OD-32). Real Pi turns on the owner's static `opencode-go` key copied into a throwaway
-    agent folder; the owner's auth file is compared after, and the copy is removed."""
+    agent folder, inside bwrap with the host read-only; the owner's auth file is compared after,
+    and the copy is removed."""
     pi, package = _pi_prerequisites(request.config)
     login = _pi_login()
-    login_before = _stat(login)
-    login_digest = hashlib.sha256(login.read_bytes()).hexdigest()
-    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir="/tmp"))
+    if os.environ.get(_CONFINED) != "1":
+        login_before, login_digest = _pi_login_snapshot()
+        output = _run_confined(request, agent="Pi")
+        for line in output.splitlines():
+            if line.startswith("Pi sessions:"):
+                print(line)
+        assert _stat(login) == login_before, (
+            "the owner's Pi login changed during the run, by this run or the owner's own Pi"
+        )
+        assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
+            "the owner's Pi login content changed during the run"
+        )
+        return
+    _assert_confined()
+    login_before, login_digest = _pi_login_snapshot()
+    scratch = Path(os.environ["TMPDIR"])
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir=scratch))
     monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
     socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
     repo: Path | None = None
+    home: Path | None = None
     copied: Path | None = None
     connection = None
     periodic: list[asyncio.Task] = []
@@ -1299,25 +1360,32 @@ async def test_pi_rollover_live(
             "the run changed the owner's project registry, Portfolio roll-ups or root reports"
         )
     finally:
-        for task in periodic:
-            task.cancel()
-        await asyncio.gather(*periodic, return_exceptions=True)
-        _kill_server(socket)
-        if connection is not None:
-            connection.close()
         try:
-            if copied is not None:
-                _drop_pi_login(copied)
-            assert _stat(login) == login_before, (
-                "the owner's Pi login changed during the run, by this run or the owner's own Pi"
-            )
-            assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
-                "the owner's Pi login content changed during the run"
-            )
+            for task in periodic:
+                task.cancel()
+            await asyncio.gather(*periodic, return_exceptions=True)
+            _kill_server(socket)
+            if connection is not None:
+                connection.close()
         finally:
-            if repo is not None:
-                shutil.rmtree(repo, ignore_errors=True)
-            shutil.rmtree(tmux_directory, ignore_errors=True)
+            try:
+                left = [] if home is None else _stop_processes_under(home)
+                assert not left, f"processes of the throwaway home outlived the run: {left}"
+            finally:
+                try:
+                    if copied is not None:
+                        _drop_pi_login(copied)
+                    assert _stat(login) == login_before, (
+                        "the owner's Pi login changed during the run, by this run or the owner's "
+                        "own Pi"
+                    )
+                    assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
+                        "the owner's Pi login content changed during the run"
+                    )
+                finally:
+                    if repo is not None:
+                        shutil.rmtree(repo, ignore_errors=True)
+                    shutil.rmtree(tmux_directory, ignore_errors=True)
 
 
 #: Set in the inner run of `test_opencode_rollover_live`, which `_run_confined` starts.
@@ -1331,7 +1399,7 @@ def _run_confined(
     *,
     logins: tuple[tuple[Path, str], ...] = (),
     agent: str = "OpenCode",
-) -> None:
+) -> str:
     """Run this test again inside bwrap: the host read-only, only a private scratch root
     writable, and no PID namespace, so the supervisor's own `opencode serve` is the process it
     launched and answers with that pid. A model in this run can write nothing of the owner's,
@@ -1381,6 +1449,7 @@ def _run_confined(
         "-m",
         "pytest",
         "-q",
+        "-s",
         "-p",
         "no:cacheprovider",
         "--basetemp",
@@ -1456,6 +1525,7 @@ def _run_confined(
         + output[-3000:]
     )
     log.unlink()
+    return output
 
 
 def _assert_confined() -> None:

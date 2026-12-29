@@ -3610,6 +3610,9 @@ finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.
+**Rolling back below 0.105.0 also turns Pi and Antigravity plan rollover off.** 0.104.0 names no Pi or
+Antigravity adopt template, so their sessions' `ready` is never acted on and a requested plan rollover fails
+`not-rollable`. Let an open plan rollover finish first: one left open is never carried on.
 
 Do not remove a
 managed tmux session until its ownership and output have been inspected.
