@@ -451,16 +451,17 @@ desktop exported its display has none to give, and a session launched earlier ke
 a tool may open a browser or a dialog on the desktop instead of printing a link. Pi's non-secret
 continuation switches `PI_PLAN_CONTINUE`, `PI_PLAN_CONTINUE_MAX` and
 `PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment.
-For a console, either export them in the shell before starting a console when its
-`tmux -L remote-agents` server is not already running, or set them on the running server with
+For a console, export them in the shell you start or re-enter it from. If its
+`tmux -L remote-agents` server is already running, also set them on it with
 `tmux -L remote-agents set-environment -g PI_PLAN_CONTINUE 1` (likewise the other two), then
-`remote-agents console close` and re-enter the console so new panes inherit them. For the
-Linux service, put them in `~/.config/environment.d/*.conf` and run
+`remote-agents console close` and re-enter the console from that exporting shell: keeping the
+export covers the close ending the server, where re-entry starts a fresh server from the shell.
+For the Linux service, put them in `~/.config/environment.d/*.conf` and run
 `systemctl --user daemon-reload` (durable), or run `systemctl --user set-environment
-PI_PLAN_CONTINUE=1` (temporary until logout or reboot), then
-`systemctl --user restart remote-agents.service` and launch a new session. On macOS the
-LaunchAgent carries only `PATH` by design, so these switches reach only a console environment,
-not bot-launched sessions.
+PI_PLAN_CONTINUE=1` (temporary until the user manager is replaced, such as logout or reboot),
+then `systemctl --user restart remote-agents.service` and launch a new session. On macOS the
+LaunchAgent carries only `PATH` by design, so these switches reach only a console prepared as
+above, not bot-launched sessions.
 
 #### Files an agent creates are readable only by the owner
 
