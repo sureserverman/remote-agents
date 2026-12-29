@@ -3425,7 +3425,7 @@ For a developer: a provider whose limits are read with a bare key. The pattern t
    `config/remote-agents.example.toml`, and its line in the table under [Settings](#settings).
 
 While one of its windows is full, a rollover waits for the reset if that agent's store holds the account's key.
-Check that this is right for the new account.
+A window labelled `month` is the exception and holds none. Check that this is right for the new account.
 
 ## Project creation and de-registration
 

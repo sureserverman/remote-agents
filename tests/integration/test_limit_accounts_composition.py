@@ -488,6 +488,37 @@ async def test_a_rollover_waits_for_a_spent_account_only_where_the_agent_holds_i
     assert await reset(ProfileId("opencode"), None) is None
 
 
+async def test_a_spent_month_of_a_provider_account_holds_no_rollover(moved: Moved) -> None:
+    """The hold does not ask which model a session runs, so a spent month would stop every
+    rollover of the agents that hold the key for weeks. An agent's own month still holds its own:
+    that plan is what the agent spends. Red if either is treated as the other."""
+    now = datetime.now(UTC)
+    week, month = now + timedelta(days=3), now + timedelta(days=20)
+    home = moved.config.parent
+    spent = {"month"}
+
+    async def account_limits() -> tuple[AccountLimits, ...]:
+        def windows(*ends: tuple[str, datetime]) -> tuple[UsageWindow, ...]:
+            return tuple(
+                UsageWindow(label, 100.0 if label in spent else 40.0, end) for label, end in ends
+            )
+
+        return (
+            AccountLimits(AccountId("cursor-agent"), windows(("month", month)), observed_at=now),
+            AccountLimits(OLLAMA, windows(("week", week), ("month", month)), observed_at=now),
+        )
+
+    reset = limit_reset_reader(
+        rollover_limits(provider_descriptors(opencode_home=home), account_limits), None
+    )
+
+    assert await reset(ProfileId("opencode"), None) is None
+    assert await reset(ProfileId("cursor-agent"), None) == month
+
+    spent.add("week")
+    assert await reset(ProfileId("opencode"), None) == week
+
+
 async def test_a_rollover_looks_in_no_login_store_for_an_account_that_is_off() -> None:
     """Nothing is read for an account that is off, a key included. Red if the hold looks up who
     may spend an account before it looks at whether the account answered."""

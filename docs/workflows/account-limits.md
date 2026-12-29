@@ -61,10 +61,11 @@ whichever agent spends it. Human review is still required before these become ca
 - **Invariants:**
   - An account whose switch is off is never asked, and no login or key is read for its limits.
   - No key is logged, drawn or put in an error.
-  - A provider account's reading starts and lifts no limit stop. While one of its windows is full, a rollover of
-    a session waits for the reset if that agent's login store holds the account's key.
+  - A provider account's reading starts and lifts no limit stop. While its `5h` or `week` window is full, a
+    rollover of a session waits for the reset if that agent's login store holds the account's key. A full month
+    holds no rollover: the session may run another provider's model, and the wait would be weeks.
 - **Rollback:** delete the `[limit_accounts]` table before going below 0.97.0: an older version refuses the file.
-- **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200.
+- **See also:** WF-LIM-003, WF-SET-001, WF-OC-005, DEC-088, DEC-118, DEC-167, DEC-169, DEC-170, DEC-200, DEC-214.
 - **Last verified:** 2026-12-26 on branch `account-keys`, by `tests/account_contract`,
   `tests/integration/test_limit_accounts_composition.py`,
   `tests/frontend_contract/test_provider_settings_surfaces.py`,
@@ -108,8 +109,8 @@ whichever agent spends it. Human review is still required before these become ca
   - The order never follows what was read.
   - Both surfaces draw the same accounts in the same order, with the same figures.
   - One account that fails costs no other account its row.
-- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210.
-- **Last verified:** 2026-12-29 on branch `review-fixes`, by
+- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210, DEC-214.
+- **Last verified:** 2026-12-29 on branch `ra/876470c3`, by
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.
