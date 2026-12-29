@@ -486,7 +486,9 @@ class TmuxTerminal:
 
         `permissions` adds the arguments the agent's vertical declares for it (`LaunchPermissions`),
         and `model` / `effort` add the stored default's curated arguments (`_MODEL_ARGUMENTS`),
-        each after the permission words. Both add nothing for an agent that is told after launch.
+        each after the permission words. Both add no word for an agent that is told after launch;
+        one whose server holds its conversations has this one created before the pane, so the
+        default can be set on it before its first prompt.
         """
         # A prebuilt profile holds one argv and so cannot answer a request for the
         # other one, for remote control, nor the one that names an owned server. Skipped
@@ -527,6 +529,7 @@ class TmuxTerminal:
                 effort,
             ),
             permissions=permissions,
+            owes_model=model is not None or effort is not None,
         )
 
     async def resume(
@@ -595,6 +598,7 @@ class TmuxTerminal:
         address: AgentServerAddress | None,
         folder: Path,
         permissions: PermissionPreset | None,
+        owes_model: bool,
     ) -> bool:
         """Whether the session's server holds `permissions`, for an agent told there.
 
@@ -610,7 +614,7 @@ class TmuxTerminal:
         try:
             conversation = await servers.conversation(session_id)
             return conversation is not None and await rules.set(
-                address, conversation, folder, permissions
+                address, conversation, folder, permissions, create=owes_model
             )
         except Exception:
             _LOG.exception("the permissions of %s could not be set on its server", session_id)
@@ -683,6 +687,7 @@ class TmuxTerminal:
         *,
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         permissions: PermissionPreset | None = None,
+        owes_model: bool = False,
     ) -> TerminalObservation:
         """Dispose of a failed server launch only when its pane is known to be absent."""
         previously_bound = session_id in self._server_sessions
@@ -695,6 +700,7 @@ class TmuxTerminal:
                 profile,
                 resolve=resolve,
                 permissions=permissions,
+                owes_model=owes_model,
             )
             return outcome
         finally:
@@ -745,6 +751,7 @@ class TmuxTerminal:
         resolve: Callable[[AgentServerAddress | None], LaunchProfile] | None = None,
         start: Callable[[SessionId, ProjectId, ProfileId, Path], Awaitable[None]] | None = None,
         permissions: PermissionPreset | None = None,
+        owes_model: bool = False,
     ) -> TerminalObservation:
         """Persist and execute one already-curated profile through the fixed tmux runner."""
         try:
@@ -816,7 +823,7 @@ class TmuxTerminal:
                     )
                 self._server_sessions[session_id] = profile_id
             if not await self._permitted_on_server(
-                session_id, profile_id, address, cwd, permissions
+                session_id, profile_id, address, cwd, permissions, owes_model
             ):
                 return TerminalObservation(
                     session_id,

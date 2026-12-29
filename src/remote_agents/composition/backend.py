@@ -905,11 +905,16 @@ def compose_backend(
         rollable=profiles_that_roll_over(descriptors),
         note_rollable=profiles_that_roll_over_with_a_note(descriptors),
     )
+    # The agents whose launch must know its default: those told on the launch line, and those
+    # whose server must have the conversation before the default can be set on it.
     model_declarations = {
         descriptor.profile_id: descriptor.model_defaults
         for descriptor in descriptors
         if descriptor.model_defaults is not None
-        and descriptor.model_defaults.way is ModelDefaultWay.LAUNCH
+        and (
+            descriptor.model_defaults.way is ModelDefaultWay.LAUNCH
+            or descriptor.server_permissions is not None
+        )
     }
     defaults_config = config.path or paths.config_path
     model_settings = ModelDefaultSettings(

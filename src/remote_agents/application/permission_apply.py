@@ -867,6 +867,11 @@ class PermissionApplyPass:
         except Exception:
             _LOG.exception("applying the default model to %s failed unexpectedly", key)
             outcome = ModelDefaultOutcome.refused(_UNEXPECTED_REASON, retryable=True)
+        if outcome.awaits_conversation:
+            # Not a try, and nothing to hold work for: the first prompt may be what creates it.
+            # The model stays owed, and each pass looks again.
+            self._model_attempts.pop(key, None)
+            return ApplyStep.APPLIED
         if outcome.applied:
             self._model_attempts.pop(key, None)
             if not await self._bindings.mark_model_applied(

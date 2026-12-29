@@ -2610,3 +2610,35 @@ async def test_present_conversation_trusts_only_the_folder_s_latest_mark_for_its
         assert await present(live.session_id) is None
     finally:
         connection.close()
+
+
+async def test_a_composed_launch_knows_which_default_model_it_owes(
+    composed_home: Path, tmp_path: Path
+) -> None:
+    """OpenCode's conversation is made before its pane only when the launch knows a default is
+    owed. Codex's thread exists without that, and is told by the permission pass alone."""
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.application.model_defaults import ModelDefault
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import ProfileId
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    path = _config_file(composed_home, paths)
+    with path.open("a", encoding="utf-8") as file:
+        file.write('\n[models]\nclaude = "one"\nopencode = "proof/second"\ncodex = "third"\n')
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        sessions = compose_backend(load_config(path), connection, paths).sessions
+        owed = {
+            agent: await sessions._model_defaults(ProfileId(agent))
+            for agent in ("claude", "opencode", "codex")
+        }
+    finally:
+        connection.close()
+    assert owed == {
+        "claude": ModelDefault("one"),
+        "opencode": ModelDefault("proof/second"),
+        "codex": None,
+    }

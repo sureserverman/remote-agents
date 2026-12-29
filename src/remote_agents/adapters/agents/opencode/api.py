@@ -166,14 +166,16 @@ class OpenCodeApi:
         return status, rules
 
     async def create_session(
-        self, conversation: str, folder: Path, rules: list[dict[str, str]]
+        self, conversation: str, folder: Path, rules: list[dict[str, str]] | None
     ) -> int:
-        """Create a session with its rules. An existing one is answered unchanged (measured)."""
-        status, _ = await self._request(
-            "POST",
-            "/api/session",
-            {"id": conversation, "location": {"directory": str(folder)}, "permissions": rules},
-        )
+        """Create a session with its rules, or with none of its own (None), as OpenCode does.
+
+        An existing one is answered unchanged (measured).
+        """
+        body: dict[str, object] = {"id": conversation, "location": {"directory": str(folder)}}
+        if rules is not None:
+            body["permissions"] = rules
+        status, _ = await self._request("POST", "/api/session", body)
         return status
 
     async def set_permission_rules(self, conversation: str, rules: list[dict[str, str]]) -> int:

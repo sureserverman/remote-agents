@@ -69,6 +69,8 @@ class OpenCodeSessionRules:
         conversation: str,
         folder: Path,
         preset: PermissionPreset,
+        *,
+        create: bool = False,
     ) -> bool:
         wanted = RULES.get(preset)
         if wanted is None and preset is not PermissionPreset.PROVIDER_DEFAULT:
@@ -79,6 +81,14 @@ class OpenCodeSessionRules:
             _LOG.warning("the permission rules could not be read (status %s)", status)
             return False
         if wanted is None:
+            if status == 404 and create:
+                # Measured on 2.6.7 (`docs/acceptance-opencode-first-prompt-model.md`): one made
+                # with no rules keeps the owner's own, and can take a model before its first
+                # prompt. A create that fails costs only that, so it never holds the launch.
+                created = await api.create_session(conversation, folder, None)
+                if created != 200:
+                    _LOG.warning("the conversation was not created (status %s)", created)
+                return True
             if held not in RULES.values():
                 return True
             wanted = []

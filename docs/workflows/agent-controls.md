@@ -185,7 +185,10 @@ still required before these become canonical.
   6. A fresh launch of an agent that declares launch words adds its model and effort arguments
      after the permission words, each as its own argument. Codex and OpenCode are told after
      launch once by their own settings route (Codex's thread settings; OpenCode's session model
-     route). A rollover successor starts on the current default. A resume and a reopen add
+     route). OpenCode creates a conversation only at its first prompt, so a launch that owes a
+     default creates it, with no permission rules of its own, before the pane opens; where that
+     failed, the default stays owed until the conversation appears, and no automatic prompt
+     waits for it. A rollover successor starts on the current default. A resume and a reopen add
      nothing: the conversation keeps its model and effort.
 - **Postconditions:** The row shows what was read back from the stored value. The next fresh
   launch or successor uses it; an existing conversation's model and effort are unchanged.
