@@ -46,7 +46,9 @@ still required before these become canonical.
   - A Codex conversation a pane has left is still that session's to go back to, also beside another
     session in the folder. Another pane there may open it too, also after that session was closed.
     Its first turn, each time, makes the service ask again. Until the panes have answered, neither
-    page offers a control, and a busy one does not keep the other waiting.
+    page offers a control, and a busy one does not keep the other waiting. One case is missed
+    (BL-203): a pane opened an older conversation and left it before it could be asked, and then
+    another pane, which had said it was not its own, opens it.
   - A live mode change by a stepper is made by guarded steps on an idle, empty pane only, and
     Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
     choices their descriptors declare, including Full access.
