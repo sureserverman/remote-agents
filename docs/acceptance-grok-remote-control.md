@@ -104,3 +104,14 @@ if that reopen fails, and only then reports it. Pinned by
 `tests/unit/adapters/agents/cursor/test_remote_control.py` (transitions, the reopen after the toast,
 the failed-reopen draft clear and the timeout) and `tests/live/test_grok_remote_control.py` (opt in
 with `REMOTE_AGENTS_LIVE_ACCEPTANCE=1` and `REMOTE_AGENTS_GROK_REMOTE_LIVE=1`).
+
+## Shared reading (2026-12-29)
+
+Owner decision OD-3 of the review-fixes plan, 2026-12-29: "Yes, once". On the finished code of that
+plan's Tasks 4.1 to 4.3, `tests/live/test_grok_remote_control.py` ran once on the owner's login with
+Grok Build 2.0.25: 1 passed in 12.76 s. The switch went on and off through the service's own path, in
+its short-lived pane. The readings kept, in order: off (the panel as it opened), unknown (before
+Enter), on; then on (the panel as it opened), unknown (before `x`), unknown (before Enter on the
+confirmation), off. A second control read on from the file after the first press and off after the
+second. The switch is Off, and `~/.grok/config.toml` is unchanged. The drill keeps its reading in a
+scratch file, so the installed service gained none.

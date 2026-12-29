@@ -989,7 +989,9 @@ The contract is [WF-GROK-001](workflows/grok-remote-control.md), and what was me
 [record](acceptance-grok-remote-control.md).
 
 The switch lives in Grok's own `/remote` panel, so the row shows the last reading with its age
-(`read 2m ago`) and a press opens that panel to read it. With no idle Grok session open, the
+(`read 2m ago`) and a press opens that panel to read it. The bot and the console share that reading.
+A press that stops after its key leaves the row unknown with both directions offered: press again, or
+look in Grok's panel. With no idle Grok session open, the
 service starts one short-lived Grok pane on a private tmux server, uses the panel, closes the pane
 and says so in the row's result. That pane runs with the owner's own Grok login in the fixed folder
 `~/.local/state/remote-agents/remote-control/cursor-agent`; Grok's own workspace and trust lists
