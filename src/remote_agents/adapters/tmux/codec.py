@@ -1207,8 +1207,8 @@ def console_bar_click_args(keys: Sequence[StatusBarKey]) -> tuple[str, ...]:
     the key as if it had been pressed, so what runs is the root binding a press runs. All
     measured on tmux 3.4 (2026-12-29), the first version with either.
 
-    - **Each key is named here**, one condition per key: `send-keys -K -F` with
-      `#{mouse_status_range}` ran nothing.
+    - **Each key is named here**, one condition per key: the one-line form, where `-F` expands
+      `#{mouse_status_range}` into the key, ran nothing.
     - **The binding is the whole server's**, so it asks for the console by name. Every other
       session keeps tmux's own answer to the click, which selects the window under it.
     - `F11`, the gaps and the right end are in no range, and tmux sends a click there to
