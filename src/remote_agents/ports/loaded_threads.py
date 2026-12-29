@@ -17,8 +17,8 @@ class LoadedThread:
     parent: str | None = None
     """The thread that spawned this one: a sub-agent's or a reviewer's, never a pane's own."""
     in_a_terminal: bool = True
-    """Whether a pane may be showing it. False for one started elsewhere, such as from the phone,
-    and for one the agent opened for its own use, such as to title a conversation."""
+    """Whether a pane may be showing it. False for one the agent opened for its own use, such as
+    to title a conversation. One started from the phone counts: only the panes can deny it."""
 
 
 class LoadedThreads(Protocol):

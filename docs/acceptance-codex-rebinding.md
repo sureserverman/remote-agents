@@ -41,11 +41,18 @@ managed session's mark to its own thread.
 
 A sub-agent's or a reviewer's thread is told apart: `source` is a `subAgent` and `parentThreadId`
 names its parent (Codex's own schema, `codex app-server generate-json-schema --experimental`, and
-the headers of this computer's rollouts). A conversation started from the phone has another
-`originator`, `codex_chatgpt_android_remote`.
+the headers of this computer's rollouts).
+
+`originator` does not say who opened a thread. It is the name of the first client that reached the
+daemon, given to every thread after that. Measured 2026-12-29 on 0.180.0, on two private daemons:
+with a pane first, that pane's threads read `codex-tui`; with the service first, the same pane's
+threads read `remote-agents`, the one for the title too. In ten runs left to chance the service was
+first in five, and a `/new` was then never seen. So the service no longer reads it, and a conversation
+started from the phone (`codex_chatgpt_android_remote` where it was seen) is asked about like one
+started by hand.
 
 After the first turn of a conversation Codex opens a thread of its own to write the title. It is on
-the daemon's list, in the same folder, with `originator` `codex-tui` and no parent. It is told apart
+the daemon's list, in the same folder, with the same `originator` and no parent. It is told apart
 by `ephemeral` `true` (`threadSource` `thread_title`). A side chat (`/side`) is a conversation the pane
 shows: `ephemeral` `false`, `threadSource` `tui_side_chat`, `forkedFromId` the main one, and its first
 turn moves the mark.

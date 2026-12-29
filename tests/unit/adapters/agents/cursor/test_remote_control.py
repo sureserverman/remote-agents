@@ -1182,3 +1182,59 @@ async def test_a_reopen_on_a_tmux_that_stays_down_still_ends(tmp_path: Path) -> 
     )
 
     assert status.state is RemoteControlState.UNKNOWN
+
+
+# --- only its own unsent command is cleared --------------------------------------------------
+
+
+def _holding(draft: str) -> str:
+    (box,) = [row for row in IDLE.splitlines() if row.startswith("  │ ❯")]
+    return IDLE.replace(box, f"  │ ❯ {draft}".ljust(len(box) - 1) + "│")
+
+
+class _MenuNeverOpens(FakePane):
+    """The guarded open sends no Enter, and the pane shows `left` from then on."""
+
+    def __init__(self, left: str) -> None:
+        super().__init__()
+        self.left = left
+
+    async def open_command_menu(self, _session, _command, _allowed, _between) -> bool:
+        self.screen_text = self.left
+        return False
+
+    async def press_when(self, session_id, key, allowed) -> bool:
+        if not allowed(self.screen_text):
+            self.refused.append(key)
+            return False
+        self.keys.append(key)
+        return True
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        "  ❯ look at ~/dev/infra/remote-agents\n" + IDLE,
+        "  ❯ /remote\n" + IDLE,
+        _holding("fix ~/dev/infra/remote-agents"),
+        _holding("/remote-agents"),
+        "  ❯ /remote\n" + _capture("permission_card_unfocused_100.txt"),
+    ],
+    ids=["a path said earlier", "the command said earlier", "a draft", "a longer word", "a card"],
+)
+async def test_nothing_is_pressed_over_words_that_only_mention_the_command(left: str) -> None:
+    pane = _MenuNeverOpens(left)
+
+    status = await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert status.connection is HostConnection.UNREACHABLE
+    assert pane.keys == []
+
+
+async def test_a_command_that_will_not_clear_gets_a_few_escapes_at_most() -> None:
+    pane = _MenuNeverOpens(_holding("/remote"))
+
+    await _control(pane).set_state(RemoteControlState.ACTIVE)
+
+    assert pane.keys == ["Escape"] * len(pane.keys)
+    assert 1 <= len(pane.keys) <= 3

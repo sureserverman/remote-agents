@@ -32,8 +32,8 @@ still required before these become canonical. What was measured is in
      off presses `x` only when the footer offers remove, then presses Enter on the remove
      confirmation. Before the first of these action keys the shared reading becomes unknown, and only
      the wanted state read back makes it known again. It reads the panel again, closes it with
-     Escape, and reports the state read back. When Grok closes the panel by itself it is opened once
-     more; one still being drawn is waited for, and nothing is typed into it.
+     Escape, and reports the state read back. When Grok closes the panel by itself it is opened
+     again within the time limit; one still being drawn is waited for, and nothing is typed into it.
   5. When the panel reads `On in another Grok window`, turning on presses no key and reports on
      with that note. When Grok's panel is not one it knows, when the pane asks about folder trust,
      when Grok is signed out, or when the pane is not idle and empty, it reports why in this
@@ -76,8 +76,9 @@ still required before these become canonical. What was measured is in
   - Only the row and action the panel was just read to show are pressed. No message or prompt is
     typed into any pane; only the measured `/remote` command and the panel's measured keys are
     sent to an idle, empty, verified Grok pane.
-  - A panel or temporary pane opened for a press is closed on every exit path, including an error and a
-    cancel. A crash of the service can leave the temporary pane (BL-209).
+  - A panel or temporary pane opened for a press is closed on every exit path, including an error and
+    a cancel. A crash of the service can leave the temporary pane (BL-209), and a tmux that fails for
+    several seconds on end can leave the panel open.
   - No pairing code or provider screen text is stored, logged or echoed; provider text is replaced
     by this project's words.
 - **See also:** DEC-070, DEC-071, DEC-075, DEC-084, DEC-099, DEC-103, DEC-122, DEC-145, DEC-155,

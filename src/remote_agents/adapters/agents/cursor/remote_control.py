@@ -39,7 +39,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from remote_agents.adapters.agents.cursor.grok_screens import GROK_COMPOSER, GROK_TRUST_DIALOG
-from remote_agents.adapters.agents.cursor.mode_steps import _screen_refusal
+from remote_agents.adapters.agents.cursor.mode_steps import _draft, _screen_refusal
 from remote_agents.adapters.agents.cursor.remote_panel import (
     PanelAction,
     PanelRow,
@@ -68,6 +68,8 @@ PANEL_POLL_SECONDS = 0.25
 PANEL_FRAME_GRACE_SECONDS = 1.5
 #: How many looks closing a panel may take: a few keys, a tmux error or two, a panel drawn late.
 _CLOSE_LOOKS = 12
+#: How many of those may press Escape for a `/remote` never run: its menu, then the draft.
+_DRAFT_ESCAPES = 2
 #: What Grok draws inside the panel while it is still fetching or applying the switch.
 _PANEL_TRANSITIONS = ("Loading", "Connecting", "Working", "Disconnecting")
 #: How long a change waits for the other surface's change before giving up.
@@ -77,7 +79,6 @@ _COMMAND = "/remote"
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _PANEL_TITLE = re.compile(r"^ *┌─ Remote Control ─.*─┐ *$", re.MULTILINE)
-_OWN_COMMAND = re.compile(r"^\s*│? ❯.*?/remote\b|❯ /remote\b", re.MULTILINE)
 
 _SWITCH_WORDS = {
     PanelSwitch.OFF: "off",
@@ -153,8 +154,15 @@ def _remote_menu_ready(screen: str) -> bool:
 
 
 def _own_command_visible(screen: str) -> bool:
-    """Only the `/remote` command this change typed is still on the screen."""
-    return _OWN_COMMAND.search(_plain(screen)) is not None
+    """The composer holds exactly the `/remote` this change typed, with nothing over it.
+
+    The same word in the conversation, in a longer draft or under a card is not ours to clear.
+    """
+    plain = _plain(screen)
+    covered = (*GROK_COMPOSER.dialogs, *GROK_COMPOSER.busy)
+    return _draft(plain) == _COMMAND and not any(
+        re.search(mark, plain, re.MULTILINE) for mark in covered
+    )
 
 
 def _panel_frame_open(screen: str) -> bool:
@@ -581,6 +589,7 @@ class GrokRemoteControl:
 
         Other screens get no key. A tmux error is looked past, and never replaces the answer.
         """
+        escapes = 0
         for _ in range(_CLOSE_LOOKS):
             waited = PANEL_POLL_SECONDS
             try:
@@ -589,6 +598,9 @@ class GrokRemoteControl:
                     if _panel_frame_open(screen):
                         ours = _panel_frame_open
                     elif self._drafted and _own_command_visible(screen):
+                        if escapes == _DRAFT_ESCAPES:
+                            return
+                        escapes += 1
                         ours = _own_command_visible
                     elif self._opening:
                         ours = None

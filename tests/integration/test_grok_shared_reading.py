@@ -142,6 +142,7 @@ def _a_pipe(reading: Path) -> None:
         pytest.param(_without("read_at"), id="no time"),
         pytest.param(_with(read_at="noon"), id="a time that is no number"),
         pytest.param(_with(read_at=float("nan")), id="a time that is not a time"),
+        pytest.param(_with(read_at=10**400), id="a time past every clock"),
         pytest.param(_with(connection="perhaps"), id="a state nobody knows"),
         pytest.param(_with(note=7), id="a note that is no text"),
     ],

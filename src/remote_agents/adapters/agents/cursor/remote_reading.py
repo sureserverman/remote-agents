@@ -64,7 +64,7 @@ class RemoteReading:
             ):
                 return UNREADABLE
             return _decoded(json.loads(os.read(descriptor, _MAX_BYTES)))
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             return UNREADABLE
         finally:
             os.close(descriptor)

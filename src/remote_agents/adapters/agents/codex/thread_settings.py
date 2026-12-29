@@ -104,10 +104,6 @@ _CONTINUATION, _TEXT, _CLOSE, _PING, _PONG = 0x0, 0x1, 0x8, 0x9, 0xA
 _CLIENT_INFO = MappingProxyType({"name": "remote-agents", "version": "1"})
 
 
-#: What Codex records on a thread its terminal program opened, a managed pane's or not.
-_TERMINAL_ORIGINATOR = "codex-tui"
-
-
 class _Closed(Exception):
     """The daemon closed the connection, or broke the WebSocket framing."""
 
@@ -280,7 +276,11 @@ class CodexThreadPermissions:
         return Path(folder)
 
     async def thread_about(self, thread_id: str) -> LoadedThread:
-        """Where a thread works and who started it (`docs/acceptance-codex-rebinding.md`)."""
+        """Where a thread works and whether a pane may show it.
+
+        Its `originator` is not read: it names the client that reached the daemon first, this
+        service included, and not who opened the thread (`docs/acceptance-codex-rebinding.md`).
+        """
         (result,) = await self._session(
             thread_id, (("thread/read", {"threadId": thread_id, "includeTurns": False}),)
         )
@@ -298,8 +298,7 @@ class CodexThreadPermissions:
             Path(os.path.realpath(folder)),
             parent=parent or None,
             # One Codex does not keep is its own: it opens one after a first turn, for the title.
-            in_a_terminal=thread.get("originator") == _TERMINAL_ORIGINATOR
-            and thread.get("ephemeral") is not True,
+            in_a_terminal=thread.get("ephemeral") is not True,
         )
 
     async def running_turn(self, thread_id: str) -> tuple[str, int] | None:

@@ -675,6 +675,14 @@ hide_rate_limit_model_nudge = true
             context = await helped(turn, pane, *args)
             assert policy(context) == expected, f"{context}\n{_capture(pane)}"
 
+        # The service reaches a fresh daemon before any pane does, and every thread then carries
+        # the service's name. With the pane first the order is the easy one.
+        started = await _AsyncRunner().run(
+            (str(wrapper), "app-server", "daemon", "start"), timeout=30
+        )
+        assert started.returncode == 0, started.stderr
+        assert await daemon.loaded_threads() == frozenset()
+
         passes = asyncio.create_task(serve())
         session, pane = await launch(full)
         first = await shown(session, pane, full)

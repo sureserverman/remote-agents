@@ -7,6 +7,7 @@ value the row showed; and a press that had to open a temporary Grok pane says so
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from html import unescape
 from pathlib import Path
@@ -283,5 +284,5 @@ async def test_a_press_on_one_surface_is_read_on_the_other(presser: str, tmp_pat
         ("tui", await _tui_row(console)),
     ):
         assert "unknown" not in text, (surface, text)
-        assert "on" in text, (surface, text)
+        assert re.search(r"(?:·|:) (?:<[^>]*>)?on\b", text), (surface, text)
         assert "ago" in text, (surface, text)
