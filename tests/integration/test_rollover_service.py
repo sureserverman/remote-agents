@@ -68,6 +68,8 @@ def test_the_bot_composition_wires_the_pass_and_both_surfaces_get_the_book(
             ProfileId("codex"),
             ProfileId("opencode"),
             ProfileId("cursor-agent"),
+            ProfileId("pi"),
+            ProfileId("agy"),
         }
         assert bot_boundary(composition).backend.rollovers.rollable == frozenset(
             composition.rollover_pass.adopt_templates

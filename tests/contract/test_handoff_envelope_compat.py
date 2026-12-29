@@ -7,9 +7,9 @@ runs the other side's script into a temporary git repository and reads what it a
 It also writes a tampered copy of every envelope kind beside the real one, so a reader that
 accepted anything shaped like JSON would fail here and not just in the security suite.
 
-The test runs the built
-`staged-planning/plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py`
-from a checkout, never a copy in this repo. The writer names its session by running
+The test runs the built writer from a checkout for each host's installed path
+(`plugins/claude/...`, `packages/pi/...` and `plugins/antigravity/...`), never a copy in this
+repo. The writer names its session by running
 `$PLANNING_SUPERVISOR_ID_CMD`, here an absolute stub path, with a decoy `remote-agents` earlier
 on `PATH` that must not answer. It reads and writes only `planning-handoff`, and it reports the
 root it writes under to that command as `PLANNING_HANDOFF_ROOT`. The shell carries a different
@@ -81,6 +81,16 @@ _WRITERS = {
         "staged-planning",
         "RA_STAGED_PLANNING",
         "plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py",
+    ),
+    "staged-planning-pi": Writer(
+        "staged-planning-pi",
+        "RA_STAGED_PLANNING",
+        "packages/pi/skills/executing-plans/scripts/handoff-envelope.py",
+    ),
+    "staged-planning-antigravity": Writer(
+        "staged-planning-antigravity",
+        "RA_STAGED_PLANNING",
+        "plugins/antigravity/planning/skills/executing-plans/scripts/handoff-envelope.py",
     ),
 }
 
