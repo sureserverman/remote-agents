@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
@@ -16,6 +17,8 @@ from remote_agents.ports.session_store import SessionStore
 
 if TYPE_CHECKING:
     from remote_agents.ports.live_permissions import LivePermissions
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,13 +407,20 @@ class SessionPermissions:
                 # Already asked for and confirmed. Nothing is touched: forcing a fresh apply
                 # could turn a working pane into a standing failure with nothing to restore.
                 # After a server restart the pass applies it again by itself.
-                return PermissionChange(False, preset, f"it is already {permission_label(preset)}")
-            try:
-                # A re-pick of a mode whose apply failed clears the failure: the pass retries
-                # it.
-                await self.bindings.set_requested(session_id, preset)
-            except LookupError:
-                return PermissionChange(False, preset, "the session has ended")
+                restores = self.settings.restores_on_failure(record.profile_id)
+                if restores or await self._shows(record, preset):
+                    return PermissionChange(
+                        False, preset, f"it is already {permission_label(preset)}"
+                    )
+                # Changed by hand since, or not to be read: the pass reads it and applies it.
+                await self.bindings.restore_requested(session_id, preset, replacing=preset)
+            else:
+                try:
+                    # A re-pick of a mode whose apply failed clears the failure: the pass
+                    # retries it.
+                    await self.bindings.set_requested(session_id, preset)
+                except LookupError:
+                    return PermissionChange(False, preset, "the session has ended")
         try:
             return await self._await_outcome(
                 session_id,
@@ -426,6 +436,17 @@ class SessionPermissions:
                 with contextlib.suppress(Exception):
                     await self.bindings.restore_requested(session_id, earlier, replacing=preset)
             raise
+
+    async def _shows(self, record: SessionRecord, preset: PermissionPreset) -> bool:
+        """Whether the session itself says it is on `preset`, read now."""
+        applier = self.settings.live_permission_appliers.get(record.profile_id)
+        if applier is None:
+            return False
+        try:
+            return await applier.shows(record.session_id, preset) is True
+        except Exception:
+            _LOG.exception("the mode of %s could not be read", record.session_id)
+            return False
 
     async def _await_outcome(
         self,

@@ -329,11 +329,10 @@ async def step_to_mode(
                 "its default",
                 retryable=not spent,
             )
-        if changes.held(session_id):
-            if here is not None:
-                reason = f"{reason}; the pane is in {here.value}"
-            elif last_known is not None:
-                reason = f"{reason}; the pane was last in {last_known.value}"
+        if here is not None:
+            reason = f"{reason}; the pane is in {here.value}"
+        elif last_known is not None:
+            reason = f"{reason}; the pane was last in {last_known.value}"
         if saved_always_approve:
             return LivePermissionOutcome.refused(
                 f"{reason}; always-approve may be saved as Grok's default until the next "
@@ -346,8 +345,6 @@ async def step_to_mode(
         if held_before and not retryable and await _restore(pane, session_id, target, sleep):
             # An unknown mode is where the change stopped: it is stepped on from, as below.
             return LivePermissionOutcome.done()
-        if not held_before:
-            return LivePermissionOutcome.refused(problem, retryable=retryable)
         return refused(problem, mode, retryable_flag=retryable)
     assert mode is not None
     if mode is target:

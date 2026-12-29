@@ -25,6 +25,7 @@ from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import TerminalWaits, TmuxTerminal
 from remote_agents.application.permission_apply import RETRY_SECONDS, PermissionApplyPass
+from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -174,6 +175,21 @@ class ModeChangeRig:
     async def launch(self, preset: PermissionPreset) -> None:
         await self.store.save(self.record, permissions=preset)
         assert await self.bindings.mark_applied(self.session, preset, "")
+
+    def permissions(self, serve: Callable[[float], Awaitable[None]] | None = None):
+        """The use case both surfaces call, with the service's pass looking while it waits."""
+
+        async def look(_seconds: float) -> None:
+            await self.look()
+
+        profile = self.record.profile_id
+        settings = PermissionSettings(
+            None,
+            profiles={profile: tuple(PermissionPreset)},
+            names={profile: self.record.display.agent_label},
+            live_permissions={profile: self.live},
+        )
+        return SessionPermissions(settings, self.bindings, self.store, sleep=serve or look)
 
     async def look(self) -> None:
         """One pass of the service, and the time to the next one."""

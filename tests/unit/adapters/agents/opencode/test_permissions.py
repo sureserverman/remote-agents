@@ -308,3 +308,14 @@ async def test_a_session_with_no_server_or_no_address_is_refused_with_its_reason
     no_address = await _live(server, servers=_Servers(address=None)).apply(LIVE_SESSION, FULL)
     assert not no_address.changed and no_address.retryable and "not running" in no_address.reason
     assert server.calls == []
+
+
+async def test_what_a_session_shows_is_read_off_its_server_and_changes_nothing() -> None:
+    server = Server(ses_live_a=RULES[ASK])
+    live = _live(server)
+    assert await live.shows(LIVE_SESSION, ASK) is True
+    assert await live.shows(LIVE_SESSION, FULL) is False
+    assert {method for method, _ in server.calls} == {"GET"}
+    server.status = 500
+    assert await live.shows(LIVE_SESSION, ASK) is None
+    assert await _live(server, servers=_Servers(address=None)).shows(LIVE_SESSION, ASK) is None

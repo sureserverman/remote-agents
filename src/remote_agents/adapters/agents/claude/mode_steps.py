@@ -291,7 +291,7 @@ async def step_to_mode(
                 f"{reason}; {shown} accept-edits, which auto-approves file edits without asking",
                 retryable=not spent,
             )
-        if state is not None and changes.held(session_id):
+        if state is not None:
             reason = f"{reason}; {shown} {state.value.removesuffix(' on')}"
         return LivePermissionOutcome.refused(reason, retryable=retryable_flag and not spent)
 

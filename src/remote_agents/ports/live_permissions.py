@@ -63,8 +63,8 @@ class LivePermissions(Protocol):
         ...
 
     async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
-        """Whether the session's own screen says it is on `preset` now. Reads only. None when
-        the screen does not say, or the agent draws no mode there."""
+        """Whether the session itself, by its screen or its server, is on `preset` now. Reads
+        only. None when that cannot be told."""
         ...
 
 

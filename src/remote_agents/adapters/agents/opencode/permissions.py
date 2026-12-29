@@ -126,25 +126,22 @@ class OpenCodeLivePermissions:
         self._api_factory = api_factory
 
     async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
-        return None  # OpenCode's rules are on its server; its pane names none of them.
+        opened = await self._opened(session_id)
+        if isinstance(opened, LivePermissionOutcome) or preset not in self.choices:
+            return None
+        api, conversation = opened
+        status, held = await api.permission_rules(conversation)
+        return (held or []) == RULES[preset] if status == 200 else None
 
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         if preset not in self.choices:
             return LivePermissionOutcome.refused(
                 "that choice is not a live OpenCode choice", retryable=False
             )
-        servers = (self._context.servers or {}).get(_PROFILE_ID)
-        if servers is None:
-            return LivePermissionOutcome.refused(
-                "its session server is not available", retryable=False
-            )
-        address = await servers.address(session_id)
-        if address is None:
-            return LivePermissionOutcome.refused("its session server is not running")
-        conversation, problem, retryable = await self._conversation(servers, session_id)
-        if conversation is None:
-            return LivePermissionOutcome.refused(problem, retryable=retryable)
-        api = self._api_factory(address)
+        opened = await self._opened(session_id)
+        if isinstance(opened, LivePermissionOutcome):
+            return opened
+        api, conversation = opened
         wanted = RULES[preset]
         status, held = await api.permission_rules(conversation)
         if status != 200:
@@ -170,6 +167,23 @@ class OpenCodeLivePermissions:
                 "the session rules were not taken", retryable=False
             )
         return LivePermissionOutcome.done()
+
+    async def _opened(
+        self, session_id: SessionId
+    ) -> tuple[OpenCodeApi, str] | LivePermissionOutcome:
+        """The session's server and its conversation there, or why it cannot be reached."""
+        servers = (self._context.servers or {}).get(_PROFILE_ID)
+        if servers is None:
+            return LivePermissionOutcome.refused(
+                "its session server is not available", retryable=False
+            )
+        address = await servers.address(session_id)
+        if address is None:
+            return LivePermissionOutcome.refused("its session server is not running")
+        conversation, problem, retryable = await self._conversation(servers, session_id)
+        if conversation is None:
+            return LivePermissionOutcome.refused(problem, retryable=retryable)
+        return self._api_factory(address), conversation
 
     @staticmethod
     def _retryable(status: int) -> bool:

@@ -106,6 +106,9 @@ class _DeclaredLive:
     async def apply(self, session_id, preset):
         raise NotImplementedError
 
+    async def shows(self, session_id, preset):
+        raise NotImplementedError
+
 
 def _settings_with_live(path, profiles, live):
     return PermissionSettings(

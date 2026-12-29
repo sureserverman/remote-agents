@@ -972,3 +972,72 @@ async def test_a_session_told_at_launch_shows_its_preset_and_no_live_change(ever
             assert "applied" not in text and "launched with flags" not in text
         for labels in (rows, [item.text for row in detail.keyboard for item in row]):
             assert not any("permissions" in label.lower() for label in labels)
+
+
+@pytest.mark.parametrize("draft", ["", "half a thought"], ids=["idle", "held"])
+async def test_both_surfaces_answer_a_pick_from_the_pane_and_in_the_same_words(tmp_path, draft):
+    """The record says Ask and the pane was set to bypass by hand: neither surface may say
+    "already", and what they say of the real mode is one sentence (WF-CONT-006)."""
+    from unittest.mock import patch
+
+    from mode_pane import CLAUDE_FULL_CYCLE, ModeChangeRig
+
+    said = {}
+    for surface in ("bot", "console"):
+        folder = tmp_path / surface
+        folder.mkdir()
+        rig = ModeChangeRig(folder, "claude", CLAUDE_FULL_CYCLE, "manual_mode")
+        try:
+            await rig.launch(PermissionPreset.ASK)
+            rig.pane.mode, rig.pane.draft = "bypass_permissions", draft
+            permissions = rig.permissions()
+
+            class Existing(Sessions):
+                async def list_sessions(self, record=rig.record):
+                    return (record,)
+
+                async def permission_state(self, session_id, permissions=permissions):
+                    return await permissions.state(session_id)
+
+                async def permission_change_refusal(self, session_id, permissions=permissions):
+                    return await permissions.refusal(session_id)
+
+                async def change_session_permissions(
+                    self, session_id, preset, permissions=permissions
+                ):
+                    return await permissions.change(session_id, preset)
+
+            sessions = Existing()
+            sessions.record = rig.record
+            value = str(rig.session)
+            if surface == "bot":
+                bot = bot_for(permissions.settings, sessions)
+                question = await bot.sessions._live_permissions_question(value)
+                (button,) = [
+                    item
+                    for row in question.keyboard
+                    for item in row
+                    if unpadded(item.text).startswith("Ask me")
+                ]
+                with patch.object(bot.sessions.callbacks, "claim_mutation", return_value=True):
+                    reply = await bot.sessions._live_permissions_reply(
+                        f"ask:{value}", button.callback_data, 1
+                    )
+                said[surface] = unescape(reply["text"])
+            else:
+                app = app_for(permissions.settings, sessions)
+                async with app.run_test() as pilot:
+                    await app.show_detail(value)
+                    await pilot.pause()
+                    await app.screen.choose("permissions")
+                    await pilot.pause()
+                    await app.screen.choose("ask")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    said[surface] = announcements(app)[-1]
+            assert rig.pane.mode == ("bypass_permissions" if draft else "manual_mode")
+        finally:
+            rig.connection.close()
+    assert "already" not in said["bot"]
+    expected = "the pane is in bypass permissions" if draft else "now Ask me"
+    assert expected in said["bot"] and said["console"] in said["bot"], said

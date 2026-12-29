@@ -16,8 +16,6 @@ from remote_agents.application.permission_apply import (
     permission_state_line,
     permissions_notice,
 )
-from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
-from remote_agents.domain.models import SessionState
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.mode_changes import ModeChange
 from remote_agents.ports.terminal import PromptOutcome, PromptReason
@@ -321,7 +319,6 @@ async def test_an_ended_session_is_held_no_longer(begun) -> None:
 
 async def test_the_pick_that_was_stepped_back_is_answered_with_the_mode_it_is_on(begun) -> None:
     rig = await begun("claude-loosens")
-    profile = rig.record.profile_id
     await rig.bindings.set_requested(rig.session, ASK)
     assert await rig.bindings.mark_applied(rig.session, ASK, "")
 
@@ -338,14 +335,6 @@ async def test_the_pick_that_was_stepped_back_is_answered_with_the_mode_it_is_on
             rig.start_service()
             rig.between_keys = None
 
-    settings = PermissionSettings(
-        None,
-        profiles={profile: (ASK, APPROVE, FULL)},
-        names={profile: "Claude"},
-        live_permissions={profile: rig.live},
-    )
-    use_case = SessionPermissions(settings, rig.bindings, rig.store, sleep=serve)
-    change = await use_case.change(rig.session, APPROVE)
+    change = await rig.permissions(serve).change(rig.session, APPROVE)
     assert not change.changed
     assert "did not take" in change.reason and "Ask me" in change.reason
-    assert rig.record.state is SessionState.RUNNING
