@@ -130,6 +130,10 @@ import typing
 #: It moved 34 -> 35 on 2026-12-29 by the plan `2026-12-29-review-fixes-plan.md` (Task 2.3), which
 #: grew the capability half: `loaded_threads` reads the threads on a provider's shared server, as a
 #: sign that a pane opened another one. A real `None`: an agent whose panes share no server.
+#: It moved 35 -> 36 on 2026-12-29 by the plan
+#: `2026-12-29-message-routes-sub-01-route-and-opencode-plan.md` (Task 1.1), which grew the
+#: capability half: `message_route` is the agent's own way in for a message, which the one chooser
+#: takes in place of the paste. A real `None`: an agent whose messages are typed into its pane.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -160,6 +164,7 @@ _CAPABILITY_FIELDS = (
     "remote_control_default",
     "program",
     "model_defaults",
+    "message_route",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")

@@ -132,7 +132,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # adopting on 1.6.4, so its skip became a driven contract test.
     # 65 -> 70 on 2026-12-29: `loaded_threads` joined the capability set (review-fixes Task 2.3);
     # codex declares it, and `test_permission_preset_contracts.py` drives it for the other five.
-    assert expected_skips() == 70, (
+    # 70 -> 76 the same day: `message_route` joined the capability set (message-routes Sub-plan 1
+    # Task 1.1), declared unsupported for all six until the change that wires each.
+    assert expected_skips() == 76, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

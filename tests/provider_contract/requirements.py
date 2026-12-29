@@ -85,6 +85,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "launch: --model and --effort, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -124,6 +125,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "after launch: thread/settings/update, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
     "opencode": {
         "runtime": (
@@ -181,6 +183,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "after launch: session model route, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -238,6 +241,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "launch: --model and --reasoning-effort, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
     "pi": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -277,6 +281,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "launch: --model and --thinking, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
@@ -316,5 +321,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "launch: --model and --effort beside --settings, measured 2026-12-28",
         ),
+        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
     },
 }
