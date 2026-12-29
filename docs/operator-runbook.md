@@ -2764,8 +2764,13 @@ Four facts that are easy to get wrong when a key appears not to work:
 - **An agent this project does not curate will lose a function key it binds, and nothing
   reports it.** That is a stated, accepted cost of the row rather than a defect, tracked as
   BL-094.
-- The console has one tmux status row for function keys. The Sessions action line shows
-  commands for the highlighted row. F1 explains how the stop keys select a session.
+- The console has one tmux status row for function keys, each written with its name: `F6 fresh`,
+  or `F6fresh` at 160 columns and under. **A click on a key there is that key**, dimmed or not; a
+  click on `F11`, a gap or the right end does nothing (DEC-211). A second click within 0.3 seconds
+  is not counted, so a double click is one press. It needs tmux 3.4 or later and `mouse on`. The
+  binding, `MouseDown1Status`, is installed with the bar, so a running console gets it on the next
+  surface start. The Sessions action line shows commands for the highlighted row. F1 explains how
+  the stop keys select a session.
 - **Under console hosting `F10` closes the whole console, and only there.** A console surface
   pane is one of four processes arranged into a tmux session, not an app that owns its terminal,
   so "leave the program" means leave remote-agents: `ra-console` is removed and the owner is
