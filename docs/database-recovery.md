@@ -154,8 +154,13 @@ try:
 except FileExistsError:
     raise SystemExit(f"{copy} exists already; move it away first; nothing was changed") from None
 saved = sqlite3.connect(copy)
-connection.backup(saved)
-saved.close()
+try:
+    connection.backup(saved)
+except sqlite3.Error as error:
+    copy.unlink()
+    raise SystemExit(f"the copy could not be made ({error}); nothing was changed") from None
+finally:
+    saved.close()
 connection.execute("BEGIN IMMEDIATE")
 try:
     for step in range(version, target, -1):
@@ -174,6 +179,10 @@ PY
 It stops before any change when there is no store, when a file is already at the copy's name, or
 when the store's schema is not one this guide covers. The copy is made through SQLite, so it also
 holds what was still in the write-ahead log. The drops and the version land together or not at all.
+
+Below 0.103.0, delete the `[models]` and `[efforts]` tables from `config.toml` too, if it has either:
+an older release refuses the file while they are there, and then nothing starts. The
+[runbook](operator-runbook.md#rollback-and-local-recovery) lists what else each older release needs.
 
 Install the older release and start the service. A later upgrade runs the migrations again: rows
 written before it read as not exact, and their sessions keep the model they have. If anything else

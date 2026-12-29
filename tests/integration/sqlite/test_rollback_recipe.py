@@ -35,9 +35,9 @@ def _recipe(target: int) -> str:
     return commands.replace("python3 - 29 ", f"python3 - {target} ")
 
 
-def _run(home: Path, target: int = 29) -> subprocess.CompletedProcess[str]:
+def _run(home: Path, target: int = 29, before: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", "-c", _recipe(target)],
+        ["bash", "-c", before + _recipe(target)],
         env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
@@ -137,6 +137,25 @@ def test_a_store_at_a_schema_the_guide_does_not_know_is_left_alone(tmp_path: Pat
     assert "99" in done.stderr and "Traceback" not in done.stderr
     assert not (tmp_path / "sessions.sqlite3.before-rollback").exists()
     assert "model_decided" in _columns(path, "session_permission_state")
+
+
+def test_a_copy_that_could_not_be_finished_is_removed(tmp_path: Path) -> None:
+    path = _store(tmp_path)
+
+    done = _run(tmp_path, before="ulimit -f 8\n")
+
+    assert done.returncode != 0
+    assert "copy" in done.stderr and "nothing was changed" in done.stderr
+    assert not (tmp_path / "sessions.sqlite3.before-rollback").exists()
+    assert _version(path) == _NEWEST
+
+
+def test_the_guide_removes_what_an_older_release_refuses_in_the_config() -> None:
+    """0.102.x refuses a config with either table, and then nothing starts."""
+    section = _GUIDE.read_text(encoding="utf-8").split(_HEADING, 1)[1].split("\n## ", 1)[0]
+    before_the_install = section.split("Install the older release", 1)[0]
+    assert "`[models]`" in before_the_install and "`[efforts]`" in before_the_install
+    assert "operator-runbook.md#" in section, "the other steps of a rollback are in the runbook"
 
 
 def test_the_guide_covers_every_schema_down_to_its_oldest_target() -> None:
