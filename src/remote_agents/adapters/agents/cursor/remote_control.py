@@ -16,6 +16,10 @@ what each key does. So:
 - **Anything else is reported and left alone.** A trust or sign-in screen is answered by
   nothing; a panel this project does not recognise gets no action key at all, and its words
   are never echoed.
+- **Unknown from the first key.** Before a key that can change the switch the shared reading is
+  made unknown, and only a panel read back afterwards makes it known again. So an error, a cancel
+  or a killed process leaves "unknown", never the reading from before the key. A refusal before
+  such a key keeps the last reading.
 - **One change at a time, across processes.** The bot and the console are two processes with
   one computer between them, so a change holds a lock file from its first read to its last.
 """
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import logging
 import os
 import re
 import time
@@ -79,16 +84,22 @@ _SWITCH_WORDS = {
     PanelSwitch.OTHER_WINDOW: "in another Grok window",
 }
 
+_LOG = logging.getLogger(__name__)
+
 _OTHER_WINDOW_NOTE = "Grok's Remote Control is on in another Grok window."
 _TEMPORARY_PANE_NOTE = "A Grok pane was opened and closed for it."
 _POST_PRESS_UNREADABLE = (
     "Grok's Remote Control panel could not be read after the press; the switch may have "
     "changed. Check Grok's panel."
 )
+_NOT_READ_BACK = (
+    "A change to Grok's Remote Control was started and not read back; the switch may have "
+    "changed. A press reads it again."
+)
 
 
-class _Busy(Exception):
-    """Another change held the lock, or the lock file could not be opened."""
+class _Refused(Exception):
+    """Another change held the lock, or a file this change needs could not be used."""
 
 
 def _plain(screen: str | None) -> str:
@@ -186,7 +197,7 @@ async def _turn(path: Path | None, patience: float) -> AsyncIterator[None]:
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         handle = os.fdopen(descriptor, "a+")
     except OSError as error:
-        raise _Busy("The lock file could not be opened. Nothing was changed.") from error
+        raise _Refused("The lock file could not be opened. Nothing was changed.") from error
     loop = asyncio.get_running_loop()
     deadline = loop.time() + patience
     try:
@@ -196,7 +207,9 @@ async def _turn(path: Path | None, patience: float) -> AsyncIterator[None]:
                 break
             except BlockingIOError:
                 if loop.time() >= deadline:
-                    raise _Busy("Another change is still running. Nothing was changed.") from None
+                    raise _Refused(
+                        "Another change is still running. Nothing was changed."
+                    ) from None
                 await asyncio.sleep(_LOCK_POLL_SECONDS)
         yield
     finally:
@@ -224,6 +237,8 @@ class GrokRemoteControl:
         self._shared: RemoteReading | None = None
         #: The reading of a control no composition gave a file to share it in.
         self._last: Reading | None = None
+        #: Whether the change now running sent, or may have sent, a key that changes the switch.
+        self._acted = False
 
     def bind_pane(
         self, pane: RemoteControlPane, *, lock: Path | None = None, reading: Path | None = None
@@ -254,21 +269,70 @@ class GrokRemoteControl:
         try:
             async with self._local_turn:
                 async with _turn(self._lock, self._lock_wait):
-                    return self._remember(await self._change(desired))
-        except _Busy as busy:
+                    return await self._settled(desired)
+        except _Refused as refused:
             # Not kept: the reading is the other change's to write while it holds the lock.
-            return _unknown(str(busy))
+            return _unknown(str(refused))
 
     async def pair(self) -> PairingCode:
         raise ProviderUnavailable("Grok's Remote Control has no pairing code")
 
-    def _remember(self, status: HostRemoteControlStatus) -> HostRemoteControlStatus:
-        reading = Reading(status, self._clock())
+    async def _settled(self, desired: RemoteControlState) -> HostRemoteControlStatus:
+        """One change, and the reading it leaves; a refusal before any key leaves the last one."""
+        self._acted = False
+        try:
+            status = await self._change(desired)
+        except _Refused:
+            raise
+        except Exception:
+            _LOG.exception("a change of Grok's Remote Control stopped")
+            if not self._acted:
+                return _unknown("Grok's pane could not be read or driven; nothing was changed.")
+            status = _unknown(_POST_PRESS_UNREADABLE)
+        if status.reason is not None and not self._acted:
+            return status
+        self._keep(Reading(status, self._clock()))
+        return replace(status, age_seconds=0.0)
+
+    def _keep(self, reading: Reading) -> bool:
         if self._shared is None:
             self._last = reading
-        else:
-            self._shared.write(reading)
-        return replace(status, age_seconds=0.0)
+            return True
+        return self._shared.write(reading)
+
+    async def _press_action(
+        self,
+        pane: RemoteControlPane,
+        session: SessionId,
+        key: str,
+        allowed: Callable[[str], bool],
+        shown: RemotePanel,
+    ) -> bool:
+        """Press a key that can change the switch, the reading made unknown before it is sent.
+
+        False only when no key was sent, and then the reading is `shown`'s again. One that may
+        have been sent raises.
+        """
+        read = Reading(_status_from_panel(shown), self._clock())
+        if not self._keep(Reading(_unknown(_NOT_READ_BACK), self._clock())):
+            raise _Refused("The reading could not be written down first. Nothing was changed.")
+        accepted = False
+
+        def judged(screen: str) -> bool:
+            nonlocal accepted
+            if not allowed(screen):
+                return False
+            accepted = self._acted = True
+            return True
+
+        try:
+            pressed = await pane.press_when(session, key, judged)
+        finally:
+            if not self._acted:
+                self._keep(read)
+        if accepted and not pressed:
+            raise RuntimeError(f"the pane may not have taken {key}")
+        return pressed
 
     async def _change(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         pane = self._pane
@@ -329,6 +393,8 @@ class GrokRemoteControl:
         if panel is None:
             await self._close(pane, session)
             return _unknown(_parse_seen_screen(screen))
+        if panel.switch is not None:
+            self._keep(Reading(_status_from_panel(panel), self._clock()))
         try:
             return await self._apply(pane, session, panel, desired)
         finally:
@@ -372,7 +438,7 @@ class GrokRemoteControl:
             return _unknown(
                 "Grok's panel did not offer removing this computer; nothing was changed."
             )
-        if not await pane.press_when(session, "x", _same_switch(panel)):
+        if not await self._press_action(pane, session, "x", _same_switch(panel), panel):
             return _unknown("Grok's panel changed before x could be pressed; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
         screen, confirmation = await self._read_panel(pane, session)
@@ -382,7 +448,7 @@ class GrokRemoteControl:
             return _unknown(
                 "Grok's panel did not ask to remove this computer; nothing else was pressed."
             )
-        if not await pane.press_when(session, "Enter", _remove_confirmation):
+        if not await self._press_action(pane, session, "Enter", _remove_confirmation, confirmation):
             return _unknown("Grok's confirmation changed before Enter; nothing was changed.")
         await self._sleep(SETTLE_SECONDS)
         screen, after = await self._after_enter_until(pane, session)
@@ -399,7 +465,7 @@ class GrokRemoteControl:
         panel: RemotePanel,
         expected: PanelSwitch,
     ) -> HostRemoteControlStatus:
-        if not await pane.press_when(session, "Enter", _same_switch(panel)):
+        if not await self._press_action(pane, session, "Enter", _same_switch(panel), panel):
             return _unknown(
                 "Grok's panel changed before Enter could be pressed; nothing was changed."
             )

@@ -11,6 +11,7 @@ whatever it says: the wrong answer here is an "off" over a computer a phone can 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -69,7 +70,8 @@ class RemoteReading:
             os.close(descriptor)
 
     def write(self, reading: Reading) -> bool:
-        """Keep this reading; False when it could not be kept, and the earlier one still stands."""
+        """Keep this reading. False when it could not be kept; the earlier one is dropped then,
+        since it is no longer the last."""
         status = reading.status
         said = {
             "read_at": reading.at,
@@ -80,7 +82,7 @@ class RemoteReading:
         beside = self._path.with_name(f".{self._path.name}")
         try:
             if open_private_directory(self._path.parent) is None:
-                return False
+                raise OSError("its folder is not this service's own")
             beside.unlink(missing_ok=True)
             descriptor = os.open(beside, _WRITE, 0o600)
             try:
@@ -91,6 +93,8 @@ class RemoteReading:
             os.replace(beside, self._path)
         except OSError:
             _LOG.exception("the reading of Grok's Remote Control could not be kept")
+            with contextlib.suppress(OSError):
+                self._path.unlink(missing_ok=True)
             return False
         return True
 

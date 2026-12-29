@@ -4,12 +4,16 @@ The pane moves only on a guarded key, as the real one does. Run as a program it 
 through a real `GrokRemoteControl` on a lock and a reading file its caller names, so a test can
 read what another process left behind:
 
-    python grok_panel_pane.py LOCK READING on|off
+    python grok_panel_pane.py LOCK READING on|off [killed]
+
+With `killed` the process ends as the switch takes the key, before anything is read back.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -90,14 +94,24 @@ class PanelPane:
         return CONNECTED if self.on else OFF
 
 
+class KilledPane(PanelPane):
+    async def press_when(self, session, key, allowed) -> bool:
+        was = self.on
+        pressed = await super().press_when(session, key, allowed)
+        if self.on is not was:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return pressed
+
+
 async def no_wait(_seconds: float) -> None:
     return None
 
 
-async def _change(lock: Path, reading: Path, direction: str) -> None:
+async def _change(lock: Path, reading: Path, direction: str, *killed: str) -> None:
     turn_on = direction == "on"
+    pane = KilledPane if killed else PanelPane
     control = GrokRemoteControl(sleep=no_wait)
-    control.bind_pane(PanelPane(on=not turn_on), lock=lock, reading=reading)
+    control.bind_pane(pane(on=not turn_on), lock=lock, reading=reading)
     status = await control.set_state(
         RemoteControlState.ACTIVE if turn_on else RemoteControlState.INACTIVE
     )
@@ -105,4 +119,4 @@ async def _change(lock: Path, reading: Path, direction: str) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(_change(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]))
+    asyncio.run(_change(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:]))
