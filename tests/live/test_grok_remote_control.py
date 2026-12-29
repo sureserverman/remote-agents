@@ -3,8 +3,11 @@
 Opt-in (`REMOTE_AGENTS_LIVE_ACCEPTANCE=1` and `REMOTE_AGENTS_GROK_REMOTE_LIVE=1`): it uses the
 owner's own Grok login, opens the real `/remote` panel in the service's short-lived Grok pane
 because no idle Grok session is open, turns Remote Control on, reads On, turns it off, reads Off,
-and closes the pane. The owner's `~/.grok/config.toml` is checked unchanged and the drill runs
-on `scripts/dev/drill_tmux.sh`'s private server and leaves nothing behind.
+and closes the pane. The reading each press leaves is kept in a scratch file, which a second
+control reads as the other surface would. A switch that was on already is left on and fails the
+drill, since turning it off resets the owner's pairing. The owner's `~/.grok/config.toml` is
+checked unchanged and the drill runs on `scripts/dev/drill_tmux.sh`'s private server and leaves
+nothing behind.
 """
 
 from __future__ import annotations
@@ -54,7 +57,7 @@ def test_the_built_path_turns_the_real_grok_remote_control_on_and_off(tmp_path: 
         for name, value in os.environ.items()
         if name not in {"TMUX", "TMUX_PANE", "REMOTE_AGENTS_SESSION_ID", "RA_DRILL_SOCKET"}
     }
-    env |= {"TMUX_TMPDIR": str(sockets)}
+    env |= {"TMUX_TMPDIR": str(sockets), "RA_DRILL_READING": str(tmp_path / "kept" / "reading")}
     try:
         done = subprocess.run(
             [
@@ -81,6 +84,7 @@ def test_the_built_path_turns_the_real_grok_remote_control_on_and_off(tmp_path: 
         timeout=60,
         check=False,
     )
+    print(done.stdout)
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     ours = ("ra-drill-", "remote-agents-test-")
     assert not any(prefix in reap.stdout + reap.stderr for prefix in ours), (
@@ -191,6 +195,8 @@ async def _drill_async() -> None:
 
     from owned_sockets import owned_socket
 
+    from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+    from remote_agents.adapters.agents.cursor.remote_reading import Reading, RemoteReading
     from remote_agents.adapters.agents.registry import (
         profile_composers,
         profile_trust_dialogs,
@@ -263,8 +269,19 @@ async def _drill_async() -> None:
             ready_seconds=40.0,
         ),
     )
-    spec.control.bind_pane(pane, lock=lock)
+    reading = Path(os.environ["RA_DRILL_READING"])
+    spec.control.bind_pane(pane, lock=lock, reading=reading)
     service = HostRemoteControlService(spec, _Store(), SessionLocks())
+    other_surface = GrokRemoteControl()
+    other_surface.bind_pane(pane, reading=reading)
+    kept: list[HostConnection] = []
+    write = RemoteReading.write
+
+    def written(self: RemoteReading, said: Reading) -> bool:
+        kept.append(said.status.connection)
+        return write(self, said)
+
+    RemoteReading.write = written
 
     initial = await service.status()
     assert initial.connection is HostConnection.UNREACHABLE
@@ -279,6 +296,13 @@ async def _drill_async() -> None:
                 HostRemoteControlCommand(RemoteControlState.ACTIVE, "live-on-again")
             )
         assert on.connection is HostConnection.CONNECTED, (on.connection, on.reason)
+        # Off as the panel opened, unknown before the key, on once it was read back.
+        assert kept == [
+            HostConnection.DISABLED,
+            HostConnection.UNREACHABLE,
+            HostConnection.CONNECTED,
+        ], kept
+        assert (await other_surface.status()).connection is HostConnection.CONNECTED
         assert on.state is RemoteControlState.ACTIVE
         assert "pane was opened and closed" in (on.note or "")
         read_on = await service.status()
@@ -293,9 +317,13 @@ async def _drill_async() -> None:
         assert off.state is RemoteControlState.INACTIVE
         read_off = await service.status()
         assert read_off.connection is HostConnection.DISABLED
+        assert (await other_surface.status()).connection is HostConnection.DISABLED
+        assert HostConnection.UNREACHABLE in kept[3:-1], kept
+        print("kept:", *(connection.value for connection in kept))
         assert not _session_exists(control_socket), "the temporary Grok pane was left running"
     finally:
-        if not turned_off:
+        was_on_already = kept[:1] == [HostConnection.CONNECTED]
+        if not turned_off and not was_on_already:
             with contextlib.suppress(Exception):
                 await service.set_state(
                     HostRemoteControlCommand(RemoteControlState.INACTIVE, "live-restore")
