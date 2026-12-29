@@ -98,10 +98,14 @@ class LocalRuntime:
 #: secret. A composer that has no such variable passes none on, as with `COLORTERM`. The
 #: values are the composer's own, read when it started: a service started before the desktop
 #: session exported its display has none to give.
+#:
+#: Pi's continuation switches are non-secret feature flags: without them a Pi plan run started
+#: from a managed pane stops early where the same run in a terminal continues (BL-201).
 _INHERITED_ENVIRONMENT = (
     "HOME", "LANG", "LC_ALL", "PATH", "TERM", "COLORTERM",
     "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
     "SSH_AUTH_SOCK",
+    "PI_PLAN_CONTINUE", "PI_PLAN_CONTINUE_MAX", "PI_PLAN_CONTINUE_HOOK_TIMEOUT",
 )  # fmt: skip
 
 #: What `TERM` becomes when the composing process has none, and the values that count as none.

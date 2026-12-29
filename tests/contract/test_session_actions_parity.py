@@ -1139,3 +1139,32 @@ async def test_both_surfaces_offer_rollover_now_on_cursor_agent_by_its_program(
         assert await render(record, book, True) == offered, surface_name
     finally:
         connection.close()
+
+
+# Task 2.3 (backlog-sweep Sub-plan 7): both surfaces offer Rollover now on a Pi and an
+# Antigravity session exactly when its profile is in the rollable set, read through the one book.
+
+
+@pytest.mark.parametrize("surface_name,render", ROLLOVER_SURFACES)
+@pytest.mark.parametrize("profile", ["pi", "agy"])
+async def test_both_surfaces_offer_rollover_now_on_pi_and_antigravity_when_rollable(
+    tmp_path, surface_name, render, profile: str
+) -> None:
+    from remote_agents.adapters.agents.registry import profiles_that_roll_over
+
+    record = _rollover_record(SessionState.RUNNING, profile)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    store = SQLiteRolloverStore(connection)
+    rollable = profiles_that_roll_over()
+    assert ProfileId(profile) in rollable
+    try:
+        assert await render(record, RolloverBook(store, rollable=rollable), True) == {ROLLOVER}, (
+            surface_name,
+            profile,
+        )
+        assert await render(record, RolloverBook(store, rollable=frozenset()), True) == set(), (
+            surface_name,
+            profile,
+        )
+    finally:
+        connection.close()

@@ -1661,20 +1661,31 @@ async def test_a_note_rolls_an_opencode_session_over_to_an_opencode_successor(
 
 PI = ProfileId("pi")
 
+#: What staged-planning's Pi host adopts by: Pi's own `/skill:` invocation, measured adopting on
+#: Pi 1.12.0 (`docs/acceptance-pi-plan-rollover.md`). Spelled here apart from the vertical's
+#: `adopt_template`, as `CODEX_TEMPLATE` is, so a wrong declared string is a rollover that never
+#: adopts.
+PI_TEMPLATE = f"/skill:executing-plans --adopt-handoff {HANDOFF}"
+
 #: A fake Pi: it draws Pi 0.85.1's prompt box as `tests/fixtures/panes/pi/idle_quiet.txt` shows
 #: it -- a full-width rule, an empty row, a rule, the folder row and the context figure row -- and
 #: redraws the whole screen on every key, so the production Pi `ComposerScreen` reads it. Raw
 #: mode, so `Enter` arrives as `\r`. Its graceful stop is Pi's curated `C-c` then `C-d`: `C-c`
 #: empties the box, and `C-d` ends Pi from an empty box, leaving a mark in the exits folder named
 #: for the session. Asked for a handoff note it writes one, and told to read one it reports a
-#: finished turn as the activity drain records it.
+#: finished turn as the activity drain records it. Told `handoff` it writes a ready envelope, and
+#: shown the plan adoption line it writes accepted or failed.
 _PI_AGENT = """
-import os, re, sqlite3, sys, tty
+import json, os, re, sqlite3, sys, time, tty
 from datetime import datetime, timezone
 from pathlib import Path
 
 EXITS = Path(sys.argv[1])
+HANDOFF = sys.argv[2] if len(sys.argv) > 2 else ""
+MODE = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+FAIL_CODE = sys.argv[4] if len(sys.argv) > 4 else "id-mismatch"
 me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+handoffs = Path.cwd() / ".claude" / "handoffs"
 log = ["READY"]
 ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
 READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
@@ -1687,6 +1698,21 @@ def finished_turn():
             " VALUES (?, 'completed', NULL, 'reported', ?)",
             (me, datetime.now(timezone.utc).isoformat()),
         )
+
+
+def envelope(event, suffix, **extra):
+    handoffs.mkdir(parents=True, exist_ok=True)
+    body = {
+        "protocol": "planning-handoff",
+        "version": 1,
+        "event": event,
+        "handoff_id": HANDOFF,
+        "managed_session_id": me,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "plan": "/work/plan.md",
+        **extra,
+    }
+    (handoffs / f"{HANDOFF}.{suffix}.json").write_text(json.dumps(body))
 
 
 def draw(draft):
@@ -1713,7 +1739,14 @@ while True:
         elif key in "\\r\\n":
             line, draft = draft, ""
             log.append("GOT: " + line)
-            if ASK.search(line):
+            if line == "handoff" and HANDOFF:
+                envelope("HANDOFF_READY", "ready")
+            elif HANDOFF and line == "/skill:executing-plans --adopt-handoff " + HANDOFF:
+                if MODE.read_text() == "accept":
+                    envelope("HANDOFF_ACCEPTED", "accepted")
+                else:
+                    envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
                 Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
             elif READ.search(line):
                 note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
@@ -1727,7 +1760,7 @@ while True:
 """
 
 
-async def _pi_rig(tmp_path: Path):
+async def _pi_rig(tmp_path: Path, mode: str | None = None):
     """A Pi predecessor over the production pass, terminal and Pi composer."""
     from remote_agents.adapters.agents.pi import descriptor as pi_descriptor
 
@@ -1736,6 +1769,11 @@ async def _pi_rig(tmp_path: Path):
     agent, exits = tmp_path / "fake_pi.py", tmp_path / "exits"
     agent.write_text(_PI_AGENT, encoding="utf-8")
     exits.mkdir()
+    extra = ()
+    if mode is not None:
+        mode_file = tmp_path / "mode"
+        mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
+        extra = (HANDOFF, str(mode_file), mode)
     (pi_profile,) = (p for p in closed_profiles() if p.profile_id == PI)
     socket = owned_socket()
     gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
@@ -1747,7 +1785,7 @@ async def _pi_rig(tmp_path: Path):
         profile_factories={
             PI: lambda session_id, _remote_control, _server: LaunchProfile(
                 sys.executable,
-                (sys.executable, str(agent), str(exits)),
+                (sys.executable, str(agent), str(exits), *extra),
                 {
                     "PATH": os.environ["PATH"],
                     SESSION_ID_VARIABLE: str(session_id),
@@ -1827,6 +1865,327 @@ async def test_a_note_rolls_a_pi_session_over_to_a_pi_successor(tmp_path: Path) 
         assert not (exits / str(successor)).exists()
         assert not list(project.glob(".remote-agents-note-*")), "the note's folder is removed"
     finally:
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_a_pi_ready_rolls_over_to_a_pi_successor_typed_pi_s_skill_line(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-183's plan half: a fake Pi writes `ready`; the pass launches one Pi successor and types
+    it the Pi vertical's `/skill:` adopt line once through Pi's production composer rules; on
+    `accepted` the predecessor gets Pi's curated `C-c` then `C-d` and ends, and on `failed:
+    id-mismatch` it is left running."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _pi_rig(tmp_path, mode)
+    rollovers = SQLiteRolloverStore(connection)
+    launched: list[SessionId] = []
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, PI, "pred"))).record
+        launched.append(predecessor.session_id)
+        await _type(terminal, predecessor.session_id, "handoff")
+
+        want = RolloverState.COMPLETED if mode == "accept" else RolloverState.FAILED
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            launched.extend(
+                record.session_id
+                for record in await sessions.list_sessions()
+                if record.session_id not in launched
+            )
+            rows = rollovers._select("1 = 1", ())
+            row = rows[0] if rows else None
+            if row is not None and row.state is want:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is want, (
+            None if row is None else (row.state, row.failure_code, row.failure_detail),
+            await terminal.capture(predecessor.session_id),
+        )
+        assert row.failure_code == (None if mode == "accept" else "id-mismatch"), row
+        assert len(launched) == 2, "exactly one successor"
+        successor = row.successor_session_id
+        assert successor is not None and successor != predecessor.session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert records[successor].profile_id == PI, "a Pi successor"
+        screen = await terminal.capture(successor)
+        assert screen.count(f"GOT: {PI_TEMPLATE}") == 1, "Pi's skill line, typed once"
+        assert "GOT: /planning:" not in screen and "GOT: $planning:" not in screen
+        managed = {pane.session_id for pane in (await gateway.inventory()).managed}
+        if mode == "accept":
+            assert (exits / str(predecessor.session_id)).exists(), "stopped by Pi's Ctrl-D"
+            assert predecessor.session_id not in managed, "the predecessor pane is gone"
+            assert records[predecessor.session_id].state is SessionState.ENDED
+            assert await rollovers.continued_as(predecessor.session_id) == successor
+        else:
+            assert not (exits / str(predecessor.session_id)).exists(), "never sent the stop"
+            assert predecessor.session_id in managed, "the predecessor pane is still alive"
+            assert records[predecessor.session_id].state is SessionState.RUNNING
+            assert await rollovers.continued_as(predecessor.session_id) is None
+        assert successor in managed
+        assert not (exits / str(successor)).exists()
+        assert not list((project / ".claude" / "handoffs").glob(f"{HANDOFF}.*.json"))
+    finally:
+        for session_id in launched:
+            try:
+                await gateway.destroy(session_id)
+            except RuntimeError:
+                pass
+        killing = await asyncio.create_subprocess_exec(
+            "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
+        )
+        await killing.wait()
+        connection.close()
+
+
+# -- Antigravity rolls over beside Pi (backlog-sweep Sub-plan 7 Task 2.2) ----------------------
+
+AGY = ProfileId("agy")
+#: What staged-planning's Antigravity host adopts by: its `/executing-plans` skill command,
+#: measured adopting on Antigravity 1.6.4 (`docs/acceptance-agy-plan-rollover.md`). Spelled here
+#: apart from the vertical's `adopt_template`, as `CODEX_TEMPLATE` is, so a wrong declared string
+#: is a rollover that never adopts.
+AGY_TEMPLATE = f"/executing-plans --adopt-handoff {HANDOFF}"
+
+#: A fake Antigravity: it draws Antigravity 1.6.4's box from `tests/fixtures/panes/agy/idle.txt`
+#: and `menu_arguments.txt` -- the rule, the `>` row with the draft, the rule carrying `ctx 0%`,
+#: and the footer row -- and redraws the whole screen on every key, so the production Antigravity
+#: `ComposerScreen` reads it. Raw mode, so `Enter` arrives as `\r`. `Ctrl+D` shows the exit notice
+#: and a second `Ctrl+D` ends it from there, leaving a mark in the exits folder named for the
+#: session. Told `handoff` it writes a ready envelope, and shown the plan adoption line it writes
+#: accepted or failed.
+_AGY_AGENT = """
+import json, os, re, sqlite3, sys, time, tty
+from datetime import datetime, timezone
+from pathlib import Path
+
+HANDOFF, MODE, FAIL_CODE, EXITS = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+me = os.environ["REMOTE_AGENTS_SESSION_ID"]
+handoffs = Path.cwd() / ".claude" / "handoffs"
+log = ["READY"]
+quitting = False
+ASK = re.compile(r"Write a handoff note for a fresh session to `([^`]+)`")
+READ = re.compile(r"Read `([^`]+)` and continue the work it describes\\. Work in `([^`]+)`")
+
+
+def finished_turn():
+    with sqlite3.connect(os.environ["FAKE_DATABASE"]) as store:
+        store.execute(
+            "INSERT INTO agent_activity(session_id, kind, detail, confidence, observed_at)"
+            " VALUES (?, 'completed', NULL, 'reported', ?)",
+            (me, datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def envelope(event, suffix, **extra):
+    handoffs.mkdir(parents=True, exist_ok=True)
+    body = {
+        "protocol": "planning-handoff",
+        "version": 1,
+        "event": event,
+        "handoff_id": HANDOFF,
+        "managed_session_id": me,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "plan": "/work/plan.md",
+        **extra,
+    }
+    (handoffs / f"{HANDOFF}.{suffix}.json").write_text(json.dumps(body))
+
+
+def draw(draft):
+    rule = "\\u2500" * 50
+    lower = "\\u2500" * 26 + " ctx 0% \\u2500\\u2500"
+    rows = log[-10:] + ["", rule, "> " + draft if draft else ">", lower]
+    if quitting:
+        rows.append("press ctrl+d again to exit")
+    else:
+        rows.append("    Gemini Helium \\u00b7 high")
+    os.write(1, ("\\033[2J\\033[H" + "\\r\\n".join(rows)).encode())
+
+
+tty.setraw(0)
+draft = ""
+draw(draft)
+while True:
+    data = os.read(0, 1024).decode(errors="replace")
+    if not data:
+        break
+    for key in data:
+        if key == "\\x04":
+            if quitting:
+                (EXITS / me).write_text("quit")
+                sys.exit(0)
+            quitting = True
+            continue
+        quitting = False
+        if key in "\\r\\n":
+            line, draft = draft, ""
+            log.append("GOT: " + line)
+            if line == "handoff":
+                envelope("HANDOFF_READY", "ready")
+            elif line == "/executing-plans --adopt-handoff " + HANDOFF:
+                if MODE.read_text() == "accept":
+                    envelope("HANDOFF_ACCEPTED", "accepted")
+                else:
+                    envelope("HANDOFF_FAILED", "failed", failure_code=FAIL_CODE)
+            elif ASK.search(line):
+                Path(ASK.search(line).group(1)).write_text("# Handoff\\nochre-42\\n")
+            elif READ.search(line):
+                note = Path(READ.search(line).group(1)).read_text().split("\\n")[1]
+                log.append("NOTE SAYS: " + note)
+                finished_turn()
+        elif key == "\\x15":
+            draft = ""
+        elif key == "\\x7f":
+            draft = draft[:-1]
+        elif key.isprintable():
+            draft += key
+    draw(draft)
+"""
+
+
+async def _agy_rig(tmp_path: Path, mode: str):
+    """An Antigravity predecessor over the production pass, terminal and Antigravity composer."""
+    from remote_agents.adapters.agents.agy import descriptor as agy_descriptor
+
+    project = tmp_path / "opaque-editor"
+    _git_fixture(project)
+    agent, mode_file, exits = tmp_path / "fake_agy.py", tmp_path / "mode", tmp_path / "exits"
+    agent.write_text(_AGY_AGENT, encoding="utf-8")
+    mode_file.write_text("accept" if mode == "accept" else "fail", encoding="utf-8")
+    exits.mkdir()
+    (agy_profile,) = (p for p in closed_profiles() if p.profile_id == AGY)
+    socket = owned_socket()
+    gateway = TmuxGateway(socket, AsyncTmuxRunner(), intent_directory=tmp_path / "i")
+    terminal = TmuxTerminal(
+        gateway,
+        {PROJECT: project},
+        {},
+        startup_timeout=10.0,
+        profile_factories={
+            AGY: lambda session_id, _remote_control, _server: LaunchProfile(
+                sys.executable,
+                (sys.executable, str(agent), HANDOFF, str(mode_file), mode, str(exits)),
+                {
+                    "PATH": os.environ["PATH"],
+                    SESSION_ID_VARIABLE: str(session_id),
+                    "FAKE_DATABASE": str(tmp_path / "sessions.sqlite3"),
+                },
+                "READY",
+                agy_profile.graceful_keys,
+            )
+        },
+        # Antigravity's own composer rules, so the guarded send and the idle stop are judged as
+        # they are on a real Antigravity pane.
+        composers={"agy": agy_descriptor()},
+        trust_dialogs=profile_trust_dialogs(),
+    )
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    sessions = SessionService(SQLiteSessionStore(connection), terminal)
+
+    async def on() -> bool:
+        return True
+
+    rollover_pass = build_rollover_pass(
+        connection=connection,
+        sessions=sessions,
+        terminal=terminal,
+        enabled=on,
+        project_paths={PROJECT: project},
+        adopt_templates=adopt_templates(),
+        note_rollable=profiles_that_roll_over_with_a_note(),
+    )
+    return project, exits, socket, gateway, connection, terminal, sessions, rollover_pass
+
+
+@pytest.mark.parametrize("mode", ["accept", "id-mismatch"])
+async def test_an_agy_ready_rolls_over_to_an_agy_successor_typed_its_executing_plans_line(
+    tmp_path: Path, mode: str
+) -> None:
+    """BL-186's plan half: a fake Antigravity writes `ready`; the pass launches one Antigravity
+    successor and types it the Antigravity vertical's `/executing-plans` adopt line once through
+    Antigravity's production composer rules; on `accepted` the predecessor gets its curated
+    `Ctrl+D Ctrl+D` onto its idle composer, the second on the quit notice the first drew, and on
+    `failed: id-mismatch` it is left running."""
+    (
+        project,
+        exits,
+        socket,
+        gateway,
+        connection,
+        terminal,
+        sessions,
+        rollover_pass,
+    ) = await _agy_rig(tmp_path, mode)
+    rollovers = SQLiteRolloverStore(connection)
+    launched: list[SessionId] = []
+    try:
+        predecessor = (await sessions.launch(LaunchCommand(PROJECT, AGY, "pred"))).record
+        launched.append(predecessor.session_id)
+        await _type(terminal, predecessor.session_id, "handoff")
+
+        want = RolloverState.COMPLETED if mode == "accept" else RolloverState.FAILED
+        row = None
+        for _ in range(60):
+            await rollover_pass.run_once()
+            launched.extend(
+                record.session_id
+                for record in await sessions.list_sessions()
+                if record.session_id not in launched
+            )
+            rows = rollovers._select("1 = 1", ())
+            row = rows[0] if rows else None
+            if row is not None and row.state is want:
+                break
+            await asyncio.sleep(0.2)
+
+        assert row is not None and row.state is want, (
+            None if row is None else (row.state, row.failure_code, row.failure_detail),
+            await terminal.capture(predecessor.session_id),
+        )
+        assert row.failure_code == (None if mode == "accept" else "id-mismatch"), row
+        assert len(launched) == 2, "exactly one successor"
+        successor = row.successor_session_id
+        assert successor is not None and successor != predecessor.session_id
+        records = {record.session_id: record for record in await sessions.list_sessions()}
+        assert records[successor].profile_id == AGY, "an Antigravity successor"
+        screen = await terminal.capture(successor)
+        assert screen.count(f"GOT: {AGY_TEMPLATE}") == 1, "Antigravity's command, typed once"
+        assert "GOT: /skill:" not in screen, "no other agent's spelling"
+        managed = {pane.session_id for pane in (await gateway.inventory()).managed}
+        if mode == "accept":
+            assert (exits / str(predecessor.session_id)).exists(), "stopped by Ctrl+D, twice"
+            assert predecessor.session_id not in managed, "the predecessor pane is gone"
+            assert records[predecessor.session_id].state is SessionState.ENDED
+            assert await rollovers.continued_as(predecessor.session_id) == successor
+        else:
+            assert not (exits / str(predecessor.session_id)).exists(), "never sent the stop"
+            assert predecessor.session_id in managed, "the predecessor pane is still alive"
+            assert records[predecessor.session_id].state is SessionState.RUNNING
+            assert await rollovers.continued_as(predecessor.session_id) is None
+        assert successor in managed
+        assert not (exits / str(successor)).exists()
+        assert not list((project / ".claude" / "handoffs").glob(f"{HANDOFF}.*.json"))
+    finally:
+        for session_id in launched:
+            try:
+                await gateway.destroy(session_id)
+            except RuntimeError:
+                pass
         killing = await asyncio.create_subprocess_exec(
             "tmux", "-L", socket, "kill-server", stderr=asyncio.subprocess.DEVNULL
         )

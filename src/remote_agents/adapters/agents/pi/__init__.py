@@ -63,6 +63,9 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         turn_interrupt=PI_INTERRUPT,
         hooks="pi",
         activity=HOOK_LICENCE,
+        # staged-planning's Pi host expands a `/skill:` command: measured adopting on Pi 1.12.0
+        # (`docs/acceptance-pi-plan-rollover.md`, 2026-12-29).
+        adopt_template="/skill:executing-plans --adopt-handoff {handoff_id}",
         note_rollover=True,
         composer=PI_COMPOSER,
         trust_dialog=PI_TRUST_DIALOG,

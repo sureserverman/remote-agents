@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.104.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.105.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.104.0 bash
+  | REMOTE_AGENTS_VERSION=v0.105.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -448,7 +448,20 @@ An agent now also gets `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
 has one (DEC-158). The values are read when that process started. A service started before the
 desktop exported its display has none to give, and a session launched earlier keeps what it got:
 `systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
-a tool may open a browser or a dialog on the desktop instead of printing a link.
+a tool may open a browser or a dialog on the desktop instead of printing a link. Pi's non-secret
+continuation switches `PI_PLAN_CONTINUE`, `PI_PLAN_CONTINUE_MAX` and
+`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment.
+For a console, export them in the shell you start or re-enter it from. If its
+`tmux -L remote-agents` server is already running, also set them on it with
+`tmux -L remote-agents set-environment -g PI_PLAN_CONTINUE 1` (likewise the other two), then
+`remote-agents console close` and re-enter the console from that exporting shell: keeping the
+export covers the close ending the server, where re-entry starts a fresh server from the shell.
+For the Linux service, put them in `~/.config/environment.d/*.conf` and run
+`systemctl --user daemon-reload` (durable), or run `systemctl --user set-environment
+PI_PLAN_CONTINUE=1` (temporary until the user manager is replaced, such as logout or reboot),
+then `systemctl --user restart remote-agents.service` and launch a new session. On macOS the
+LaunchAgent carries only `PATH` by design, so these switches reach only a console prepared as
+above, not bot-launched sessions.
 
 #### Files an agent creates are readable only by the owner
 
@@ -1301,7 +1314,7 @@ server, run alone.
 
 ## Session rollover
 
-A plan-executing session -- Claude, Codex or OpenCode -- that hands off at a gate is replaced by one fresh
+A plan-executing session -- Claude, Codex, OpenCode, Grok Build, Pi or Antigravity -- that hands off at a gate is replaced by one fresh
 session of the same agent that takes over its work. The old session is stopped only after that
 successor says it accepted
 (DEC-115). Only the bot's service does this, on its own 30-second pass; the console panes show
@@ -1326,19 +1339,23 @@ it and ask for it but never act.
   outside 50-99, a non-integer or an unknown profile is refused when `serve` or the terminal
   starts, naming `rollover.mark_at` and the range. A profile left out, or a session whose
   context limit is unknown, is never marked. It is not a Settings row.
-- **What starts one.** Only `claude`, `codex` and `opencode` sessions take part: each runs a
-  planning plugin that writes handoff envelopes. On all three that is staged-planning's planning
-  plugin, which stamps
+- **What starts one.** Claude, Codex, OpenCode, Grok Build, Pi and Antigravity sessions take
+  part: each runs a planning plugin that writes handoff envelopes. On all six that is
+  staged-planning's planning plugin, which stamps
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
-  Which agents roll over is each one's own declaration (its adopt command).
-  OpenCode's is plain text (`run the executing-plans skill with --adopt-handoff
-  <id>`): its composer has no command menu, so a `/` command would be refused. A `cursor-agent`
-  session rolls over only when its pane was read to run Grok Build, with Grok's own line
-  (`/planning:executing-plans --adopt-handoff <id>`, typed as one paste, which opens no command
-  menu). A `cursor-agent` session that is unverified -- its program never read -- is never
-  rolled over or typed into, and an owner's request on one fails `not-rollable`.
+  Which agents roll over is each one's own declaration (its adopt command): Claude and Grok
+  Build use `/planning:executing-plans --adopt-handoff <id>`, Codex uses
+  `$planning:executing-plans --adopt-handoff <id>`, OpenCode the plain text
+  `run the executing-plans skill with --adopt-handoff <id>` (its composer has no command menu,
+  so a `/` command would be refused), Pi `/skill:executing-plans --adopt-handoff <id>`, and
+  Antigravity `/executing-plans --adopt-handoff <id>` (the Pi and Antigravity adoption lines
+  were measured in `docs/acceptance-pi-plan-rollover.md` and
+  `docs/acceptance-agy-plan-rollover.md`). Grok Build's line is typed as one paste, which
+  opens no command menu. A `cursor-agent` session rolls over only when its pane was read to run
+  Grok Build; one that is unverified -- its program never read -- is never rolled over or typed
+  into, and an owner's request on one fails `not-rollable`.
   A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
   root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
   within five minutes of being written. One written while the switch was off or `serve` was
@@ -1346,8 +1363,8 @@ it and ask for it but never act.
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's
   sessions list. It writes `request.json` for the workflow, which hands off at its next gate.
   The press says *Rollover asked for — it happens at the workflow's next handoff.* It is offered
-  on a running `claude`, `codex` or `opencode` session, or a `cursor-agent` session read as
-  Grok, with the switch on and no rollover open.
+  on a running Claude, Codex, OpenCode, Pi or Antigravity session, or a `cursor-agent` session
+  read as Grok, with the switch on and no rollover open.
   **Cancel rollover**
   withdraws a request while it is still only requested, on either surface (in the terminal it is
   a row of the session's detail). Once the workflow has answered, only the pass ends the
@@ -1552,8 +1569,8 @@ closes out instead, so cancel the pending rollover then.
   as above. On 2026-12-10 a refused `accept` wrote nothing and the rollover waited out its
   30 minutes instead.
 - **`not-rollable`** — the session's agent writes no envelopes, or its program was never
-  verified. Only `claude`, `codex` and `opencode` sessions roll over, and `cursor-agent` ones
-  read as Grok; the detail says which.
+  verified. Only Claude, Codex, OpenCode, Pi and Antigravity sessions roll over, and
+  `cursor-agent` ones read as Grok; the detail says which.
 - **`no-handoff-root`** — the project is in no git checkout and the session's writer never
   reported a root, so there is nowhere for envelopes. Rollover needs the project inside a git
   repository, or a planning writer that reports where it works.
@@ -3606,6 +3623,9 @@ finish first: one left open is never carried on.
 **Rolling back below 0.86.0 also turns OpenCode rollover off.** 0.85.1 names no OpenCode adopt template, so an
 OpenCode session's `ready` is never acted on and a requested OpenCode rollover fails `not-rollable`. Let an open
 OpenCode rollover finish first: one left open is never carried on.
+**Rolling back below 0.105.0 also turns Pi and Antigravity plan rollover off.** 0.104.0 names no Pi or
+Antigravity adopt template, so their sessions' `ready` is never acted on and a requested plan rollover fails
+`not-rollable`. Let an open plan rollover finish first: one left open is never carried on.
 
 Do not remove a
 managed tmux session until its ownership and output have been inspected.

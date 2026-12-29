@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.104.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.105.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -1070,7 +1070,8 @@ and the [continuation contracts](docs/workflows/session-continuation.md).
 
 ## Session rollover
 
-A managed `claude`, `codex` or `opencode` session can hand work to a fresh session at a plan gate.
+A managed Claude, Codex, OpenCode, Grok Build, Pi or Antigravity session can hand work to a
+fresh session at a plan gate.
 Turn on *Roll over to a fresh session on handoff* in Settings to allow this. **Rollover now**
 asks the workflow to hand off at its next gate; it does not interrupt a turn.
 
@@ -1083,9 +1084,10 @@ the old session. A later folder report or Settings change cannot redirect an ope
 
 The successor waits for any folder-trust question, then receives its agent's adopt command:
 `/planning:executing-plans --adopt-handoff <id>` for Claude and for Grok Build,
-`$planning:executing-plans --adopt-handoff <id>` for Codex, or the plain-text
-`run the executing-plans skill with --adopt-handoff <id>` for OpenCode, with the explicit
-source-root locator.
+`$planning:executing-plans --adopt-handoff <id>` for Codex, the plain-text
+`run the executing-plans skill with --adopt-handoff <id>` for OpenCode,
+`/skill:executing-plans --adopt-handoff <id>` for Pi, or
+`/executing-plans --adopt-handoff <id>` for Antigravity, with the explicit source-root locator.
 The old session stops gracefully only after the successor accepts and the old pane is idle.
 An interrupted launch with an unknown result holds for inspection; it never starts a second
 pane to guess what happened. A verified workflow-finished signal clears only its matching
@@ -1097,8 +1099,8 @@ note, starts a fresh session of the same agent in the same folder, types it the 
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-Claude, Codex, OpenCode and Grok each need a compatible staged-planning writer; Pi (BL-183) and
-Antigravity (BL-186) have none yet. Cross-project destinations require a
+Each of the six needs a compatible staged-planning writer installed in the agent.
+Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
 `cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll
@@ -1261,13 +1263,31 @@ The full doctor command reads only the private credential-file boundary, not its
 reports the core registry, SQLite store, fixed tmux command, active user service, Telegram
 credential-file boundary, and every profile together; `healthy` is true only when all are ready.
 
-A launched pane gets a small, fixed environment — `HOME`, `LANG`, `LC_ALL`, `PATH`, `TERM`,
-`COLORTERM` and nothing else — because the fixed runner `exec`s the agent with exactly that
-mapping rather than adding to what it inherited. `TERM` is guaranteed rather than merely passed
-through: the daemon has no controlling terminal and so no `TERM` of its own, and an agent handed
-no `TERM` renders monochrome, which is why a session launched from Telegram used to look
-different from the identical session launched from the local surface. Absent or `dumb`, it
-becomes `xterm-256color`. `COLORTERM` is passed on when the launching process has one and never
-invented, since a truecolour claim is the terminal's to make.
+A launched pane gets a small, fixed environment: `HOME`, `LANG`, `LC_ALL`, `PATH`, `TERM`,
+`COLORTERM`; the login-session variables `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `SSH_AUTH_SOCK` when the launching process has them
+(DEC-158); and Pi's non-secret continuation switches `PI_PLAN_CONTINUE`,
+`PI_PLAN_CONTINUE_MAX`, `PI_PLAN_CONTINUE_HOOK_TIMEOUT` when set — and nothing else — because
+the fixed runner `exec`s the agent with exactly that mapping rather than adding to what it
+inherited. For a console started from a shell, export those switches in that shell before
+starting the console; if its `tmux -L remote-agents` server is already running (the normal state
+beside the bot), also set them on it with
+`tmux -L remote-agents set-environment -g PI_PLAN_CONTINUE 1` (and likewise for
+`PI_PLAN_CONTINUE_MAX` and `PI_PLAN_CONTINUE_HOOK_TIMEOUT`), then run
+`remote-agents console close` and re-enter the console from the exporting shell. Keeping the
+export in that shell covers the case where closing the console ends the server and re-entry
+starts a fresh one with the shell's environment. For the bot service on Linux (systemd), set
+them in the systemd user environment: put them in `~/.config/environment.d/*.conf` and run
+`systemctl --user daemon-reload` (durable), or use
+`systemctl --user set-environment PI_PLAN_CONTINUE=1` (temporary until the user manager is
+replaced, such as logout or reboot), then `systemctl --user restart remote-agents.service` and
+launch a new session. On macOS the LaunchAgent carries only `PATH` by design, so those switches
+are not passed to bot-launched sessions; launch Pi from a console prepared by the console steps
+above instead. `TERM` is
+guaranteed rather than merely passed through: the daemon has no controlling terminal and so no
+`TERM` of its own, and an agent handed no `TERM` renders monochrome, which is why a session
+launched from Telegram used to look different from the identical session launched from the local
+surface. Absent or `dumb`, it becomes `xterm-256color`. `COLORTERM` is passed on when the
+launching process has one and never invented, since a truecolour claim is the terminal's to make.
 
 See [the compatibility matrix and dedicated-socket recovery commands](docs/profile-compatibility.md).

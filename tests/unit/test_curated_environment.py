@@ -80,3 +80,27 @@ def test_a_login_session_address_is_never_invented() -> None:
     curated = _curated_environment({"HOME": "/home/o", "SSH_AUTH_SOCK": "/tmp/agent.sock"})
 
     assert set(curated) == {"HOME", "TERM", "SSH_AUTH_SOCK"}
+
+
+def test_pi_plan_continuation_switches_pass_through_when_set() -> None:
+    """BL-201: a Pi started from a managed pane continues its plan like a terminal Pi."""
+    curated = _curated_environment(
+        {
+            "HOME": "/home/owner",
+            "PI_PLAN_CONTINUE": "1",
+            "PI_PLAN_CONTINUE_MAX": "3",
+            "PI_PLAN_CONTINUE_HOOK_TIMEOUT": "9",
+        }
+    )
+
+    assert curated["PI_PLAN_CONTINUE"] == "1"
+    assert curated["PI_PLAN_CONTINUE_MAX"] == "3"
+    assert curated["PI_PLAN_CONTINUE_HOOK_TIMEOUT"] == "9"
+
+
+def test_pi_plan_continuation_switches_are_not_invented() -> None:
+    curated = _curated_environment({"HOME": "/home/owner"})
+
+    assert "PI_PLAN_CONTINUE" not in curated
+    assert "PI_PLAN_CONTINUE_MAX" not in curated
+    assert "PI_PLAN_CONTINUE_HOOK_TIMEOUT" not in curated

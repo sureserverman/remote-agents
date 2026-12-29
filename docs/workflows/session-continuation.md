@@ -108,10 +108,12 @@ qualification remains an independent final gate.
 
 - **Entry:** `RolloverPass.run_once`, composed by `build_rollover_pass`; an owner's
   **Rollover now** request or a supported writer's ready envelope.
-- **Preconditions:** A running managed Claude/Codex/OpenCode predecessor, or a `cursor-agent`
-  one whose pane was read to run Grok Build, an enabled rollover setting, and a supported
-  `planning-handoff` envelope. Which program rolls over is the program's own declaration (its
-  adopt command), keyed as the pane's controls are: a
+- **Preconditions:** A running managed Claude, Codex, OpenCode, Pi or Antigravity predecessor,
+  or a `cursor-agent` one whose pane was read to run Grok Build, an enabled rollover setting,
+  and a supported `planning-handoff` envelope. Which program rolls over is the program's own
+  declaration (its adopt command), keyed as the pane's controls are: the records
+  `docs/acceptance-pi-plan-rollover.md` and `docs/acceptance-agy-plan-rollover.md` both say
+  `Verdict: adopts`, and all six declare the command their successor is typed; a
   `cursor-agent` session whose program was never read is unverified and is never rolled over
   or typed into -- an owner's request on one fails `not-rollable`, naming it. A Codex writer needs an exact
   independently recorded conversation binding; folder/time guesses, hook marks alone,
@@ -208,7 +210,13 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-20 on branch `backlog-sweep` (Sub-plan 3
+- **Last verified:** 2026-12-29 on branch `backlog-sweep` (Sub-plan 7, Tasks 1.1, 1.2 and 3.1):
+  Pi and Antigravity added to the rollable set; their records
+  `docs/acceptance-pi-plan-rollover.md` and `docs/acceptance-agy-plan-rollover.md` both say
+  `Verdict: adopts`, their adoption commands are pinned by
+  `tests/provider_contract/test_adopt_template_contracts.py` and the live
+  `tests/live/test_rollover_live.py -k pi` passed on Pi 1.12.0 with staged-planning 6.1.0.
+  Before that, 2026-12-20 on branch `backlog-sweep` (Sub-plan 3
   `2026-12-18-backlog-sweep-sub-03-grok-plan.md`, Tasks 3.2 to 3.4): the Grok predecessor and
   successor, the per-program adoption command and the unverified refusal, by
   `tests/unit/application/test_rollover_pass.py`, `tests/contract/test_session_actions_parity.py`,
@@ -299,7 +307,7 @@ qualification remains an independent final gate.
 - **Entry:** A built writer's finished envelope → `RolloverPass._consume_finished`.
 - **Preconditions:** An outstanding request naming the same managed session and source
   root -- which only a session that rolls over can hold (WF-CONT-003: Claude, Codex,
-  OpenCode, and `cursor-agent` read as Grok Build); exact request ID/time correlation; supported v2 finished schema; whole-workflow
+  OpenCode, Pi, Antigravity, and `cursor-agent` read as Grok Build); exact request ID/time correlation; supported v2 finished schema; whole-workflow
   tasks, gates and close-out complete with terminal owned execution state.
 - **Steps:**
   1. Validate the finished envelope and correlate it to the outstanding request. A stale,
@@ -313,9 +321,11 @@ qualification remains an independent final gate.
 - **Side effects:** One terminal routing outcome and removal of matching bounded request files.
 - **Invariants:** Sub-plan completion alone never declares the master finished. No open
   request is silently answered by a stale completion signal.
-- **Last verified:** 2026-10-29 against RA `902f2a9a`, including source implementation
-  `97ff2bcc`, and the built writer: composed finished-request, correlation, cleanup and
-  interrupted-cleanup cases. These are source checks, not native workflow completion acceptance.
+- **Last verified:** 2026-12-29 (list of rollable agents updated for Pi and Antigravity under
+  Sub-plan 7; the steps remain the 2026-10-29 verification against RA `902f2a9a`, including
+  source implementation `97ff2bcc`, and the built writer: composed finished-request,
+  correlation, cleanup and interrupted-cleanup cases). These are source checks, not native
+  workflow completion acceptance.
 
 ## WF-CONT-006 — Change a running session's permissions
 

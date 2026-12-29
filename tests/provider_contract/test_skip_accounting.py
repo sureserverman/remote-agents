@@ -126,7 +126,11 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # became a driven contract test.
     # 68 -> 67 the same day: Grok declared its panel-driven remote control (backlog-sweep
     # Sub-plan 6 Task 3.1), so its skip became a driven contract test.
-    assert expected_skips() == 67, (
+    # 67 -> 66 on 2026-12-29: Pi declared its adopt_template (backlog-sweep Sub-plan 7 Task 2.1),
+    # measured adopting on 1.12.0, so its skip became a driven contract test.
+    # 66 -> 65 the same day: Antigravity declared its adopt_template (Task 2.2), measured
+    # adopting on 1.6.4, so its skip became a driven contract test.
+    assert expected_skips() == 65, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

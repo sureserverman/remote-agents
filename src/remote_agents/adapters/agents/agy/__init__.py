@@ -99,6 +99,9 @@ def descriptor(
         trust_dialog=AGY_TRUST_DIALOG,
         hooks="agy",
         activity=HOOK_LICENCE,
+        # staged-planning's Antigravity host loads the skill by its `/` command: measured
+        # adopting on Antigravity 1.6.4 (`docs/acceptance-agy-plan-rollover.md`, 2026-12-29).
+        adopt_template="/executing-plans --adopt-handoff {handoff_id}",
         action_required_title=ACTION_REQUIRED_TITLE,
         marks_unreported=True,
     )

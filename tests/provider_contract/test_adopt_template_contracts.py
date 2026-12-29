@@ -13,8 +13,11 @@ the set is a provider that was ported and then never rolled over.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from string import Formatter
 
+import pytest
 from kit import drive_or_skip
 
 from remote_agents.adapters.agents.registry import (
@@ -26,6 +29,26 @@ from remote_agents.domain.models import ProfileId
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text
 
 _HANDOFF = "h-0123456789abcdef0123"
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _record_adoption_text(record: str) -> str:
+    """The `Adoption text:` line a measured record declares, exactly."""
+    for line in (_ROOT / "docs" / record).read_text(encoding="utf-8").splitlines():
+        if line.startswith("Adoption text: "):
+            return line.removeprefix("Adoption text: ")
+    raise AssertionError(f"{record} carries no Adoption text: line")
+
+
+def _record_verdict(record: str) -> str:
+    """The one `Verdict: adopts|does not adopt` line a measured record declares."""
+    found = re.findall(
+        r"^Verdict: (adopts|does not adopt)$",
+        (_ROOT / "docs" / record).read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert len(found) == 1, f"{record} carries {len(found)} Verdict lines"
+    return found[0]
 
 
 def test_adopt_template_contract(descriptor) -> None:
@@ -58,20 +81,57 @@ def test_the_rollover_set_is_exactly_the_profiles_with_an_adopt_template() -> No
     assert set(adopt_templates()) == declared
 
 
-def test_claude_codex_opencode_and_grok_roll_over_with_their_own_adopt_templates() -> None:
+def test_claude_codex_opencode_grok_pi_and_agy_roll_over_with_their_adopt_templates() -> None:
     """The exact text, spelled once here: every other test reads it from the descriptors, so
     this is where a wrong vertical string is caught. OpenCode names the skill in plain text:
     its composer has no command menu, and it invokes a skill by name. Grok takes Claude Code's
-    spelling, measured adopting on Grok 2.0.25 (`docs/acceptance-2026-12-18-grok-rollover.md`)."""
+    spelling, measured adopting on Grok 2.0.25 (`docs/acceptance-2026-12-18-grok-rollover.md`).
+    Pi takes its own `/skill:` invocation, measured adopting on Pi 1.12.0
+    (`docs/acceptance-pi-plan-rollover.md`). Antigravity takes its `/` skill command, measured
+    adopting on 1.6.4 (`docs/acceptance-agy-plan-rollover.md`)."""
     assert profiles_that_roll_over() == {
         ProfileId("claude"),
         ProfileId("codex"),
         ProfileId("opencode"),
         ProfileId("cursor-agent"),
+        ProfileId("pi"),
+        ProfileId("agy"),
     }
     assert adopt_templates() == {
         ProfileId("claude"): "/planning:executing-plans --adopt-handoff {handoff_id}",
         ProfileId("codex"): "$planning:executing-plans --adopt-handoff {handoff_id}",
         ProfileId("opencode"): "run the executing-plans skill with --adopt-handoff {handoff_id}",
         ProfileId("cursor-agent"): "/planning:executing-plans --adopt-handoff {handoff_id}",
+        ProfileId("pi"): "/skill:executing-plans --adopt-handoff {handoff_id}",
+        ProfileId("agy"): "/executing-plans --adopt-handoff {handoff_id}",
     }
+
+
+def test_pi_adopt_template_is_the_one_its_record_measured() -> None:
+    """Pi's descriptor spells the exact line `docs/acceptance-pi-plan-rollover.md` adopted."""
+    assert adopt_templates()[ProfileId("pi")] == _record_adoption_text(
+        "acceptance-pi-plan-rollover.md"
+    )
+
+
+def test_agy_adopt_template_is_the_one_its_record_measured() -> None:
+    """Antigravity spells the exact line `docs/acceptance-agy-plan-rollover.md` adopted."""
+    assert adopt_templates()[ProfileId("agy")] == _record_adoption_text(
+        "acceptance-agy-plan-rollover.md"
+    )
+
+
+@pytest.mark.parametrize(
+    ("profile", "record"),
+    [
+        ("pi", "acceptance-pi-plan-rollover.md"),
+        ("agy", "acceptance-agy-plan-rollover.md"),
+    ],
+)
+def test_each_new_agent_rolls_over_exactly_when_its_record_says_adopts(
+    profile: str, record: str
+) -> None:
+    """The record's verdict, not only its text line, decides whether the profile rolls over."""
+    assert (ProfileId(profile) in profiles_that_roll_over()) is (
+        _record_verdict(record) == "adopts"
+    )
