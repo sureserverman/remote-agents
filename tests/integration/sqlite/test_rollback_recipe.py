@@ -123,8 +123,8 @@ def test_a_missing_store_stops_the_guide_before_any_change(tmp_path: Path) -> No
 
     assert done.returncode != 0
     assert "no store at" in done.stderr
-    # Not an empty home: macOS puts a `Library` of its own there.
-    left = [path for path in tmp_path.rglob("*") if "sqlite" in path.name]
+    # Not an empty home: macOS keeps its Python's cache there, a `sqlite3` folder in it.
+    left = [path for path in tmp_path.rglob("*") if path.name.startswith("sessions.sqlite3")]
     assert left == [], "neither a copy nor a new store is left"
     assert not (tmp_path / ".local").exists()
 
