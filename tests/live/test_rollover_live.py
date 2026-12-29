@@ -1573,7 +1573,7 @@ def _owner_fingerprint() -> dict[str, tuple[int, int]]:
     records its project's root there while a drill runs, and failed a drill that wrote nothing
     (2026-12-26, OD-10, Rule wrong-check)."""
     watched = [Path.home() / ".claude" / "projects-registry.yaml"]
-    portfolio = Path(os.environ.get("REMOTE_AGENTS_LIVE_VAULT", "/mnt/vault")) / "Portfolio"
+    portfolio = Path(os.environ.get("REMOTE_AGENTS_LIVE_VAULT", "/home/user/vault")) / "Portfolio"
     if portfolio.is_dir():
         watched.extend(sorted(portfolio.glob("*.md")))
     with contextlib.suppress(Exception):

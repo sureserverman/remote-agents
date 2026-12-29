@@ -403,7 +403,7 @@ def test_the_decision_that_permits_an_unconfirmed_end_is_recorded() -> None:
     """A `Supersedes` that exists only in a commit message is not a recorded decision."""
     from pathlib import Path
 
-    register = Path("/mnt/vault/Portfolio/infra/remote-agents/decisions.md")
+    register = Path("/home/user/vault/Portfolio/infra/remote-agents/decisions.md")
     if not register.exists():  # pragma: no cover - the vault is not always mounted
         pytest.skip("the decision register is not mounted on this host")
 

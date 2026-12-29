@@ -20,7 +20,7 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 
 _ROOT = Path(__file__).resolve().parents[2]
 _RENDERER = runpy.run_path(str(_ROOT / "scripts" / "dev" / "render_agent_parity.py"))
-_REGISTERS = Path("/mnt/vault/Portfolio/infra/remote-agents")
+_REGISTERS = Path("/home/user/vault/Portfolio/infra/remote-agents")
 _AGAIN = "run `uv run --locked python scripts/dev/render_agent_parity.py --write`"
 
 
