@@ -16,18 +16,20 @@
 //
 // /plan-view opens the whole plan in OpenCode's session panel, beside the chat (measured on
 // 2.6.7: the host gives it half of 170 columns, and the whole screen under 108). The panel
-// draws the document the bar's timer already reads; its rows come from pane-lines.ts. A
-// build with no session panels gets the bar and no command.
+// draws the document the bar's timer already reads; its rows come from pane-lines.ts. The
+// bar's first row ends in a [ Plan ] button that runs the same command. A build with no
+// session panels gets the bar, with no command and no button.
 import { Plugin } from "@opencode/plugin/tui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { fileURLToPath } from "node:url";
 import { paneRows, panelSupported } from "./pane-lines.ts";
-import { progressRows, readProgressDoc, type Span } from "./progress-lines.ts";
+import { BUTTON, buttonFits, progressRows, readProgressDoc, type Span } from "./progress-lines.ts";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url)).replace(/\/+$/, "");
 const SLOT = "session.composer.top";
 const PANEL_SLOT = "session.panel";
 const PANEL = "staged-planning.plan";
+const COMMAND = "staged-planning.plan-view";
 const EVERY_MS = 2000;
 // OpenTUI's text attribute bits (OT_ATTR_DIM in the 2.6.4 binary).
 const DIM = 2;
@@ -45,7 +47,8 @@ export default Plugin.define({
     const [doc, setDoc] = createSignal<unknown>(null);
     // 0 until the box is laid out, which cuts nothing.
     const [width, setWidth] = createSignal(0);
-    const rows = createMemo(() => progressRows(doc(), width()));
+    const button = createMemo(() => panelSupported(context) && buttonFits(width()));
+    const rows = createMemo(() => progressRows(doc(), width(), button()));
     // The last document the renderer gave: a read that fails leaves the panel as it was.
     const [paneDoc, setPaneDoc] = createSignal<unknown>(null);
     let busy = false;
@@ -75,10 +78,15 @@ export default Plugin.define({
         <Show when={rows().length > 0}>
           <box width="100%" flexDirection="column" onSizeChange={function (this: any) { setWidth(this.width); }}>
             <For each={rows()}>
-              {(row) => (
-                <text>
-                  <For each={row}>{(s) => <span style={styleOf(s)}>{s.text}</span>}</For>
-                </text>
+              {(row, i) => (
+                <box flexDirection="row">
+                  <text>
+                    <For each={row}>{(s) => <span style={styleOf(s)}>{s.text}</span>}</For>
+                  </text>
+                  <Show when={i() === 0 && button()}>
+                    <text flexShrink={0} marginLeft={1} onMouseUp={() => context.keymap.dispatch?.(COMMAND)}>{BUTTON}</text>
+                  </Show>
+                </box>
               )}
             </For>
           </box>
@@ -136,7 +144,7 @@ export default Plugin.define({
       context.keymap.layer(() => ({
         mode: "global",
         commands: [{
-          id: "staged-planning.plan-view",
+          id: COMMAND,
           title: "Plan view",
           group: "Planning",
           palette: true,

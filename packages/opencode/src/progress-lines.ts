@@ -105,13 +105,26 @@ function plainRow(g: Group): Span[] {
   ].filter((s) => s.text !== "");
 }
 
+/** The button that opens the whole plan: it ends the bar's first row. */
+export const BUTTON = "[ Plan ]";
+// The button and the space before it, kept off the first row's text.
+const BUTTON_CELLS = BUTTON.length + 1;
+// A narrower bar has no button, as on Claude Code: the row keeps the whole width.
+const BUTTON_FROM = 24;
+
+/** Whether a bar `width` cells wide draws the button; false until the width is known. */
+export function buttonFits(width?: number): boolean {
+  return typeof width === "number" && width >= BUTTON_FROM;
+}
+
 /**
  * One row of spans per plan in `doc` (plan-progress.py --json output, as text or parsed).
  *
  * A row is the status line's own text. With a `width`, a row longer than it is cut to
  * that many cells and ends with "…"; a shorter one is left as it is, never stretched.
+ * With `button`, the first row is cut to leave the button its place.
  */
-export function progressRows(doc: unknown, width?: number): Span[][] {
+export function progressRows(doc: unknown, width?: number, button = false): Span[][] {
   let data: any = doc;
   if (typeof doc === "string") {
     try {
@@ -122,9 +135,9 @@ export function progressRows(doc: unknown, width?: number): Span[][] {
   }
   const fit = typeof width === "number" && Number.isFinite(width) && width > 0 ? Math.floor(width) : 0;
   const groups: Group[] = Array.isArray(data?.groups) ? data.groups : [];
-  return groups.map((g) => {
+  return groups.map((g, i) => {
     const row = lineSpans(g) ?? plainRow(g);
-    return fit ? cutSpans(row, fit) : row;
+    return fit ? cutSpans(row, button && i === 0 ? fit - BUTTON_CELLS : fit) : row;
   });
 }
 

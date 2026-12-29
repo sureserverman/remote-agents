@@ -13,9 +13,14 @@ exists in a session only.
                             marks; typed text lands in the prompt while it is open; a tick
                             in the plan shows within 6 s; a second /plan-view closes it;
                             left open in one session, /plan-view opens it in the next
+                            a click on the bar's [ Plan ] opens the panel and leaves the
+                            keyboard in the prompt, a second click closes it, and either
+                            closes what the other opened
   in a project with none    the panel reads "No plan in flight"
   at 100 columns            the panel, opened from the command palette, fills the screen,
                             scrolls to the plan's end, and q returns to the chat
+  at 90, with a row longer  the row is cut and [ Plan ] is still on the screen; a click opens
+  than the bar              the panel
 
 Exit: 0 all of it held, 1 something did not, 2 the bed could not be made, 3 NOT CHECKED
 (opencode is not installed).
@@ -60,6 +65,8 @@ export default Plugin.define({
   },
 })
 """
+BUTTON = "[ Plan ]"
+LONG_NAME = "docs/plans/2026-12-28-a-plan-whose-name-goes-on-for-longer-than-any-bar-has-room-for-plan.md"
 STAGE = "Stage 1 · gate 0/1 — Draw the pane"
 TOAST = "Open a session to see the plan view"
 
@@ -132,6 +139,63 @@ def with_run(root, package, check):
         s.until(lambda t: STAGE not in t, 8)
         s.slash("plan-view")
         check(s.until(STAGE, 5), "with the panel left open in another session, /plan-view opens it here", s.text())
+    finally:
+        s.close()
+
+
+def clicks(root, package, check):
+    """The bar's own button, beside the chat."""
+    s = start(root, "clicks", package, bed.repo(root / "clicks"))
+    try:
+        if not ready(s, check):
+            return
+        session(s)
+        got = s.until(lambda t: "Second thing" in t and BUTTON in t, 15)
+        if not check(got, "in a session the bar's first row ends in [ Plan ]", s.text()):
+            return
+        row = next(l for l in got.splitlines() if BUTTON in l)
+        # OpenCode's own side column may share the screen row, so what follows is blank first.
+        check("⚙ " in row and "Second thing " + BUTTON + "  " in row + "  ", "the button ends the plan's own row", got)
+        s.click(BUTTON)
+        got = s.until(STAGE, 5)
+        if not check(got and bed.column(got, STAGE) > 60, "a click on [ Plan ] draws the stage beside the chat", s.text()):
+            return
+        s.type("typed after a click")
+        got = s.text()
+        check(0 <= bed.column(got, "typed after a click") < 60 and STAGE in got,
+              "text typed after the click lands in the prompt", got)
+        s.erase(len("typed after a click"))
+        s.click(BUTTON)
+        check(s.until(lambda t: STAGE not in t, 5), "a second click closes the panel", s.text())
+        s.click(BUTTON)
+        s.until(STAGE, 5)
+        s.slash("plan-view")
+        check(s.until(lambda t: STAGE not in t, 5), "/plan-view closes a panel the button opened", s.text())
+        s.slash("plan-view")
+        s.until(STAGE, 5)
+        s.click(BUTTON)
+        check(s.until(lambda t: STAGE not in t, 5), "a click closes a panel /plan-view opened", s.text())
+        s.click("Second thing")
+        time.sleep(1)
+        check(STAGE not in s.text(), "a click on the rest of the row opens nothing", s.text())
+    finally:
+        s.close()
+
+
+def long_row(root, package, check):
+    """A row longer than the bar never pushes the button off the screen."""
+    s = start(root, "long", package, bed.repo(root / "long", name=LONG_NAME), cols=90)
+    try:
+        if not ready(s, check):
+            return
+        session(s)
+        got = s.until(lambda t: "⚙ " in t and BUTTON in t, 15)
+        row = next((l for l in (got or "").splitlines() if BUTTON in l), "")
+        if not check("⚙ " in row and "… " + BUTTON in row, "a row longer than the bar is cut and keeps its button",
+                     s.text()):
+            return
+        s.click(BUTTON)
+        check(s.until(STAGE, 5), "a click on that button opens the panel", s.text())
     finally:
         s.close()
 
@@ -221,8 +285,8 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="opencode-panel."))
     check = bed.Checks()
     try:
-        with ThreadPoolExecutor(4) as pool:
-            for f in [pool.submit(case, root, a.package.resolve(), check) for case in (with_run, beside, without_plan, narrow)]:
+        with ThreadPoolExecutor(6) as pool:
+            for f in [pool.submit(case, root, a.package.resolve(), check) for case in (with_run, clicks, long_row, beside, without_plan, narrow)]:
                 f.result()
     except bed.BedError as e:
         print(f"opencode-panel-probe: {e}", file=sys.stderr)

@@ -46,8 +46,9 @@ class BedError(Exception):
     """The bed itself could not be made; never a finding about the host."""
 
 
-def repo(where, plan=True, more=""):
-    """A git repo at `where`; with `plan`, a run on Task 1.2 started by plan-state.py. `more` ends the plan."""
+def repo(where, plan=True, more="", name=PLAN_NAME):
+    """A git repo at `where`; with `plan`, a run on Task 1.2 started by plan-state.py. `more` ends the plan
+    and `name` is its path."""
     where = Path(where)
     where.mkdir(parents=True)
 
@@ -60,14 +61,14 @@ def repo(where, plan=True, more=""):
     git("init", "-q", "--template=", "-b", "run")
     (where / ".gitignore").write_text(".claude/\n")
     if plan:
-        (where / PLAN_NAME).parent.mkdir(parents=True)
-        (where / PLAN_NAME).write_text(PLAN + more)
+        (where / name).parent.mkdir(parents=True)
+        (where / name).write_text(PLAN + more)
     git("add", "-A")
     git("commit", "-q", "-m", "probe")
     if plan:
         state = REPO / "core/skills/executing-plans/scripts/plan-state.py"
         for rev, (op, payload) in enumerate([
-                ("init", {"plan": PLAN_NAME, "source": "pane probe", "scope": "plan"}),
+                ("init", {"plan": name, "source": "pane probe", "scope": "plan"}),
                 ("transition", {"phase": "task", "stage": 1, "task": "1.2", "task_desc": "Second thing"})]):
             r = subprocess.run(["python3", str(state), op, "--repo", str(where), "--expected-revision", str(rev),
                                 "--operation-id", f"probe-{rev}"], input=json.dumps(payload),
@@ -118,6 +119,19 @@ class Screen:
         self.type("/" + command)
         time.sleep(0.8)
         self.keys("Enter")
+
+    def click(self, text):
+        """A left click in the middle of the first `text` on the screen; False when it is not there.
+
+        The bytes are what a terminal sends a program that asked for the mouse (SGR, 1-based)."""
+        for row, line in enumerate(self.text().splitlines(), 1):
+            if text in line:
+                at = f"{line.index(text) + len(text) // 2 + 1};{row}"
+                for end in "Mm":
+                    self._tmux("send-keys", "-t", "run", "-H", *(f"{ord(c):02x}" for c in f"\x1b[<0;{at}{end}"))
+                    time.sleep(0.1)
+                return True
+        return False
 
     def until(self, test, seconds):
         """The first screen `test` accepts within `seconds`, or None. `test` is text or a function."""

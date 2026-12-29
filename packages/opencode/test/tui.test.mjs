@@ -191,6 +191,28 @@ test("progress lines: a line longer than the width is cut to it and ends with â€
   assert.deepEqual(lines.progressRows(spans, 8), [[{ text: "abcd", color: "#008c2f" }, { text: "efgh", dim: true }]]);
 });
 
+test("the [ Plan ] button: from 24 columns, and never before the bar is measured", () => {
+  assert.equal(lines.BUTTON, "[ Plan ]");
+  for (const w of [undefined, NaN, 0, 12, 23]) assert.equal(lines.buttonFits(w), false, `${w}`);
+  for (const w of [24, 100, 400]) assert.equal(lines.buttonFits(w), true, `${w}`);
+});
+
+test("the first row alone is cut to leave the button its place", () => {
+  const two = { groups: [...WIDE.groups, ...WIDE.groups] };
+  const room = cells(lines.BUTTON) + 1;   // and the space before it
+  const text = (rows) => rows.map((r) => r.map((s) => s.text).join(""));
+  const free = lines.progressLines(WIDE)[0];
+  for (const w of [24, 40, cells(free), cells(free) + room - 1]) {
+    const [first, second] = text(lines.progressRows(two, w, true));
+    assert.equal(cells(first), w - room, first);
+    assert.ok(first.endsWith("â€¦"), first);
+    assert.equal(second, lines.progressLines(two, w)[1]);
+  }
+  // With room for both, or with no button, nothing more is cut.
+  assert.deepEqual(text(lines.progressRows(two, cells(free) + room, true)), [free, free]);
+  assert.deepEqual(text(lines.progressRows(two, 40)), lines.progressLines(two, 40));
+});
+
 test("progress lines: wide characters take two cells each", () => {
   // CJK ideographs and emoji are drawn two cells wide; a cut line never overruns the width.
   const wide = (s) => [...s].reduce((n, c) => n + (/[\u4e00-\u9fff]|\p{Emoji_Presentation}/u.test(c) ? 2 : 1), 0);
@@ -217,7 +239,10 @@ test("package exports ./tui", () => {
   assert.match(tui, /<Show when=\{rows\(\)\.length > 0\}>/);
   // The slot's measured width only cuts a longer line: the rows come from progressRows.
   assert.match(tui, /<box width="100%" flexDirection="column" onSizeChange=\{function \(this: any\) \{\s*setWidth\(this\.width\);?\s*\}\}>/);
-  assert.match(tui, /progressRows\(doc\(\), width\(\)\)/);
+  assert.match(tui, /progressRows\(doc\(\), width\(\), button\(\)\)/);
+  // The button needs a panel to open, and runs the command itself.
+  assert.match(tui, /panelSupported\(context\) && buttonFits\(width\(\)\)/);
+  assert.match(tui, /keymap\.dispatch\?\.\(COMMAND\)/);
   // Each piece is a span in its own colour, one <text> per row.
   assert.match(tui, /<span style=\{styleOf\(s\)\}>\{s\.text\}<\/span>/);
 });
