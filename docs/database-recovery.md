@@ -105,43 +105,76 @@ snapshot first, `sessions.sqlite3.pre-split-<stamp>.bak`.
 Such a snapshot may still be on a host that upgraded through 0.42.0. `restore-database` refuses it,
 like any backup two or more schemas behind. Keep or delete it as you wish: nothing reads it.
 
-## Migration 30 adds the exact flag, and rolling back below 0.100.0
+## Rolling back below 0.103.0 or 0.100.0
 
-Migration 30 (0.100.0) adds one nullable column to `agent_activity`: `exact`, `1` when a
-thread-filed hook record's thread was bound to the session or was its resume source, `0`
-when the folder-and-time fallback filed it there, and NULL for an agent not filed by thread
-and for every row written earlier. An older build still opens and serves the store with the
-column present (its own SQL names its own columns), but `doctor` reports the store not ready
-because its recorded schema version (30) is newer than an older build knows, and
-`restore-database` refuses to move a newer-schema database back. Rolling back below 0.100.0
-therefore sets the recorded version back to 29, and drops the column in the same transaction
-so a later upgrade to 0.100.0 re-runs migration 30 cleanly instead of failing on a duplicate
-column.
+Two migrations each add one column that an older build ignores but whose schema number it refuses:
 
-Stop the service, keep a copy of the store, then run both statements in one transaction
-through Python's own SQLite (`autocommit=False` opens it before the `ALTER` as well as the
-`UPDATE`; needs Python 3.12 or newer, and SQLite 3.35 or newer for `DROP COLUMN`; check with
-`python3 -c 'import sqlite3; print(sqlite3.sqlite_version)'`):
+| Migration | Release | Column |
+|---|---|---|
+| 30 | 0.100.0 | `agent_activity.exact`: whether a hook record's thread was the session's own; NULL for every row written earlier |
+| 31 | 0.103.0 | `session_permission_state.model_decided`: whether the session's default model was settled |
+
+On an older build `doctor` reports the store not ready, because the recorded schema is newer than
+it knows, and `restore-database` refuses to move a newer store back. So a rollback sets the
+recorded version back **and** drops every column above it. A column left behind makes the next
+upgrade fail with `duplicate column name`.
+
+Stop the service and close the console first:
 
 ```bash
-cp "$HOME/.local/state/remote-agents/sessions.sqlite3" "$HOME/sessions.sqlite3.before-0.100.0"
-python3 - <<'PY'
+systemctl --user stop remote-agents.service
+```
+
+Then run this whole block. The number after `python3 -` is the schema to go back to: `29` for a
+release below 0.100.0, `30` for 0.100.0 up to 0.102.x.
+
+```bash
+python3 - 29 <<'PY'
+import os
 import sqlite3
+import sys
 from pathlib import Path
 
-path = Path.home() / ".local/state/remote-agents/sessions.sqlite3"
-if not path.is_file():
-    raise SystemExit(f"no store at {path}")
-connection = sqlite3.connect(path, autocommit=False)
+NEWEST = 31
+COLUMNS = {31: ("session_permission_state", "model_decided"), 30: ("agent_activity", "exact")}
+
+target = int(sys.argv[1])
+store = Path.home() / ".local/state/remote-agents/sessions.sqlite3"
+copy = Path.home() / "sessions.sqlite3.before-rollback"
+if not store.is_file():
+    raise SystemExit(f"no store at {store}; nothing was changed")
+if sqlite3.sqlite_version_info < (3, 35):
+    raise SystemExit(f"SQLite {sqlite3.sqlite_version} is too old, 3.35 is needed; nothing was changed")
+connection = sqlite3.connect(store, isolation_level=None)
+version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
+if target not in (29, 30) or not target < version <= NEWEST:
+    raise SystemExit(f"cannot go from schema {version} to {target} with this guide; nothing was changed")
 try:
-    with connection:
-        connection.execute("ALTER TABLE agent_activity DROP COLUMN exact")
-        connection.execute("UPDATE schema_version SET version = 29")
-finally:
-    connection.close()
+    os.close(os.open(copy, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+except FileExistsError:
+    raise SystemExit(f"{copy} exists already; move it away first; nothing was changed") from None
+saved = sqlite3.connect(copy)
+connection.backup(saved)
+saved.close()
+connection.execute("BEGIN IMMEDIATE")
+try:
+    for step in range(version, target, -1):
+        table, column = COLUMNS[step]
+        connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    connection.execute("UPDATE schema_version SET version = ?", (target,))
+except BaseException:
+    connection.execute("ROLLBACK")
+    raise
+connection.execute("COMMIT")
+connection.close()
+print(f"schema {version} -> {target}; the store as it was is at {copy}")
 PY
 ```
 
-If either statement fails, the transaction rolls back and neither lands. Every row written
-before a later upgrade reads as not exact. Install the older release and start the service;
-the copy taken first is the way back if anything else is wrong.
+It stops before any change when there is no store, when a file is already at the copy's name, or
+when the store's schema is not one this guide covers. The copy is made through SQLite, so it also
+holds what was still in the write-ahead log. The drops and the version land together or not at all.
+
+Install the older release and start the service. A later upgrade runs the migrations again: rows
+written before it read as not exact, and their sessions keep the model they have. If anything else
+is wrong, the copy is the way back.
