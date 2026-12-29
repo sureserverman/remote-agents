@@ -1,5 +1,19 @@
 # Changelog
 
+## 6.2.0 — 2026-12-29
+
+- **A `[ Plan ]` button on the bar, on OpenCode and Pi.** It ends the bar's first row, as on
+  Claude Code. A click opens the whole plan beside the chat, you go on typing in the prompt,
+  and a second click closes it. `/plan-view` does the same as before, and either one closes
+  what the other opened. A long row is cut to leave the button its place; a bar narrower than
+  24 columns has none.
+- On Pi the button is there in fullscreen mode, Pi's default. With `--tui-mode regular` the
+  terminal keeps the mouse, so no button is drawn. An OpenCode build with no session panels
+  has none either.
+- **Each host's bar has its own colour**, so several open windows are easy to tell apart:
+  Codex cyan, OpenCode orange, Pi violet, Grok grey, Antigravity blue. Claude Code's stays
+  green. Only the filled cells change; every other colour means the same on every host.
+
 ## 6.1.0 — 2026-12-28
 
 - **The whole plan opens beside the chat on OpenCode, Pi and Codex.** Until now only Claude
