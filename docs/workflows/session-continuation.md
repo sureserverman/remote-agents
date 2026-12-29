@@ -37,9 +37,9 @@ qualification remains an independent final gate.
      daemon and out of Remote Control's reach. The `serve` pass (`PermissionApplyPass`) then
      applies the preset through the agent's live applier (or `thread/settings/update` on the
      daemon for Codex once the thread is bound); `provider_default` sends nothing. For Codex
-     the pass addresses the conversation the pane runs now (DEC-202): a trusted mark on a `/new` or
-     `/resume` thread is given the preset once, even when the row already says applied for the old
-     thread; a mark that cannot be trusted sets nothing.
+     the pass addresses the conversation the pane itself said it shows (DEC-207): once the pane has
+     proven a `/new` or `/resume` conversation, that one is given the preset once, even when the row
+     already says applied for the old thread; until then nothing is set and automatic work waits.
   6. A fresh launch also takes the stored default model and effort (WF-CTRL-004): launch agents
      get their model and effort words after the permission words; Codex and OpenCode are told
      after launch once; `the agent's own` adds nothing.
@@ -53,13 +53,13 @@ qualification remains an independent final gate.
 - **Invariants:** Full access is a deliberate named choice. No raw launch arguments,
   model/provider change, installed-profile edit or hook-trust change comes from this control.
   Session inspection reports the stored launch request, not unobserved native in-pane edits, except
-  that the Codex pass follows a trusted mark to the conversation the pane runs now (DEC-202).
+  that the Codex pass follows the pane to the conversation it has proven (DEC-207).
 - **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   the four live agents keep their pending state row at launch while Antigravity has none, by
   `tests/architecture/test_live_permissions_are_declared.py`,
   `tests/unit/application/test_permission_presets.py` and
   `tests/integration/test_composition_lifecycle.py`. Before that: 2026-12-27 (Sub-plan 3,
-  Task 1.4): the Codex pass follows a trusted mark within its two bounds, by
+  Task 1.4): the Codex pass follows the pane to another conversation, by
   `tests/unit/application/test_permission_apply.py` and
   `docs/acceptance-codex-present-conversation.md`. Before that: 2026-10-27 against commit
   `9e86563a`; 163 task tests passed, and disabling override forwarding produced four expected
@@ -346,8 +346,7 @@ qualification remains an independent final gate.
      current request marked and the declared note beside each choice. "Agent's own
      configuration" is launch-only. Each agent changes its running session its own way:
      - **Codex:** `thread/settings/update` on its daemon, addressed to the conversation the pane
-       runs now (DEC-202); a trusted hook mark within its two bounds, else the resumed
-       conversation, else its bound thread.
+       itself said it shows (DEC-207).
      - **OpenCode:** `PATCH /api/session/<id>` session rules through its server, read back; safe
        while the pane is attached, during a turn and with a question pending
        (`docs/acceptance-opencode-live-permissions.md`).
@@ -365,7 +364,7 @@ qualification remains an independent final gate.
   2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
      without presets or without a live declaration; a session ended or not running; a session on
      "Agent's own configuration" for thread-addressed Codex (OD-12); a session whose earlier
-     apply is still pending; the mode it already has, confirmed ("it is already <mode>"). A
+     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); the mode it already has, confirmed ("it is already <mode>"). A
      re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
   3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
@@ -394,9 +393,9 @@ qualification remains an independent final gate.
   A late confirmation or failure of
   an abandoned request is never recorded against the current one. A failed change never leaves
   a stored mode the daemon was not asked to hold. No global key is added on the console. For
-  Codex a trusted mark moves the apply to the conversation the pane runs now; a mark that
-  cannot be trusted sets nothing and records the reason on the session's page (DEC-202).
-- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204.
+  Codex only the conversation the pane has proven is changed; while the pane is still to be asked
+  nothing is set and the session's page says so (DEC-207).
+- **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204, DEC-207.
 - **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 4, Task 5.3):
   Codex, OpenCode, Claude and Grok live changes and Antigravity's none, by
   `tests/unit/application/test_permission_presets.py`, `tests/unit/application/test_permission_apply.py`,
@@ -408,7 +407,7 @@ qualification remains an independent final gate.
   and `tests/live/test_grok_mode_steps.py`, and the four records `docs/acceptance-opencode-live-permissions.md`,
   `docs/acceptance-claude-mode-steps.md`, `docs/acceptance-grok-mode-steps.md` and
   `docs/acceptance-agy-live-permissions.md`. Before that: 2026-12-27 (Sub-plan 3, Task 1.4):
-  Codex's trusted mark on the conversation the pane runs now, by `tests/unit/application/test_permission_apply.py`
+  Codex following its pane to another conversation, by `tests/unit/application/test_permission_apply.py`
   and `docs/acceptance-codex-present-conversation.md`. Before that: 2026-11-12 on branch
   `codex-permissions-daemon` (Stage 3): unit tests of the use case, the bot and the console action,
   each proven by breaking it.

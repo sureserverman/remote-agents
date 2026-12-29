@@ -14,8 +14,8 @@ required before these become canonical.
   hooks. A Claude helper agent's question is answered from the bot only while the service has
   acknowledged its hook: the notice says a helper agent asks and that it waits 30 seconds, and its
   two answers are shown for that wait. Codex needs a session on its daemon and addresses the
-  conversation the pane runs now (DEC-202): a trusted hook mark within its two bounds, else the
-  resumed conversation, else its bound thread; a mark that cannot be trusted has no buttons.
+  conversation the pane itself said it shows (DEC-207); while the pane is still to be asked there are
+  no buttons.
 - **Steps:**
   1. The agent asks. Its pane shows its own question meanwhile, except a Claude helper agent's,
      whose question Claude draws only after its hook has left.
@@ -67,12 +67,12 @@ required before these become canonical.
     and the one command noted wraps to the same rows, that other one would be shown.
   - Answering puts none of the request's words in the journal or the store. The report of the ask does
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
-  - For Codex the ask is read and answered in the conversation the pane runs now; a mark that cannot
-    be trusted answers nothing.
-- **See also:** DEC-192, DEC-202; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
+  - For Codex the ask is read and answered only in the conversation the pane has proven. The ask of a
+    Codex started by hand in the same folder is never answered (DEC-207).
+- **See also:** DEC-192, DEC-207; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
   "Answering a permission request from the bot".
 - **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Tasks 1.4 and
-  3.4): the Codex conversation the pane runs now and its two mark bounds, by
+  3.4): the Codex conversation the pane shows, by
   `tests/unit/adapters/agents/codex/test_ask_answer.py` and
   `docs/acceptance-codex-present-conversation.md`; the Claude helper's 30-second wait and own
   asker name, by `docs/acceptance-claude-helper-ask.md` and `tests/live/test_claude_helper_ask.py`.

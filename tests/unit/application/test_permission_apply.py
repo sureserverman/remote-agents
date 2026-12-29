@@ -2,7 +2,7 @@
 
 A preset is no longer a launch flag, so a session's pane comes up with the provider's own default
 and the service owes it the preset it was launched with. These tests pin what the pass may act on
-(the reserved id, the binding, or a trusted hook mark within DEC-202's two bounds, never an
+(the reserved id, the binding, or the one the pane itself said it shows, DEC-207, never an
 unbounded folder-or-time guess), when it gives up, and what a caller about to type automatic work
 is told.
 """
@@ -349,7 +349,7 @@ async def test_a_fresh_session_gets_no_call_until_its_thread_is_bound_then_exact
 async def test_no_folder_or_time_rule_picks_a_thread() -> None:
     """A SECOND thread sits loaded on the server in the session's own folder, opened at the same
     moment. It is never applied to: without a trusted mark only the binding or the resume id
-    names a thread (DEC-128, DEC-134, DEC-202), and the pass has no way to ask the server what is
+    names a thread (DEC-128, DEC-134, DEC-207), and the pass has no way to ask the server what is
     loaded."""
     rig = Rig(_record())
     rig.bindings.pending(SESSION, PermissionPreset.FULL_ACCESS)
