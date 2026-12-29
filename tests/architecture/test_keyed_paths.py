@@ -383,8 +383,9 @@ def test_the_guarded_sweep_catches_a_blind_or_disguised_recheck() -> None:
 
 _COMPOSITION = Path(__file__).resolve().parents[2] / "src/remote_agents/composition/service.py"
 
-#: The terminal's two ways to type text a turn reads: a prompt, and a binding `!` line.
-_TYPING = ("terminal.send_prompt", "terminal.send_binding_line")
+#: The ways to give an agent text a turn reads: the message chooser, the paste behind it
+#: (`test_one_message_door.py` keeps it out of every sender), and a binding `!` line.
+_TYPING = ("delivery.send", "terminal.send_prompt", "terminal.send_binding_line")
 
 #: Wirings that hand an unattended path the terminal's send as it is, how many in each
 #: function, and the guard each relies on for a provider whose server says a turn runs
@@ -462,6 +463,9 @@ def test_the_bare_send_sweep_catches_an_unwrapped_wiring() -> None:
     )
 
     assert _bare_sends(mutant) == Counter({"compose_service": 1})
+    assert _bare_sends(mutant.replace("terminal.send_prompt", "delivery.send")) == Counter(
+        {"compose_service": 1}
+    )
     assert _bare_sends(wrapped) == Counter()
     assert _bare_sends(mutant + mutant.replace("compose_service", "x")) == Counter(
         {"compose_service": 1, "x": 1}

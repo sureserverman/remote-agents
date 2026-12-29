@@ -109,6 +109,7 @@ from remote_agents.application.limit_stops import (
     LimitStopClassifier,
     limit_reset_reader,
 )
+from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.application.model_defaults import (
     ModelDefault,
     model_default,
@@ -512,8 +513,11 @@ def build_restart_resume(
     ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
     working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
     owned_profiles: frozenset[str] = frozenset(),
+    delivery: MessageDelivery | None = None,
 ) -> RestartResume:
     """The restart resume pass over the bot's stores and terminal (DEC-127)."""
+    if delivery is None:
+        delivery = MessageDelivery(terminal)  # type: ignore[arg-type]
 
     async def snapshot() -> RestartSnapshot | None:
         try:
@@ -603,7 +607,7 @@ def build_restart_resume(
         return await store.idempotency_key_claimed(key)  # type: ignore[attr-defined]
 
     async def send(session_id: SessionId, text: str) -> PromptDelivery:
-        return await terminal.send_prompt(session_id, text)  # type: ignore[attr-defined]
+        return await delivery.send(session_id, text)
 
     return RestartResume(
         snapshot=snapshot,
@@ -1412,6 +1416,7 @@ def build_rollover_pass(
     refresh_projects: Callable[[], object] | None = None,
     store: SQLiteSessionStore | None = None,
     limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]] | None = None,
+    delivery: MessageDelivery | None = None,
 ) -> RolloverPass:
     """The rollover pass `serve` runs, and only `serve` (DEC-115, DEC-015/070: built here,
     beside the loop that runs it, so no other composition has one to run).
@@ -1434,6 +1439,8 @@ def build_rollover_pass(
     is still a git top level this user owns, and no root once it is not.
     """
 
+    if delivery is None:
+        delivery = MessageDelivery(terminal)
     rollovers = SQLiteRolloverStore(connection)
     gap = None if refresh_projects is None else CatalogueGap(project_paths, refresh_projects)
 
@@ -1503,7 +1510,7 @@ def build_rollover_pass(
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
         # Typed into the successor only while its server says no turn runs (BL-166).
-        send=guarded_send(terminal.send_prompt, sessions.working, terminal.pane_idle),
+        send=guarded_send(delivery.send, sessions.working, terminal.pane_idle),
         ready=ready if ready is not None else _binding_alone(binder),
         graceful_stop=sessions.graceful_stop,
         # Only failures are told (DEC-031); the notifier decides which, and words them.
@@ -2254,6 +2261,8 @@ def compose_service(
         hide_in_console=console.hide,
         worktrees=worktrees,
     )
+    # Every message this service sends, the owner's and its own, goes through this one chooser.
+    delivery = backend.message_delivery
     finishing = profiles_with_finished_events(descriptors)
     busy_outside_a_turn = profiles_busy_outside_a_turn(descriptors)
     # The markers the agents' hooks write into the spool (BL-108, DEC-104): the relay's sweep
@@ -2271,6 +2280,7 @@ def compose_service(
         busy_outside_a_turn=lambda profile: str(profile) in busy_outside_a_turn,
         turn_markers=turn_markers,
         stuck=backend.pane_reconnect.stale,
+        delivery=delivery,
         turn_running=None if backend.sessions is None else backend.sessions.working,
     )
     parts = EngineParts(
@@ -2383,7 +2393,7 @@ def compose_service(
             SQLiteScheduleStore(connection),
             launch=backend.sessions.launch,
             # Typed only while its server says no turn runs (BL-166).
-            send=guarded_send(terminal.send_prompt, backend.sessions.working, terminal.pane_idle),
+            send=guarded_send(delivery.send, backend.sessions.working, terminal.pane_idle),
             # Before its prompt: a first turn running for minutes could not be bound until it
             # ended, and a handoff inside that turn would refuse. And its permissions first:
             # the prompt is not typed into a session running on its provider's default (OD-2).
@@ -2471,7 +2481,7 @@ def compose_service(
             # session through the terminal's guarded send -- never the owner's relay queue.
             resume=LimitResume(
                 send=guarded_send(
-                    terminal.send_prompt,
+                    delivery.send,
                     None if backend.sessions is None else backend.sessions.working,
                     terminal.pane_idle,
                 ),
@@ -2545,6 +2555,7 @@ def compose_service(
                 reported=FileReportedRoots(paths.activity_directory, accept=acceptable_root),
                 refresh_projects=projects.add_new_projects,
                 store=store,
+                delivery=delivery,
                 # A spent usage limit holds the launch and the adoption wait until it lifts
                 # (R7): the shared limits read, and each session's undecided limit stop.
                 limit_reset=limit_reset_reader(
@@ -2570,6 +2581,7 @@ def compose_service(
             None
             if backend.sessions is None or backend.conversations is None
             else build_restart_resume(
+                delivery=delivery,
                 store=store,
                 terminal=terminal,
                 turn_markers=turn_markers,

@@ -333,6 +333,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # Closes and reopens one session's stuck pane: an act on a session, offered as a row on
         # both surfaces, and never by a host whose agents keep no server.
         "pane_reconnect",
+        # How a message reaches each agent: its own route or the paste, one chooser for all.
+        "message_delivery",
         # The account-wide sibling of `usage`, and shared for the same reason with one
         # difference that is the whole point of it existing: it names no session. Both
         # providers that publish a rate-limit window publish it for the *plan*, so the fact is

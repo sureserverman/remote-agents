@@ -64,6 +64,7 @@ if TYPE_CHECKING:
         HostRemoteControlService,
     )
     from remote_agents.application.limit_accounts import LimitAccountSetting
+    from remote_agents.application.message_delivery import MessageDelivery
     from remote_agents.application.model_defaults import ModelDefaultSettings
     from remote_agents.application.pane_reconnect import PaneReconnect
     from remote_agents.application.permission_apply import PermissionFailureWatch
@@ -286,6 +287,14 @@ class Backend:
 
     Its own field rather than a `sessions` method: it needs the provider's own answer about a
     waiting request, which only an agent with a server can give.
+    """
+
+    message_delivery: MessageDelivery | None = None
+    """The one way a message reaches an agent (`application.message_delivery`), or `None`.
+
+    Built with the backend because an agent's route addresses the conversation and the server the
+    backend's other controls address. The service's senders take it from here. A surface sends an
+    owner's message through its relay, which holds one for a working session, never through this.
     """
 
     host_pairing: HostPairingService | None = None
