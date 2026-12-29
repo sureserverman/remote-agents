@@ -4,7 +4,8 @@
 
 - **A `[ Plan ]` button on the bar, on OpenCode and Pi.** It ends the bar's first row, as on
   Claude Code. A click opens the whole plan beside the chat, you go on typing in the prompt,
-  and a second click closes it. `/plan-view` does the same as before, and either one closes
+  and a second click closes it. In a narrow terminal the plan covers the chat and takes the
+  keyboard, as it does from `/plan-view`: `q` closes it. `/plan-view` does the same as before, and either one closes
   what the other opened. A long row is cut to leave the button its place; a bar narrower than
   24 columns has none.
 - On Pi the button is there in fullscreen mode, Pi's default. With `--tui-mode regular` the

@@ -120,18 +120,27 @@ class Screen:
         time.sleep(0.8)
         self.keys("Enter")
 
-    def click(self, text):
-        """A left click in the middle of the first `text` on the screen; False when it is not there.
+    def mouse(self, *events):
+        """Sends mouse events, each `(button, text, end)`, aimed at the middle of the first `text` on the
+        screen; False when a text is not there. The bytes are what a terminal sends a program that asked
+        for the mouse (SGR, 1-based): `M` ends a press or a move, `m` a release, and 32 is a move held left."""
+        lines = self.text().splitlines()
+        for button, text, end in events:
+            row = next((n for n, line in enumerate(lines) if text in line), None)
+            if row is None:
+                return False
+            at = f"{button};{lines[row].index(text) + len(text) // 2 + 1};{row + 1}{end}"
+            self._tmux("send-keys", "-t", "run", "-H", *(f"{ord(c):02x}" for c in "\x1b[<" + at))
+            time.sleep(0.1)
+        return True
 
-        The bytes are what a terminal sends a program that asked for the mouse (SGR, 1-based)."""
-        for row, line in enumerate(self.text().splitlines(), 1):
-            if text in line:
-                at = f"{line.index(text) + len(text) // 2 + 1};{row}"
-                for end in "Mm":
-                    self._tmux("send-keys", "-t", "run", "-H", *(f"{ord(c):02x}" for c in f"\x1b[<0;{at}{end}"))
-                    time.sleep(0.1)
-                return True
-        return False
+    def click(self, text, button=0):
+        """A click on `text`: the left button, or 1 the middle and 2 the right."""
+        return self.mouse((button, text, "M"), (button, text, "m"))
+
+    def drag(self, start, end):
+        """Selects with the mouse from `start` to `end`, as a person copying text does."""
+        return self.mouse((0, start, "M"), (32, start, "M"), (32, end, "M"), (0, end, "m"))
 
     def until(self, test, seconds):
         """The first screen `test` accepts within `seconds`, or None. `test` is text or a function."""

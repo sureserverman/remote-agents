@@ -473,7 +473,11 @@ export function installViewCommands(
       : `Open or close the plan beside the editor (fallback for /${VIEW_COMMAND})`,
     handler: planView,
   });
-  options.view?.setToggle((ctx) => void planView("", ctx));
+  // Pi catches what a command throws; nobody would catch this, and Pi ends on an unhandled
+  // error. A context goes stale when its session is replaced while the plan is being read.
+  options.view?.setToggle((ctx) => {
+    planView("", ctx).catch(() => { opening = false; });
+  });
   for (const [base, skill] of Object.entries(VIEW_SKILL_ROUTES)) {
     const actual = choose(base);
     pi.registerCommand(actual, {

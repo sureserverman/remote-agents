@@ -1084,9 +1084,17 @@ def pane_clicks(bed, bin_path, root, package, check):
         s.until(opened, 8)
         s.click(PANE_BUTTON)
         check(s.until(closed, 5), "a click closes a pane /plan-view opened", s.text())
-        s.click("Second thing")
-        time.sleep(1)
-        check(closed(s.text()), "a click on the rest of the row opens nothing", s.text())
+        for what, act in (("a click on the rest of the row", lambda: s.click("Second thing")),
+                          ("text selected from the row onto the button", lambda: s.drag("1/2 (50%)", PANE_BUTTON)),
+                          ("a right click on the button", lambda: s.click(PANE_BUTTON, 2)),
+                          ("a middle click on the button", lambda: s.click(PANE_BUTTON, 1))):
+            act()
+            time.sleep(1)
+            if not check(closed(s.text()), what + " opens nothing", s.text()):
+                s.click(PANE_BUTTON)
+                time.sleep(1)
+        s.click(PANE_BUTTON)
+        check(s.until(PANE_STAGE, 5), "after all that a click still opens it", s.text())
     finally:
         s.close()
 

@@ -117,7 +117,7 @@ session; every block is a draft pending observation until reviewed on the host.
      - OpenCode: `/plan-view` in an open session, or a click on `[ Plan ]` at the end of the
        bar's first row, opens a panel and leaves the keyboard in
        the prompt; `Ctrl+X` then `→` gives the panel the keyboard to scroll, and `q` there,
-       `/plan-view` again or a second click closes it. Under 108 columns it fills the screen, with the keyboard.
+       `/plan-view` again or a second click closes it. Under 108 columns it fills the screen, with the keyboard, and `q` closes it.
      - Pi: `/plan-view`, or in fullscreen mode a click on `[ Plan ]` at the end of the bar's
        first row, opens a pane and leaves the keyboard in the editor;
        `/plan-view focus` gives the pane the keyboard, Esc gives it back, and `q` in the

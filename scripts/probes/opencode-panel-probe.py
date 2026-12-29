@@ -175,9 +175,17 @@ def clicks(root, package, check):
         s.until(STAGE, 5)
         s.click(BUTTON)
         check(s.until(lambda t: STAGE not in t, 5), "a click closes a panel /plan-view opened", s.text())
-        s.click("Second thing")
-        time.sleep(1)
-        check(STAGE not in s.text(), "a click on the rest of the row opens nothing", s.text())
+        for what, act in (("a click on the rest of the row", lambda: s.click("Second thing")),
+                          ("text selected from the row onto the button", lambda: s.drag("1/2 (50%)", BUTTON)),
+                          ("a right click on the button", lambda: s.click(BUTTON, 2)),
+                          ("a middle click on the button", lambda: s.click(BUTTON, 1))):
+            act()
+            time.sleep(1)
+            if not check(STAGE not in s.text(), what + " opens nothing", s.text()):
+                s.click(BUTTON)
+                time.sleep(1)
+        s.click(BUTTON)
+        check(s.until(STAGE, 5), "after all that a click still opens it", s.text())
     finally:
         s.close()
 

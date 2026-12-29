@@ -826,7 +826,22 @@ async function emitSession(pi, event, ctx) {
   const fourth = await openSide("");
   await clickButton();
   record("a click closes a view the command opened", fourth.seen.closed, JSON.stringify(fourth.seen));
+  // A session replaced while the plan is being read: Pi's stale context throws on every read.
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(String(e));
+  process.on("unhandledRejection", onUnhandled);
+  Object.defineProperty(ctx, "cwd", { configurable: true, get() { throw new Error("stale context"); } });
+  await clickButton();
+  Object.defineProperty(ctx, "cwd", { configurable: true, writable: true, value: fixtures.master });
+  Object.defineProperty(ctx, "ui", { configurable: true, get() { throw new Error("stale context"); } });
+  await clickButton();
+  Object.defineProperty(ctx, "ui", { configurable: true, writable: true, value: ui });
+  await settle();
+  process.off("unhandledRejection", onUnhandled);
+  record("a click on a session that is gone is dropped, never an unhandled error", unhandled.length === 0,
+         unhandled.join("; "));
   const last = await openSide("");
+  record("and the command still opens the view after it", Boolean(last.side), String(ui.customCalls.length));
   // Utility routes hand off to the bundled skills with the argument line.
   for (const [name, skill] of [["backlog", "backlog"], ["decisions", "decisions"],
                                 ["project-maturity", "project-maturity"]]) {

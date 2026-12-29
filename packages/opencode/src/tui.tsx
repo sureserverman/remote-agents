@@ -71,6 +71,12 @@ export default Plugin.define({
     };
     void refresh();
     const timer = setInterval(() => void refresh(), EVERY_MS);
+    // OpenCode sends a release to whatever is under the pointer: with any button, and at the end
+    // of a text selection made elsewhere. Only a left click is asking for the plan. The button's
+    // own text is not selectable, so a press on it starts no selection.
+    const onButton = (e: any) => {
+      if (e?.button === 0 && !e.isDragging) context.keymap.dispatch?.(COMMAND);
+    };
     // No plan in flight renders no node at all, so the prompt keeps its place.
     context.ui.slot({
       append: SLOT,
@@ -84,7 +90,7 @@ export default Plugin.define({
                     <For each={row}>{(s) => <span style={styleOf(s)}>{s.text}</span>}</For>
                   </text>
                   <Show when={i() === 0 && button()}>
-                    <text flexShrink={0} marginLeft={1} onMouseUp={() => context.keymap.dispatch?.(COMMAND)}>{BUTTON}</text>
+                    <text flexShrink={0} marginLeft={1} selectable={false} onMouseUp={onButton}>{BUTTON}</text>
                   </Show>
                 </box>
               )}

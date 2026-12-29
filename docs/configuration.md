@@ -142,9 +142,10 @@ colour per host:
 | Antigravity | blue `#1a73e8` |
 
 Every other colour means the same on every host: the task marker and `✔` are green, a
-blocked gate is red, a warning is yellow, a repair round is purple and the running plan's
-name is cyan. The colour is not a setting: each host's package carries it in
-`skills/executing-plans/scripts/bar-colour.txt`, and an upgrade writes that file again.
+blocked gate is red, a warning is yellow, a running gate is purple and the running plan's
+name is cyan. The colour is not a setting: every package but Claude Code's, which has the
+renderer's own green, carries it in `skills/executing-plans/scripts/bar-colour.txt`, and an
+upgrade writes that file again.
 
 **IDE distinctions.** The Antigravity CLI and its standalone IDE are separate loader
 surfaces for the same built plugin package. The isolated CLI installation and its
