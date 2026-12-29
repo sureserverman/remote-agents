@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.cursor.mode_steps import (
 from remote_agents.application.permission_presets import PermissionSettings
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.mode_changes import ModeChange
 
 _TESTS = Path(__file__).resolve().parents[4]
 _MODES = _TESTS / "fixtures" / "grok_migration" / "modes"
@@ -485,3 +486,36 @@ async def _step(pane, preset):
 def test_read_mode_of_a_fixture_without_a_border_is_none() -> None:
     assert read_mode(_capture("trust_100")) is None
     assert _mode_line(_mode("agent"))[0] == ""
+
+
+async def test_a_held_change_found_in_an_unknown_mode_is_stepped_on_from() -> None:
+    """After a restart nothing but the hold says how the pane came to be there."""
+    changes = HeldModes()
+    changes.begin(SESSION, ModeChange(ASK, APPROVE))
+    pane = FakePane([_unknown_mode_screen(), _mode("always_approve"), _mode("agent")])
+    outcome = await step_to_mode(pane, SESSION, ASK, changes=changes, sleep=_no_sleep)
+    assert outcome.changed and read_mode(pane.screens[0]) is GrokMode.AGENT
+    assert changes.held(SESSION), "whoever records the mode lets it go"
+
+
+@pytest.mark.parametrize(
+    ("mode", "preset", "shown"),
+    [
+        ("agent", ASK, True),
+        ("auto_review", ASK, False),
+        ("plan", ASK, False),
+        ("always_approve", FULL, True),
+    ],
+)
+async def test_shows_reads_the_pane_and_presses_nothing(mode, preset, shown) -> None:
+    pane = FakePane([_mode(mode)])
+    live = GrokLivePermissions(SimpleNamespace(pane=pane, mode_changes=HeldModes()))
+    assert await live.shows(SESSION, preset) is shown
+    assert pane.presses == []
+
+
+async def test_shows_says_nothing_of_a_screen_it_cannot_read() -> None:
+    live = GrokLivePermissions(
+        SimpleNamespace(pane=FakePane([_unknown_mode_screen()]), mode_changes=HeldModes())
+    )
+    assert await live.shows(SESSION, ASK) is None

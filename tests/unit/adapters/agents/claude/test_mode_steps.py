@@ -24,6 +24,7 @@ from remote_agents.adapters.agents.claude.mode_steps import (
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.mode_changes import ModeChange
 
 _TESTS = Path(__file__).resolve().parents[4]
 _MODES = _TESTS / "fixtures" / "claude_modes"
@@ -435,3 +436,36 @@ async def _no_sleep(_seconds: float) -> None:
 
 async def _step(pane, preset):
     return await step_to_mode(pane, SESSION, preset, changes=HeldModes(), sleep=_no_sleep)
+
+
+async def test_a_held_change_found_in_an_unknown_mode_is_stepped_on_from() -> None:
+    """After a restart nothing but the hold says how the pane came to be there."""
+    changes = HeldModes()
+    changes.begin(SESSION, ModeChange(ASK, APPROVE))
+    pane = FakePane([_unknown_mode_screen(), _mode("auto_mode"), _mode("manual_mode")])
+    outcome = await step_to_mode(pane, SESSION, ASK, changes=changes, sleep=_no_sleep)
+    assert outcome.changed and read_mode(pane.screens[0]) is ClaudeMode.MANUAL
+    assert changes.held(SESSION), "whoever records the mode lets it go"
+
+
+@pytest.mark.parametrize(
+    ("mode", "preset", "shown"),
+    [
+        ("manual_mode", ASK, True),
+        ("auto_mode", ASK, False),
+        ("accept_edits", ASK, False),
+        ("bypass_permissions", FULL, True),
+    ],
+)
+async def test_shows_reads_the_pane_and_presses_nothing(mode, preset, shown) -> None:
+    pane = FakePane([_mode(mode)])
+    live = ClaudeLivePermissions(SimpleNamespace(pane=pane, mode_changes=HeldModes()))
+    assert await live.shows(SESSION, preset) is shown
+    assert pane.presses == []
+
+
+async def test_shows_says_nothing_of_a_screen_it_cannot_read() -> None:
+    live = ClaudeLivePermissions(
+        SimpleNamespace(pane=FakePane([_unknown_mode_screen()]), mode_changes=HeldModes())
+    )
+    assert await live.shows(SESSION, ASK) is None

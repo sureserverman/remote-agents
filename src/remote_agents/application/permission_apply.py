@@ -49,7 +49,7 @@ from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, Ses
 from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverKind
 from remote_agents.ports.live_permissions import LivePermissions
-from remote_agents.ports.mode_changes import ModeChanges
+from remote_agents.ports.mode_changes import ModeChange, ModeChanges
 from remote_agents.ports.model_default import (
     ModelDefaultOutcome,
     SessionModelDefaultApplier,
@@ -86,6 +86,12 @@ PERMISSIONS_HELD = "permissions"
 _UNEXPECTED_REASON = "the apply failed unexpectedly"
 MODEL_DEFAULT_FAILURE_PREFIX = "default model: "
 """Marks a reason handed to `permissions_notice` as a refused default model's."""
+STEPPED_BACK_PREFIX = "stopped halfway: "
+"""Marks a reason handed to `permissions_notice` as a change that was stepped back instead of
+finished; the mode it is on now follows."""
+_HELD_UNTIL = "nothing is typed into it until it is on "
+"""Closes the reason of a change that stopped between two modes: the mode it will end on
+follows."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +114,19 @@ def permissions_notice(
     """The one sentence both surfaces say about a session whose preset was not applied
     (DEC-091). `reason` is the port's own: short, and holding no secret. `held` is a
     session-addressed live change that keeps its current mode for the next pass, rather than
-    a session left on the agent's own configuration."""
+    a session left on the agent's own configuration. A change that stopped between two modes
+    names the mode it is in and the one it goes to in its reason."""
+    if reason.startswith(STEPPED_BACK_PREFIX):
+        return (
+            f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
+            "permissions change stopped halfway. It is on "
+            f"{reason.removeprefix(STEPPED_BACK_PREFIX)} now."
+        )
+    if held and _HELD_UNTIL in reason:
+        return (
+            f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
+            f"permissions change is held: {reason}."
+        )
     if held:
         return (
             f"{record.display.agent_label} in {project_name} #{record.display.sequence} "
@@ -435,6 +453,11 @@ class PermissionApplyPass:
         self._model_attempts: dict[str, _Attempt] = {}
         self._mode_changes = mode_changes
         self._mode_change_over = mode_change_over
+        # The request whose failure was seen standing. The same session asking with no failure
+        # is then a new pick of the owner's, not a change that was cut off.
+        self._refused: dict[str, PermissionPreset] = {}
+        self._stepped_back: dict[str, str] = {}
+        """What the next notice says, for a change whose failure was never told."""
 
     @property
     def tracked(self) -> frozenset[str]:
@@ -447,6 +470,8 @@ class PermissionApplyPass:
             | frozenset(self._granted)
             | frozenset(self._applied_threads)
             | frozenset(self._model_attempts)
+            | frozenset(self._refused)
+            | frozenset(self._stepped_back)
         )
 
     async def run_once(self) -> None:
@@ -461,6 +486,11 @@ class PermissionApplyPass:
             self._granted.pop(key, None)
             self._applied_threads.pop(key, None)
             self._model_attempts.pop(key, None)
+            self._refused.pop(key, None)
+            self._stepped_back.pop(key, None)
+        for held in () if self._mode_changes is None else self._mode_changes.sessions():
+            if str(held) not in live:
+                self._mode_changes.end(held)
         for record in records:
             if record.state is not SessionState.RUNNING:
                 continue
@@ -528,14 +558,15 @@ class PermissionApplyPass:
     async def _look(self, record: SessionRecord) -> ApplyStep:
         """One look at a session, telling the owner when it found a failure that now stands."""
         step = await self._step(record)
-        if step is ApplyStep.FAILED and self._notify is not None:
+        stepped_back = self._stepped_back.pop(str(record.session_id), None)
+        if (step is ApplyStep.FAILED or stepped_back) and self._notify is not None:
             try:
                 elsewhere = self._told_elsewhere is not None and await self._told_elsewhere(
                     record.session_id
                 )
                 state = None if elsewhere else await self._bindings.state(record.session_id)
-                if state is not None and state.failure is not None:
-                    await self._notify(record, state.failure)
+                if state is not None and (stepped_back or state.failure is not None):
+                    await self._notify(record, stepped_back or state.failure)
             except Exception:
                 _LOG.exception("the permission notice for %s could not be sent", record.session_id)
         return step
@@ -845,61 +876,132 @@ class PermissionApplyPass:
     async def _live_step(self, record: SessionRecord, applier: LivePermissions) -> ApplyStep:
         """Apply a session-addressed change once and store its result.
 
-        A retryable refusal is recorded so the session's page says it is held, and is retried
-        on the next pass: a busy pane, a dialog or an unreachable server clears of its own. A
-        refusal marked not retryable stands for that request until the owner picks again.
+        A retryable refusal is tried once more before it is recorded, so a brief one is never
+        news; recorded, the session's page says it is held, and each pass tries again: a busy
+        pane, a dialog or an unreachable server clears of its own. A refusal marked not
+        retryable stands for that request until the owner picks again.
+
+        A change that stopped between two modes is held (`mode_changes`), and is stepped back to
+        the stricter of the two (`_aim`) rather than finished.
         """
-        key = str(record.session_id)
+        session_id = record.session_id
+        key = str(session_id)
         profile = str(record.profile_id)
         model_applier = self._session_model_appliers.get(profile)
         async with self._locks.setdefault(key, asyncio.Lock()):
-            state = await self._bindings.state(record.session_id)
+            state = await self._bindings.state(session_id)
             if state is None:
                 return ApplyStep.APPLIED
             resolved = (
                 await self._owed_model_default(record, state) if model_applier is not None else None
             )
-            if state.requested is PermissionPreset.PROVIDER_DEFAULT:
+            hold = None if self._mode_changes is None else self._mode_changes.read(session_id)
+            recorded = state.failure is None and state.applied is state.requested
+            if state.requested is PermissionPreset.PROVIDER_DEFAULT and hold is None:
                 if resolved is not None and model_applier is not None:
                     return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
-            if state.failure is None and state.applied is state.requested:
+            if recorded and (hold is None or hold.requested is state.requested):
                 self._attempts.pop(key, None)
                 self._live_standing.pop(key, None)
+                self._refused.pop(key, None)
+                self._end_mode_change(session_id)
                 if resolved is not None and model_applier is not None:
                     return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
-            standing = self._live_standing.get(key)
-            if standing == (state.requested, state.failure):
+            aim = state.requested if hold is None else self._aim(session_id, state, hold, applier)
+            if self._live_standing.get(key) == (aim, state.failure) and (
+                hold is None or not await self._shows(applier, session_id, aim)
+            ):
                 return ApplyStep.OVER
-            previous_failure = state.failure
-            retryable = True
+            attempt = self._attempts.get(key)
+            failures = 0
+            if attempt is not None and attempt.requested is aim:
+                failures = attempt.failures
+                if attempt.failed_at is not None:
+                    since = (self._now() - attempt.failed_at).total_seconds()
+                    if since < 0:
+                        attempt.failed_at = self._now()
+                    if since < RETRY_SECONDS:
+                        return ApplyStep.WAITING
+            # Forgotten before the apply: one that is cut off is not a brief refusal, and the
+            # next look steps back.
+            self._attempts.pop(key, None)
+            if state.failure is None:
+                self._refused.pop(key, None)
+            else:
+                self._refused[key] = state.requested
             try:
-                outcome = await applier.apply(record.session_id, state.requested)
+                outcome = await applier.apply(session_id, aim)
                 changed, reason = outcome.changed, outcome.reason
-                retryable = outcome.retryable
+                retryable = brief = outcome.retryable
             except Exception:
                 _LOG.exception("applying permissions to %s failed unexpectedly", key)
-                changed, reason = False, _UNEXPECTED_REASON
+                changed, reason, retryable, brief = False, _UNEXPECTED_REASON, True, False
             if changed:
-                self._attempts.pop(key, None)
                 self._live_standing.pop(key, None)
-                if not await self._bindings.mark_applied(record.session_id, state.requested, ""):
+                self._refused.pop(key, None)
+                if aim is not state.requested:
+                    if not await self._bindings.restore_requested(
+                        session_id, aim, replacing=state.requested
+                    ):
+                        return ApplyStep.WAITING
+                    if state.failure is None:
+                        self._stepped_back[key] = STEPPED_BACK_PREFIX + permission_label(aim)
+                if not await self._bindings.mark_applied(session_id, aim, ""):
                     return ApplyStep.WAITING
-                self._end_mode_change(record.session_id)
+                self._end_mode_change(session_id)
                 if resolved is not None and model_applier is not None:
                     return await self._apply_session_model(record, state, model_applier, resolved)
                 return ApplyStep.APPLIED
             reason = reason or _UNEXPECTED_REASON
+            # Read again: the apply that was refused may be the one that began it.
+            hold = None if self._mode_changes is None else self._mode_changes.read(session_id)
+            if hold is not None:
+                reason = f"{reason}; {_HELD_UNTIL}{permission_label(hold.back)}"
             if not retryable:
-                self._live_standing[key] = (state.requested, reason)
-            if previous_failure == reason:
-                return ApplyStep.OVER
-            if not await self._bindings.mark_failed(
-                record.session_id, reason, requested=state.requested
-            ):
+                self._live_standing[key] = (aim, reason)
+            if state.failure is None and brief and failures + 1 < _TRIES:
+                self._attempts[key] = _Attempt(aim, failures + 1, self._now())
                 return ApplyStep.WAITING
-            return ApplyStep.FAILED
+            if state.failure == reason:
+                return ApplyStep.OVER
+            if not await self._bindings.mark_failed(session_id, reason, requested=state.requested):
+                return ApplyStep.WAITING
+            self._refused[key] = state.requested
+            return ApplyStep.FAILED if state.failure is None else ApplyStep.OVER
+
+    def _aim(
+        self,
+        session_id: SessionId,
+        state: PermissionState,
+        hold: ModeChange,
+        applier: LivePermissions,
+    ) -> PermissionPreset:
+        """What a session held between two modes is stepped to: the stricter one, unless its
+        change only met one brief refusal, or the owner picked a mode after being told."""
+        key, asked = str(session_id), state.requested
+        if state.failure is None:
+            attempt = self._attempts.get(key)
+            if attempt is not None and attempt.requested is asked is hold.requested:
+                return asked
+            if key in self._refused and asked in applier.choices:
+                if asked is hold.requested or (
+                    self._mode_changes is not None
+                    and self._mode_changes.replace(session_id, ModeChange(hold.back, asked))
+                ):
+                    return asked
+        return hold.back
+
+    @staticmethod
+    async def _shows(
+        applier: LivePermissions, session_id: SessionId, preset: PermissionPreset
+    ) -> bool:
+        try:
+            return await applier.shows(session_id, preset) is True
+        except Exception:
+            _LOG.exception("the mode of %s could not be read", session_id)
+            return False
 
     def _end_mode_change(self, session_id: SessionId) -> None:
         """Let go of a session whose final mode is recorded, and say so for what waited."""

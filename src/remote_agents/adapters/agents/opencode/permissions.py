@@ -125,6 +125,9 @@ class OpenCodeLivePermissions:
         self._context = context
         self._api_factory = api_factory
 
+    async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
+        return None  # OpenCode's rules are on its server; its pane names none of them.
+
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         if preset not in self.choices:
             return LivePermissionOutcome.refused(

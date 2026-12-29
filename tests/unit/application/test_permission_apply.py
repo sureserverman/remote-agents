@@ -1211,8 +1211,10 @@ async def test_a_session_addressed_change_is_handed_once_and_stored() -> None:
 async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> None:
     rig = Rig(_record(profile=LIVE_PROVIDER))
     rig.bindings.pending(SESSION, PermissionPreset.ASK)
-    rig.live.failures = ["the pane is busy"]
+    rig.live.failures = ["the pane is busy", "the pane is busy"]
 
+    await rig.tick()
+    assert rig.bindings.states[SESSION].failure is None and rig.told == [], "one brief refusal"
     await rig.tick()
     state = rig.bindings.states[SESSION]
     assert (state.requested, state.applied, state.failure) == (
@@ -1224,7 +1226,7 @@ async def test_a_failed_session_addressed_change_is_kept_shown_and_retried() -> 
     assert rig.told == [(SESSION, "the pane is busy")]
 
     await rig.tick()
-    assert rig.live.calls == [(SESSION, PermissionPreset.ASK), (SESSION, PermissionPreset.ASK)]
+    assert rig.live.calls == [(SESSION, PermissionPreset.ASK)] * 3
     state = rig.bindings.states[SESSION]
     assert (state.applied, state.failure) == (PermissionPreset.ASK, None)
 

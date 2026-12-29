@@ -62,6 +62,11 @@ class LivePermissions(Protocol):
         """Change this session's permissions to `preset` and say what was done or why not."""
         ...
 
+    async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
+        """Whether the session's own screen says it is on `preset` now. Reads only. None when
+        the screen does not say, or the agent draws no mode there."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class LivePermissionsContext:

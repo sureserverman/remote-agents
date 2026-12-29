@@ -224,8 +224,9 @@ async def _restore(
     session_id: SessionId,
     back: ClaudeMode,
     sleep: Callable[[float], Awaitable[None]],
-) -> bool:
-    """Step Shift+Tab until the mode line of `back` is drawn."""
+) -> bool | None:
+    """Step Shift+Tab until the mode line of `back` is drawn. False when the pane stopped it, and
+    None when the keys went round without it."""
     for _ in range(MAX_RESTORE_PRESSES):
         screen = await pane.screen(session_id)
         if screen is None:
@@ -247,7 +248,7 @@ async def _restore(
             return False
         if _MODE_BY_LABEL.get(label) is back:
             return True
-    return False
+    return None
 
 
 async def step_to_mode(
@@ -269,22 +270,35 @@ async def step_to_mode(
         return LivePermissionOutcome.refused(
             "that choice is not a live Claude choice", retryable=False
         )
+    if held_before:
+        # The last key of the change that stopped may not be drawn yet.
+        await sleep(STEP_SETTLE_SECONDS)
     mode, problem, retryable = await _read_idle(pane, session_id)
     last_known: ClaudeMode | None = mode
 
     def refused(
-        reason: str, here: ClaudeMode | None = None, *, retryable_flag: bool = True
+        reason: str,
+        here: ClaudeMode | None = None,
+        *,
+        retryable_flag: bool = True,
+        spent: bool = False,
     ) -> LivePermissionOutcome:
+        """`spent` is a cycle that went round without the mode: more keys change nothing."""
         state = here if here is not None else last_known
+        shown = "the pane is in" if here is not None else "the pane was last in"
         if state is ClaudeMode.ACCEPT_EDITS:
             return LivePermissionOutcome.refused(
-                f"{reason}; the pane is in accept-edits, which auto-approves file edits "
-                "without asking",
-                retryable=True,
+                f"{reason}; {shown} accept-edits, which auto-approves file edits without asking",
+                retryable=not spent,
             )
-        return LivePermissionOutcome.refused(reason, retryable=retryable_flag)
+        if state is not None and changes.held(session_id):
+            reason = f"{reason}; {shown} {state.value.removesuffix(' on')}"
+        return LivePermissionOutcome.refused(reason, retryable=retryable_flag and not spent)
 
     if problem is not None:
+        if held_before and not retryable and await _restore(pane, session_id, target, sleep):
+            # An unknown mode is where the change stopped: it is stepped on from, as below.
+            return LivePermissionOutcome.done()
         return refused(problem, mode, retryable_flag=retryable)
     assert mode is not None
     if mode is target:
@@ -321,7 +335,12 @@ async def step_to_mode(
                 reason = f"the mode line showed a mode this service does not know: {label}"
                 if not restored:
                     reason += "; it could not be stepped back"
-                return refused(reason, None, retryable_flag=False)
+                return refused(
+                    reason,
+                    back if restored else None,
+                    retryable_flag=False,
+                    spent=restored is None,
+                )
             return refused(
                 f"the mode line showed a mode this service does not know: {label}",
                 None,
@@ -332,9 +351,9 @@ async def step_to_mode(
         if pressed and here is last_from:
             return refused("the mode did not change after Shift+Tab", here)
         if here is start and pressed:
-            return refused(f"the mode did not reach {target.value}", here, retryable_flag=False)
+            return refused(f"the mode did not reach {target.value}", here, spent=True)
         if pressed >= MAX_PRESSES:
-            return refused("the mode did not settle", here, retryable_flag=False)
+            return refused("the mode did not settle", here, spent=True)
         if not pressed and not changes.begin(session_id, ModeChange(_PRESET.get(here), preset)):
             return refused("the change could not be recorded, so no key was pressed", here)
         if not await pane.press_when(session_id, "BTab", _allowed(label)):
@@ -360,6 +379,12 @@ class ClaudeLivePermissions:
     ) -> None:
         self._context = context
         self._sleep = sleep
+
+    async def shows(self, session_id: SessionId, preset: PermissionPreset) -> bool | None:
+        pane = self._context.pane
+        screen = None if pane is None else await pane.screen(session_id)
+        mode = None if screen is None else read_mode(screen)
+        return None if mode is None else _PRESET.get(mode) is preset
 
     async def apply(self, session_id: SessionId, preset: PermissionPreset) -> LivePermissionOutcome:
         preset = PermissionPreset(preset)

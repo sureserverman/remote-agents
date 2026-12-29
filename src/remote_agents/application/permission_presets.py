@@ -443,6 +443,10 @@ class SessionPermissions:
             if state is None:
                 return PermissionChange(False, preset, "the session has ended")
             if state.requested is not preset:
+                if not restores and state.applied is state.requested:
+                    # The change stopped halfway and the pass stepped it back.
+                    now = permission_label(state.requested)
+                    return PermissionChange(False, preset, f"it did not take; it is on {now} now")
                 return PermissionChange(False, preset, "another change replaced it")
             if state.failure is not None:
                 reason = state.failure
