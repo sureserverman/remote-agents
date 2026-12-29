@@ -35,6 +35,7 @@ from textual.content import Content
 from remote_agents.application.project_sessions import HistoryRow
 from remote_agents.application.session_views import (
     FIXED_LIMIT_WINDOWS,
+    SUMMARY_MONTH_LABEL,
     SUMMARY_SHORTEST_NAME,
     LimitAmount,
     LimitRow,
@@ -52,6 +53,7 @@ from remote_agents.application.session_views import (
     summary_label,
     summary_mark,
     summary_window,
+    undrawn_window,
 )
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import ActivityKind
@@ -421,12 +423,18 @@ _GAUGE_WIDTH = len(percent_gauge(0))
 _WIDE_PANE = 70
 _WIDE_WEEK_GAUGE = 16
 
+#: The shortest bar a window is given in the slot after the columns.
+_SLOT_GAUGE_LEAST = 4
+
 #: The pace tick: where an even spend would stand today, drawn inside the bar it measures.
 PACE_TICK = "┃"
 
-#: What F1 says about the two glyphs the pane draws without naming them. It lived on the pane's
+#: What F1 says about the marks the pane draws without naming them. It lived on the pane's
 #: bottom border until the redesign moved it to help (R5), so the border can carry the read time.
-LIMITS_LEGEND = f"{PACE_TICK} where an even spend would be today · ↻ time until the window resets"
+LIMITS_LEGEND = (
+    f"{PACE_TICK} where an even spend would be today · ↻ time until the window resets"
+    f" · {SUMMARY_MONTH_LABEL} the month"
+)
 
 #: A figure that is not drawn: an unpublished window's track, so that no data is not zero (R8).
 _NO_DATA = "·"
@@ -617,8 +625,9 @@ def _window_gauge(
 
 
 def _slot(row: LimitRow, *, nearer: bool = True) -> _Segments:
-    """R9: the one slot after a row's bars. A stale date, else a hit limit, else a window no
-    column holds that is nearer its limit (`month 71%`), else today's pace.
+    """R9: the one slot after a row's bars, in words. A stale date, else a hit limit, else a
+    window no column holds that is nearer its limit (`month 71%`), else today's pace. Where the
+    table has the room, a fresh window no column holds is a gauge there instead (`_slot_gauge`).
 
     Words and a glyph in every case, so each state is told in monochrome (DEC-010). A row
     with no figure has nothing to say here: its absence phrase is its line. `nearer` is off
@@ -642,6 +651,27 @@ def _slot(row: LimitRow, *, nearer: bool = True) -> _Segments:
         return [(named, _percent_style(beside.percent))]
     paced = pace_cell(row)
     return [] if paced is None else [(pace_text(paced.pace_delta), pace_style(paced.pace_delta))]
+
+
+def _slot_window(row: LimitRow) -> LimitWindow | None:
+    """The window a row draws in its slot as a gauge: a fresh one no column holds, however full."""
+    return None if row.stale_for is not None else undrawn_window(row.layout, row.windows)
+
+
+def _slot_gauge(row: LimitRow, window: LimitWindow, room: int, *, reset: bool) -> _Segments:
+    """`mo ██┃█ 70% 12d`: a window no column holds, as a gauge in the slot.
+
+    The bar takes what the label, the figure and the countdown leave of `room`, between
+    `_SLOT_GAUGE_LEAST` cells and the wide week bar's sixteen.
+    """
+    label = window.name or (window.label if window.counted else summary_label(row, window))
+    left = _reset(row, window) if reset else ""
+    tail: _Segments = [(f" {_percent_text(window)}", None)]
+    if left:
+        tail.append((f" {left}", MUTED))
+    head: _Segments = [(f"{label} ", MUTED)]
+    cells = min(_WIDE_WEEK_GAUGE, max(_SLOT_GAUGE_LEAST, room - _width(head) - _width(tail)))
+    return [*head, *_window_gauge(row, window, cells), *tail]
 
 
 def _window_label(window: LimitWindow) -> str:
@@ -682,7 +712,11 @@ class _LimitColumns:
     week_gauge: int = _GAUGE_WIDTH
     """How many cells the week column's bar is drawn in: `_WIDE_WEEK_GAUGE` where the table fits."""
     slot: int = 0
-    """The slot after the bars: the widest of `vs pace` and every row's words, 0 if none."""
+    """The slot after the bars: the widest of `vs pace` and what every row says in it, 0 if none."""
+    gauges: bool = False
+    """Whether a fresh window no column holds is a gauge in the slot (`_slot_gauge`), not words."""
+    slot_reset: bool = False
+    """Whether that gauge has its countdown."""
 
     def cells(self, column: int) -> int:
         """A column's bar: the week's may be doubled, and a row of named cells borrows both."""
@@ -699,8 +733,54 @@ def _table_width(columns: _LimitColumns) -> int:
     return columns.profile + windows + ((_GROUP_GUTTER + columns.slot) if columns.slot else 0)
 
 
+def _gauge_columns(
+    rows: Sequence[LimitRow], words: _LimitColumns, width: int | None
+) -> _LimitColumns | None:
+    """The columns with a gauge in the slot, or None when no row has one or none fits.
+
+    **Only room to spare is spent on it.** Every name is whole and the week bar has its eight
+    cells, or the slot says words: so the gauge never cuts a name and never decides whether the
+    table stacks. Its countdown goes before the gauge does. The week bar doubles only where the
+    gauge beside it still has a bar of `_GAUGE_WIDTH`.
+    """
+    gauged = [(row, window) for row in rows if (window := _slot_window(row)) is not None]
+    if not gauged:
+        return None
+    names = max(len(row.shown) for row in rows)
+    others = max((_width(_slot(row)) for row in rows if _slot_window(row) is None), default=0)
+
+    def slot(bar: int, reset: bool) -> int:
+        """The slot's width with a bar of at least `bar` cells in every gauge."""
+        fixed = max(
+            _width(_slot_gauge(row, window, 0, reset=reset)) - _SLOT_GAUGE_LEAST
+            for row, window in gauged
+        )
+        return max(len(_PACE_HEADING), others, fixed + bar)
+
+    base = replace(words, profile=names, week_gauge=_GAUGE_WIDTH, gauges=True)
+    if width is None:
+        return replace(base, slot=slot(_GAUGE_WIDTH, True), slot_reset=True)
+    for week, bar, reset in (
+        (_WIDE_WEEK_GAUGE, _GAUGE_WIDTH, True),
+        (_GAUGE_WIDTH, _SLOT_GAUGE_LEAST, True),
+        (_GAUGE_WIDTH, _SLOT_GAUGE_LEAST, False),
+    ):
+        least = replace(base, week_gauge=week, slot=slot(bar, reset), slot_reset=reset)
+        spare = width - _table_width(least)
+        if spare >= 0:
+            return replace(least, slot=min(least.slot + spare, slot(_WIDE_WEEK_GAUGE, reset)))
+    return None
+
+
 def _limit_columns(rows: Sequence[LimitRow], width: int | None = None) -> _LimitColumns:
-    """The column widths, measured across every row, with the profile narrowed to fit."""
+    """The column widths, measured across every row: with a gauge in the slot where there is
+    room for one, else with words."""
+    words = _word_columns(rows, width)
+    return _gauge_columns(rows, words, width) or words
+
+
+def _word_columns(rows: Sequence[LimitRow], width: int | None) -> _LimitColumns:
+    """The column widths with words in the slot, and the profile narrowed to fit."""
     reset = max(
         [
             3,
@@ -980,7 +1060,12 @@ def _wide(
         pooled = is_pooled(row)
         stale = row.stale_for is not None
         line: _Segments = [(_name(row, name_w).ljust(name_w + _GROUP_GUTTER), None)]
-        slot = _slot(row)
+        beside = _slot_window(row) if columns.gauges else None
+        slot = (
+            _slot(row)
+            if beside is None
+            else _slot_gauge(row, beside, columns.slot, reset=columns.slot_reset)
+        )
         for at, window in enumerate(row_cells(row)):
             if at:
                 line.append((" " * _GROUP_GUTTER, None))

@@ -21,7 +21,7 @@ Banked resets unavailable
 *opencode go* · via OpenCode Go API
 `5h ███░░░░░  34%  ↻ 1h`
 `wk ████░░░░  48%  ↻ 3d  ▼ 9 under`
-`mo ██████░░  71%  ↻ 12d`
+`mo ██████░░  71%  ↻ 12d  ▲ 10 over`
 
 *grok* · via Cursor API · resets in 6d
 `Cursor ███████░  76%  ▼ 1 under`

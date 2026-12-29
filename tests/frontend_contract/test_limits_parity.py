@@ -845,7 +845,7 @@ def test_limits_parity_the_nearer_window_is_in_the_resting_pane_and_on_the_phone
     rows = _one_of_each()
     drawn = {line.account: line.content.plain for line in limit_rows_lines(rows, 73)}
 
-    assert drawn["codex"].rstrip().endswith("month 71%"), drawn
+    assert re.search(r"  mo [█┃░]{4,} 71% \d+d$", drawn["codex"].rstrip()), drawn
     assert re.search(r"(?m)^mo +█+░+ +71%", _telegram_groups(rows)["codex"])
 
 

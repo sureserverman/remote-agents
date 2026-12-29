@@ -1126,11 +1126,17 @@ def column_cells(
     return tuple(published.get(kind) for kind in FIXED_LIMIT_WINDOWS)
 
 
+def undrawn_window(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
+    """The window no column holds, the fullest where there are several; None when all have one."""
+    drawn = column_cells(layout, windows)
+    rest = [window for window in windows if window not in drawn]
+    return max(rest, key=lambda window: window.percent, default=None)
+
+
 def _nearer(layout: RowLayout, windows: tuple[LimitWindow, ...]) -> LimitWindow | None:
     """The window outside the columns that is nearer its limit than every one in them."""
+    fullest = undrawn_window(layout, windows)
     drawn = [window for window in column_cells(layout, windows) if window is not None]
-    rest = [window for window in windows if window not in drawn]
-    fullest = max(rest, key=lambda window: window.percent, default=None)
     if fullest is None or any(window.percent >= fullest.percent for window in drawn):
         return None
     return fullest

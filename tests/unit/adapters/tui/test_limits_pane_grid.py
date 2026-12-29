@@ -291,8 +291,8 @@ def test_rows_with_different_window_counts_still_agree_on_window_zero() -> None:
     _header, lines = _grid(rows)
     per_row = [_gauge_spans(line) for line in lines]
     # The one-window row draws its 5h and leaves the week it did not publish as a dotted track
-    # (R8). The third window has no column, so its row draws no third bar (DEC-200).
-    assert [len(spans) for spans in per_row] == [1, 2], lines
+    # (R8). The third window has no column: its bar is in the slot, after both.
+    assert [len(spans) for spans in per_row] == [1, 3], lines
 
     assert len({spans[0][0] for spans in per_row}) == 1, "window 0 misaligned:\n" + "\n".join(lines)
     assert len({_percent_ends(line)[0] for line in lines}) == 1, "\n".join(lines)
@@ -1035,7 +1035,45 @@ def test_no_row_line_carries_a_date_beside_a_countdown() -> None:
 
 def test_the_legend_the_border_used_to_carry_is_one_sentence_for_f1() -> None:
     """R5: the tick and the arrow are explained once, in the help panel."""
-    assert LIMITS_LEGEND == "┃ where an even spend would be today · ↻ time until the window resets"
+    assert LIMITS_LEGEND == (
+        "┃ where an even spend would be today · ↻ time until the window resets · mo the month"
+    )
+
+
+# --- a window no column holds is a gauge in the slot ---------------------------------------
+
+
+def _with_month(percent: int, *, left: str | None = "12d", stale: str | None = None) -> LimitRow:
+    month = LimitWindow("month", percent, left, *((None, None) if stale else (61, percent - 61)))
+    windows = (LimitWindow("5h", 0, "4h"), LimitWindow("week", 41, "5d", 30, 11), month)
+    return LimitRow("opencode-go", windows, "OpenCode Go API", stale, name="opencode go")
+
+
+def test_a_month_is_a_gauge_in_the_slot_on_every_fresh_reading() -> None:
+    """Below its limit or not, nearer it than the other windows or not: red if it is shown only
+    when it is the one to watch."""
+    assert re.fullmatch(r"mo █+┃?█*░* 70% 12d", _slot(_with_month(70)))
+    assert re.fullmatch(r"mo ░+┃░+ 0% 12d", _slot(_with_month(0)))
+    assert re.fullmatch(r"mo █+┃█+ full 12d", _slot(_with_month(100)))
+    assert re.fullmatch(r"mo [█┃░]+ 70%", _slot(_with_month(70, left=None)))
+
+
+def test_a_stale_month_is_dated_and_draws_no_gauge() -> None:
+    row = _with_month(70, stale="3h")
+    assert _slot(row) == "as of 3h"
+    assert "┃" not in limit_rows_content((row,), WIDE)[-1].plain
+
+
+def test_the_month_gauge_takes_its_colours_from_its_own_figures() -> None:
+    line = limit_rows_content((_with_month(90),), WIDE)[-1]
+    slot = line.plain.index("mo ")
+    fills = {
+        str(span.style)
+        for span in line.spans
+        if span.start >= slot and "█" in line.plain[span.start : span.end]
+    }
+    assert fills == {"$error"}
+    assert _style_at(line, line.plain.index("┃", slot)) == "$text"
 
 
 # --- Cursor's pools in the fixed columns (the owner's layout, 2026-10-01) -----------------
