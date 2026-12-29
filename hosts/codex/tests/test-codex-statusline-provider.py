@@ -216,8 +216,8 @@ def main():
         fill = [v for k, v in coloured.items() if set(k) == {"\u2588"}]
         name = [v for k, v in coloured.items() if k.startswith("\u2699 ")]
         empty_cells = [v for k, v in coloured.items() if k.startswith("\u2591")]
-        check("the fill is the renderer's green, the running plan's name its cyan, the rest of the bar metadata",
-              fill == [palette["green"]] and name == [palette["cyan"]]
+        check("the fill is Codex's own cyan, the running plan's name the renderer's, the rest of the bar metadata",
+              fill == ["#168191"] and name == [palette["cyan"]]
               and empty_cells == ["status-metadata"],
               f"pieces {coloured!r}")
         check("a row keeps its spaces: one text element with preserveWhitespace and no clamp",

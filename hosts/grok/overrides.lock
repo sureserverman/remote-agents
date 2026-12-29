@@ -15,10 +15,10 @@ skills/executing-plans/scripts/context-usage.py:
   depends_on:
     skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
     skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
-    skills/executing-plans/scripts/plan-progress.py: d766a7f2119d97a2e13a672e5fc55c5f694106997a3db672e23203f18b6a305a
+    skills/executing-plans/scripts/plan-progress.py: bbcb7db986e32d4497c8e66450c2bcac7eeabb6fd85b6146b365e372c58beddd
 skills/executing-plans/scripts/statusline-chain.sh:
   base_sha256: 930df5bf1e77fdf09366ff3723369e7bfe6aad6980feff674cff2219ad4c1fd2
   host_fact: On Grok the context a session occupies reaches a script through a status-line command row's stdin (grok-probe.sh, grok 2.0.15), and Grok kills a row's run at 10 seconds (25-status-line.md), so the row hands that stdin to context-usage.py --write-statusline first and, where timeout or gtimeout exists, bounds each step under that limit.
   depends_on:
     skills/executing-plans/scripts/context-usage.py: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
-    skills/executing-plans/scripts/plan-progress.py: d766a7f2119d97a2e13a672e5fc55c5f694106997a3db672e23203f18b6a305a
+    skills/executing-plans/scripts/plan-progress.py: bbcb7db986e32d4497c8e66450c2bcac7eeabb6fd85b6146b365e372c58beddd

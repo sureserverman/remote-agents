@@ -93,6 +93,26 @@ DIM = "\033[2m"
 RESET = "\033[0m"
 
 
+def fill_colour():
+    """The colour of a bar's filled cells: `bar-colour.txt` beside this script, else GREEN.
+
+    A host's build ships that file, one `#rrggbb`, so a person with several windows open
+    can tell the hosts apart. It colours the filled cells only: every other colour here
+    carries a meaning and is the same on every host. A file that is missing, unreadable
+    or anything but one `#rrggbb` leaves the green. Each host's colour is held to the
+    3:1 above by test-cross-host-progress.py.
+    """
+    try:
+        text = Path(__file__).resolve().with_name("bar-colour.txt").read_text(encoding="ascii")
+    except (OSError, ValueError):
+        return GREEN
+    m = re.fullmatch(r"#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})", text.strip())
+    return "\033[38;2;{};{};{}m".format(*(int(v, 16) for v in m.groups())) if m else GREEN
+
+
+FILL = fill_colour()
+
+
 # pathlib raises ValueError -- NOT OSError -- for a path containing a NUL byte
 # ("embedded null byte"). Every guard in this file that means "this path is
 # unusable, degrade" therefore has to name both, and a bare `except OSError` is
@@ -1013,7 +1033,7 @@ def name_column(labels, prefixes):
 def bar(done, total):
     filled = round(BAR_WIDTH * done / total) if total else 0
     return (
-        f"{DIM}▐{RESET}{GREEN}{'█' * filled}{RESET}"
+        f"{DIM}▐{RESET}{FILL}{'█' * filled}{RESET}"
         f"{DIM}{'░' * (BAR_WIDTH - filled)}▌{RESET}"
     )
 

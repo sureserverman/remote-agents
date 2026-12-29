@@ -76,6 +76,9 @@ BASE_TAIL_SPANS = [
 ]
 PALETTE = {"green": "#008c2f", "red": "#db3630", "yellow": "#947006",
            "cyan": "#168191", "purple": "#a23efa"}
+# Each host's own bar fill; every other colour is the same on every host.
+FILLS = {"claude": "#008c2f", "codex": "#168191", "opencode": "#c8590f",
+         "pi": "#8b5bd6", "grok": "#767676", "antigravity": "#1a73e8"}
 GROUP_KEYS = {"name", "plan", "id", "done", "total", "role", "depth", "gate_blocked",
               "stage", "stage_count", "task", "phase", "stale_hours",
               "remediation_round", "remediation_budget", "blocked_note",
@@ -539,6 +542,48 @@ def matrix_check():
           f"builds={sorted(BUILDS)}")
 
 
+def contrast(hexed):
+    """(contrast on white, contrast on black), WCAG 2."""
+    def channel(c):
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(int(hexed[i:i + 2], 16)) for i in (1, 3, 5))
+    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return 1.05 / (lum + 0.05), (lum + 0.05) / 0.05
+
+
+def host_colours_check():
+    """Each build draws its own fill, in the text line and in `--json`, and only the fill."""
+    repo = new_repo(TMP / "colours")
+    name = "2026-12-29-colours"
+    plan = write(repo / "docs" / "plans" / f"{name}-plan.md", std_plan(name))
+    commit_all(repo)
+    _rev, err = start_run("claude", repo, f"docs/plans/{plan.name}")
+    if err:
+        check("a run to colour starts", False, err)
+        return
+    drawn = {}
+    for host in sorted(BUILDS):
+        r = run_cmd(script_path(host, "plan-progress.py"),
+                    stdin=json.dumps(statusline_stdin("claude", repo)))
+        sgr = {"█": set(), "▶": set(), "⚙": set()}
+        for code, text in re.findall(r"\x1b\[38;2;(\d+;\d+;\d+)m([^\x1b]+)", r.stdout):
+            for glyph in sgr:
+                if glyph in text:
+                    sgr[glyph].add("#" + "".join(f"{int(v):02x}" for v in code.split(";")))
+        _code, doc, _err = render_json(host, repo)
+        spans = {g: {s["color"] for grp in (doc or {}).get("groups", [])
+                     for s in grp["line_spans"] if g in s["text"]} for g in sgr}
+        want = {"█": {FILLS.get(host)}, "▶": {PALETTE["green"]}, "⚙": {PALETTE["cyan"]}}
+        check(f"{host}'s bar is {FILLS.get(host)}, its task marker and plan name as everywhere",
+              sgr == want and spans == want, f"text {sgr}, --json {spans}")
+        drawn[host] = next(iter(spans["█"]), None)
+    check("the six fills are pairwise different",
+          len(drawn) == 6 and len(set(drawn.values())) == 6, f"{drawn}")
+    low = {h: contrast(c) for h, c in drawn.items() if not c or min(contrast(c)) < 3.0}
+    check("every fill clears 3:1 on white and on black", not low, f"{low}")
+
+
 def linked_worktree_check():
     main = new_repo(TMP / "linked" / "main")
     plans = main / "docs" / "plans"
@@ -870,6 +915,7 @@ def main():
           RESOLVER_FIXTURE.is_file(), f"missing {RESOLVER_FIXTURE}")
 
     matrix_check()
+    host_colours_check()
     linked_main, _linked_wt = linked_worktree_check()
     multiple_fresh_runs_check()
     records_check()

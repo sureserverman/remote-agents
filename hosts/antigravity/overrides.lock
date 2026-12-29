@@ -25,7 +25,7 @@ skills/executing-plans/scripts/context-usage.py:
     skills/executing-plans/scripts/closeout_state.py: e17c1fb4a3f65f3bb57bfe4e3e9cd14919d9bba10eb68082fc4f1580f912b43c
     skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
     skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
-    skills/executing-plans/scripts/plan-progress.py: d766a7f2119d97a2e13a672e5fc55c5f694106997a3db672e23203f18b6a305a
+    skills/executing-plans/scripts/plan-progress.py: bbcb7db986e32d4497c8e66450c2bcac7eeabb6fd85b6146b365e372c58beddd
 skills/executing-plans/scripts/validate-stack-routing.py:
   base_sha256: 25b8f76e828df535a7e1270559709e367fec4068668665e8886cdaf9581d7bb2
   host_fact: 'Antigravity dispatches the plugin''s agents by bare role names (no Claude Code general-purpose/Explore built-ins or planning: namespace), so the routing validator accepts bare shipped agent names and has no built-ins.'

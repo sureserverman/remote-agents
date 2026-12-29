@@ -2771,6 +2771,52 @@ def case_palette_contrast():
     check(seen == 5, f"all 5 palette colours were measured (saw {seen})")
 
 
+def case_bar_colour_file():
+    """The filled cells take their colour from `bar-colour.txt` beside the script.
+
+    With no file, or one that is not exactly one `#rrggbb`, they are the renderer's
+    green. Nothing else a line draws moves with the file.
+    """
+    print("the bar's fill colour, from a file beside the script:")
+    tmp = Path(tempfile.mkdtemp(prefix="pp-colour-"))
+    scripts = tmp / "skills" / "executing-plans" / "scripts"   # the package's own layout: lib/ is found from here
+    for src, dst in ((SCRIPT.parent, scripts), (SCRIPT.parents[3] / "lib", tmp / "lib")):
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    colour_file = scripts / "bar-colour.txt"
+
+    def load():
+        spec = importlib.util.spec_from_file_location("plan_progress_colour", scripts / SCRIPT.name)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def drawn(mod):
+        """(colours of the filled cells, the palette)."""
+        fill = [s["color"] for s in mod.line_spans(mod.bar(1, 2)) if "█" in s["text"]]
+        return fill, mod.palette()
+
+    green = ["#008c2f"]
+    check(not colour_file.exists(), "core ships no bar-colour.txt")
+    check(drawn(load()) == (green, PALETTE), "no file: the fill is the renderer's green")
+    for body in (b"#8b5bd6\n", b"#8b5bd6", b"#8B5BD6\r\n"):
+        colour_file.write_bytes(body)
+        check(drawn(load()) == (["#8b5bd6"], PALETTE),
+              f"{body!r}: the fill is that colour and the five role colours stay")
+    for body in (b"", b"\n", b"8b5bd6\n", b"#8b5bd\n", b"#8b5bd6f\n", b"violet\n", b"#8b5bg6\n",
+                 b"#8b5bd6\n#1a73e8\n", b"#8b5bd6 #1a73e8\n", b"\xff\xfe#8b5bd6",
+                 "#８b5bd6\n".encode()):
+        colour_file.write_bytes(body)
+        try:
+            got = drawn(load())
+        except Exception as exc:   # the renderer must never fail over this file
+            got = f"raised {exc!r}"
+        check(got == (green, PALETTE), f"{body!r}: not one #rrggbb, so the green ({got!r})")
+    colour_file.unlink()
+    colour_file.mkdir()
+    check(drawn(load()) == (green, PALETTE), "a folder of that name: the green")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def run_json(cwd_value, *extra, stdin=None, env=None):
     stdin = stdin if stdin is not None else json.dumps({"cwd": str(cwd_value)})
     return subprocess.run([sys.executable, str(SCRIPT), "--json", *extra],
@@ -4184,6 +4230,7 @@ def main():
     case_stage_order()
     case_person_check()
     case_palette_contrast()
+    case_bar_colour_file()
     case_json_mode()
     case_recovered_marker()
     case_json_spans()

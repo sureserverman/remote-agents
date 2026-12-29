@@ -149,13 +149,13 @@ test("progress rows: the pieces keep the renderer's colours", () => {
   const { doc } = rendered(repoWithMaster());
   const rows = lines.progressRows(doc);
   const palette = doc.palette;
-  // The running plan's name is cyan, the fill green, the tree glyph and the empty cells dim.
+  // The running plan's name is cyan, the fill OpenCode's own orange, the tree glyph and the empty cells dim.
   const running = rows[2];
   assert.deepEqual(running[0], { text: "└─ ", dim: true });
   assert.equal(running[1].color, palette.cyan);
   assert.ok(running[1].text.startsWith("⚙ "), JSON.stringify(running[1]));
   const fill = running.find((s) => /^█+$/.test(s.text));
-  assert.equal(fill.color, palette.green);
+  assert.equal(fill.color, "#c8590f");
   assert.ok(running.find((s) => /^░+▌$/.test(s.text)).dim);
   // A plan nobody is running has a dim name and no colour.
   assert.deepEqual({ dim: rows[0][0].dim, color: rows[0][0].color }, { dim: true, color: undefined });
