@@ -127,6 +127,9 @@ import typing
 #: `2026-12-26-backlog-sweep-sub-05-model-and-effort-plan.md` (Task 2.1), which grew the
 #: capability half: `model_defaults` declares how an agent takes a default model and effort
 #: and the effort levels it accepts. A real `None`: an agent its record says is not offered.
+#: It moved 34 -> 35 on 2026-12-29 by the plan `2026-12-29-review-fixes-plan.md` (Task 2.3), which
+#: grew the capability half: `loaded_threads` reads the threads on a provider's shared server, as a
+#: sign that a pane opened another one. A real `None`: an agent whose panes share no server.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -145,6 +148,7 @@ _CAPABILITY_FIELDS = (
     "context_screen",
     "adopt_template",
     "thread_permissions",
+    "loaded_threads",
     "live_permissions",
     "daemon",
     "action_required_title",

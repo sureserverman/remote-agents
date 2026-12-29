@@ -132,8 +132,8 @@ class ThreadBinder:
         self._bindings = bindings
         self._sessions = sessions
         self._hooks = dict(hooks)
-        self._send_line = send_line
-        self._line_for = line_for
+        self.send_line = send_line
+        self.line_for = line_for
         self._notify = notify
         self._told_elsewhere = told_elsewhere
         self._now = now
@@ -151,6 +151,7 @@ class ThreadBinder:
             self._locks.pop(key, None)
         for record in records:
             if record.state is not SessionState.RUNNING or record.resume_source_id is not None:
+                # A resumed conversation is known. `ConversationProver` asks when the pane moves.
                 continue
             key = str(record.session_id)
             if str(record.profile_id) not in self._hooks:
@@ -165,6 +166,10 @@ class ThreadBinder:
             step = await self._step(record.session_id, record.profile_id)
             if step is BindStep.GAVE_UP:
                 await self._tell(record)
+
+    def reconsider(self, key: str) -> None:
+        """Take up again a launch that gave up, now that its binding is asked for anew."""
+        self._attempts.pop(key, None)
 
     async def _tell(self, record: SessionRecord) -> None:
         """One notice, unless a rollover waits on this session and will report it failing."""
@@ -209,10 +214,14 @@ class ThreadBinder:
             return BindStep.OVER
         key = str(session_id)
         async with self._locks.setdefault(key, asyncio.Lock()):
-            if await asyncio.to_thread(self._bindings.names, key, hook):
-                # Nothing left to do, so the pass goes back to its cheap reading.
+            if await asyncio.to_thread(self._bindings.proven, key) is not None:
+                # Bound once, so its pane is only ever asked again by `ConversationProver`.
                 self._attempts.pop(key, None)
-                return BindStep.BOUND
+                state = await asyncio.to_thread(self._bindings.state, key)
+                if state is PendingBinding.NONE:
+                    named = await asyncio.to_thread(self._bindings.names, key, hook)
+                    return BindStep.BOUND if named else BindStep.WAITING
+                return BindStep.WAITING if state.owed else BindStep.OVER
             attempt = self._attempts.get(key)
             if attempt is not None and attempt.over:
                 return BindStep.OVER
@@ -243,7 +252,7 @@ class ThreadBinder:
                 attempt.nonce = await asyncio.to_thread(
                     self._bindings.mint, key, retry=attempt.retry
                 )
-            delivery = await self._send_line(session_id, self._line_for(key, attempt.nonce))
+            delivery = await self.send_line(session_id, self.line_for(key, attempt.nonce))
         except Exception:
             # Unknown whether it landed, so it is never sent again.
             _LOG.exception("binding %s failed partway", session_id)
@@ -280,6 +289,9 @@ class ThreadBinder:
         attempt.over = True
         self._attempts[key] = attempt
         try:
+            if attempt.retry or attempt.sent_at is not None:
+                # A line may have been typed for the thread this pane shows, so no other is.
+                await asyncio.to_thread(self._bindings.record_asked, key, ())
             await asyncio.to_thread(self._bindings.give_up, key)
         except Exception:
             _LOG.exception("could not record that %s gave up its binding", key)

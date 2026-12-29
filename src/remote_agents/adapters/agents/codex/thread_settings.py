@@ -36,6 +36,7 @@ from remote_agents.adapters.agents.codex.remote_control import (
 )
 from remote_agents.adapters.agents.protocols import ProtocolError
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.loaded_threads import LoadedThread
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 
 _WORKSPACE = MappingProxyType({"type": "workspaceWrite"})
@@ -101,6 +102,10 @@ _CONTINUATION, _TEXT, _CLOSE, _PING, _PONG = 0x0, 0x1, 0x8, 0x9, 0xA
 
 #: The client this adapter says it is, in `initialize`. The daemon logs it; it is not a secret.
 _CLIENT_INFO = MappingProxyType({"name": "remote-agents", "version": "1"})
+
+
+#: What Codex records on a thread its terminal program opened, a managed pane's or not.
+_TERMINAL_ORIGINATOR = "codex-tui"
 
 
 class _Closed(Exception):
@@ -273,6 +278,27 @@ class CodexThreadPermissions:
         if not isinstance(folder, str) or not os.path.isabs(folder):
             raise ThreadPermissionsError("unexpected reply from the Codex daemon")
         return Path(folder)
+
+    async def thread_about(self, thread_id: str) -> LoadedThread:
+        """Where a thread works and who started it (`docs/acceptance-codex-rebinding.md`)."""
+        (result,) = await self._session(
+            thread_id, (("thread/read", {"threadId": thread_id, "includeTurns": False}),)
+        )
+        thread = result.get("thread") if isinstance(result, dict) else None
+        if not isinstance(thread, dict):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        folder, parent = thread.get("cwd"), thread.get("parentThreadId")
+        if (
+            not isinstance(folder, str)
+            or not os.path.isabs(folder)
+            or not isinstance(parent, str | None)
+        ):
+            raise ThreadPermissionsError("unexpected reply from the Codex daemon")
+        return LoadedThread(
+            Path(os.path.realpath(folder)),
+            parent=parent or None,
+            in_a_terminal=thread.get("originator") == _TERMINAL_ORIGINATOR,
+        )
 
     async def running_turn(self, thread_id: str) -> tuple[str, int] | None:
         """The id and the start, in Unix seconds, of the turn `thread_id` is running, or None.

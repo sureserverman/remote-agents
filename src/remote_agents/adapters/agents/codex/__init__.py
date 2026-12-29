@@ -101,6 +101,7 @@ def descriptor() -> ProviderDescriptor:
         # Presets are applied to the thread on the shared daemon, never passed as launch flags:
         # a flag runs the TUI off the daemon and so without Remote Control (v0.70.0).
         thread_permissions=daemon,
+        loaded_threads=daemon,
         # The same three explicit presets may be changed on a running session.
         live_permissions=lambda context: _CodexLivePermissions(daemon, context),
         # Read each time a session's detail is drawn, so a daemon that hangs may hold it for less

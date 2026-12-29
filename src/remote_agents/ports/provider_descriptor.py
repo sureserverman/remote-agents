@@ -50,6 +50,7 @@ from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.limit_account import KeySource, RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.live_permissions import LivePermissionsFactory
+from remote_agents.ports.loaded_threads import LoadedThreads
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
@@ -994,6 +995,11 @@ class ProviderDescriptor:
     Codex's alone (2026-11-12, v0.70.0). A preset passed as a launch flag runs Codex's TUI off
     its shared daemon and so without Remote Control, so its presets are applied here instead, once
     the service knows the session's thread. Typed, because the port is a ports-layer protocol."""
+
+    loaded_threads: LoadedThreads | None = None
+    """The threads the provider's shared server has loaded, or None when it has no such server.
+
+    Read as a sign that a pane opened another conversation, never as whose it is."""
 
     live_permissions: LivePermissionsFactory | None = None
     """The choices this provider offers on a running session and how one is applied by session,

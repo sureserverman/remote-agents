@@ -361,6 +361,10 @@ def test_the_service_composition_runs_the_binding_pass_and_tells_the_owner(
     binder = composition.thread_binder
     assert isinstance(binder, ThreadBinder)
     assert binder._hooks == {"codex": "codex"}
+    # Its companion asks a bound pane again, over the server the provider declares.
+    prover = composition.conversation_prover
+    assert set(prover._servers) == {"codex"} and prover._profiles == {"codex"}
+    assert prover._reconsider == binder.reconsider
     # The binder tells the owner through the channels, and the bot's binding notifier takes it.
     notifier = bot_boundary(composition).binding_notifier
     assert isinstance(notifier, BindingNotifier)

@@ -605,6 +605,46 @@ async def test_a_socket_owned_by_another_user_is_never_spoken_to(monkeypatch) ->
     assert daemon.connections == 0
 
 
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ({"originator": "codex-tui", "parentThreadId": None}, (None, True)),
+        ({"originator": "codex-tui", "parentThreadId": "T0"}, ("T0", True)),
+        ({"originator": "codex_chatgpt_android_remote"}, (None, False)),
+    ],
+)
+async def test_a_thread_says_its_folder_its_parent_and_where_it_was_opened(
+    said, expected, tmp_path
+) -> None:
+    def answer(message):
+        if message.get("method") != "thread/read":
+            return _cooperative(message)
+        thread = {"id": THREAD, "cwd": str(tmp_path), **said}
+        return ({"id": message["id"], "result": {"thread": thread}},)
+
+    async with FakeDaemon(answer) as daemon:
+        client, _ = _client(daemon.path)
+        about = await client.thread_about(THREAD)
+    assert about.folder == tmp_path.resolve()
+    assert (about.parent, about.in_a_terminal) == expected
+
+
+@pytest.mark.parametrize(
+    "thread", [None, {}, {"cwd": "relative"}, {"cwd": "/x", "parentThreadId": 1}]
+)
+async def test_a_thread_that_reads_strangely_is_refused(thread) -> None:
+    def answer(message):
+        if message.get("method") != "thread/read":
+            return _cooperative(message)
+        return ({"id": message["id"], "result": {"thread": thread}},)
+
+    async with FakeDaemon(answer) as daemon:
+        client, _ = _client(daemon.path)
+        with pytest.raises(ThreadPermissionsError) as raised:
+            await client.thread_about(THREAD)
+    assert raised.value.reason == "unexpected reply from the Codex daemon"
+
+
 async def test_a_repeated_cursor_ends_the_paging() -> None:
     def answer(message):
         if message.get("method") != "thread/loaded/list":

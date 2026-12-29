@@ -13,7 +13,7 @@ reasons are below the table.
 | Choose its permissions at launch | yes, as a launch argument | yes, set on its daemon after launch | yes, set on its server before the pane opens | yes, as a launch argument | **no** (DEC-193) | yes, as a launch argument |
 | The "Approve for me" choice | yes | yes | **no** (BL-176) | yes | **no** (DEC-193) | **no** (DEC-191) |
 | An "edits without asking" choice | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-201) | **no** (DEC-193) | **no** (DEC-201) |
-| Change its permission mode mid-session | yes, by guarded Shift+Tab steps | yes, through its daemon | yes, through its server | yes, by guarded Shift+Tab steps | **no** (DEC-193) | **no** (BL-174) |
+| Change its permission mode mid-session | yes, by guarded Shift+Tab steps | yes, through its daemon, on the conversation the pane shows | yes, through its server | yes, by guarded Shift+Tab steps | **no** (DEC-193) | **no** (BL-174) |
 | Set its model and effort | yes, as a launch argument | yes, told after launch | yes, told after launch | yes, as a launch argument | yes, as a launch argument | yes, as a launch argument |
 | Send it a message | yes | yes | yes | yes | yes | yes |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes | yes |

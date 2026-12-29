@@ -24,6 +24,7 @@ from pathlib import Path
 from remote_agents import __version__
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
+from remote_agents.adapters.agents.hook_identity import thread_created_at
 from remote_agents.adapters.agents.registry import (
     SharedServerContainment,
     adopt_templates,
@@ -137,6 +138,7 @@ from remote_agents.application.session_actions import notifiable
 from remote_agents.application.session_folders import SessionFolders, live_folder
 from remote_agents.application.session_views import CATALOGUE_GAP_RETRY_SECONDS
 from remote_agents.application.thread_binding import LIVE_STATES, ThreadBinder
+from remote_agents.application.thread_rebinding import ConversationProver
 from remote_agents.application.worktree_cleanup import WorktreeCleanupPass
 from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
@@ -399,6 +401,8 @@ class ServiceComposition:
     """
 
     thread_binder: ThreadBinder | None = None
+    conversation_prover: ConversationProver | None = None
+    """Runs right after `thread_binder`, on its clock: the two never type into one pane at once."""
     """The pass that binds a fresh session's thread, or None. The bot's composition only, as
     `rollover_pass` is: one process types into panes unattended, whichever process launched."""
 
@@ -1029,6 +1033,11 @@ async def _bind_threads_periodically(composition: ServiceComposition, interval: 
             await composition.thread_binder.run_once()
         except Exception:
             _LOG.exception("the thread-binding pass failed; it will be retried")
+        if composition.conversation_prover is not None:
+            try:
+                await composition.conversation_prover.run_once()
+            except Exception:
+                _LOG.exception("the conversation pass failed; it will be retried")
         await _flush_channels(composition)
 
 
@@ -1263,6 +1272,52 @@ def build_thread_binder(
         # A `!` line typed with nobody at the keys: only while its server says no turn runs.
         send_line=guarded_send(terminal.send_binding_line, turn_running, terminal.pane_idle),
         line_for=lambda session, nonce: bind_thread_line(activity_directory, session, nonce),
+        notify=notify,
+        told_elsewhere=told_elsewhere,
+    )
+
+
+def build_conversation_prover(
+    binder: ThreadBinder,
+    *,
+    store: SessionStore,
+    terminal: TmuxTerminal,
+    descriptors: tuple[ProviderDescriptor, ...],
+    activity_directory: Path,
+    connection,
+    folder_for: Callable[[SessionId, ProjectId], Awaitable[Path | None]],
+    notify: Callable[[SessionRecord], Awaitable[None]] | None = None,
+) -> ConversationProver:
+    """The pass beside the binder, for a pane whose conversation changed since it was bound."""
+    by_rollover = reported_by_its_rollover(SQLiteRolloverStore(connection))
+    permissions = SQLitePermissionBindings(connection)
+
+    async def sessions_seen() -> Sequence[SessionRecord]:
+        return await store.list(LIVE_STATES)
+
+    async def folder_of(record: SessionRecord) -> Path | None:
+        folder = await folder_for(record.session_id, record.project_id)
+        return None if folder is None else await asyncio.to_thread(Path(folder).resolve)
+
+    async def told_elsewhere(session_id: SessionId) -> bool:
+        return await by_rollover(session_id) or await preset_owed(permissions, session_id)
+
+    return ConversationProver(
+        FileThreadBindings(activity_directory),
+        sessions=sessions_seen,
+        hooks=profiles_bound_by_thread(descriptors),
+        servers={
+            str(descriptor.profile_id): descriptor.loaded_threads
+            for descriptor in descriptors
+            if descriptor.loaded_threads is not None
+        },
+        folder_of=folder_of,
+        created_at=thread_created_at,
+        # The binder's own door and line: there is one way to type a `!` line into a pane.
+        send_line=binder.send_line,
+        line_for=binder.line_for,
+        idle=terminal.pane_idle,
+        reconsider=binder.reconsider,
         notify=notify,
         told_elsewhere=told_elsewhere,
     )
@@ -2261,6 +2316,17 @@ def compose_service(
         notify=lambda record: channels.notice(BindingNotice(record)),
         turn_running=None if backend.sessions is None else backend.sessions.working,
     )
+    session_folders = SessionFolders(projects.paths, worktrees.store, worktrees.folders)
+    conversation_prover = build_conversation_prover(
+        thread_binder,
+        connection=connection,
+        store=store,
+        terminal=terminal,
+        descriptors=descriptors,
+        activity_directory=paths.activity_directory,
+        folder_for=session_folders.folder_for,
+        notify=lambda record: channels.notice(BindingNotice(record)),
+    )
     # Beside the binder it follows: a preset is applied to a thread the binder has named, and
     # automatic work waits on both.
     defaults_config = config.path or paths.config_path
@@ -2302,7 +2368,7 @@ def compose_service(
         activity_directory=paths.activity_directory,
         binder=thread_binder,
         notify=lambda record, reason: channels.notice(PermissionNotice(record, reason)),
-        folder_for=SessionFolders(projects.paths, worktrees.store, worktrees.folders).folder_for,
+        folder_for=session_folders.folder_for,
         live_appliers=(
             {}
             if backend.permission_presets is None
@@ -2443,6 +2509,7 @@ def compose_service(
         # the switch, read afresh each pass, keeps workflow rollovers idle until the owner turns
         # it on. A note rollover is walked whatever it says: the owner's press asked for it.
         thread_binder=thread_binder,
+        conversation_prover=conversation_prover,
         # The screen check (2026-12-06): each new agent version is started in a throwaway home
         # with no login and its screens read; the alert is the bot's own notice.
         opencode_containment=opencode_server_containment(paths.home, paths.state_directory),

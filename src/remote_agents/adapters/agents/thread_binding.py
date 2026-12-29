@@ -8,11 +8,17 @@ which thread is the session's:
     <activity directory>/thread-binding/pending/<session>   nonce hash and bounded retry state
     <activity directory>/thread-binding/pending/.claimed-*  a recoverable in-flight attempt
     <activity directory>/thread-binding/threads/<thread>    the session that thread belongs to
+    <activity directory>/thread-binding/asked/<session>     threads its pane was asked about since
+    <activity directory>/thread-binding/aside/<thread>      a thread that is no pane's: why
     <activity directory>/thread-binding/.lock               private writer transaction lock
 
 This guards against misattribution, not a hostile agent. An agent running as the same user can read
 this directory and its own pane. What it rules out is a thread being filed under a session because
 of a shared folder, a shared daemon or an inherited variable (DEC-128).
+
+A pane can open another conversation. The service then asks it again: a fresh nonce for a session
+that keeps its thread until the answer moves it. An older build reads the same files, and never
+looks at the last two directories.
 
 Nothing here names a provider (DEC-122). Ids hold no secrets and folders never appear here
 (DEC-013 clause 2). Stdlib only, for the same reason as `hook_identity`.
@@ -31,15 +37,18 @@ import threading
 import time
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
-from remote_agents.ports.thread_binding import PendingBinding
+from remote_agents.ports.thread_binding import FOREIGN, PendingBinding, ProvenThread
 
 BINDING_DIRECTORY = "thread-binding"
 _PENDING = "pending"
 _THREADS = "threads"
+_ASKED = "asked"
+_ASIDE = "aside"
 
 #: Work files start with this, and no id does (`safe_session_id`), so they never read as records.
 _WORK_PREFIX = "."
@@ -47,6 +56,11 @@ _CLAIMED_PREFIX = ".claimed-"
 #: Old work files may be pruned; a live session's recoverable claim survives this age.
 _ABANDONED_SECONDS = 60.0
 _MAXIMUM_FILE_BYTES = 256
+#: A pane is asked about a handful of threads; only the newest are kept.
+_MAXIMUM_ASKED = 200
+_MAXIMUM_ASKED_BYTES = 32_768
+#: How long a thread stays set aside. Forgotten later, it costs one more question.
+_ASIDE_SECONDS = 30 * 24 * 3600.0
 _LOCK = ".lock"
 _PROCESS_LOCK = threading.RLock()
 _TRANSACTION_FDS: dict[tuple[int, int], int] = {}
@@ -183,7 +197,123 @@ def request_binding(activity_directory: Path, session_id: str) -> None:
         threads = _directory(activity_directory, _THREADS, create=False)
         if threads is not None:
             _forget_threads_of(threads, session_id)
+        asked = _directory(activity_directory, _ASKED, create=False)
+        if asked is not None:
+            _unlink(asked / session_id)
         _record_pending(activity_directory, session_id, _WANTED)
+
+
+def ask_again(activity_directory: Path, session_id: str) -> None:
+    """Say this session's pane is owed the question, keeping the thread it has until it answers."""
+    _record_pending(activity_directory, session_id, _WANTED)
+
+
+def withdraw(activity_directory: Path, session_id: str) -> None:
+    """The question is no longer needed, and no line was typed for it."""
+    pending = _directory(activity_directory, _PENDING, create=False)
+    if pending is None or safe_session_id(session_id) is None:
+        return
+    with _transaction(pending):
+        if _read_private(pending / session_id) == _WANTED:
+            _unlink(pending / session_id)
+
+
+def proven_thread(activity_directory: Path, session_id: str) -> ProvenThread | None:
+    """The thread this session's pane last proved, and since when. None without a binding."""
+    threads = _directory(activity_directory, _THREADS, create=False)
+    if threads is None:
+        return None
+    for name in _threads_of(threads, session_id):
+        since = _written_at(threads / name)
+        if since is not None:
+            return ProvenThread(name, since)
+    return None
+
+
+def asked_about(
+    activity_directory: Path, session_id: str
+) -> tuple[frozenset[str], datetime] | None:
+    """The threads this session's pane was asked about, and when last. None: never since launch."""
+    asked = _directory(activity_directory, _ASKED, create=False)
+    if asked is None or safe_session_id(session_id) is None:
+        return None
+    recorded = _read_private(asked / session_id, _MAXIMUM_ASKED_BYTES)
+    at = _written_at(asked / session_id)
+    return None if recorded is None or at is None else (frozenset(recorded.split()), at)
+
+
+def record_asked(activity_directory: Path, session_id: str, threads: Collection[str]) -> None:
+    """Remember, before a line is typed, which threads it asks about."""
+    if safe_session_id(session_id) is None:
+        raise ValueError("not a session id")
+    asked = _directory(activity_directory, _ASKED, create=True)
+    if asked is None:
+        raise UntrustedBinding("cannot make the binding directory")
+    with _transaction(asked):
+        recorded = (_read_private(asked / session_id, _MAXIMUM_ASKED_BYTES) or "").split()
+        kept = [name for name in recorded if name not in threads]
+        _replace(asked / session_id, "\n".join([*kept, *sorted(threads)][-_MAXIMUM_ASKED:]))
+
+
+def restore_asked(
+    activity_directory: Path, session_id: str, earlier: tuple[frozenset[str], datetime] | None
+) -> None:
+    """Nothing was typed after all: put back what `asked_about` had said."""
+    asked = _directory(activity_directory, _ASKED, create=False)
+    if asked is None:
+        return
+    with _transaction(asked):
+        if earlier is None:
+            _unlink(asked / session_id)
+            return
+        _replace(asked / session_id, "\n".join(sorted(earlier[0])), at=earlier[1])
+
+
+def set_aside(activity_directory: Path, thread_id: str, parent: str | None = None) -> None:
+    """Record that `thread_id` is no pane's own: a sub-agent's of `parent`, or a foreign one."""
+    if safe_session_id(thread_id) is None or (parent and safe_session_id(parent) is None):
+        raise ValueError("not a thread id")
+    aside = _directory(activity_directory, _ASIDE, create=True)
+    if aside is None:
+        raise UntrustedBinding("cannot make the binding directory")
+    with _transaction(aside):
+        _replace(aside / thread_id, parent or FOREIGN)
+
+
+def aside(activity_directory: Path, thread_id: object) -> str | None:
+    """`FOREIGN`, the parent of a sub-agent's thread, or None for a thread not set aside."""
+    thread = safe_session_id(thread_id)
+    directory = _directory(activity_directory, _ASIDE, create=False)
+    return None if thread is None or directory is None else _read_private(directory / thread)
+
+
+def speaks_against(
+    activity_directory: Path,
+    session_id: str,
+    thread: str | None,
+    named: str,
+    written_at: datetime | None,
+) -> bool:
+    """Whether a hook naming `named` for this session says its pane may have left `thread`.
+
+    Hooks place a thread by folder and time, so a mark can name one that is not this pane's. It
+    says nothing when that thread is another session's or no pane's, or when the pane has
+    answered since it was written or was asked about that very thread.
+    """
+    if named == thread or aside(activity_directory, named) is not None:
+        return False
+    if bound_session(activity_directory, named) not in (None, session_id):
+        return False
+    asked = asked_about(activity_directory, session_id)
+    proven = proven_thread(activity_directory, session_id)
+    answered = [at for at in (asked and asked[1], proven and proven.since) if at is not None]
+    if written_at is not None and answered and written_at < max(answered):
+        return False
+    return not (
+        asked is not None
+        and named in asked[0]
+        and pending_state(activity_directory, session_id) is PendingBinding.NONE
+    )
 
 
 def release_nonce(activity_directory: Path, session_id: str, *, retry: bool = False) -> None:
@@ -321,8 +451,10 @@ def consume_nonce(
             if not _holds(_read_private(claimed) or "", nonce):
                 _give_back(claimed, pending / session)
                 return "the nonce does not match"
+            moved = [name for name in _threads_of(threads, session) if name != thread]
             why = _publish(threads, thread, session)
             if why is None:
+                _follow(activity_directory, session, thread, moved)
                 _unlink(claimed)
             return why
     except (OSError, UntrustedBinding):
@@ -359,7 +491,12 @@ def prune(activity_directory: Path, live_sessions: Collection[str]) -> None:
     by its resume id. An untrusted directory is left alone, for the refusals to report.
     """
     try:
-        for name, belongs in ((_PENDING, _pending_is_live), (_THREADS, _thread_is_live)):
+        for name, belongs in (
+            (_PENDING, _pending_is_live),
+            (_THREADS, _thread_is_live),
+            (_ASKED, _pending_is_live),
+            (_ASIDE, _aside_is_recent),
+        ):
             directory = _directory(activity_directory, name, create=False)
             if directory is None:
                 continue
@@ -408,6 +545,10 @@ def _thread_is_live(entry: os.DirEntry[str], live_sessions: Collection[str]) -> 
         return False
 
 
+def _aside_is_recent(entry: os.DirEntry[str], live_sessions: Collection[str]) -> bool:
+    return time.time() - entry.stat(follow_symlinks=False).st_mtime <= _ASIDE_SECONDS
+
+
 def _record_pending(activity_directory: Path, session_id: str, content: str) -> None:
     if safe_session_id(session_id) is None:
         raise ValueError("not a session id")
@@ -444,7 +585,7 @@ def _directory(activity_directory: Path, name: str, *, create: bool) -> Path | N
     root = activity_directory / BINDING_DIRECTORY
     leaf = root / name
     missing = False
-    for directory in (root, root / _PENDING, root / _THREADS):
+    for directory in dict.fromkeys((root, root / _PENDING, root / _THREADS, leaf)):
         try:
             status = os.lstat(directory)
         except FileNotFoundError:
@@ -467,7 +608,26 @@ def _directory(activity_directory: Path, name: str, *, create: bool) -> Path | N
     return leaf
 
 
-def _read_private(path: Path) -> str | None:
+def _written_at(path: Path) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(os.lstat(path).st_mtime, UTC)
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _replace(path: Path, content: str, at: datetime | None = None) -> None:
+    """Put `content` at `path` whole, dated `at` when what it says is that old."""
+    temporary = _written(path.parent, content)
+    try:
+        if at is not None:
+            os.utime(temporary, (at.timestamp(),) * 2)
+        os.replace(temporary, path)
+    except BaseException:
+        _unlink(temporary)
+        raise
+
+
+def _read_private(path: Path, maximum: int = _MAXIMUM_FILE_BYTES) -> str | None:
     """The file's text, None when absent. Raises `UntrustedBinding` for anything not private."""
     try:
         # Non-blocking, because opening a pipe for reading waits for a writer.
@@ -484,10 +644,10 @@ def _read_private(path: Path) -> str | None:
             or status.st_uid != os.geteuid()
         ):
             raise UntrustedBinding("a binding file is not private")
-        raw = os.read(descriptor, _MAXIMUM_FILE_BYTES + 1)
+        raw = os.read(descriptor, maximum + 1)
     finally:
         os.close(descriptor)
-    if len(raw) > _MAXIMUM_FILE_BYTES:
+    if len(raw) > maximum:
         raise UntrustedBinding("a binding file is too long")
     try:
         return raw.decode("ascii")
@@ -509,6 +669,25 @@ def _written(directory: Path, content: str) -> Path:
     return Path(temporary)
 
 
+def _follow(activity_directory: Path, session: str, thread: str, left: list[str]) -> None:
+    """Bring what else is kept for the session into line with the answer. Never undoes it.
+
+    A mark that names another thread is older than the answer or was filed by folder and time.
+    A thread the pane left may be opened there again, which is a new question.
+    """
+    from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+
+    try:
+        marks = FileConversationMarks(activity_directory)
+        if marks.latest(session) not in (None, thread):
+            marks.record(session, thread)
+        earlier = asked_about(activity_directory, session)
+        if left and earlier is not None:
+            restore_asked(activity_directory, session, (earlier[0] - {thread, *left}, earlier[1]))
+    except (OSError, UntrustedBinding):
+        return
+
+
 def _publish(threads: Path, thread: str, session: str) -> str | None:
     """Make `thread` the session's one bound thread, in a single step when it had another.
 
@@ -523,6 +702,7 @@ def _publish(threads: Path, thread: str, session: str) -> str | None:
     if earlier:
         for name in earlier[1:]:
             _unlink(threads / name)
+        os.utime(threads / earlier[0])
         os.replace(threads / earlier[0], threads / thread)
         return None
     return _link_new(threads, thread, session)
@@ -600,6 +780,61 @@ class FileThreadBindings:
 
     def give_up(self, session_id: str) -> None:
         give_up(self._activity_directory, session_id)
+
+    def ask_again(self, session_id: str) -> None:
+        ask_again(self._activity_directory, session_id)
+
+    def withdraw(self, session_id: str) -> None:
+        withdraw(self._activity_directory, session_id)
+
+    def proven(self, session_id: str) -> ProvenThread | None:
+        try:
+            return proven_thread(self._activity_directory, session_id)
+        except (OSError, UntrustedBinding):
+            return None
+
+    def owner(self, thread_id: str) -> str | None:
+        return bound_session(self._activity_directory, thread_id)
+
+    def asked(self, session_id: str) -> tuple[frozenset[str], datetime] | None:
+        return asked_about(self._activity_directory, session_id)
+
+    def record_asked(self, session_id: str, threads: Collection[str]) -> None:
+        record_asked(self._activity_directory, session_id, threads)
+
+    def restore_asked(
+        self, session_id: str, earlier: tuple[frozenset[str], datetime] | None
+    ) -> None:
+        restore_asked(self._activity_directory, session_id, earlier)
+
+    def aside(self, thread_id: str) -> str | None:
+        return aside(self._activity_directory, thread_id)
+
+    def set_aside(
+        self, thread_id: str, parent: str | None = None, *, sessions: Collection[str] = ()
+    ) -> None:
+        """`sessions` are those a hook may have filed the thread's turn under. A foreign thread's
+        end is filed under nobody, so a turn it left open there would never close."""
+        from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
+
+        set_aside(self._activity_directory, thread_id, parent)
+        if parent is None:
+            for session in sessions:
+                FileTurnMarkers(self._activity_directory).end_if_owned_by(session, thread_id)
+
+    def marked_elsewhere(self, session_id: str, thread_id: str | None) -> str | None:
+        """The thread a hook marked for this session that its pane has not answered for."""
+        from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
+
+        try:
+            marked = FileConversationMarks(self._activity_directory).latest_strict_entry(session_id)
+        except UntrustedMark:
+            return None
+        if marked is None or not speaks_against(
+            self._activity_directory, session_id, thread_id, *marked
+        ):
+            return None
+        return marked[0]
 
     def prune(self, live_sessions: Collection[str]) -> None:
         prune(self._activity_directory, live_sessions)

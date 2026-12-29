@@ -48,6 +48,8 @@ def _permissions(agent: ProviderDescriptor) -> str | None:
 def _live_mode(agent: ProviderDescriptor) -> str | None:
     if agent.live_permissions is None:
         return None
+    if agent.loaded_threads is not None:
+        return "yes, through its daemon, on the conversation the pane shows"
     if agent.thread_permissions is not None:
         return "yes, through its daemon"
     if agent.runtime is not None:
@@ -160,7 +162,7 @@ ROWS = (
     Row('An "edits without asking" choice', (), _nobody),
     Row(
         "Change its permission mode mid-session",
-        ("live_permissions",),
+        ("live_permissions", "loaded_threads"),
         _live_mode,
     ),
     Row("Set its model and effort", ("model_defaults",), _model_defaults),

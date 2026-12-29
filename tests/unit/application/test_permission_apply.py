@@ -1486,6 +1486,7 @@ AUTOMATIC_TYPERS = {
 NOT_AUTOMATIC_WORK = {
     "prompt_relay.py": "the owner's own message, relayed when they send it",
     "thread_binding.py": "the binding line, which the apply itself waits on",
+    "thread_rebinding.py": "the same line, asked again; the apply waits on its answer",
     "prompt_delivery.py": "reads what a send came to, and sends nothing",
 }
 
