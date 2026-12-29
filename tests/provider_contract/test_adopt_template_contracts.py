@@ -68,19 +68,21 @@ def test_the_rollover_set_is_exactly_the_profiles_with_an_adopt_template() -> No
     assert set(adopt_templates()) == declared
 
 
-def test_claude_codex_opencode_grok_and_pi_roll_over_with_their_own_adopt_templates() -> None:
+def test_claude_codex_opencode_grok_pi_and_agy_roll_over_with_their_adopt_templates() -> None:
     """The exact text, spelled once here: every other test reads it from the descriptors, so
     this is where a wrong vertical string is caught. OpenCode names the skill in plain text:
     its composer has no command menu, and it invokes a skill by name. Grok takes Claude Code's
     spelling, measured adopting on Grok 2.0.25 (`docs/acceptance-2026-12-18-grok-rollover.md`).
     Pi takes its own `/skill:` invocation, measured adopting on Pi 1.12.0
-    (`docs/acceptance-pi-plan-rollover.md`)."""
+    (`docs/acceptance-pi-plan-rollover.md`). Antigravity takes its `/` skill command, measured
+    adopting on 1.6.4 (`docs/acceptance-agy-plan-rollover.md`)."""
     assert profiles_that_roll_over() == {
         ProfileId("claude"),
         ProfileId("codex"),
         ProfileId("opencode"),
         ProfileId("cursor-agent"),
         ProfileId("pi"),
+        ProfileId("agy"),
     }
     assert adopt_templates() == {
         ProfileId("claude"): "/planning:executing-plans --adopt-handoff {handoff_id}",
@@ -88,6 +90,7 @@ def test_claude_codex_opencode_grok_and_pi_roll_over_with_their_own_adopt_templa
         ProfileId("opencode"): "run the executing-plans skill with --adopt-handoff {handoff_id}",
         ProfileId("cursor-agent"): "/planning:executing-plans --adopt-handoff {handoff_id}",
         ProfileId("pi"): "/skill:executing-plans --adopt-handoff {handoff_id}",
+        ProfileId("agy"): "/executing-plans --adopt-handoff {handoff_id}",
     }
 
 
@@ -95,4 +98,11 @@ def test_pi_adopt_template_is_the_one_its_record_measured() -> None:
     """Pi's descriptor spells the exact line `docs/acceptance-pi-plan-rollover.md` adopted."""
     assert adopt_templates()[ProfileId("pi")] == _record_adoption_text(
         "acceptance-pi-plan-rollover.md"
+    )
+
+
+def test_agy_adopt_template_is_the_one_its_record_measured() -> None:
+    """Antigravity spells the exact line `docs/acceptance-agy-plan-rollover.md` adopted."""
+    assert adopt_templates()[ProfileId("agy")] == _record_adoption_text(
+        "acceptance-agy-plan-rollover.md"
     )

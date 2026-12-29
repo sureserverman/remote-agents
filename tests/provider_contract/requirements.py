@@ -290,7 +290,10 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "composer": (SUPPORTED, "idle/busy/dialog patterns measured on 1.6.3, 2026-12-23"),
         "limit_screen": (UNSUPPORTED, "its limit screen has not been seen"),
         "context_screen": (SUPPORTED, "the ` ctx 5% ` on its box's lower rule; 1.6.3"),
-        "adopt_template": (UNSUPPORTED, "no handoff writer runs under Antigravity"),
+        "adopt_template": (
+            SUPPORTED,
+            "its `/executing-plans` skill command, measured adopting on 1.6.4, 2026-12-29",
+        ),
         "thread_permissions": (UNSUPPORTED, "takes its preset at launch; no server to ask"),
         "daemon": (UNSUPPORTED, "turns run in the pane; the registry declares None"),
         "confirm_resume": (UNSUPPORTED, "resumes its catalogued id; the registry declares None"),
