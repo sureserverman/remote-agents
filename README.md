@@ -1263,13 +1263,18 @@ The full doctor command reads only the private credential-file boundary, not its
 reports the core registry, SQLite store, fixed tmux command, active user service, Telegram
 credential-file boundary, and every profile together; `healthy` is true only when all are ready.
 
-A launched pane gets a small, fixed environment — `HOME`, `LANG`, `LC_ALL`, `PATH`, `TERM`,
-`COLORTERM` and nothing else — because the fixed runner `exec`s the agent with exactly that
-mapping rather than adding to what it inherited. `TERM` is guaranteed rather than merely passed
-through: the daemon has no controlling terminal and so no `TERM` of its own, and an agent handed
-no `TERM` renders monochrome, which is why a session launched from Telegram used to look
-different from the identical session launched from the local surface. Absent or `dumb`, it
-becomes `xterm-256color`. `COLORTERM` is passed on when the launching process has one and never
-invented, since a truecolour claim is the terminal's to make.
+A launched pane gets a small, fixed environment: `HOME`, `LANG`, `LC_ALL`, `PATH`, `TERM`,
+`COLORTERM`; the login-session variables `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `SSH_AUTH_SOCK` when the launching process has them
+(DEC-158); and Pi's non-secret continuation switches `PI_PLAN_CONTINUE`,
+`PI_PLAN_CONTINUE_MAX`, `PI_PLAN_CONTINUE_HOOK_TIMEOUT` when set — and nothing else — because
+the fixed runner `exec`s the agent with exactly that mapping rather than adding to what it
+inherited. Set those switches in the environment of the process that composes the runtime (for
+example `environment.d`), restart the service or console, then launch a new session. `TERM` is
+guaranteed rather than merely passed through: the daemon has no controlling terminal and so no
+`TERM` of its own, and an agent handed no `TERM` renders monochrome, which is why a session
+launched from Telegram used to look different from the identical session launched from the local
+surface. Absent or `dumb`, it becomes `xterm-256color`. `COLORTERM` is passed on when the
+launching process has one and never invented, since a truecolour claim is the terminal's to make.
 
 See [the compatibility matrix and dedicated-socket recovery commands](docs/profile-compatibility.md).

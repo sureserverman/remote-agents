@@ -448,7 +448,9 @@ An agent now also gets `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
 has one (DEC-158). The values are read when that process started. A service started before the
 desktop exported its display has none to give, and a session launched earlier keeps what it got:
 `systemctl --user restart remote-agents.service`, then launch a new session. With a display set,
-a tool may open a browser or a dialog on the desktop instead of printing a link.
+a tool may open a browser or a dialog on the desktop instead of printing a link. Pi's non-secret
+continuation switches `PI_PLAN_CONTINUE`, `PI_PLAN_CONTINUE_MAX` and
+`PI_PLAN_CONTINUE_HOOK_TIMEOUT` are passed the same way when set in that process's environment.
 
 #### Files an agent creates are readable only by the owner
 

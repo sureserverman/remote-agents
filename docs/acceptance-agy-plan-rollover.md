@@ -91,7 +91,8 @@ The live Antigravity plan rollover was not run: the quota before it was 0.4% of 
 under Task 3.2's one-tenth floor. No Antigravity session or daemon was started and no quota
 was spent. The outcome is listed for the owner on 0.105.0: run a staged plan on Antigravity
 to its handoff gate when the weekly limit allows (it resets 2026-12-30T20:28:14Z); the Task
-1.2 measurement and Stage 2 declaration predict it adopts.
+1.2 measurement and Stage 2 declaration predict it adopts. The service live rollover harness
+for Antigravity is deferred as BL-202, owned by the owner after the quota reset.
 
 ## Not measured
 

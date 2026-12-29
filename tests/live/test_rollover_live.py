@@ -1170,7 +1170,7 @@ def _copy_pi_login(agent_folder: Path) -> Path:
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({_PI_MODEL_PROVIDER: entry}, handle)
+            json.dump({_PI_MODEL_PROVIDER: {"type": "api_key", "key": key}}, handle)
     except BaseException:
         target.unlink(missing_ok=True)  # never a partial login left in a retained tmp_path
         raise
@@ -1303,16 +1303,18 @@ async def test_pi_rollover_live(
     login = _pi_login()
     if os.environ.get(_CONFINED) != "1":
         login_before, login_digest = _pi_login_snapshot()
-        output = _run_confined(request, agent="Pi")
-        for line in output.splitlines():
-            if line.startswith("Pi sessions:"):
-                print(line)
-        assert _stat(login) == login_before, (
-            "the owner's Pi login changed during the run, by this run or the owner's own Pi"
-        )
-        assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
-            "the owner's Pi login content changed during the run"
-        )
+        try:
+            output = _run_confined(request, agent="Pi")
+            for line in output.splitlines():
+                if line.startswith("Pi sessions:"):
+                    print(line)
+        finally:
+            assert _stat(login) == login_before, (
+                "the owner's Pi login changed during the run, by this run or the owner's own Pi"
+            )
+            assert hashlib.sha256(login.read_bytes()).hexdigest() == login_digest, (
+                "the owner's Pi login content changed during the run"
+            )
         return
     _assert_confined()
     login_before, login_digest = _pi_login_snapshot()

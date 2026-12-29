@@ -95,7 +95,7 @@ REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q \
   tests/live/test_rollover_live.py -k pi
 ```
 
-One test passed in 247.81 s (`test_pi_rollover_live`). It ran inside bwrap with the host
+One test passed in 251.72 s (`test_pi_rollover_live`). It ran inside bwrap with the host
 read-only and only its private scratch root writable. In a throwaway HOME and git
 repository holding the two-stage fixture plan, `pi install` installed the checkout's Pi
 package and the activity extension pointed at the throwaway spool. Only the static
@@ -116,9 +116,9 @@ COMPLETED, the history has SUCCESSOR_ACCEPTED and the one-shot claim file exists
 predecessor is ENDED by the pass's stop, its tmux session is gone, and its row says
 `continued as #N`.
 
-Cost: two real Pi sessions (`opencode-go/deepseek-v4.1-flash`), 54 assistant messages from
-Pi's session JSONL: input 103,986, output 22,174, cache read 2,368,768, cache write 0;
-$0.0360 computed by Pi from the model catalog. Reap: `nothing to reap`.
+Cost: two real Pi sessions (`opencode-go/deepseek-v4.1-flash`), 43 assistant messages from
+Pi's session JSONL: input 104,126, output 24,982, cache read 1,852,928, cache write 0;
+$0.0362 computed by Pi from the model catalog. Reap: `nothing to reap`.
 
 ## Not measured
 
