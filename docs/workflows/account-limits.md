@@ -82,9 +82,11 @@ whichever agent spends it. Human review is still required before these become ca
      the agents come first and the provider accounts after them, always in the same order.
   2. On a wide pane one header, `5h`, `week`, stands over the first group. Each account of the second has a
      header of its own. `↻` is in the headers and marks the time left to a reset.
-  3. After the bars is one slot. It says the first of these that holds: `as of 3h` for an old reading,
-     `■ at limit` when a window drawn is full, a window that has no column and is nearer its limit than those
-     drawn (`month 71%`), the pace of the week.
+  3. After the bars is one slot. It says the first of these that holds: `as of 3h` for an old reading, a
+     window that has no column as a gauge (`mo ██┃█ 70% 12d`: its bar with the pace mark, its share or `full`,
+     the time to its reset), `■ at limit` when a window drawn is full, the pace of the week. Where the pane is
+     too narrow for the gauge, first its time to the reset goes. Then the window is named after `■ at limit`,
+     and only when it is nearer its limit than those drawn (`month 71%`).
   4. Enter opens a row: every window with its reset, a count in full (`312 of 1,000 free requests used today ·
      688 left`), the dollars, how old the reading is, where it came from and whose key was read, and the
      banked resets. For a withheld reading it lists what else the switch can be. Enter again closes it.
@@ -103,8 +105,8 @@ whichever agent spends it. Human review is still required before these become ca
   - The order never follows what was read.
   - Both surfaces draw the same accounts in the same order, with the same figures.
   - One account that fails costs no other account its row.
-- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200.
-- **Last verified:** 2026-12-26 on branch `account-keys`, by
+- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210.
+- **Last verified:** 2026-12-29 on branch `review-fixes`, by
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.

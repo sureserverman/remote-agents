@@ -354,8 +354,8 @@ says `on pace`, `▲ 14 over` or `▼ 7 under`. Where the pane stacks, each agen
 of its own with the same words at its end. A five-hour window has no pace, and neither does a
 stale reading. From 70 cells wide the week bar doubles to sixteen cells. F1 explains the tick.
 The slot says `■ at limit` instead when a window is `full`, and `as of 3h` when the reading is
-stale: that row's bars dim and lose their countdown. A window with no column of its own is named there,
-`month 71%`, when it is nearer its limit than the two drawn. Where the dashboard's limits region has too
+stale: that row's bars dim and lose their countdown. A window with no column of its own is a bar there,
+`mo ██┃█ 70% 12d`. Where the dashboard's limits region has too
 few rows for the layout its width selects, it shows one line per agent instead, and so does the
 console's limits pane in a small window. The border says
 when the pane last read, `read 22:36`.

@@ -7,7 +7,8 @@ Settings says so before the press that turns the account on.
 
 **The measured answer** is `usage.rolling`, `usage.weekly` and `usage.monthly`, each with a
 `status` (`ok`), a `percent` used (0 to 100) and a `resetsAt` (an ISO time). They are the `5h`,
-`week` and `month` windows. No window says when it began, so the month has no pace.
+`week` and `month` windows. No window says when it began, so the month's pace is over
+the calendar month before its reset (DEC-210).
 
 **A window is drawn as it was measured or not at all.** One that is missing, whose status is not
 `ok`, whose percent is not in 0 to 100 or whose reset is no time is left out, and the others stay.

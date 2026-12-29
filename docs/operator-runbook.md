@@ -937,7 +937,7 @@ section is the operator summary.
 - **The OpenCode Go plan.** Settings **OpenCode Go** toggles `opencode-go` in `[limit_accounts]` (`off`
   default). On reads the `opencode-go` key from the same places as Ollama Cloud's, in the same order, and asks
   `https://opencode.ai/zen/go/v1/usage` at most once a minute in each process that shows limits. The row has the
-  five hours and the week, and names the month when it is the nearest its limit. **OpenCode does not document
+  five hours and the week, and after them the month as a bar with its reset. **OpenCode does not document
   this call, and it may stop answering**: the row then reads `unreadable`, and nothing here needs repair. What
   it answered on 2026-12-26, and what was not seen, is in
   [acceptance-opencode-go-usage.md](acceptance-opencode-go-usage.md). It is not OpenCode's own switch below, which
