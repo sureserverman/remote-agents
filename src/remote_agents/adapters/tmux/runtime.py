@@ -1785,6 +1785,20 @@ class TmuxTerminal:
 
     async def shows_dialog(self, session_id: SessionId) -> bool | None:
         """Whether one managed pane shows a question its agent declares, or None if unreadable."""
+        state = await self._shown(session_id)
+        return None if state is None else state is PaneState.DIALOG
+
+    async def asks_nothing(self, session_id: SessionId) -> bool:
+        """Whether one managed pane shows its agent's input box and no question. False for a
+        screen that is not recognised or could not be read: it may hold one."""
+        return await self._shown(session_id) in (
+            PaneState.IDLE,
+            PaneState.BUSY,
+            PaneState.COMPOSING,
+        )
+
+    async def _shown(self, session_id: SessionId) -> PaneState | None:
+        """What one managed pane shows, or None if unreadable."""
         observation = await self.inspect(session_id)
         if observation is None or not observation.live:
             return None
@@ -1796,7 +1810,7 @@ class TmuxTerminal:
             capture = await self._gateway.capture(session_id, styled=True)
         except RuntimeError:
             return None
-        return classify(capture, descriptor, title) is PaneState.DIALOG
+        return classify(capture, descriptor, title)
 
     async def screen(self, session_id: SessionId) -> str | None:
         """`AskPane.screen`: a pane verified to run its program (DEC-177), as it is drawn."""

@@ -1030,6 +1030,17 @@ def profiles_watched_by_title(
     )
 
 
+def profiles_answering_their_own_asks(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose hook also reports asks the agent answered itself (DEC-213)."""
+    return frozenset(
+        name
+        for name, descriptor in _profile_descriptors(descriptors).items()
+        if descriptor.activity is not None and descriptor.activity.tells_answered_asks
+    )
+
+
 def ask_cards(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> Mapping[str, Callable[[str], AskCard | None]]:

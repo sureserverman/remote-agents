@@ -7,9 +7,11 @@ the Grok migration plan). A parent turn starts with `UserPromptSubmit` and ends 
 and no `promptId`. An interrupt and a rejected permission are `StopCancelled`. A child agent
 ends with `SubagentStop`. A card that waits for the owner is a `Notification` of the type
 `permission_prompt`: a tool's permission (`docs/acceptance-2026-12-21-grok-needs-input.md`), and by
-Grok's document a plan or a diff to approve. The other types say that a turn ended, which `Stop`
-already does. Each pane runs its own Grok process, and its hook inherits that pane's environment,
-so the session comes from the variable.
+Grok's document a plan or a diff to approve. Since 2.0.31 it is also sent for each permission a
+helper agent asks for that always-approve has already approved, with no card (2026-12-29), so the
+service looks at the pane before it tells one (`tells_answered_asks`, DEC-213). The other types
+say that a turn ended, which `Stop` already does. Each pane runs its own Grok process, and its hook
+inherits that pane's environment, so the session comes from the variable.
 
 A nested `grok` that a tool starts in the pane inherits that variable, and its `Stop` looks like
 its parent's. So a completion counts only from the session's conversation, which `SessionStart`
@@ -124,6 +126,7 @@ HOOK_LICENCE = HookLicence(
         {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
     ),
     admits=_finished_turn,
+    tells_answered_asks=True,
     limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),

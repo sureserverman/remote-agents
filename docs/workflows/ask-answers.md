@@ -101,7 +101,10 @@ required before these become canonical.
   - Nothing says which answer was given in the pane, since that is not known.
   - A new question gets a new message, so the phone rings, also when the bot cannot read it. One that
     was only guessed from the pane, or repeats the very words the notice has, may not.
-- **See also:** DEC-189 for the row's `waiting for input`.
+  - A Grok question that is over before the service first looks, about half a minute at most, is not
+    told and leaves no row in the feed. Grok reports a helper agent's request also when it approved it
+    itself, and only its pane tells the two apart. A pane that cannot be read is told (DEC-213).
+- **See also:** DEC-213; DEC-189 for the row's `waiting for input`.
 - **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 3.4),
   by `tests/live/test_claude_helper_ask.py`, `docs/acceptance-claude-helper-ask.md` and
   `tests/unit/adapters/telegram/test_ask_notice.py`; before that 2026-12-23 on branch
