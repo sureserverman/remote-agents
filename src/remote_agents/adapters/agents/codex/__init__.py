@@ -19,6 +19,7 @@ from remote_agents.adapters.agents.codex.sessions import (
     CodexSessionCatalogue,
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
+from remote_agents.adapters.agents.codex.thread_watch import CodexThreadWatch
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay, PermissionPreset
@@ -127,6 +128,10 @@ def descriptor() -> ProviderDescriptor:
             CodexThreadPermissions(timeout=4.0),
             context.present_conversation,
             context.pane_title,
+        ),
+        # Heard for as long as the session runs. Its questions to the daemon are few and short.
+        thread_watch=lambda context: CodexThreadWatch(
+            CodexThreadPermissions(timeout=5.0), context.present_conversation
         ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).

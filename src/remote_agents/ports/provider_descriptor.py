@@ -57,6 +57,7 @@ from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
 from remote_agents.ports.thread_permissions import ThreadPermissions
+from remote_agents.ports.thread_watch import ThreadWatch, ThreadWatchContext
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 
@@ -1000,6 +1001,10 @@ class ProviderDescriptor:
     ask_answers: Callable[[AskAnswerContext], AskAnswers] | None = None
     """Reads and answers this agent's permission asks from outside its pane, or None for an agent
     whose `runtime` control does and for one that declares no way."""
+
+    thread_watch: Callable[[ThreadWatchContext], ThreadWatch] | None = None
+    """Hears from the agent's shared server when a session's turns start and end and when it waits,
+    or None for an agent whose server does not tell a second client. It answers nothing."""
 
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None

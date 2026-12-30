@@ -138,6 +138,10 @@ import typing
 #: `compact` (`2026-12-29-message-routes-sub-04-steer-and-compact-plan.md`, Task 3.2), which grew
 #: the capability half: it asks an agent to compact its conversation from outside the pane. A real
 #: `None`: an agent that is compacted only by its own `/compact`.
+#: It moved 38 -> 39 on 2026-12-30 by the same plan set
+#: (`2026-12-29-message-routes-sub-06-state-from-events-plan.md`, Task 2.2), which grew the
+#: capability half: `thread_watch` hears a session's turns and waits from the agent's shared
+#: server. A real `None`: an agent whose server does not tell a second client.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -170,6 +174,7 @@ _CAPABILITY_FIELDS = (
     "model_defaults",
     "message_route",
     "compact",
+    "thread_watch",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")

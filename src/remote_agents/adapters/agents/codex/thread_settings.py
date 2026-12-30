@@ -354,14 +354,20 @@ class CodexThreadPermissions:
             return results
 
     @contextlib.asynccontextmanager
-    async def connected(self, thread_id: str | None) -> AsyncIterator[DaemonLine]:
+    async def connected(
+        self, thread_id: str | None, *, stays: bool = False, unheard: tuple[str, ...] = ()
+    ) -> AsyncIterator[DaemonLine]:
         """One initialized connection, probed, used and closed under one deadline.
 
-        Whatever goes wrong on it, in the caller's own block included, is this port's one error."""
+        One that `stays` is only opened under it. The daemon sends no notification named in
+        `unheard`. Whatever goes wrong on it, in the caller's own block included, is this port's
+        one error."""
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as deadline:
                 socket_path = await self._socket_path()
-                async with self._open(socket_path, thread_id) as line:
+                async with self._open(socket_path, thread_id, unheard) as line:
+                    if stays:
+                        deadline.reschedule(None)
                     yield line
         except TimeoutError:
             raise ThreadPermissionsError("timed out") from None
@@ -409,7 +415,9 @@ class CodexThreadPermissions:
         return Path(path)
 
     @contextlib.asynccontextmanager
-    async def _open(self, socket_path: Path, thread_id: str | None) -> AsyncIterator[DaemonLine]:
+    async def _open(
+        self, socket_path: Path, thread_id: str | None, unheard: tuple[str, ...] = ()
+    ) -> AsyncIterator[DaemonLine]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
         except OSError:
@@ -417,10 +425,10 @@ class CodexThreadPermissions:
         try:
             await _handshake(reader, writer)
             line = DaemonLine(reader, writer, thread_id)
-            await line.call(
-                "initialize",
-                {"clientInfo": dict(_CLIENT_INFO), "capabilities": {"experimentalApi": True}},
-            )
+            able: dict[str, object] = {"experimentalApi": True}
+            if unheard:
+                able["optOutNotificationMethods"] = list(unheard)
+            await line.call("initialize", {"clientInfo": dict(_CLIENT_INFO), "capabilities": able})
             await _send(writer, {"method": "initialized"})
             yield line
         except _Unexpected:
