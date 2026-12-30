@@ -2229,7 +2229,8 @@ at most ten seconds.
 
 > **Upgrading to 0.109.0 or later: run the `pi` line again if you use Pi.** The extension now hands Pi
 > your messages. Until it is re-run, `doctor` calls it `stale`. A Pi session that was already running
-> has its messages typed, as before, until you start it again.
+> has its messages typed, as before, until you start it again. 0.110.0 changes the extension once more,
+> so that a message can go into a running turn: run the line after that upgrade too.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3624,6 +3625,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.110.0 takes Compact away, and a message to a working agent waits for the end of
+its turn again.** Nothing has to be undone first. For Pi, run `remote-agents install-agent-hooks
+--provider pi` with the older version afterwards.
 
 **Rolling back below 0.109.0 has every Pi message typed into its pane again**, below 0.108.0 every Codex
 message too, and below 0.107.0 every OpenCode message. Nothing has to be undone first. For Pi, run
