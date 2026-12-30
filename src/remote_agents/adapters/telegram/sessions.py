@@ -1663,8 +1663,11 @@ class SessionScreens(ScreenActions):
                 # to the choice the owner is about to make, and a line separated from its
                 # button is one the owner can pair with the wrong one.
                 words = f"{words} — {option.description}"
-                # And whole in the message: a phone cuts a long button short.
-                lines.append(f"<b>{escape(option.label)}</b>: {escape(option.description)}")
+                # And whole in the message, where it has the room: a phone cuts a long button.
+                meant = f"<b>{escape(option.label)}</b>: {escape(option.description)}"
+                body = "\n".join((*lines, meant))
+                if bounded_text(body) == body:
+                    lines.append(meant)
             rows.append(
                 (
                     Button(
@@ -1894,9 +1897,7 @@ class SessionScreens(ScreenActions):
             return self._message("That answer is not yours.", back=back, back_label="Back")
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
-            return self._message(
-                "The question changed. Nothing was sent.", back=back, back_label="Back"
-            )
+            return self._message(not_the_one_shown(form), back=back, back_label="Back")
         cancelled = await self.backend.sessions.cancel_form(
             session_id, progress.form_id, expected=form
         )

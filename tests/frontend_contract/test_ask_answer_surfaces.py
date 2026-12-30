@@ -37,7 +37,7 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
-from remote_agents.ports.agent_control import PermissionAnswer, Touch, TouchKind
+from remote_agents.ports.agent_control import FormOption, PermissionAnswer, Touch, TouchKind
 
 
 def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
@@ -228,6 +228,39 @@ async def test_a_console_answer_to_an_ask_that_is_over_sends_nothing(profile, no
 
     assert sessions.agent.told == []
     assert ("no longer waiting" if now is None else "changed since") in said
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_a_console_answer_to_an_agent_that_cannot_be_reached_says_so(profile) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    async with console(sessions) as page:
+        sessions.agent.reachable = False
+        said = await page.choose("ask.once")
+
+    assert sessions.agent.told == []
+    assert "cannot be reached" in said and "no longer waiting" not in said
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_a_question_with_the_longest_options_can_still_be_opened(profile) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    options = tuple(FormOption(f"{n}" * 200, f"{n}" * 200, "&" * 200) for n in range(8))
+    field = replace(QUESTION.fields[0], description="?" * 800, options=options)
+    sessions.agent.pending, sessions.agent.form = None, replace(QUESTION, fields=(field,))
+    phone = AskPhone(sessions)
+    page = await phone.boundary.sessions._form_open(str(sessions.record.session_id))
+    assert "?" * 800 in page.text
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_dismissing_a_question_that_is_over_says_so(profile) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending, sessions.agent.form = None, QUESTION
+    pages = AskPhone(sessions).boundary.sessions
+    await pages._form_open(str(sessions.record.session_id))
+    sessions.agent.form = None
+    said = await pages._form_dismiss(next(iter(pages.form_progress)))
+    assert "no longer waiting" in said.text and sessions.agent.told == []
 
 
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)

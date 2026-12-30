@@ -22,7 +22,13 @@ from remote_agents.application.ask_answers import AskOutcome, AskReading
 from remote_agents.application.ask_text import PERMISSION_TOO_LONG
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    FormField,
+    FormOption,
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+)
 
 SESSION = SessionId.new()
 ASK = PendingPermission("r1", "shell", ("in /work", "rm -rf build"), (), "g1")
@@ -651,3 +657,60 @@ async def test_when_a_helpers_wait_ends_the_notice_loses_its_buttons_and_says_th
     assert HELPER_IN_THE_PANE in chat.text
     assert chat.answers() == []
     assert await chat.press_token(allowed) == NO_LONGER_WAITING
+
+
+QUESTION = PendingForm(
+    "f1", "Question", (FormField("q", "string", None, "Which <one>?", (FormOption("a", "a"),)),)
+)
+WONDERS = AskReading(None, question=QUESTION)
+
+
+async def test_a_question_is_named_and_says_when_it_is_over() -> None:
+    chat = _Chat(_Asks(WONDERS))
+    await chat.report()
+    assert "Which &lt;one&gt;?" in chat.text and "Open the session to answer it." in chat.text
+    assert chat.answers() == []
+    await chat.look(UNREADABLE)
+    assert "Which &lt;one&gt;?" in chat.text and "Answered" not in chat.text
+    await chat.look(NOTHING)
+    assert "Answered, or no longer waiting." in chat.text
+
+
+@pytest.mark.parametrize("after", (NOTHING, UNREADABLE), ids=("nothing readable", "unreadable"))
+async def test_an_old_question_does_not_stand_under_a_new_report(after) -> None:
+    """The agent asks something this version leaves to the pane."""
+    chat = _Chat(_Asks(WONDERS))
+    await chat.report()
+    await chat.look(NOTHING)
+    chat.asks.reading = after
+    await chat.report(detail="something else")
+    assert "<b>Question</b>" not in chat.text and "one&gt;" not in chat.text
+
+
+async def test_a_permission_and_a_question_follow_each_other() -> None:
+    chat = _Chat(_Asks(AskReading(ASK)))
+    await chat.report()
+    chat.asks.reading = WONDERS
+    await chat.report()
+    assert "Which &lt;one&gt;?" in chat.text and "rm -rf" not in chat.text
+    assert chat.answers() == []
+    chat.asks.reading = AskReading(NEXT)
+    await chat.report()
+    assert "rm -rf build" in chat.text and "one&gt;" not in chat.text
+    assert chat.answers() == ["Allow", "Deny"]
+
+
+async def test_a_wait_that_was_guessed_and_not_read_is_still_called_a_guess() -> None:
+    chat = _Chat(_Asks(WONDERS))
+
+    async def guessed() -> None:
+        chat.now += timedelta(seconds=1)
+        guess = AgentActivity(
+            str(SESSION), ActivityKind.NEEDS_ANSWER, None, chat.now, ActivityConfidence.INFERRED
+        )
+        await chat.notifier.deliver([guess])
+
+    await guessed()
+    assert "guess" not in chat.text
+    await chat.look(NOTHING)
+    assert "guess" in chat.text

@@ -42,7 +42,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
-from remote_agents.application.ask_answers import shown_whole
+from remote_agents.application.ask_answers import AskReading, shown_whole
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
     HELPER_ASK_NOTE,
@@ -52,6 +52,7 @@ from remote_agents.application.ask_text import (
     PERMISSION_LABELS,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
+    PERMISSION_UNREACHABLE,
     ask_words,
     whole_request,
 )
@@ -2118,7 +2119,7 @@ class SessionDetailScreen(ChoiceScreen):
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
-        permission = await self._pending_permission(record)
+        permission = (await self._waiting_permission(record)).pending
         # One ask at a time, as the bot reads them: a pending permission is the question.
         form = None if permission is not None else await self._pending_form(record)
         self._permission_shown = permission
@@ -2893,15 +2894,16 @@ class SessionDetailScreen(ChoiceScreen):
             return
         await self.advance_to(QueueReplaceScreen(self.session_value, entry))
 
-    async def _pending_permission(self, record: SessionRecord) -> PendingPermission | None:
-        """The permission request this session is blocked on, or None; read as the form is."""
+    async def _waiting_permission(self, record: SessionRecord) -> AskReading:
+        """The permission request this session is blocked on, read as the form is, and whether it
+        could be read: a request that was not is not one that ended."""
         if record.state is not SessionState.RUNNING:
-            return None
+            return AskReading(None)
         try:
-            return await self.services.backend.sessions.pending_permission(record.session_id)
+            return await self.services.backend.sessions.served_ask(record.session_id)
         except Exception:
             _LOG.debug("the pending permission request could not be read", exc_info=True)
-            return None
+            return AskReading(None, readable=False)
 
     async def answer_permission(self, answer: PermissionAnswer) -> None:
         """Answer the request this detail drew, only if it is still the one pending.
@@ -2920,7 +2922,11 @@ class SessionDetailScreen(ChoiceScreen):
             if record is None:
                 await self.refuse()
                 return
-            pending = await self._pending_permission(record)
+            reading = await self._waiting_permission(record)
+            if not reading.readable:
+                await self.refuse(PERMISSION_UNREACHABLE)
+                return
+            pending = reading.pending
             if drawn is None or pending is None or pending != drawn:
                 await self.refuse(PERMISSION_GONE if pending is None else PERMISSION_CHANGED)
                 return

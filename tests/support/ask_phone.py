@@ -188,7 +188,10 @@ class AskSessions(SessionUseCaseDouble):
         return None
 
     async def pending_permission(self, session_id):
-        return (await self.asking.read(session_id, served=True)).pending
+        return (await self.served_ask(session_id)).pending
+
+    async def served_ask(self, session_id):
+        return await self.asking.read(session_id, served=True)
 
     async def answer_permission(self, session_id, _request_id, answer, *, expected=None):
         return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED

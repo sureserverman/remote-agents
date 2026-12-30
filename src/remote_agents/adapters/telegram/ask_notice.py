@@ -27,6 +27,7 @@ from remote_agents.application.ask_text import (
     PERMISSION_GONE,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
+    PERMISSION_UNREACHABLE,
     ask_words,
     whole_request,
 )
@@ -57,9 +58,7 @@ ANSWER_ON_THE_PAGE = "Open the session to answer it."
 NOT_ANSWERED = {
     AskOutcome.GONE: NO_LONGER_WAITING,
     AskOutcome.REPEATED: "An answer to this was already sent. Nothing more was sent.",
-    AskOutcome.UNREACHABLE: (
-        "The agent cannot be reached, so nothing was sent. The question stays in its pane."
-    ),
+    AskOutcome.UNREACHABLE: PERMISSION_UNREACHABLE,
     AskOutcome.NOT_SENT: "The answer did not reach the agent. Answer it in the pane.",
     AskOutcome.UNCONFIRMED: PERMISSION_UNCONFIRMED,
     AskOutcome.REFUSED: PERMISSION_TOO_LONG,
@@ -125,6 +124,8 @@ class AskView:
 
     text: str
     buttons: tuple[Button, ...] = ()
+    waiting: bool = False
+    """The agent was read to wait on this very ask."""
 
 
 @dataclass(slots=True)
@@ -219,11 +220,12 @@ class AskBook:
         one still there: its words and its buttons must not stand under the report. A press on its
         way to the agent keeps it only from the report of that ask itself."""
         ask = self._held.get(session_id)
-        if ask is None or ask.pending is None or ask.current:
+        if ask is None or ask.current or (ask.pending is None and ask.question is None):
             return
         if ask.answering and ask.seen is not None and reported_at <= ask.seen:
             return
         ask.pending, ask.said, ask.answered, ask.waiting, ask.tokens = None, None, False, False, {}
+        ask.question = None
         ask.since = ask.next_look = self._now()  # the new question is looked for at once
         ask.revision += 1
 
@@ -246,7 +248,7 @@ class AskBook:
         if out_of_sight(reading.pending, ask.pending):
             reading = AskReading(None, readable=False)
         ask.applied, ask.over = number, False
-        ask.current = reading.pending is not None and (
+        ask.current = (reading.pending or reading.question) is not None and (
             not ask.answering or reading.pending == ask.pending
         )
         if not reading.readable or ask.answering:
@@ -299,7 +301,9 @@ class AskBook:
             if ask.question is None:
                 return None
             over = f"<b>Question</b>\n{ask.said}"
-            return AskView(over if ask.said else question_markup(ask.question))
+            return (
+                AskView(over) if ask.said else AskView(question_markup(ask.question), waiting=True)
+            )
         lines = [request_markup(ask.pending) or unanswerable_markup(ask.pending)]
         if ask.said is not None:
             lines.append(escape(ask.said))
@@ -308,7 +312,7 @@ class AskBook:
             if message_id is not None and ask.message_id == message_id
             else ()
         )
-        return AskView("\n".join(lines), buttons)
+        return AskView("\n".join(lines), buttons, waiting=ask.waiting)
 
     def arm(self, session_id: str, message_id: int) -> None:
         """Mint the two answers for a message that exists, unless it already carries them."""

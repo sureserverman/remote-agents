@@ -95,7 +95,10 @@ class AskAnswering:
         reading = await self.read(session_id)
         if reading.pending is not None or not reading.readable:
             return reading
-        return replace(reading, question=await self.read_form(session_id))
+        try:
+            return replace(reading, question=await self._form(session_id))
+        except Exception:
+            return replace(reading, readable=False)
 
     async def read(self, session_id: SessionId, *, served: bool = False) -> AskReading:
         """The ask that waits now. Read at call time, never kept: it ends with its answer.
@@ -153,13 +156,19 @@ class AskAnswering:
     async def read_form(self, session_id: SessionId) -> PendingForm | None:
         """The agent's own question that waits now. None for one that could not be read, too."""
         try:
+            return await self._form(session_id)
+        except Exception:
+            return None
+
+    async def _form(self, session_id: SessionId) -> PendingForm | None:
+        try:
             agent = await self._agent(session_id)
             return None if agent is None else await agent.pending_form(session_id)
         except Exception as error:  # by its type alone: its words may hold the question's
             _LOG.warning(
                 "reading the pending form for %s failed: %s", session_id, type(error).__name__
             )
-            return None
+            raise
 
     async def answer_form(
         self, session_id: SessionId, expected: PendingForm, answer: Mapping[str, str] | None

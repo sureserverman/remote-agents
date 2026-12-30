@@ -156,3 +156,11 @@ def test_a_name_with_markup_reaches_the_bot_escaped() -> None:
     markup = request_markup(_ask(Touch(TouchKind.ADD, "<b>x</b>&.py")))
     assert markup is not None and "&lt;b&gt;x&lt;/b&gt;&amp;.py" in markup
     assert "<b>x" not in markup
+
+
+def test_an_edit_of_long_names_shows_as_many_as_fit_and_counts_the_rest() -> None:
+    files = [Touch(TouchKind.CHANGE, f"{'deep/' * 25}{n}.py") for n in range(15)]
+    words = ask_words(_ask(*files))
+    assert words is not None and not words.whole and len(words.text) <= 1500
+    lines = words.text.splitlines()
+    assert len(lines) > 5 and lines[-1] == f"and {15 - len(lines) + 1} more"

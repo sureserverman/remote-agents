@@ -2097,12 +2097,16 @@ class SessionService:
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The permission request this session is blocked on, when it lives at a server or a
-        daemon. This is what the console asks: it shows the pane the others are answered in.
+        daemon: what the console answers, since it shows the pane the others are answered in.
 
         Read at call time, never cached: the ask exists while the agent waits, and a surface
         that asked a moment ago may be showing a request that has since been answered.
         """
-        return (await self._asking.read(session_id, served=True)).pending
+        return (await self.served_ask(session_id)).pending
+
+    async def served_ask(self, session_id: SessionId) -> AskReading:
+        """`pending_permission`, and whether it could be read at all."""
+        return await self._asking.read(session_id, served=True)
 
     async def answer_permission(
         self,

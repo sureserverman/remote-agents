@@ -290,3 +290,18 @@ async def test_a_form_that_cannot_be_read_is_none_and_gets_no_answer() -> None:
     assert await rule.answer_form(SESSION, FORM, GIVEN) is AskOutcome.UNREACHABLE
     agent.unreadable = False
     assert await rule.answer_form(SESSION, FORM, GIVEN) is AskOutcome.ANSWERED
+
+
+async def test_a_question_that_could_not_be_read_is_not_one_that_ended() -> None:
+    class Both(_Wondering):
+        async def pending_permission(self, _session_id):
+            return None
+
+    agent = Both()
+    rule = ask_rule(agent)
+    assert (await rule.look(SESSION)).question == FORM
+    agent.unreadable = True
+    looked = await rule.look(SESSION)
+    assert looked.question is None and not looked.readable
+    agent.unreadable, agent.form = False, None
+    assert await rule.look(SESSION) == AskReading(None)

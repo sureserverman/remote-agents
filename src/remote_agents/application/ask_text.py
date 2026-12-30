@@ -70,6 +70,9 @@ PERMISSION_CHANGED = (
 PERMISSION_GONE = (
     "Nothing was sent: that request is no longer waiting. It was answered in the pane, or it ended."
 )
+PERMISSION_UNREACHABLE = (
+    "The agent cannot be reached, so nothing was sent. The question stays in its pane."
+)
 PERMISSION_GRANT_UNSHOWN = "Review the persistent grant in the pane."
 PERMISSION_UNCONFIRMED = "The decision was not confirmed. Check the pane before acting again."
 
@@ -86,6 +89,7 @@ _TOUCH_WORDS = {
     TouchKind.NETWORK: "Use the network",
 }
 _ACCESS = frozenset({TouchKind.READ, TouchKind.WRITE, TouchKind.NETWORK})
+_OUTSIDE = "OUTSIDE THE PROJECT - "
 _ACCESS_LASTS = "A folder means everything in it. Allowed until this turn ends."
 
 
@@ -103,23 +107,21 @@ def ask_words(ask: PendingPermission) -> AskWords | None:
     if not ask.touches:
         text = whole_request(ask.resources, ASK_TEXT_LIMIT)
         return None if text is None else AskWords(text)
-    # What is outside the project comes among the named ones, however many there are.
-    more = max(0, len(ask.touches) - MOST_TOUCHES)
-    named = ask.touches
-    if more:
-        named = tuple(sorted(named, key=lambda touch: not touch.outside)[:MOST_TOUCHES])
-    lines = [*ask.resources]
-    for touch in named:
-        words = _touch_lines(touch)
-        if words is None:
-            return None
-        lines += words
-    if more:
-        lines.append(f"and {more} more")
-    if any(touch.kind in _ACCESS for touch in ask.touches):
-        lines.append(_ACCESS_LASTS)
-    text = whole_request(tuple(lines), ASK_TEXT_LIMIT)
-    return None if text is None else AskWords(text, whole=not more)
+    named = [_touch_lines(touch) for touch in ask.touches]
+    if None in named:
+        return None
+    if len(named) > MOST_TOUCHES:
+        # What is outside the project comes among the named ones, however many there are.
+        named.sort(key=lambda lines: not lines[0].startswith(_OUTSIDE))
+    lasts = (_ACCESS_LASTS,) if any(touch.kind in _ACCESS for touch in ask.touches) else ()
+    for count in range(min(len(named), MOST_TOUCHES), 0, -1):
+        more = len(named) - count
+        counted = (f"and {more} more",) if more else ()
+        lines = (*ask.resources, *(line for one in named[:count] for line in one), *counted, *lasts)
+        text = whole_request(lines, ASK_TEXT_LIMIT)
+        if text is not None:
+            return AskWords(text, whole=not more)
+    return None
 
 
 def _touch_lines(touch: Touch) -> tuple[str, ...] | None:
@@ -133,7 +135,7 @@ def _touch_lines(touch: Touch) -> tuple[str, ...] | None:
     if touch.kind not in _ACCESS:
         words += f" (+{touch.added} -{touch.removed})"
     if touch.outside:
-        words = f"OUTSIDE THE PROJECT - {words}"
+        words = f"{_OUTSIDE}{words}"
     if touch.path is None:
         return (words,)
     moved = () if touch.moved_to is None else (f"    to: {touch.moved_to}",)
