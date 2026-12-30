@@ -319,6 +319,17 @@ action on managed panes, and is built so the bot never decides anything about a 
   command menu); a vertical that declares none is never offered the button. The gateway pastes,
   captures again, and presses `Enter` only on a draft with no dialog. Every key sender to a pane
   holds its `SessionKeyLock`.
+- What an agent did reaches the owner through the service's activity pass, from up to three sources.
+  The agent's hook leaves a record in the spool. The pane's title shows that it waits
+  (`CodexApprovalWatcher`). And an agent whose shared server tells a second client declares a
+  `thread_watch` (`ports/thread_watch.py`; Codex, `adapters/agents/codex/thread_watch.py`), which only
+  listens and answers nothing (DEC-222). `application/codex_watch.py` keeps one listener for each
+  running session, makes of what it hears what a hook would write, and tells each edge once: a
+  finished turn by its id, which the hook takes in the same store (`FileFinishedTurns`,
+  `HookLicence.watched_turn_field`), and a wait by the report that came just before it.
+- How full a Pi session's context is comes from a file its extension writes in the session's inbox
+  (`adapters/agents/pi/reported_context.py`, DEC-221), and from Pi's footer where there is none. The
+  shared rule is `composition/backend.py: _usage_reader`: an agent's own reader before its screen.
 - The queue is `queued_prompts` in `ui.sqlite3` (DEC-090), not the watched domain store. The
   service's activity pass retries it on a `COMPLETED` activity only, then sweeps the rows of
   sessions that stopped or ended.
