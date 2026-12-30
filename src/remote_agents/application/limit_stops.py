@@ -125,10 +125,9 @@ def limit_reset_reader(
     reset there. None when neither says anything is spent.
 
     The classifier's rule, kept with its limits: a reading older than its staleness bound,
-    or a full window whose provider published no reset, names nothing, so a hold can end
-    before the reset when the limits poll stops refreshing. The adoption wait still counts
-    from the reset a hold noted; only an un-noted early launch can meet the limit, and the
-    successor's own stop then holds its adoption."""
+    or a full window whose provider published no reset, names nothing. So None is no proof of
+    a lift: the pass keeps an adoption's noted hold on it (`RolloverPass._limit_held`). Only a
+    launch goes on, and its successor's own stop then holds the adoption."""
 
     async def reset(profile_id: ProfileId, session_id: SessionId | None) -> datetime | None:
         moment = now()

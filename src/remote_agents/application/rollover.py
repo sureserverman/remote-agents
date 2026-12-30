@@ -158,6 +158,7 @@ from remote_agents.ports.rollover_store import (
     TYPED_AGAIN,
     TYPING_AGAIN,
     IllegalRolloverMove,
+    LimitHold,
     ResolvedRolloverDestination,
     Rollover,
     RolloverEvent,
@@ -387,6 +388,7 @@ class RolloverPass:
         finished_turn: Callable[[SessionId, datetime], Awaitable[bool]] | None = None,
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
+        limit_lifted_at: Callable[[str], Awaitable[datetime | None]] | None = None,
         limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]
         | None = None,
         limit_read_timeout: float = LIMIT_READ_TIMEOUT_SECONDS,
@@ -397,6 +399,7 @@ class RolloverPass:
         #: When a spent usage limit lifts, for a profile or, given a session, for that session
         #: too; None when nothing is spent (R7). A read, never an act; None never holds.
         self._limit_reset = limit_reset
+        self._limit_lifted_at = limit_lifted_at
         #: A limits read can wedge (Codex's holds an app-server child): bounded like every
         #: other caller's, and a read past it holds nothing.
         self._limit_read_timeout = limit_read_timeout
@@ -459,10 +462,11 @@ class RolloverPass:
         #: and such a rollover ends `adoption-timeout` with its predecessor running.
         self._finished_turn = finished_turn
         #: What keeps a held successor's message from being typed again, by rollover id, as the
-        #: last look had it. An entry is also this process's knowledge that nothing was typed
-        #: since the intent it wrote: an intent with no entry is another process's, or one whose
-        #: outcome could not be recorded, and is never typed on (`_type_again`).
-        self._untyped: dict[str, str] = {}
+        #: last look had it, and when this process first looked. An entry is also this process's
+        #: knowledge that nothing was typed since the intent it wrote: an intent with no entry is
+        #: another process's, or one whose outcome could not be recorded, and is never typed on
+        #: (`_type_again`).
+        self._untyped: dict[str, tuple[str, datetime]] = {}
         self._recovered = False
         self._notes_recovered = False
 
@@ -1570,7 +1574,8 @@ class RolloverPass:
             # reports a finished turn it was never given. Claude's and Codex's were read for it
             # (BL-119, Task 2.4 review); Grok's counts only an `end_turn` that names the prompt it
             # answered (`grok_hooks._finished_turn`).
-            await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
+            if await self._first_typed(rollover) is None:
+                await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
             return await self._type_text(
                 successor, _note_first_message(path, base), booting=booting
             )
@@ -1841,9 +1846,11 @@ class RolloverPass:
             if not ahead:
                 return False
             assert hold is not None
-            if hold.repeated:
-                # The first lift was called too early. A second early one is not believed, or a
-                # reading that is wrong would have the pass type into a stopped agent for hours.
+            if rollover.state is not _S.HANDOFF_READY and not await self._lifted_early(
+                hold, session_id
+            ):
+                # No reading says "spent", which a missing or stale one says too. A launch goes
+                # on, and its successor's own stop would hold it; a session already stopped waits.
                 return True
             await self._store.note(
                 rollover.id, LIMIT_OVER, at=self._now(), expected_state=rollover.state
@@ -1855,6 +1862,21 @@ class RolloverPass:
                 rollover.id, detail, at=self._now(), expected_state=rollover.state
             )
         return True
+
+    async def _lifted_early(self, hold: LimitHold, session_id: SessionId | None) -> bool:
+        """Whether the lift pass judged this session's stop lifted since the hold was noted: the
+        one judge of a lift ahead of its reset, and only on positive evidence (DEC-118).
+
+        Never for a repeated hold. The first lift was called too early, and believing a second
+        would have the pass type into a stopped agent again and again."""
+        if hold.repeated or session_id is None or self._limit_lifted_at is None:
+            return False
+        try:
+            lifted_at = await self._limit_lifted_at(str(session_id))
+        except Exception:
+            _LOG.warning("reading whether %s's limit lifted failed", session_id, exc_info=True)
+            return False
+        return lifted_at is not None and lifted_at >= hold.noted_at
 
     async def _waited_from(self, rollover: Rollover) -> datetime:
         """Where this state's patience starts: its last move, or the end of the latest limit hold
@@ -1887,6 +1909,7 @@ class RolloverPass:
         if hold.ended_at is None and self._now() < hold.until + LIFT_GRACE:
             # The provider rolls its counters on its own clock: the lift rule's own margin.
             return
+        _, looked_at = self._untyped.get(rollover.id, ("", self._now()))
         try:
             if await self._works(successor):
                 raise _NotYet("the successor is busy")
@@ -1910,7 +1933,7 @@ class RolloverPass:
                     rollover, TYPED_AGAIN if reason is None else NOT_TYPED_AGAIN + reason
                 )
         except _NotYet as waits:
-            self._untyped[rollover.id] = str(waits)
+            self._untyped[rollover.id] = (str(waits), looked_at)
 
     async def _note_typing(self, rollover: Rollover, outcome: str) -> None:
         self._untyped.pop(rollover.id, None)
@@ -1954,12 +1977,16 @@ class RolloverPass:
         """No answer, and no limit holds: type the message again if a hold just ended, else
         time the wait out, saying `silence` and what kept the message from being typed again."""
         await self._type_again(rollover, seen)
-        if self._now() - await self._waited_from(rollover) < ADOPTION_PATIENCE:
+        waited_from = await self._waited_from(rollover)
+        why, looked_at = self._untyped.get(rollover.id, ("its time ran out first", waited_from))
+        # From the first look where that came later: a service that was down over the reset would
+        # otherwise fail the rollover on the one look it had.
+        if self._now() - max(waited_from, looked_at) < ADOPTION_PATIENCE:
             return
+        self._untyped.pop(rollover.id, None)
         hold = limit_hold(await self._store.events(rollover.id))
         said = None if hold is None else hold.outcome
         if hold is not None and said is None:
-            why = self._untyped.pop(rollover.id, "its time ran out first")
             said = NOT_TYPED_AGAIN + why
         if said is not None and said != TYPED_AGAIN:
             silence = f"{silence}; {said}"

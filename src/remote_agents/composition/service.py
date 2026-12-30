@@ -1297,21 +1297,25 @@ def resumed_by_its_rollover(
     Only the successor of a rollover still adopting, and only for a stop its second typing is
     still to follow or has followed: the pass types after a limit hold it noted, once per hold. A
     stop it never held for, or one after that typing, is nudged like any other session's; left to
-    the rollover, nothing would restart it. With the switch off a workflow rollover is not
+    the rollover, nothing would restart it.
+
+    And its predecessor behind such a hold: its handoff is written, and resumed at the same lift
+    it would work the plan beside its successor. With the switch off a workflow rollover is not
     walked, so it types nothing. A store that cannot be read raises: no answer."""
 
     async def resumes(stop: LimitStop) -> bool:
         for rollover in await rollovers.open_rollovers():
-            if (
-                rollover.state is not RolloverState.ADOPTING
-                or str(rollover.successor_session_id) != stop.session_id
+            its_successor = str(rollover.successor_session_id) == stop.session_id
+            its_predecessor = str(rollover.predecessor_session_id) == stop.session_id
+            if rollover.state is not RolloverState.ADOPTING or not (
+                its_successor or its_predecessor
             ):
                 continue
             if rollover.kind is not RolloverKind.NOTE and not await enabled():
                 return False
             hold = limit_hold(await rollovers.events(rollover.id))
             return hold is not None and (
-                hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
+                its_predecessor or hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
             )
         return False
 
@@ -1478,6 +1482,7 @@ def build_rollover_pass(
     refresh_projects: Callable[[], object] | None = None,
     store: SQLiteSessionStore | None = None,
     limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]] | None = None,
+    limit_lifted_at: Callable[[str], Awaitable[datetime | None]] | None = None,
     delivery: MessageDelivery | None = None,
 ) -> RolloverPass:
     """The rollover pass `serve` runs, and only `serve` (DEC-115, DEC-015/070: built here,
@@ -1568,6 +1573,7 @@ def build_rollover_pass(
         # What a not-idle verdict saw is kept on the rollover it fails (R12).
         look=terminal.pane_look,
         limit_reset=limit_reset,
+        limit_lifted_at=limit_lifted_at,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
@@ -2662,6 +2668,8 @@ def compose_service(
                 limit_reset=limit_reset_reader(
                     rollover_limits(descriptors, backend.account_limits), limit_stops
                 ),
+                # A hold ends ahead of its reset only on the lift pass's own verdict (DEC-118).
+                limit_lifted_at=limit_stops.last_lifted_at,
             )
         ),
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,

@@ -54,6 +54,7 @@ class LimitHold:
 
     until: datetime
     """The reset it waits for."""
+    noted_at: datetime
     repeated: bool
     """The message was typed again after an earlier hold of this state, and met a limit again."""
     ended_at: datetime | None = None
@@ -95,7 +96,7 @@ def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
                 until = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
             except ValueError:
                 return None
-            found = LimitHold(until, False, ended_at, typing, outcome, outcome_at)
+            found = LimitHold(until, event.created_at, False, ended_at, typing, outcome, outcome_at)
         elif detail == LIMIT_OVER:
             ended_at = event.created_at
         elif detail == TYPING_AGAIN:

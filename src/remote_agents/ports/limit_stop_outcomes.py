@@ -78,6 +78,10 @@ class LimitStopOutcomes(Protocol):
         """When this session was last nudged (`RESUMED`), or `None` if it never was."""
         ...
 
+    async def last_lifted_at(self, session_id: str) -> datetime | None:
+        """When a stop of this session was last recorded `LIFTED`, or `None` if none was."""
+        ...
+
     async def prune(self, before: datetime) -> int:
         """Delete finished outcomes decided before `before`, answering how many went.
 

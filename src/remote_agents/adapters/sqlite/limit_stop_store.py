@@ -18,7 +18,7 @@ from remote_agents.adapters.sqlite.activity_store import (
 )
 from remote_agents.domain.state_machine import TERMINAL_STATES
 from remote_agents.ports.agent_activity import ActivityKind
-from remote_agents.ports.limit_stop_outcomes import NUDGING, RESUMED, LimitStop
+from remote_agents.ports.limit_stop_outcomes import LIFTED, NUDGING, RESUMED, LimitStop
 
 
 class SQLiteLimitStopStore:
@@ -157,11 +157,18 @@ class SQLiteLimitStopStore:
 
     async def last_resumed_at(self, session_id: str) -> datetime | None:
         """The newest `RESUMED` decision for the session, read back as an instant."""
+        return self._last_decided(session_id, RESUMED)
+
+    async def last_lifted_at(self, session_id: str) -> datetime | None:
+        """The newest `LIFTED` decision for the session, read back as an instant."""
+        return self._last_decided(session_id, LIFTED)
+
+    def _last_decided(self, session_id: str, outcome: str) -> datetime | None:
         row = self._connection.execute(
             """
             SELECT MAX(decided_at) FROM limit_stop_outcomes
             WHERE session_id = ? AND outcome = ?
             """,
-            (session_id, RESUMED),
+            (session_id, outcome),
         ).fetchone()
         return None if row is None or row[0] is None else _instant(row[0])

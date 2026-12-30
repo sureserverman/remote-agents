@@ -40,7 +40,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
-from remote_agents.ports.rollover_store import Rollover
+from remote_agents.ports.rollover_store import NOTE_FIRST_TYPED, Rollover
 from remote_agents.ports.terminal import (
     PaneLook,
     PromptDelivery,
@@ -106,6 +106,8 @@ class Rig:
     limits: dict[SessionId, object] = field(default_factory=dict)
     """What stops each session: the instant its limit resets."""
     limits_broken: bool = False
+    lifted: dict[SessionId, datetime] = field(default_factory=dict)
+    """When the lift pass judged each session's stop lifted."""
     deliveries: list[PromptDelivery] = field(default_factory=list)
     sends: list[tuple[SessionId, str]] = field(default_factory=list)
     looks: dict[SessionId, str] = field(default_factory=dict)
@@ -169,6 +171,14 @@ class Rig:
             return None
         return until
 
+    async def _lifted_at(self, session_id: str) -> datetime | None:
+        return self.lifted.get(SessionId.parse(session_id))
+
+    def lifts_early(self, session: SessionId) -> None:
+        """The provider reopened the window, and the lift pass saw it (DEC-118)."""
+        del self.limits[session]
+        self.lifted[session] = self.clock
+
     async def _sleep(self, seconds: float) -> None:
         self.clock += timedelta(seconds=seconds)
 
@@ -191,6 +201,7 @@ class Rig:
             finished_turn=self._finished_turn,
             graceful_stop=self._stop,
             limit_reset=self._limit,
+            limit_lifted_at=self._lifted_at,
             now=lambda: self.clock,
             sleep=self._sleep,
         )
@@ -340,9 +351,10 @@ async def test_a_limit_that_lifts_early_types_then_and_the_row_stops_naming_it(r
     reset = await rig.stopped_by_a_limit()
     assert "limit reset" in await rig.row_note()
 
-    rig.limits.clear()
     early = reset - timedelta(hours=2)
-    await rig.run_at(early)
+    rig.clock = early
+    rig.lifts_early(rig.successor)
+    await rig.run()
 
     assert len(rig.typed()) == 2
     assert "limit reset" not in await rig.row_note()
@@ -372,7 +384,7 @@ async def test_a_successor_that_stays_busy_times_out_and_the_detail_says_so(rig:
     rig.looks[rig.successor] = "busy"
 
     await rig.run_at(reset + LIFT_GRACE)
-    row = await rig.run_at(reset + ADOPTION_PATIENCE)
+    row = await rig.run_at(reset + LIFT_GRACE + ADOPTION_PATIENCE)
 
     assert row.failure_code == "adoption-timeout"
     assert "not typed again after the limit: the successor is busy" in (row.failure_detail or "")
@@ -389,6 +401,7 @@ async def test_a_send_that_finds_the_pane_busy_is_tried_again_next_pass(rig: Rig
     await rig.run(passes=4)
 
     assert rig.deliveries == [] and len(rig.typed()) == 4
+    assert (await rig.details()).count(NOTE_FIRST_TYPED) == (1 if rig.kind is NOTE else 0)
     assert await rig.marks() == ["typed again after the limit"]
 
 
@@ -459,6 +472,45 @@ async def test_a_failed_limits_read_neither_ends_the_hold_nor_types(rig: Rig) ->
     assert len(rig.typed()) == 2, "past the reset it noted, the hold is over without a reading"
 
 
+async def test_a_limits_reading_that_goes_missing_ends_no_hold(rig: Rig) -> None:
+    """A reading that is absent or stale answers as one that shows nothing spent. Taken for a
+    lift, it had the message typed into a stopped agent and the wait run out before the reset."""
+    reset = await rig.stopped_by_a_limit()
+    rig.limits.clear()
+
+    await rig.run_at(rig.clock + MINUTE)
+    row = await rig.run_at(rig.clock + 2 * ADOPTION_PATIENCE)
+    assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
+    assert len(rig.typed()) == 1
+    assert "limit reset" in await rig.row_note()
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 2
+
+
+async def test_an_earlier_lift_of_the_session_ends_no_later_hold(rig: Rig) -> None:
+    rig.lifted[rig.successor] = rig.clock
+    await rig.stopped_by_a_limit()
+    rig.limits.clear()
+
+    await rig.run_at(rig.clock + MINUTE)
+    assert len(rig.typed()) == 1
+
+
+async def test_a_service_that_was_down_over_the_wait_still_looks_more_than_once(rig: Rig) -> None:
+    """Started again long after the reset, its first look can find permissions not yet applied:
+    the wait counts from that look, or the rollover would fail on it."""
+    reset = await rig.stopped_by_a_limit()
+    rig.restart()
+    rig.unready = "the daemon did not take the preset"
+
+    row = await rig.run_at(reset + 3 * ADOPTION_PATIENCE)
+    assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
+    rig.unready = None
+    await rig.run_at(rig.clock + MINUTE)
+    assert len(rig.typed()) == 2
+
+
 async def test_permissions_not_yet_applied_keep_the_message_back(rig: Rig) -> None:
     """A daemon that restarted meanwhile has forgotten the session's preset (DEC-139)."""
     reset = await rig.stopped_by_a_limit()
@@ -476,13 +528,15 @@ async def test_a_second_limit_is_a_second_hold_and_ends_at_its_own_reset_only(ri
     reading that calls the second one lifted early too is not believed, or the pass would type
     into a stopped agent again and again."""
     reset = await rig.stopped_by_a_limit()
-    rig.limits.clear()
-    await rig.run_at(reset - timedelta(hours=2))
+    rig.clock = reset - timedelta(hours=2)
+    rig.lifts_early(rig.successor)
+    await rig.run()
     assert len(rig.typed()) == 2
 
     rig.limits[rig.successor] = reset  # the same reset: the same window, still spent
     await rig.run_at(rig.clock + MINUTE)
-    rig.limits.clear()
+    rig.clock += MINUTE
+    rig.lifts_early(rig.successor)
     row = await rig.run_at(rig.clock + 2 * ADOPTION_PATIENCE)
     assert row.state is S.ADOPTING and len(rig.typed()) == 2
     assert "limit reset" in await rig.row_note()

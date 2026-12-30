@@ -18,14 +18,16 @@ from remote_agents.adapters.sqlite.database import (
     open_ui_database,
     ui_database_path,
 )
+from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+from remote_agents.application.limit_resume import RESUMED
 from remote_agents.composition import service, tui
 from remote_agents.config import AppConfig
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.agent_activity import LimitHit
-from remote_agents.ports.limit_stop_outcomes import LimitStop
+from remote_agents.ports.limit_stop_outcomes import LIFTED, LimitStop
 from remote_agents.ports.rollover_store import LIMIT_HOLD, TYPED_AGAIN, Rollover
 from remote_agents.production import ProductionPaths
 
@@ -60,6 +62,7 @@ class Composed:
             config, self.connection, paths, ui_connection=self.ui, channels=()
         )
         assert composition.limit_lift_watcher is not None
+        self.rollover_pass = composition.rollover_pass
         self.question = composition.limit_lift_watcher._resumed_elsewhere  # noqa: SLF001
 
     def switch(self, *, on: bool) -> None:
@@ -112,10 +115,13 @@ async def test_a_held_successor_s_stop_is_left_to_its_rollover(
 
     assert await composed.left_to_its_rollover()
     assert not await composed.left_to_its_rollover(session=SessionId.new())
-    assert not await composed.left_to_its_rollover(session=row.predecessor_session_id)
+    assert await composed.left_to_its_rollover(session=row.predecessor_session_id), (
+        "its handoff is written: resumed, it would work the plan beside its successor"
+    )
 
     await composed.rollovers.advance(row.id, S.FAILED, at=NOW, failure_code="adoption-timeout")
     assert not await composed.left_to_its_rollover(), "a rollover that ended types nothing"
+    assert not await composed.left_to_its_rollover(session=row.predecessor_session_id)
 
 
 async def test_a_stop_the_rollover_will_not_type_after_is_nudged(composed: Composed) -> None:
@@ -150,3 +156,22 @@ async def test_an_unreadable_store_is_no_answer(composed: Composed) -> None:
     composed.connection.close()
     with pytest.raises(Exception, match="closed"):
         await composed.left_to_its_rollover()
+
+
+async def test_the_rollover_pass_reads_the_lift_pass_s_own_verdict(composed: Composed) -> None:
+    """A hold ends ahead of its reset on the outcome the lift pass wrote, and on no other."""
+    lifted_at = composed.rollover_pass._limit_lifted_at  # noqa: SLF001
+    assert lifted_at is not None
+    stops, session = SQLiteLimitStopStore(composed.connection), str(SUCCESSOR)
+
+    def stop(minute: int) -> LimitStop:
+        at = NOW + timedelta(minutes=minute)
+        return LimitStop(session, at, LimitHit("5h", RESET), at.isoformat())
+
+    assert await lifted_at(session) is None
+    await stops.record(stop(0), RESUMED, decided_at=RESET)
+    assert await lifted_at(session) is None
+    await stops.record(stop(1), LIFTED, decided_at=NOW + timedelta(hours=1))
+    await stops.record(stop(2), LIFTED, decided_at=NOW + timedelta(hours=2))
+    assert await lifted_at(session) == NOW + timedelta(hours=2)
+    assert await lifted_at(str(SessionId.new())) is None
