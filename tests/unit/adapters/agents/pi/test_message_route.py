@@ -43,8 +43,8 @@ class Extension:
         said = {"pid": os.getpid() if pid == -2 else pid, "version": version}
         (self.folder / "ready").write_text(json.dumps(said), encoding="utf-8")
 
-    async def takes(self, word: str | None, *, after: float = 0.0) -> None:
-        message = self.folder / f"{TOKEN}.msg"
+    async def takes(self, word: str | None, *, after: float = 0.0, kind: str = "msg") -> None:
+        message = self.folder / f"{TOKEN}.{kind}"
         while not message.exists():
             await asyncio.sleep(0.005)
         taken = message.rename(message.with_suffix(".taken"))
@@ -72,6 +72,13 @@ class Rig:
         other = asyncio.create_task(self.extension.takes(word, after=after))
         try:
             return await self.route.send(self.session, text, token=TOKEN)
+        finally:
+            other.cancel()
+
+    async def steer(self, word: str | None):
+        other = asyncio.create_task(self.extension.takes(word, kind="steer"))
+        try:
+            return await self.route.steer(self.session, "hello\nthere", token=TOKEN)
         finally:
             other.cancel()
 
@@ -130,6 +137,31 @@ async def test_a_message_pi_took_is_sent_and_leaves_nothing_behind(rig: Rig) -> 
 
 async def test_a_pi_at_work_refuses_it_as_busy(rig: Rig) -> None:
     assert await rig.send("busy") == PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+
+
+@pytest.mark.parametrize(
+    ("word", "delivery"),
+    [
+        ("sent", SENT),
+        ("idle", PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN)),
+        ("busy", PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)),
+        (None, UNCONFIRMED),
+        ("another word", UNCONFIRMED),
+    ],
+)
+async def test_a_message_for_the_running_turn_is_a_file_of_its_own_name(
+    rig: Rig, word: str | None, delivery: PromptDelivery
+) -> None:
+    assert rig.route.steers
+    assert await rig.steer(word) == delivery
+    assert rig.extension.taken == ["hello\nthere"]
+    assert rig.left() == {"ready", f"{TOKEN}.taken"}, "the extension's own to remove"
+
+
+async def test_a_message_for_the_turn_that_nobody_took_is_taken_back(rig: Rig) -> None:
+    with pytest.raises(RouteUnusable, match="not_taken"):
+        await rig.route.steer(rig.session, "hello", token=TOKEN)
+    assert rig.left() == {"ready"}
 
 
 async def test_a_file_the_extension_would_not_take_was_never_sent(rig: Rig) -> None:

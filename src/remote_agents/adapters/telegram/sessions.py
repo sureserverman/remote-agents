@@ -21,6 +21,7 @@ from remote_agents.adapters.telegram.ask_notice import (
 from remote_agents.adapters.telegram.inspection import InspectionResult
 from remote_agents.adapters.telegram.labels import (
     _ATTACH_EMOJI,
+    _COMPACT_EMOJI,
     _INSPECT_EMOJI,
     _MESSAGE_EMOJI,
     _REMOTE_EMOJI,
@@ -73,6 +74,7 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CANCEL_ROLLOVER,
+    COMPACT_LABEL,
     FORCE,
     INTERRUPT_ALL_LABEL,
     INTERRUPT_LABEL,
@@ -82,10 +84,14 @@ from remote_agents.application.session_actions import (
     RETRY_ROLLOVER,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    CompactOutcome,
+    CompactResult,
     InterruptOutcome,
     RemoteControlDirection,
     StopFailure,
     available_actions,
+    compact_offered,
+    compact_sentence,
     decline_trust_available,
     explain_state,
     interrupt_all_offered,
@@ -129,6 +135,7 @@ from remote_agents.application.session_views import (
     session_lines,
     session_row_parts,
     state_emoji,
+    steered_sentence,
     usage_lines,
     waiting_sessions,
     with_token,
@@ -284,6 +291,8 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.KEYS_BUSY: "something else was typing into the session",
     PromptReason.TMUX_ERROR: "tmux failed partway through",
     PromptReason.NOT_CONFIRMED: "the agent didn't confirm that it took the message",
+    PromptReason.NO_TURN: "the agent isn't working",
+    PromptReason.CANNOT_STEER: "the message couldn't go into the running turn",
     PromptReason.MODE_CHANGING: "its permissions are being changed",
 }
 """Why a relayed message did not simply go, in the owner's words (DEC-099). Every reason has
@@ -895,6 +904,16 @@ class SessionScreens(ScreenActions):
         )
         if rollover_row:
             buttons.append(rollover_row)
+        # A row of its own too: it stops nothing, and what it drops is gone for good. Claimed once.
+        if compact_offered(record.state, self.backend.sessions.compacts(record.profile_id)):
+            buttons.append(
+                (
+                    Button(
+                        f"{_COMPACT_EMOJI} {COMPACT_LABEL}",
+                        self._callback("session.compact", session_value, mutation=True),
+                    ),
+                )
+            )
         # Permissions (DEC-033): one action, then one pick, as on the console. Offered where a
         # change could be asked for at all; the use case refuses the rest by name.
         if self._live_permissions_offered(record):
@@ -1366,10 +1385,10 @@ class SessionScreens(ScreenActions):
         buttons: tuple[tuple[Button, ...], ...] = ()
         if result.outcome is RelayOutcome.SENT:
             text = f"Sent to {name}."
+        elif result.outcome is RelayOutcome.STEERED:
+            text = steered_sentence(name)
         elif result.outcome is RelayOutcome.QUEUED:
             text = f"Queued — {why}. It will be sent when {name} next finishes."
-            if result.replaced:
-                text += " It replaced the message that was waiting."
             buttons = (
                 (
                     Button(
@@ -1394,6 +1413,8 @@ class SessionScreens(ScreenActions):
             )
         else:
             text = f"Not sent — {why}."
+        if result.replaced:
+            text += " It replaced the message that was waiting."
         return self._message(
             text,
             buttons,
@@ -2102,6 +2123,18 @@ class SessionScreens(ScreenActions):
             escape(reconnect_sentence(outcome)),
             back=self._callback("session.detail", session_value),
             back_label="Back to session",
+        )
+
+    async def _compact_reply(self, session_value: str) -> RenderedMessage:
+        """Ask the agent once to compact, and say what came of it."""
+        back = self._callback("session.detail", session_value)
+        try:
+            result = await self.backend.sessions.compact(SessionId.parse(session_value))
+        except Exception:
+            _LOG.exception("compacting %s failed", session_value)
+            result = CompactResult(CompactOutcome.UNCONFIRMED)
+        return self._message(
+            escape(compact_sentence(result)), back=back, back_label="Back to session"
         )
 
     async def _queue_cancel_reply(self, handle: str) -> RenderedMessage:
@@ -3017,6 +3050,11 @@ class SessionScreens(ScreenActions):
 
         if action == "session.interrupt_all":
             return _reply_arguments(await self._interrupt_all_reply(entity_id))
+
+        if action == "session.compact":
+            if not self._claim_press(action, token, message_id):
+                return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._compact_reply(entity_id))
 
         if action in {"session.reconnect", "session.reconnect.confirm"}:
             # "session.reconnect.confirm" is the button an older bot drew under its question.

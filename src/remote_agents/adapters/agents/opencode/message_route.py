@@ -15,14 +15,18 @@ Build, which may edit files.
 So the route is ready only while the title is this conversation's and no other's, and the line
 under the input names what the server holds. In every other case the message is pasted into what
 the owner sees.
+
+**A steered message needs more** (`docs/acceptance-steer.md`). OpenCode takes one at any time: with
+no turn running it starts one, and with a question open the model reads it beside the answer. So
+both are asked first, and a state that cannot be read steers nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, Literal
 
 from remote_agents.adapters.agents.opencode.api import SEARCH_LIMIT, OpenCodeApi
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
@@ -46,7 +50,7 @@ not the default one. A side panel may stand to its right, after a gap."""
 _LIMIT = re.compile(r"[ \t]{2}(?:Limit reached|<?\$[\d.,]+ left)[ \t]*$")
 """What the pane adds to that line for a model with a usage limit, after a gap of two."""
 _COVERED = "input_covered"
-_CHECK_BOUND = 6.0
+CHECK_BOUND = 6.0
 """Seconds everything before the post may take, well inside the chooser's bound on a send. Past
 it, nothing was sent, and that must be said while it is still known."""
 
@@ -55,6 +59,7 @@ class OpenCodeMessageRoute:
     """One host's OpenCode sessions, each addressed through the server it already runs on."""
 
     words = "through its server"
+    steers = True
 
     def __init__(
         self,
@@ -62,7 +67,7 @@ class OpenCodeMessageRoute:
         pane_title: PaneRead,
         pane_screen: PaneRead,
         *,
-        check_bound: float = _CHECK_BOUND,
+        check_bound: float = CHECK_BOUND,
     ) -> None:
         self._control = control
         """None for a generation that runs no server."""
@@ -81,9 +86,17 @@ class OpenCodeMessageRoute:
         return RouteState.unavailable(why)
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._post(session_id, text, token, "queue")
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._post(session_id, text, token, "steer")
+
+    async def _post(
+        self, session_id: SessionId, text: str, token: str, delivery: Literal["queue", "steer"]
+    ) -> PromptDelivery:
         try:
             async with asyncio.timeout(self._check_bound):
-                checked = await self._checked(session_id)
+                checked = await self._checked(session_id, steering=delivery == "steer")
         except RouteUnusable:
             raise
         except Exception as error:
@@ -91,22 +104,29 @@ class OpenCodeMessageRoute:
         if isinstance(checked, PromptDelivery):
             return checked
         api, conversation = checked
-        if await api.prompt(conversation, text, token=token):
+        if await api.prompt(conversation, text, token=token, delivery=delivery):
             return PromptDelivery(PromptOutcome.SENT)
         return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
 
-    async def _checked(self, session_id: SessionId) -> PromptDelivery | tuple[OpenCodeApi, str]:
+    async def _checked(
+        self, session_id: SessionId, *, steering: bool
+    ) -> PromptDelivery | tuple[OpenCodeApi, str]:
         """Where to post, or the refusal. The pane is compared last, right before the post: the
         owner may be at it."""
         target = None if self._control is None else await self._control.target(session_id)
         if self._control is None or target is None:
             raise RouteUnusable("no_server")
-        # A state that cannot be read stops nothing: OpenCode itself holds a message that meets a
-        # running turn or an open question.
-        if await self._control.asking(session_id):
+        # A state that cannot be read stops no queued message: OpenCode itself holds one that
+        # meets a running turn or an open question.
+        asking = await self._control.asking(session_id)
+        if asking:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
-        if await self._control.working(session_id):
-            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+        working = await self._control.working(session_id)
+        if steering and (asking is None or working is None):
+            raise RouteUnusable("no_answer")
+        if working is not None and working is not steering:
+            reason = PromptReason.NO_TURN if steering else PromptReason.BUSY
+            return PromptDelivery(PromptOutcome.REFUSED, reason)
         why = await self._why_not(session_id, *target)
         if why is not None:
             raise RouteUnusable(why)
@@ -122,18 +142,12 @@ class OpenCodeMessageRoute:
             return "no_conversation"
         if status != 200:
             return "no_answer"
-        title = held.get("title")
-        if not isinstance(title, str):
-            return "another_conversation"
         choice = await _held_choice(api, held)
-        found = await api.titled(title[:_CUT_AT_LEAST])
         # The pane last, after every question to the server: the owner may move it meanwhile.
-        shown = await self._pane_title(session_id)
+        left = await not_shown(api, conversation, held, lambda: self._pane_title(session_id))
+        if left is not None:
+            return left
         drawn = _drawn_choice(await self._pane_screen(session_id))
-        if not _shows(shown, title):
-            return "another_conversation"
-        if not _only_match(found, conversation, shown):
-            return "ambiguous_title"
         if drawn is None:
             return _COVERED
         return None if drawn == choice else "another_choice"
@@ -143,6 +157,24 @@ def message_route(context: MessageRouteContext) -> OpenCodeMessageRoute:
     servers = context.servers.get("opencode")
     control = None if servers is None else OpenCodeControl(servers, context.activity_directory)
     return OpenCodeMessageRoute(control, context.pane_title, context.pane_screen)
+
+
+async def not_shown(
+    api: OpenCodeApi,
+    conversation: str,
+    held: Mapping[str, Any],
+    pane_title: Callable[[], Awaitable[str]],
+) -> str | None:
+    """Why the pane may show another conversation than this one, which the server holds as `held`,
+    or None. The pane is read last."""
+    title = held.get("title")
+    if not isinstance(title, str):
+        return "another_conversation"
+    found = await api.titled(title[:_CUT_AT_LEAST])
+    shown = await pane_title()
+    if not _shows(shown, title):
+        return "another_conversation"
+    return None if _only_match(found, conversation, shown) else "ambiguous_title"
 
 
 async def _held_choice(api: OpenCodeApi, held: Mapping[str, Any]) -> str | None:

@@ -12,6 +12,10 @@ was taken back can be typed, and one that was not is never sent again.
 **Pi's call answers nothing**, so the extension says `sent` only once Pi tells of that message. One
 that Pi refused without a word (no login, say) has no answer, and is unconfirmed.
 
+**A message for the turn that runs is `<token>.steer`** (`docs/acceptance-steer.md`). The extension
+says `sent` once it waits in Pi, for the turn reads it only at its next step. An idle Pi would
+start a turn with it, so the extension answers `idle` and does not hand it over.
+
 **A pane keeps the extension it was started with.** After an upgrade that is an earlier one, or one
 with no inbox at all, until Pi starts again. The extension's mark says which it is, and only this
 release's own is used.
@@ -23,6 +27,7 @@ import asyncio
 import contextlib
 import json
 import os
+from typing import Literal
 
 from remote_agents.adapters.agents.pi.extension import EXTENSION_VERSION, MESSAGE_BYTES
 from remote_agents.domain.models import SessionId
@@ -45,6 +50,7 @@ class PiMessageRoute:
     """`MessageRoute` for Pi, over the sessions' inboxes."""
 
     words = "through this project's extension"
+    steers = True
 
     def __init__(
         self,
@@ -63,11 +69,19 @@ class PiMessageRoute:
         return RouteState.ready() if closed is None else RouteState.unavailable(closed)
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._hand_over(session_id, text, token, "msg")
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._hand_over(session_id, text, token, "steer")
+
+    async def _hand_over(
+        self, session_id: SessionId, text: str, token: str, kind: Literal["msg", "steer"]
+    ) -> PromptDelivery:
         with self._inboxes.opened(session_id) as inbox:
             closed = _closed(inbox)
             if inbox is None or closed is not None:
                 raise RouteUnusable(closed)
-            message, answer = f"{token}.msg", f"{token}.done"
+            message, answer = f"{token}.{kind}", f"{token}.done"
             try:
                 _put(inbox, message, text)
                 word = await _answered(inbox, answer, self._wait)
@@ -82,6 +96,8 @@ class PiMessageRoute:
             raise RouteUnusable("not_accepted")
         if word == "busy":
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+        if word == "idle":
+            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN)
         if word == "sent":
             return PromptDelivery(PromptOutcome.SENT)
         return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)

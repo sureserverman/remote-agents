@@ -24,6 +24,7 @@ from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
 class _Route:
     words = "through its test door"
+    steers = False
 
     def __init__(self, context: MessageRouteContext) -> None:
         self.context = context
@@ -35,6 +36,10 @@ class _Route:
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
         del session_id, text, token
         return PromptDelivery(PromptOutcome.SENT)
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        del session_id, text, token
+        raise AssertionError("this route steers nothing")
 
 
 def _context(tmp_path: Path) -> MessageRouteContext:
@@ -91,7 +96,9 @@ def test_the_registry_builds_a_declared_route_with_the_context(tmp_path: Path) -
 
 def test_the_registry_holds_exactly_the_agents_that_declare_a_route(tmp_path: Path) -> None:
     built = provider_descriptors()
+    routes = message_routes(_context(tmp_path), built)
 
+    assert {type(route.steers) for route in routes.values()} == {bool}
     assert set(message_routes(_context(tmp_path), built)) == {
         descriptor.profile_id for descriptor in built if descriptor.message_route is not None
     }

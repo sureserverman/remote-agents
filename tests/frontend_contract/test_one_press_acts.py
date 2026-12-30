@@ -14,7 +14,7 @@ upper bound. A row's `modal` names the question it asked at v0.85.1 in words, no
 name, since those classes are gone.
 
 The table is held against the session actions `test_session_actions_parity.py` compares
-(`ACTION_LABELS`, `RECONNECT`, `INTERRUPT`, `ROLLOVER_ACTION_LABELS`, and the Fresh and
+(`ACTION_LABELS`, `RECONNECT`, `INTERRUPT`, `COMPACT`, `ROLLOVER_ACTION_LABELS`, and the Fresh and
 Remote Control rows), so a new session action has to be placed here or in `_NEVER_ASKED`.
 
 What "the act" is, per row: the backend call the press exists to make — `fresh_successor`'s
@@ -69,6 +69,7 @@ from remote_agents.application.schedule_times import next_fire
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
+    COMPACT,
     FORCE,
     GRACEFUL,
     INTERRUPT,
@@ -99,9 +100,9 @@ OWNER, CHAT = 7, 11
 #: The same list as the architecture pin's. Empty since Task 3.2: only the force stop asks.
 _STILL_ASKED: frozenset[str] = frozenset()
 
-#: Session actions that never asked: a graceful stop (DEC-018), its cleanup, an interrupt and
-#: the rollover rows.
-_NEVER_ASKED = frozenset({GRACEFUL, CLEANUP, INTERRUPT, *ROLLOVER_ACTION_LABELS})
+#: Session actions that never asked: a graceful stop (DEC-018), its cleanup, an interrupt, a compact
+#: (DEC-219; `test_compact_surfaces.py` presses it) and the rollover rows.
+_NEVER_ASKED = frozenset({GRACEFUL, CLEANUP, INTERRUPT, COMPACT, *ROLLOVER_ACTION_LABELS})
 
 
 @dataclass(frozen=True)
@@ -785,6 +786,7 @@ def test_the_table_places_every_session_action() -> None:
         *ACTION_LABELS,
         INTERRUPT,
         INTERRUPT_ALL,
+        COMPACT,
         RECONNECT,
         *ROLLOVER_ACTION_LABELS,
         "fresh",

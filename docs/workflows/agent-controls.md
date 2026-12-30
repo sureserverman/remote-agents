@@ -1,8 +1,9 @@
 # Agent controls
 
-Contracts for four controls: an agent's permissions at launch, which Pi does not have; an agent's
-default model and effort, which every agent has; Interrupt, which every agent has; and a `/`
-command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+Contracts for six controls: an agent's permissions at launch, which Pi does not have; an agent's
+default model and effort, which every agent has; Interrupt, which every agent has; a `/`
+command, which OpenCode does not take; a message into a running turn, which OpenCode, Codex and
+Pi take; and Compact, which OpenCode and Codex have. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
@@ -150,6 +151,7 @@ still required before these become canonical.
 ## WF-CTRL-003 — Send a `/` command
 
 - **Entry:** A message that starts with `/`, sent to a session from the bot; a schedule's message.
+  To compact an OpenCode or Codex session no command is needed (WF-CTRL-006).
 - **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
   command menu that can be read (Claude, Codex, Grok, Antigravity), or that a pasted command opens
   none (Pi).
@@ -239,3 +241,79 @@ still required before these become canonical.
   `tests/unit/application/test_model_defaults.py`, `tests/unit/test_config.py`,
   `tests/integration/test_launch_model_arguments.py`,
   `tests/live/test_model_default_launch.py` and `docs/acceptance-model-defaults.md`.
+
+## WF-CTRL-005 — Send a message into a running turn
+
+- **Entry:** A message the owner sends with **Send message** in the bot, to a session whose agent is
+  working. The console sends no messages: there the owner types into the agent's own pane.
+- **Preconditions:** The session is RUNNING and its agent's route declares `steers` (OpenCode, Codex,
+  Pi) and is ready. The text does not start with `/` or `!`.
+- **Steps:**
+  1. The message is sent as any other. The agent's screen, its server or its turn marker says that a
+     turn runs, and nothing is sent.
+  2. The relay asks `MessageDelivery.steer`, which hands the text to the agent's route for the turn
+     that runs. Codex gets that turn's id with it, so a later turn cannot take it.
+  3. The reply reads *Sent into the running turn of …*, and says that the message may be lost if that
+     turn is interrupted before the agent reads it.
+  4. If the turn ended in that moment, Codex and Pi take nothing. The message is sent once more as a
+     new one, and the reply is that send's. OpenCode starts a turn with it by itself.
+- **Postconditions:** The agent has the message once, in the turn that ran or as a new one. Nothing
+  waits for the session. An older message that waited is dropped (newest wins), and the reply says so.
+- **Side effects:** Codex cuts an answer it is writing and starts it again with the message. OpenCode
+  and Pi read the message after the tool or the answer that runs.
+- **Refusals:** The message is held, and the reply names the reason. It goes out when the turn ends,
+  or when the change of the permission mode does:
+  - the agent has no way to take it: Claude, Grok, Antigravity, or a session whose route is closed;
+  - the agent waits for an answer: the text would be read beside it;
+  - the message is a `/` command;
+  - the session's permission mode is being changed.
+- **Invariants:**
+  - A message is never both sent into a turn and held.
+  - One whose fate is unknown is reported as not confirmed and is not sent again.
+  - Only the owner's new message goes into a running turn. A schedule, a nudge, a rollover's first
+    line and a message that was already held wait for an idle session.
+- **See also:** [WF-OC-003](opencode-control.md); DEC-099, DEC-104, DEC-203, DEC-207, DEC-208,
+  DEC-215, DEC-216, DEC-217, DEC-218; `docs/acceptance-steer.md`.
+- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 2):
+  `tests/unit/application/test_prompt_relay.py`, `tests/frontend_contract/test_steer_surfaces.py`,
+  and on the real OpenCode 2.6.7, Codex 0.180.0 and Pi 1.12.0 with a stand-in model,
+  `tests/live/test_steer.py`.
+
+## WF-CTRL-006 — Compact a session
+
+- **Entry:** The session's screen on the bot, or its detail on the console → `Compact`.
+- **Preconditions:** The session is RUNNING and its agent declares `compact` (OpenCode, Codex). The
+  button is drawn while the agent works too; the press then says that it is busy.
+- **Steps:**
+  1. One press acts. No question is asked first (DEC-169, DEC-219).
+  2. The agent is looked at: it must be idle, and its pane must show the conversation the press would
+     compact. For Codex that is the one the pane has proven (DEC-207).
+  3. The agent is asked once, OpenCode through its server and Codex through its daemon.
+  4. The answer is one of four sentences: *Compacting*, the session is busy, the conversation could
+     not be reached and `/compact` belongs in its pane, or the agent did not confirm.
+- **Postconditions:** The agent goes on from a summary of the conversation, and its pane shows the
+  compaction. Or nothing was compacted, and the answer says why.
+- **Side effects:** The model no longer reads the older messages; this cannot be undone. The summary
+  is a request to the agent's model. The context figure falls at once on Codex, and with the next
+  answer on OpenCode. OpenCode ends with a "finished" notice, as after a turn. Codex sends none, and
+  a message sent to it meanwhile is refused as busy.
+- **Refusals:** Nothing is asked of the agent, and nothing is compacted:
+  - a turn, a question, another compaction, a subagent in OpenCode or a `!` command of the owner's in
+    Codex runs;
+  - the pane shows another conversation, as after `/new`, or which one it shows is not known;
+  - the server or the daemon does not answer;
+  - the session ended after the button was drawn.
+- **Invariants:**
+  - Asked once, never repeated, also when no answer came.
+  - A conversation the pane does not show is never compacted.
+  - *Compacting* is said only when the agent took the request. What came of it is shown in the pane
+    alone: right after another compaction OpenCode has nothing to compact, and says so there.
+  - A turn that starts in the moment between the look and the request is not protected: Codex ends
+    it, and OpenCode compacts after its next step.
+- **See also:** WF-CTRL-003 for the agents that take `/compact` as a message; DEC-169, DEC-207,
+  DEC-217, DEC-219; `docs/acceptance-compact.md`.
+- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 3):
+  `tests/frontend_contract/test_compact_surfaces.py`,
+  `tests/unit/adapters/agents/codex/test_compact.py`,
+  `tests/unit/adapters/agents/opencode/test_compact.py`, and on the real OpenCode 2.6.7 and Codex
+  0.180.0 with a stand-in model, `tests/live/test_compact.py`.

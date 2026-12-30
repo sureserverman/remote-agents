@@ -25,6 +25,7 @@ _ATTACH_EMOJI = "\U0001f4ce"  # 📎
 _MESSAGE_EMOJI = "\u2709\ufe0f"  # ✉️
 
 _ROLLOVER_EMOJI = "\U0001f501"  # 🔁
+_COMPACT_EMOJI = "\U0001f5dc\ufe0f"  # 🗜️
 
 
 def action_button_label(action: str) -> str:
@@ -49,5 +50,6 @@ def unmarked(label: str) -> str:
         _LIMITS_EMOJI,
         _MESSAGE_EMOJI,
         _ROLLOVER_EMOJI,
+        _COMPACT_EMOJI,
     }
     return rest if separator and head in marks else label

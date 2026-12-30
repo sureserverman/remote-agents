@@ -180,6 +180,7 @@ from remote_agents.ports.provider_descriptor import (
 from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
+from remote_agents.ports.session_compact import SessionCompact
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 ProjectPaths = Mapping[ProjectId, Path]
@@ -702,6 +703,20 @@ def message_routes(
         descriptor.profile_id: descriptor.message_route(context)
         for descriptor in built
         if descriptor.message_route is not None
+    }
+
+
+def session_compacts(
+    context: MessageRouteContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, SessionCompact]:
+    """What asks each declaring profile's agent to compact a session. A profile that is compacted
+    only by its own `/compact` is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.compact(context)
+        for descriptor in built
+        if descriptor.compact is not None
     }
 
 

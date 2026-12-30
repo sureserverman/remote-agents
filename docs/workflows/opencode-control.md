@@ -207,8 +207,10 @@ failure alert remains unclaimed.
      or variant the server was not told. Through the server it is Sent once the server's answer
      names it, and a draft in the composer stays; any other answer is unconfirmed, and nothing is
      sent again. Pasted, the bounded text goes into a freshly captured empty composer
-     under the key lock and is Sent only after the composer clears. A busy or asking
-     session queues one local deferred message (newest replaces older) in `ui.sqlite3`, sent
+     under the key lock and is Sent only after the composer clears. A busy
+     session is steered: the message goes into its running turn through the server, and nothing is
+     queued (WF-CTRL-005, DEC-218). An asking session, and a busy one that cannot be steered,
+     queues one local deferred message (newest replaces older) in `ui.sqlite3`, sent
      only after that session's next `completed` event when the session is checked again; a Cancel
      is honest about a message already being sent. The session's page says which way a message
      goes now. Refusals of the paste name the reason (`!` shell,

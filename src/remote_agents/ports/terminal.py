@@ -262,6 +262,10 @@ class PromptReason(StrEnum):
     NOT_CONFIRMED = "not_confirmed"
     """Handed to the agent by its own route (`ports.message_route`), and no answer proved that it
     took the message. Only ever UNCONFIRMED."""
+    NO_TURN = "no_turn"
+    """Meant for the turn that runs (`MessageRoute.steer`), and none does. Nothing was sent."""
+    CANNOT_STEER = "cannot_steer"
+    """The agent has no way to take a message into the turn that runs, or none for this one."""
     MODE_CHANGING = "mode_changing"
     """The pane's permission mode is being changed, and the way there can pass a mode that asks
     nothing (`ports.mode_changes`). Ends with the change, not with a turn."""

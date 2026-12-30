@@ -29,7 +29,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [module, steps, seen, inbox] = process.argv.slice(2);
 const load = (n) => import(`${module}?load=${n}`);
 let handlers = {};
-let idle = true, refuses = false;
+let idle = true, refuses = false, turn = false, pending = false, atOnce = false;
 const sent = [], looks = [];
 const say = async (event, ctx) => {
   for (const handler of handlers[event.type] ?? []) {
@@ -43,6 +43,11 @@ const pi = {
   sendUserMessage: (...given) => {
     sent.push(given);
     const message = { role: "user", content: [{ type: "text", text: given[0] }] };
+    // A steered one waits for the turn's next step, and is told of only then.
+    if (given[1]?.deliverAs === "steer" && !idle && !atOnce) {
+      if (!refuses) setTimeout(() => { pending = true; }, 0);
+      return;
+    }
     if (!refuses) setTimeout(() => say({ type: "message_start", message }, now), 5);
   },
 };
@@ -68,6 +73,8 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
   const { event, context, raw, reload } = step;
   if (step.idle !== undefined) idle = step.idle;
   if (step.refuses !== undefined) refuses = step.refuses;
+  if (step.turn !== undefined) [turn, idle] = [step.turn, !step.turn];
+  if (step.atOnce !== undefined) atOnce = step.atOnce;
   if (step.put) put(step.put);
   if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.look) looks.push(look());
@@ -79,7 +86,11 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
     model: { id: "SENTINEL-must-not-leave" },
     getSystemPrompt: () => "SENTINEL-must-not-leave",
     isIdle: () => idle,
-    signal: context.aborted === undefined ? undefined : { aborted: context.aborted },
+    hasPendingMessages: () => pending,
+    get signal() {
+      if (context.aborted !== undefined) return { aborted: context.aborted };
+      return turn ? { aborted: turn === "aborted" } : undefined;
+    },
     sessionManager: {
       getSessionId: () => context.session_id,
       getSessionFile: () => context.session_file,

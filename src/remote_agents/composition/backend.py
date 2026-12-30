@@ -39,6 +39,7 @@ from remote_agents.adapters.agents.registry import (
     read_cli_generation,
     remote_control_defaults,
     server_permissions,
+    session_compacts,
     turn_interrupts,
     usage_readers,
 )
@@ -909,6 +910,14 @@ def compose_backend(
         )
         return model_default(declaration, model, effort)
 
+    # What a message and a compact are aimed with: one rule for the conversation a pane shows.
+    route_context = MessageRouteContext(
+        paths.activity_directory,
+        routed_conversation,
+        getattr(runtime, "servers", {}),
+        lambda session_id: runtime.terminal.pane_title(session_id),
+        lambda session_id: runtime.terminal.capture(session_id),
+    )
     return Backend(
         permission_presets=permission_settings,
         model_defaults=model_settings,
@@ -951,6 +960,7 @@ def compose_backend(
                 ),
                 descriptors,
             ),
+            compacts=session_compacts(route_context, descriptors),
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
@@ -972,16 +982,7 @@ def compose_backend(
         pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
         message_delivery=MessageDelivery(
             runtime.terminal,
-            message_routes(
-                MessageRouteContext(
-                    paths.activity_directory,
-                    routed_conversation,
-                    getattr(runtime, "servers", {}),
-                    lambda session_id: runtime.terminal.pane_title(session_id),
-                    lambda session_id: runtime.terminal.capture(session_id),
-                ),
-                descriptors,
-            ),
+            message_routes(route_context, descriptors),
             mode_changing=FileModeChanges(paths.mode_change_directory).held,
         ),
         host_pairing=host_pairing,

@@ -66,6 +66,7 @@ class _Terminal:
 
 class _Route:
     words = "over its opaque wire"
+    steers = False
 
     def __init__(self, state: RouteState | Exception) -> None:
         self._state = state
@@ -160,7 +161,7 @@ async def test_a_host_that_sends_no_messages_says_nothing(surface, detail) -> No
 @pytest.mark.parametrize(
     ("version", "said"),
     [
-        (EXTENSION_VERSION, "through this project's extension"),
+        (EXTENSION_VERSION, "through this project's extension, also while it works"),
         ("an earlier release", "typed into its pane"),
         (None, "typed into its pane"),
     ],

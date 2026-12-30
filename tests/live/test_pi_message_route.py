@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from pi_drill import PI, PROJECT, Drill, pi_drill
-from pi_stand_in import ANSWER, TAKE_YOUR_TIME
+from pi_stand_in import ANSWER
 
 from remote_agents.adapters.agents.pi.extension import EXTENSION_FILE, EXTENSION_VERSION
 from remote_agents.adapters.agents.registry import (
@@ -177,7 +177,7 @@ async def test_each_message_is_one_turn_in_the_conversation_the_pane_shows(tmp_p
         async with _owner(drill, tmp_path) as owner:
             assert json.loads(owner.ready_file.read_text())["version"] == EXTENSION_VERSION
             said = await owner.delivery.route_words(owner.session_id)
-            assert said == "through this project's extension"
+            assert said == "through this project's extension, also while it works"
             assert ANSWER in await owner.once("the first message")
 
             await drill.gateway.send_keys(owner.session_id, tuple(DRAFT))
@@ -197,32 +197,6 @@ async def test_each_message_is_one_turn_in_the_conversation_the_pane_shows(tmp_p
                 await owner.relay.submit(owner.session_id, "/quit")
             ).outcome is not RelayOutcome.REFUSED
             await _until(lambda: not owner.ready_file.exists(), "Pi quit and left its mark")
-
-
-async def test_a_message_held_while_a_turn_runs_goes_once_after_it(tmp_path: Path) -> None:
-    async with pi_drill(tmp_path) as drill:
-        drill.report()
-        async with _owner(drill, tmp_path) as owner:
-            session_id = owner.session_id
-            started = await owner.relay.submit(session_id, TAKE_YOUR_TIME)
-            assert started.outcome is RelayOutcome.SENT
-            await _until(
-                lambda: drill.markers.started_at(str(session_id)) is not None,
-                "no turn was marked as started",
-            )
-
-            held = await owner.relay.submit(session_id, "held until then")
-            assert held.outcome is RelayOutcome.QUEUED, held
-            await owner.finished()
-            assert drill.model.prompts == [TAKE_YOUR_TIME]
-
-            sent = await owner.relay.retry(session_id)
-            assert sent is not None and sent.outcome is RelayOutcome.SENT, sent
-            await owner.finished()
-            await asyncio.sleep(1)
-            assert await owner.relay.retry(session_id) is None
-            assert drill.model.prompts == [TAKE_YOUR_TIME, "held until then"]
-            assert owner.pastes == []
 
 
 @pytest.mark.parametrize("extension", ["none", "earlier"])

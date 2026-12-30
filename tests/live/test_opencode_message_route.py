@@ -11,11 +11,14 @@ This file is also the drill itself: `run_isolated` runs it as a script inside th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -29,7 +32,7 @@ SECONDS = 150
 DRAFT = "half a thought"
 
 
-def _unavailable() -> str | None:
+def unavailable() -> str | None:
     """Unlike `opencode_shared.unavailable`, no one version: the route must hold on the one the
     owner has installed."""
     executable = shutil.which("opencode")
@@ -43,7 +46,7 @@ def _unavailable() -> str | None:
 
 @pytest.mark.parametrize("kind", ["shared", "private"])
 def test_the_relay_hands_opencode_each_message_once(kind: str, tmp_path: Path) -> None:
-    reason = _unavailable()
+    reason = unavailable()
     if reason:
         pytest.skip(reason)
 
@@ -75,9 +78,22 @@ def test_the_relay_hands_opencode_each_message_once(kind: str, tmp_path: Path) -
 # ------------------------------------------------------------------------- the inside
 
 
-async def _drill(kind: str, root: Path) -> str:
+@dataclass
+class Relayed:
+    """One composed OpenCode session, and the relay that hands it the owner's messages."""
+
+    lab: SharedServiceLab
+    rig: Any
+    paths: Any
+    launched: Any
+    relay: Any
+    pastes: list[str]
+
+
+@contextlib.asynccontextmanager
+async def relayed(kind: str, root: Path) -> AsyncIterator[Relayed]:
     from test_opencode_restart_pass_ownership import OPENCODE, _Rig, _running, _wait_composer
-    from test_opencode_shared_service import _composed_home, _install_plugin, _soon
+    from test_opencode_shared_service import _composed_home, _install_plugin
 
     from remote_agents.adapters.sqlite.database import (
         open_database,
@@ -86,11 +102,8 @@ async def _drill(kind: str, root: Path) -> str:
     )
     from remote_agents.adapters.sqlite.migrations import MIGRATIONS
     from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
-    from remote_agents.application.activity import drain_activity
     from remote_agents.application.commands import LaunchCommand
     from remote_agents.application.prompt_relay import PromptRelay
-    from remote_agents.ports.agent_activity import ActivityKind
-    from remote_agents.ports.agent_control import PermissionAnswer
 
     with SharedServiceLab(root / "lab") as lab:
         if kind == "private":
@@ -104,9 +117,8 @@ async def _drill(kind: str, root: Path) -> str:
         launched = await use.launch(LaunchCommand(rig.project_id, OPENCODE, "drill", "drill"))
         if launched.server_hold is not None:
             raise LabFailure(f"the session was held: {launched.server_hold}")
-        session = launched.record.session_id
-        await _running(rig, session)
-        await _wait_composer(rig, session)
+        await _running(rig, launched.record.session_id)
+        await _wait_composer(rig, launched.record.session_id)
 
         pastes: list[str] = []
         paste = terminal.send_prompt
@@ -125,6 +137,20 @@ async def _drill(kind: str, root: Path) -> str:
             turn_running=use.working,
             delivery=rig.backend.message_delivery,
         )
+        yield Relayed(lab, rig, paths, launched, relay, pastes)
+
+
+async def _drill(kind: str, root: Path) -> str:
+    from test_opencode_shared_service import _soon
+
+    from remote_agents.application.activity import drain_activity
+    from remote_agents.ports.agent_activity import ActivityKind
+    from remote_agents.ports.agent_control import PermissionAnswer
+
+    async with relayed(kind, root) as up:
+        lab, rig, paths, launched = up.lab, up.rig, up.paths, up.launched
+        relay, pastes = up.relay, up.pastes
+        use, terminal, session = rig.backend.sessions, rig.terminal, launched.record.session_id
 
         async def shows(words: str) -> bool:
             return words in await terminal.capture(session)

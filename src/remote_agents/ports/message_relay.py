@@ -26,6 +26,8 @@ class RelayOutcome(StrEnum):
     """What became of a message the owner sent to a session."""
 
     SENT = "sent"
+    STEERED = "steered"
+    """Sent into the turn that was running."""
     QUEUED = "queued"
     """Waiting for the session's next "finished" event; `reason` says why it could not go now."""
     REFUSED = "refused"
@@ -38,7 +40,7 @@ class RelayResult:
     outcome: RelayOutcome
     reason: PromptReason | None = None
     replaced: bool = False
-    """For QUEUED: an earlier waiting message was replaced by this one."""
+    """An earlier waiting message was dropped for this one. Never with REFUSED."""
     overtaken: bool = False
     """For a retry that typed: the owner cancelled or replaced the message while it was being
     typed, too late to stop it."""

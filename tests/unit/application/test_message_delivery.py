@@ -53,7 +53,11 @@ class _Route:
         self,
         state: RouteState | Exception | None = None,
         answer: Callable[[], Awaitable[PromptDelivery]] | PromptDelivery = _SENT,
+        *,
+        steers: bool = True,
     ) -> None:
+        self.steers = steers
+        self.steered: list[tuple[SessionId, str, str]] = []
         self.state = state or RouteState.ready()
         self.answer = answer
         self.sent: list[tuple[SessionId, str, str]] = []
@@ -66,6 +70,10 @@ class _Route:
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
         self.sent.append((session_id, text, token))
+        return self.answer if isinstance(self.answer, PromptDelivery) else await self.answer()
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        self.steered.append((session_id, text, token))
         return self.answer if isinstance(self.answer, PromptDelivery) else await self.answer()
 
 
@@ -349,3 +357,125 @@ async def test_a_cancelled_send_frees_the_session_and_pastes_nothing(session: Se
     route.answer = _SENT
     assert terminal.pasted == []
     assert await delivery.send(session, "again") == _SENT
+
+
+# --- a message for the turn that runs -----------------------------------------------------------
+
+_CANNOT_STEER = PromptDelivery(PromptOutcome.REFUSED, PromptReason.CANNOT_STEER)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _SENT,
+        PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN),
+        PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG),
+        PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED),
+    ],
+)
+async def test_a_steer_is_the_route_s_alone(session: SessionId, answer: PromptDelivery) -> None:
+    terminal, route = _Terminal(), _Route(answer=answer)
+
+    assert await _delivery(terminal, route).steer(session, "one\r\ntwo") == answer
+    assert [(at, text) for at, text, _token in route.steered] == [(session, "one\ntwo")]
+    assert route.sent == [] and terminal.pasted == []
+
+
+async def _closes() -> PromptDelivery:
+    raise RouteUnusable("another_conversation")
+
+
+@pytest.mark.parametrize(
+    ("terminal", "route"),
+    [
+        (_Terminal(), None),
+        (_Terminal(), _Route(steers=False)),
+        (_Terminal(), _Route(RouteState.unavailable("no_server"))),
+        (_Terminal(), _Route(OSError("unreadable"))),
+        (_Terminal(), _Route(answer=_closes)),
+        (_Terminal(live=False), _Route()),
+        (_Terminal(known=False), _Route()),
+    ],
+    ids=["no route", "declares none", "not ready", "unreadable", "closed", "ended", "unknown"],
+)
+async def test_what_cannot_be_steered_is_refused_and_never_pasted(
+    session: SessionId, terminal: _Terminal, route: _Route | None
+) -> None:
+    """A paste would meet the busy screen, or start a turn nobody asked for once it is idle."""
+    assert await _delivery(terminal, route).steer(session, "hello") == _CANNOT_STEER
+    assert terminal.pasted == [] and (route is None or route.sent == [])
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("/compact", PromptReason.CANNOT_STEER),
+        ("\u200b/compact", PromptReason.CANNOT_STEER),
+        ("!ls", PromptReason.SHELL),
+        ("  ", PromptReason.EMPTY),
+    ],
+)
+async def test_a_command_is_never_steered(
+    session: SessionId, text: str, refused: PromptReason
+) -> None:
+    """The model would read `/compact` as a word."""
+    terminal, route = _Terminal(), _Route()
+
+    delivery = await _delivery(terminal, route).steer(session, text)
+
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, refused)
+    assert route.steered == [] and terminal.pasted == []
+
+
+@pytest.mark.parametrize("how", ["raises", "times out"])
+async def test_a_steer_whose_fate_is_unknown_is_unconfirmed(session: SessionId, how: str) -> None:
+    async def lost() -> PromptDelivery:
+        if how == "raises":
+            raise ConnectionResetError("after the request left")
+        await asyncio.sleep(60)
+        return _SENT
+
+    terminal, route = _Terminal(), _Route(answer=lost)
+
+    delivery = await _delivery(terminal, route, send_bound=0.01).steer(session, "hello")
+
+    assert delivery == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert len(route.steered) == 1 and terminal.pasted == []
+
+
+async def test_nothing_is_steered_while_the_permission_mode_is_being_changed(
+    session: SessionId,
+) -> None:
+    route = _Route()
+
+    delivery = await _delivery(_Terminal(), route, mode_changing=lambda _at: True).steer(
+        session, "hello"
+    )
+
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
+    assert route.steered == []
+
+
+async def test_a_steer_waits_for_a_message_on_its_way(session: SessionId) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def held() -> PromptDelivery:
+        started.set()
+        await release.wait()
+        return _SENT
+
+    route = _Route(answer=held)
+    delivery = _delivery(_Terminal(), route)
+    first = asyncio.create_task(delivery.send(session, "first"))
+    await started.wait()
+    second = asyncio.create_task(delivery.steer(session, "second"))
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    assert route.steered == []
+    release.set()
+    assert await first == _SENT and await second == _SENT
+    (_first, one), (_second, two) = (
+        (text, token) for _at, text, token in route.sent + route.steered
+    )
+    assert one != two

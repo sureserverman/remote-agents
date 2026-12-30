@@ -149,20 +149,33 @@ NOT_OFFERED = {
     "message": "Invalid request: unknown variant `turn/start`, expected one of `initialize`",
 }
 """What a daemon says of a method it does not have."""
+TURN = "01a2c694-33af-7c72-9a86-1b902b489001"
+"""The turn a working thread runs."""
+
+
+def refused(text: str) -> dict[str, object]:
+    return {"code": -32600, "message": text}
 
 
 class ThreadsDaemon(FakeDaemon):
     """A daemon with threads on it, answering what a message to one of them asks: which are
-    loaded, what each is, and `turn/start`. As measured on 0.180.0
-    (`docs/acceptance-codex-message-route.md`)."""
+    loaded, what each is, `turn/start`, and `turn/steer` with the turns it asks about first. As
+    measured on 0.180.0 (`docs/acceptance-codex-message-route.md`, `docs/acceptance-steer.md`)."""
 
     def __init__(self) -> None:
         super().__init__(self._answered)
         self.threads: dict[str, dict] = {}
         self.how: object = "taken"
-        """What `turn/start` gets: `taken`, `other` (a reply that names no turn), `lost` (the
-        connection ends), or a JSON-RPC error. An error for the method itself, `NOT_OFFERED`,
-        comes before any look at what was asked of it."""
+        """What `turn/start` and `turn/steer` get: `taken`, `other` (a reply that names no turn),
+        `lost` (the connection ends), or a JSON-RPC error. An error for the method itself,
+        `NOT_OFFERED`, comes before any look at what was asked of it."""
+        self.turn: dict[str, object] = {
+            "id": TURN,
+            "status": "inProgress",
+            "items": [{"type": "userMessage", "id": "item-1", "content": []}],
+        }
+        """The newest turn of every thread. A `!` command's has no item."""
+        self.before_a_steer = lambda: None
 
     def thread(self, identity: str = THREAD, **fields) -> None:
         self.threads[identity] = {
@@ -178,6 +191,30 @@ class ThreadsDaemon(FakeDaemon):
     def started(self) -> list[dict]:
         return [m["params"] for m in self.received if m.get("method") == "turn/start"]
 
+    @property
+    def steered(self) -> list[dict]:
+        return [m["params"] for m in self.received if m.get("method") == "turn/steer"]
+
+    @property
+    def compacted(self) -> list[dict]:
+        return [m["params"] for m in self.received if m.get("method") == "thread/compact/start"]
+
+    def _steer(self, message):
+        params = message["params"]
+        self.before_a_steer()
+        if self.how == "lost":
+            return ("close",)
+        found = self.turn["id"]
+        error = None if isinstance(self.how, str) else self.how
+        if error is None and self.threads[params["threadId"]]["status"]["type"] != "active":
+            error = refused("no active turn to steer")
+        elif error is None and (expected := params["expectedTurnId"]) != found:
+            error = refused(f"expected active turn id `{expected}` but found `{found}`")
+        if error is not None:
+            return ({"id": message["id"], "error": error},)
+        result = {"turnId": self.turn["id"]} if self.how == "taken" else {}
+        return ({"id": message["id"], "result": result},)
+
     def _answered(self, message):
         method, params = message.get("method"), message.get("params", {})
         if method == "turn/start" and self.how == NOT_OFFERED:
@@ -185,7 +222,17 @@ class ThreadsDaemon(FakeDaemon):
         if method == "turn/start" and "threadId" not in params:
             text = "Invalid request: missing field `threadId`"
             return ({"id": message["id"], "error": {"code": -32600, "message": text}},)
-        if method == "thread/loaded/list":
+        if method == "turn/steer":
+            return self._steer(message)
+        if method == "thread/compact/start":
+            if self.how == "lost":
+                return ("close",)
+            if isinstance(self.how, dict):
+                return ({"id": message["id"], "error": self.how},)
+            return ({"id": message["id"], "result": {} if self.how == "taken" else None},)
+        if method == "thread/turns/list":
+            result = {"data": [self.turn], "nextCursor": None}
+        elif method == "thread/loaded/list":
             result = {"data": list(self.threads), "nextCursor": None}
         elif method in ("thread/read", "turn/start") and params["threadId"] not in self.threads:
             text = f"thread not found: {params['threadId']}"

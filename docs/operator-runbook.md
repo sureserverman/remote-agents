@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.109.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.110.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.109.0 bash
+  | REMOTE_AGENTS_VERSION=v0.110.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -677,7 +677,8 @@ The `messages` line on a running session's page says which way a message would g
 drawn (DEC-215); draw the page again after a change in the pane. An
 OpenCode 2 session takes it *through its server*, a Codex session *through its daemon* and a Pi
 session *through this project's extension*: a draft in the input does not refuse the message and
-stays where it is. Every other session has it *typed into its pane*, by the rules below. A `/`
+stays where it is. The line then ends in *also while it works*: a message to a working session goes
+into its running turn. Every other session has it *typed into its pane*, by the rules below. A `/`
 message is always typed. So is every message to an OpenCode session in each of these cases:
 
 - its server does not answer;
@@ -727,7 +728,18 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
   `Enter` is pressed only once the text shows in the composer and no dialog is on screen. The
   reply is *Sent*.
-- **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
+- **Working — sent into the running turn.** On OpenCode, Codex and Pi, when the `messages` line ends
+  in *also while it works* (DEC-218). The reply is *Sent into the running turn of …*. OpenCode and Pi
+  read it after the tool or the answer that runs. Codex cuts the answer it is writing and starts it
+  again with the message. If you interrupt that turn first, Codex drops the message and says nothing,
+  OpenCode reads it with your next message, and Pi puts it back into its input. A turn that ended in
+  that moment gets it as a new message, once. A message that was still waiting is dropped, and the
+  reply says so. After an update of one of the three, check it without
+  spending quota: `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_steer.py`.
+  What was measured is in [acceptance-steer](acceptance-steer.md).
+- **Busy — queued.** Asking a question, or working where the message cannot go into the turn: Claude,
+  Grok, Antigravity, a `/` command, or a session whose messages are typed. The message waits in
+  `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   goes out after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
   `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
@@ -757,7 +769,8 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   their hooks are installed; without the install, nothing
   arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
   a compaction, which ends in no "finished" event: a message is queued only while a turn of Pi's is
-  running, and refused as busy otherwise. A shell command you run in Pi with `!` refuses a typed
+  running, and refused as busy otherwise. Codex is the same, over a compaction and over a shell
+  command you run with `!`. A shell command you run in Pi with `!` refuses a typed
   message the same way. One that goes through the extension starts its turn beside the command.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
@@ -781,8 +794,8 @@ DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported a
 because the input is no longer on the screen; until someone presses `Esc` in the pane, later
 messages wait or are refused.
 
-To drill it: send one message to an idle session and one to a busy one, and watch the busy one
-arrive after its turn ends. The automated drill is
+To drill it: send one message to an idle session and one to a busy Claude session, and watch the busy
+one arrive after its turn ends. The automated drill is
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest tests/live/test_prompt_relay.py -q -ra`, on a
 scratch tmux server. It spends a few short agent turns, so a plain run skips it.
 
@@ -1259,6 +1272,26 @@ When nothing was sent, the answer says why:
 
 *The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
 before you press again.
+
+### Compacting a session
+
+**Compact** makes the agent go on from a summary of the conversation. OpenCode and Codex sessions
+have it, on the bot and on the console. One press acts, and it cannot be undone (DEC-219). For the
+others, send `/compact` as a message where the agent takes one; Pi's extension does not do it for you
+(DEC-217).
+
+- *Compacting*: the agent took the request. The pane shows the summary, or why there is none.
+- *The session is busy*: a turn, a question or another compaction runs. In Codex a `!` command counts
+  too, and in OpenCode a subagent. Nothing was asked, because Codex would end the turn.
+- *This conversation could not be reached from here*: the pane shows another conversation than the
+  service knows, or the server or the daemon does not answer. The service log has the reason, after
+  `was not compacted`. After `/new` or `/resume` in Codex, wait until the service has asked the pane
+  again (DEC-207), or type `/compact` in the pane.
+- *The agent did not confirm*: it was asked, once. Look at the session before you press again.
+
+After an update of one of the two, check it without spending quota:
+`REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_compact.py`. What was
+measured is in [acceptance-compact](acceptance-compact.md).
 
 ### Answering a permission request from the bot
 
@@ -2196,7 +2229,8 @@ at most ten seconds.
 
 > **Upgrading to 0.109.0 or later: run the `pi` line again if you use Pi.** The extension now hands Pi
 > your messages. Until it is re-run, `doctor` calls it `stale`. A Pi session that was already running
-> has its messages typed, as before, until you start it again.
+> has its messages typed, as before, until you start it again. 0.110.0 changes the extension once more,
+> so that a message can go into a running turn: run the line after that upgrade too.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3591,6 +3625,10 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.110.0 takes Compact away, and a message to a working agent waits for the end of
+its turn again.** Nothing has to be undone first. For Pi, run `remote-agents install-agent-hooks
+--provider pi` with the older version afterwards.
 
 **Rolling back below 0.109.0 has every Pi message typed into its pane again**, below 0.108.0 every Codex
 message too, and below 0.107.0 every OpenCode message. Nothing has to be undone first. For Pi, run

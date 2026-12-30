@@ -65,7 +65,6 @@ _UNLICENSED_NAMES = (
     "usage",
     "modelRegistry",
     "sendMessage",
-    "deliverAs",
     "expandPromptTemplates",
     "setModel",
     "compact",
@@ -162,11 +161,16 @@ def test_it_listens_to_no_event_whose_handler_decides_something() -> None:
     assert not [event for event in _ANSWERED_EVENTS if f'"{event}"' in CODE]
 
 
-def test_it_asks_pi_for_two_things_and_reads_four() -> None:
+def test_it_asks_pi_for_two_things_and_reads_five() -> None:
     """It may listen, and hand over a message of the service's. Nothing else of Pi's is used."""
     assert set(re.findall(r"\bpi\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {"on", "sendUserMessage"}
-    assert CODE.count("pi.sendUserMessage(") == CODE.count("pi.sendUserMessage(text)") == 1
+    assert re.findall(r"pi\.sendUserMessage\((.*)\);", CODE) == [
+        'text, { deliverAs: "steer" }',
+        "text",
+    ]
+    assert CODE.count("sendUserMessage") == 2 and CODE.count("deliverAs") == 1
     assert set(re.findall(r"\bctx\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {
+        "hasPendingMessages",
         "isIdle",
         "mode",
         "sessionManager",

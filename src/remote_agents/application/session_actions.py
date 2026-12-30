@@ -61,6 +61,7 @@ from remote_agents.domain.models import OrphanProvenance, ProfileId, SessionReco
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.domain.trust import TrustState, answerable
+from remote_agents.ports.session_compact import CompactOutcome, CompactResult
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -132,6 +133,16 @@ cost — a message waiting in OpenCode's queue can be dropped with the family.
 """
 
 INTERRUPT_ALL_LABEL = "Interrupt all - drops queued messages"
+
+COMPACT = "compact"
+"""Asking the agent to go on from a summary of its conversation, for one that declares it
+(`ProviderDescriptor.compact`).
+
+Outside the lifecycle table for `INTERRUPT`'s reason: the session's state does not change. It asks
+nothing first though what it drops is gone for good (DEC-169, DEC-219).
+"""
+
+COMPACT_LABEL = "Compact"
 
 RECONNECT = "reconnect"
 """Reopening a stuck pane in its own conversation (`application.pane_reconnect`).
@@ -220,6 +231,37 @@ def interrupt_all_sentence(count: int | None) -> str:
         return "Nothing was running, so nothing was interrupted."
     noun = "conversation" if count == 1 else "conversations"
     return f"Interrupted {count} running {noun}. The session is still open."
+
+
+_COMPACT_SENTENCES = {
+    # Asked and taken, no more: right after another one there is nothing left to compact.
+    CompactOutcome.STARTED: "Compacting. Its pane shows the summary, or why there is none.",
+    CompactOutcome.BUSY: (
+        "Nothing was compacted: the session is busy. Try again when the agent is idle."
+    ),
+    CompactOutcome.UNAVAILABLE: (
+        "Nothing was compacted: this conversation could not be reached from here. "
+        "Type /compact in its pane instead."
+    ),
+    CompactOutcome.UNCONFIRMED: (
+        "The agent did not confirm that it is compacting. It was asked once; look at the session "
+        "before you try again."
+    ),
+}
+
+
+def compact_offered(state: SessionState, declared: bool) -> bool:
+    """Whether a surface offers Compact: on a running session whose agent declares it. One that
+    works is offered it too, and the press says that it is busy."""
+    return state is SessionState.RUNNING and declared
+
+
+def compact_sentence(result: CompactResult | None) -> str:
+    """What one press came to, in the words of both surfaces. None is a session that no longer
+    runs."""
+    if result is None:
+        return "The session is not running; nothing was compacted."
+    return _COMPACT_SENTENCES[result.outcome]
 
 
 _FORCEABLE = frozenset(

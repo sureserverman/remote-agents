@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from remote_agents.adapters.agents.opencode.compact import session_compact
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
@@ -180,6 +181,7 @@ def descriptor(
         hooks="opencode",
         runtime=_runtime(),
         message_route=message_route,
+        compact=session_compact,
         activity=HOOK_LICENCE,
         limits_source=LIMITS_SOURCE,
         key_store=OpenCodeKeyStore(home if home is not None else Path.home()),

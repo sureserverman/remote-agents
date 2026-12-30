@@ -72,6 +72,9 @@ class MessageRoute(Protocol):
     """How a message reaches the agent, for the owner to read after "Messages go": `through its
     server`."""
 
+    steers: bool
+    """Whether `steer` can put a message into a turn that runs."""
+
     async def ready(self, session_id: SessionId) -> RouteState:
         """Whether a message can go this way now. Sends nothing.
 
@@ -87,6 +90,16 @@ class MessageRoute(Protocol):
         `REFUSED` only when nothing was sent. An answer that does not prove the agent took the
         message is `UNCONFIRMED`. Raises `RouteUnusable` when `ready` would no longer hold, and
         only before anything was sent.
+        """
+        ...
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        """Put `text` into the turn that runs, once. Asked only of a route that `steers`.
+
+        `REFUSED` only when nothing was sent: `NO_TURN` when no turn runs, `DIALOG` when the agent
+        waits for an answer, which the text would be read beside, and `BUSY` when what runs takes
+        no message. Otherwise as `send`: `UNCONFIRMED` without proof, and `RouteUnusable` only
+        before anything was sent.
         """
         ...
 

@@ -134,6 +134,10 @@ import typing
 #: `2026-12-29-message-routes-sub-01-route-and-opencode-plan.md` (Task 1.1), which grew the
 #: capability half: `message_route` is the agent's own way in for a message, which the one chooser
 #: takes in place of the paste. A real `None`: an agent whose messages are typed into its pane.
+#: It moved 36 -> 38 on 2026-12-30 by the same plan set: `message_inbox` below (Sub-plan 3), and
+#: `compact` (`2026-12-29-message-routes-sub-04-steer-and-compact-plan.md`, Task 3.2), which grew
+#: the capability half: it asks an agent to compact its conversation from outside the pane. A real
+#: `None`: an agent that is compacted only by its own `/compact`.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -165,6 +169,7 @@ _CAPABILITY_FIELDS = (
     "program",
     "model_defaults",
     "message_route",
+    "compact",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")
