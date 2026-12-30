@@ -46,6 +46,13 @@ class LimitStop:
     re-serialising `stopped_at` would miss the join for any row written in another format."""
 
 
+@dataclass(frozen=True, slots=True)
+class UndatedStop:
+    """A session's undecided limit stop that names no reset: held, and nobody knows until when."""
+
+    stopped_at: datetime
+
+
 class LimitStopOutcomes(Protocol):
     async def unresolved(self, session_ids: Collection[str]) -> tuple[LimitStop, ...]:
         """Each named session whose newest observation is a limit stop with no outcome yet."""

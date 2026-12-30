@@ -661,3 +661,40 @@ async def test_R7_limit_reset_reader_reads_the_profile_then_the_session() -> Non
 
     stops[0] = SimpleNamespace(session_id=str(successor), hit=LimitHit("5h", now))
     assert await reset(claude, successor) is None
+
+
+async def test_a_stop_that_names_no_reset_is_answered_as_held_since_it_stopped() -> None:
+    """A session stopped by a limit nobody dated is held, with no instant to wait for. A reset
+    any source knows is answered first."""
+    from types import SimpleNamespace
+
+    from remote_agents.application.limit_stops import limit_reset_reader
+    from remote_agents.domain.models import ProfileId, SessionId
+    from remote_agents.ports.agent_activity import LimitHit
+    from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+    from remote_agents.ports.limit_stop_outcomes import UndatedStop
+
+    codex, session = ProfileId("codex"), SessionId.new()
+    lifts, stopped = NOW + timedelta(hours=4), NOW - timedelta(minutes=1)
+    readings: list[AgentLimits] = []
+    undecided = [
+        SimpleNamespace(session_id=str(session), stopped_at=stopped, hit=LimitHit("5h", None))
+    ]
+
+    async def limits():
+        return readings
+
+    class Stops:
+        async def unresolved(self, ids):
+            return [stop for stop in undecided if stop.session_id in ids]
+
+    reset = limit_reset_reader(limits, Stops(), now=lambda: NOW)
+    assert await reset(codex, session) == UndatedStop(stopped)
+    assert await reset(codex, None) is None
+
+    readings.append(AgentLimits(codex, (UsageWindow("5h", 100.0, lifts),), observed_at=NOW))
+    assert await reset(codex, session) == lifts
+
+    readings.clear()
+    undecided.clear()
+    assert await reset(codex, session) is None

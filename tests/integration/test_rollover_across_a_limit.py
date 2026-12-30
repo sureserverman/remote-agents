@@ -40,6 +40,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
+from remote_agents.ports.limit_stop_outcomes import UndatedStop
 from remote_agents.ports.rollover_store import NOTE_FIRST_TYPED, Rollover
 from remote_agents.ports.terminal import (
     PaneLook,
@@ -104,7 +105,7 @@ class Rig:
     sessions: dict[SessionId, SessionRecord] = field(default_factory=dict)
     clock: datetime = NOW
     limits: dict[SessionId, object] = field(default_factory=dict)
-    """What stops each session: the instant its limit resets."""
+    """What stops each session: the instant its limit resets, or a stop that names none."""
     limits_broken: bool = False
     lifted: dict[SessionId, datetime] = field(default_factory=dict)
     """When the lift pass judged each session's stop lifted."""
@@ -574,3 +575,68 @@ async def test_a_reset_already_noted_before_the_launch_still_holds_the_adoption(
 
     await rig.run_at(reset + LIFT_GRACE)
     assert len(rig.typed()) == 2
+
+
+# --- a stop that names no reset --------------------------------------------------------------
+
+
+async def _stopped_with_no_reset(rig: Rig) -> None:
+    """ADOPTING, its successor stopped by a limit that says nothing of its end."""
+    await rig.adopting()
+    rig.limits[rig.successor] = UndatedStop(rig.clock)
+    await rig.run_at(rig.clock + MINUTE)
+
+
+async def test_a_stop_with_no_reset_holds_past_the_wait_and_the_row_names_no_time(
+    rig: Rig,
+) -> None:
+    await _stopped_with_no_reset(rig)
+    row = await rig.run_at(rig.clock + 10 * ADOPTION_PATIENCE)
+
+    assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
+    assert len(rig.typed()) == 1
+    assert (await rig.details()).count("waiting: usage limit") == 1, "noted once"
+    assert "rollover waits for the usage limit" in await rig.row_note()
+
+
+async def test_the_message_is_typed_again_once_the_undated_stop_is_decided(rig: Rig) -> None:
+    await _stopped_with_no_reset(rig)
+    decided = rig.clock + 10 * ADOPTION_PATIENCE
+    rig.limits.clear()
+
+    await rig.run_at(decided)
+    assert len(rig.typed()) == 2
+    assert "usage limit" not in await rig.row_note()
+    assert (await rig.run_at(decided + ADOPTION_PATIENCE - MINUTE)).state is S.ADOPTING
+    row = await rig.run_at(decided + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout", "the wait counts from the typing"
+
+
+async def test_a_failed_read_ends_no_undated_hold(rig: Rig) -> None:
+    await _stopped_with_no_reset(rig)
+    rig.limits_broken = True
+
+    row = await rig.run_at(rig.clock + 2 * ADOPTION_PATIENCE)
+    assert row.state is S.ADOPTING and len(rig.typed()) == 1
+
+
+async def test_a_reset_learned_later_ends_the_hold_though_the_stop_stays_undecided(
+    rig: Rig,
+) -> None:
+    """The account's reading dates the limit the pane did not. Nothing decides an undated stop
+    at a lift, so it still stands behind the reset, and again behind the second typing."""
+    await _stopped_with_no_reset(rig)
+    stop = rig.limits[rig.successor]
+    reset = rig.clock + timedelta(hours=2)
+    rig.limits[rig.successor] = reset
+    await rig.run_at(rig.clock + MINUTE)
+    assert "limit reset" in await rig.row_note(), "a known reset is named"
+
+    rig.limits[rig.successor] = stop  # the reading went stale
+    await rig.run_at(rig.clock + MINUTE)
+    assert "limit reset" in await rig.row_note(), "and stays named"
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 2
+    row = await rig.run_at(reset + LIFT_GRACE + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout", "the old stop is no new limit"

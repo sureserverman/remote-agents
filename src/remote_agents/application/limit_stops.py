@@ -56,6 +56,7 @@ from remote_agents.ports.agent_activity import (
 )
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.limit_stop_outcomes import UndatedStop
 from remote_agents.ports.session_store import SessionStore
 
 _LOG = logging.getLogger(__name__)
@@ -116,20 +117,23 @@ def limit_reset_reader(
     stops: _UnresolvedStops | None,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
-) -> Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]:
+) -> Callable[[ProfileId, SessionId | None], Awaitable[datetime | UndatedStop | None]]:
     """When a spent usage limit lifts, for the rollover pass to wait on (R7).
 
     The profile's own reading first, by the same rule the stop classifier uses (`_saturated`):
     a full, fresh window, still ahead. Then, given a session, its recorded limit stop that
     is still undecided -- a successor that answered its adopt command with a limit names its
-    reset there. None when neither says anything is spent.
+    reset there, and one that names none is answered as an `UndatedStop`: held, until when
+    nobody knows. None when neither says anything is spent.
 
     The classifier's rule, kept with its limits: a reading older than its staleness bound,
     or a full window whose provider published no reset, names nothing. So None is no proof of
     a lift: the pass keeps an adoption's noted hold on it (`RolloverPass._limit_held`). Only a
     launch goes on, and its successor's own stop then holds the adoption."""
 
-    async def reset(profile_id: ProfileId, session_id: SessionId | None) -> datetime | None:
+    async def reset(
+        profile_id: ProfileId, session_id: SessionId | None
+    ) -> datetime | UndatedStop | None:
         moment = now()
         if limits is not None:
             for reading in await limits():
@@ -141,7 +145,9 @@ def limit_reset_reader(
         if stops is not None and session_id is not None:
             for stop in await stops.unresolved([str(session_id)]):
                 lifts = stop.hit.resets_at  # type: ignore[attr-defined]
-                if lifts is not None and lifts > moment:
+                if lifts is None:
+                    return UndatedStop(stop.stopped_at)  # type: ignore[attr-defined]
+                if lifts > moment:
                     return lifts
         return None
 

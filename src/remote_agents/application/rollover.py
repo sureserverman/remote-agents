@@ -140,11 +140,13 @@ from remote_agents.ports.handoff_envelopes import (
     HandoffEvent,
 )
 from remote_agents.ports.handoff_notes import HandoffNotes, NoteReading
+from remote_agents.ports.limit_stop_outcomes import UndatedStop
 from remote_agents.ports.rollover_store import (
     HANDOFF_KEPT,
     HANDOFF_SPENT,
     HANDOFF_WAITS,
     LIMIT_HOLD,
+    LIMIT_HOLD_UNDATED,
     LIMIT_OVER,
     NOT_TYPED_AGAIN,
     NOTE_ASKED,
@@ -389,7 +391,9 @@ class RolloverPass:
         owner_dialog: Callable[[SessionId], Awaitable[str | None]] | None = None,
         look: Callable[[SessionId], Awaitable[PaneLook | None]] | None = None,
         limit_lifted_at: Callable[[str], Awaitable[datetime | None]] | None = None,
-        limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]
+        limit_reset: Callable[
+            [ProfileId, SessionId | None], Awaitable[datetime | UndatedStop | None]
+        ]
         | None = None,
         limit_read_timeout: float = LIMIT_READ_TIMEOUT_SECONDS,
     ) -> None:
@@ -1826,12 +1830,16 @@ class RolloverPass:
         """Hold while the profile's usage limit is spent -- or, given the successor, while it
         is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
         rollover timed out behind it). Noted once per reset instant and state, and again after
-        the message was typed again: that is a new hold. Never acted on."""
+        the message was typed again: that is a new hold. Never acted on.
+
+        A stop that names no reset holds until it is no longer the session's undecided news.
+        Nothing decides such a stop at a lift, so one from before the last hold's end is that
+        hold's own limit and holds nothing more, and a reset already named is kept."""
         if self._limit_reset is None:
             return False
         events = await self._store.events(rollover.id)
         hold = limit_hold(events)
-        ahead = hold is not None and hold.stands and hold.until > self._now()
+        ahead = hold is not None and hold.open_at(self._now())
         try:
             until = await asyncio.wait_for(
                 self._limit_reset(rollover.profile_id, session_id), self._limit_read_timeout
@@ -1842,21 +1850,33 @@ class RolloverPass:
             # does it end one already noted, which its own reset ends.
             _LOG.warning("reading the limit for rollover %s failed", rollover.id, exc_info=True)
             return ahead
-        if until is None or until <= self._now():
+        if isinstance(until, UndatedStop):
+            if ahead:
+                return True
+            if hold is not None and hold.over_at is not None and until.stopped_at <= hold.over_at:
+                return False
+        elif until is None or until <= self._now():
             if not ahead:
                 return False
             assert hold is not None
-            if rollover.state is not _S.HANDOFF_READY and not await self._lifted_early(
-                hold, session_id
+            if (
+                hold.until is not None
+                and rollover.state is not _S.HANDOFF_READY
+                and not await self._lifted_early(hold, session_id)
             ):
                 # No reading says "spent", which a missing or stale one says too. A launch goes
                 # on, and its successor's own stop would hold it; a session already stopped waits.
+                # An undated hold ends here: its stop is no longer the session's undecided news.
                 return True
             await self._store.note(
                 rollover.id, LIMIT_OVER, at=self._now(), expected_state=rollover.state
             )
             return False
-        detail = f"{LIMIT_HOLD}{until.isoformat()}"
+        detail = (
+            LIMIT_HOLD_UNDATED
+            if isinstance(until, UndatedStop)
+            else f"{LIMIT_HOLD}{until.isoformat()}"
+        )
         if detail not in _standing_holds(events):
             await self._store.note(
                 rollover.id, detail, at=self._now(), expected_state=rollover.state
@@ -1883,7 +1903,9 @@ class RolloverPass:
         and what was typed after it, whichever is later -- time spent behind a spent limit is not
         a wait."""
         hold = limit_hold(await self._store.events(rollover.id))
-        return rollover.updated_at if hold is None else max(rollover.updated_at, hold.over_at)
+        if hold is None:
+            return rollover.updated_at
+        return max(rollover.updated_at, hold.over_at or self._now())
 
     async def _owes_typing(self, rollover: Rollover) -> bool:
         """Whether a hold of this state has had no second typing yet, tried or done."""
@@ -1906,7 +1928,7 @@ class RolloverPass:
         if hold.typing and rollover.id not in self._untyped:
             await self._note_typing(rollover, NOT_TYPED_AGAIN + DeliveryVerdict.UNCONFIRMED.value)
             return
-        if hold.ended_at is None and self._now() < hold.until + LIFT_GRACE:
+        if hold.ended_at is None and (hold.until is None or self._now() < hold.until + LIFT_GRACE):
             # The provider rolls its counters on its own clock: the lift rule's own margin.
             return
         _, looked_at = self._untyped.get(rollover.id, ("", self._now()))
@@ -2320,7 +2342,7 @@ def _standing_holds(events: Sequence[RolloverEvent]) -> set[str]:
             or detail.startswith(NOT_TYPED_AGAIN)
         ):
             break
-        if detail.startswith(LIMIT_HOLD):
+        if detail == LIMIT_HOLD_UNDATED or detail.startswith(LIMIT_HOLD):
             noted.add(detail)
     return noted
 

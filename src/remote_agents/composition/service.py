@@ -194,7 +194,7 @@ from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
-from remote_agents.ports.limit_stop_outcomes import LimitStop, LimitStopOutcomes
+from remote_agents.ports.limit_stop_outcomes import LimitStop, LimitStopOutcomes, UndatedStop
 from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
 from remote_agents.ports.mode_changes import ModeChanges
@@ -1481,7 +1481,8 @@ def build_rollover_pass(
     folders: FolderBindings | None = None,
     refresh_projects: Callable[[], object] | None = None,
     store: SQLiteSessionStore | None = None,
-    limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]] | None = None,
+    limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | UndatedStop | None]]
+    | None = None,
     limit_lifted_at: Callable[[str], Awaitable[datetime | None]] | None = None,
     delivery: MessageDelivery | None = None,
 ) -> RolloverPass:

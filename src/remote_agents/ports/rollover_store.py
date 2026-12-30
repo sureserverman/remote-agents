@@ -34,6 +34,9 @@ LIMIT_HOLD = "waiting: usage limit resets at "
 """A rollover held on a spent usage limit (R7), followed by the reset's ISO instant."""
 
 
+LIMIT_HOLD_UNDATED = "waiting: usage limit"
+"""A rollover held on a limit stop that names no reset."""
+
 LIMIT_OVER = "usage limit lifted early"
 """Noted when a hold ends before the reset it named: the waits then count from this row."""
 
@@ -52,8 +55,8 @@ NOT_TYPED_AGAIN = "not typed again after the limit: "
 class LimitHold:
     """The newest usage-limit hold of a rollover's current state, read off its history."""
 
-    until: datetime
-    """The reset it waits for."""
+    until: datetime | None
+    """The reset it waits for, or None when nobody knows it."""
     noted_at: datetime
     repeated: bool
     """The message was typed again after an earlier hold of this state, and met a limit again."""
@@ -66,14 +69,18 @@ class LimitHold:
     outcome_at: datetime | None = None
 
     @property
-    def over_at(self) -> datetime:
-        """Where a wait behind this hold starts to count."""
+    def over_at(self) -> datetime | None:
+        """Where a wait behind this hold starts to count; None while nobody can say."""
         return self.outcome_at or self.ended_at or self.until
 
     @property
     def stands(self) -> bool:
         """Whether nothing but its own reset can have ended it yet."""
         return self.ended_at is None and not self.typing and self.outcome is None
+
+    def open_at(self, moment: datetime) -> bool:
+        """Whether it still holds at `moment`: it stands, and no reset it named has passed."""
+        return self.stands and (self.until is None or self.until > moment)
 
 
 def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
@@ -91,9 +98,13 @@ def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
         if found is not None:
             if detail == TYPED_AGAIN:
                 return replace(found, repeated=True)
-        elif detail.startswith(LIMIT_HOLD):
+        elif detail == LIMIT_HOLD_UNDATED or detail.startswith(LIMIT_HOLD):
             try:
-                until = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                until = (
+                    None
+                    if detail == LIMIT_HOLD_UNDATED
+                    else datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                )
             except ValueError:
                 return None
             found = LimitHold(until, event.created_at, False, ended_at, typing, outcome, outcome_at)
@@ -104,12 +115,6 @@ def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
         elif outcome is None and (detail == TYPED_AGAIN or detail.startswith(NOT_TYPED_AGAIN)):
             outcome, outcome_at = detail, event.created_at
     return found
-
-
-def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
-    """The reset the current state's standing limit hold waits for, or None."""
-    hold = limit_hold(events)
-    return hold.until if hold is not None and hold.stands else None
 
 
 HANDOFF_KEPT = "handoff kept for a retry"
