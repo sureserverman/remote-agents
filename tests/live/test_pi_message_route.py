@@ -49,10 +49,18 @@ DRAFT = "unsent"
 class Owner:
     """The owner's relay to one Pi session, counting what is typed into the pane."""
 
-    def __init__(self, drill: Drill, session_id: SessionId, relay: PromptRelay, pastes: list[str]):
+    def __init__(
+        self,
+        drill: Drill,
+        session_id: SessionId,
+        relay: PromptRelay,
+        delivery: MessageDelivery,
+        pastes: list[str],
+    ):
         self.drill = drill
         self.session_id = session_id
         self.relay = relay
+        self.delivery = delivery
         self.pastes = pastes
         self.ready_file = message_inboxes(drill.spool)[PI].folder(session_id) / "ready"
 
@@ -147,6 +155,7 @@ async def _owner(drill: Drill, root: Path) -> AsyncIterator[Owner]:
     context = MessageRouteContext(drill.spool, nothing, {}, nothing, nothing)
     finishing = profiles_with_finished_events(descriptors)
     connection = open_ui_database(root / "ui.sqlite3")
+    delivery = MessageDelivery(drill.terminal, message_routes(context, descriptors))
     try:
         relay = PromptRelay(
             drill.terminal,
@@ -155,9 +164,9 @@ async def _owner(drill: Drill, root: Path) -> AsyncIterator[Owner]:
             queues_for=lambda profile: str(profile) in finishing,
             turn_markers=drill.markers,
             busy_outside_a_turn=lambda profile: str(profile) == str(PI),
-            delivery=MessageDelivery(drill.terminal, message_routes(context, descriptors)),
+            delivery=delivery,
         )
-        yield Owner(drill, session_id, relay, pastes)
+        yield Owner(drill, session_id, relay, delivery, pastes)
     finally:
         connection.close()
 
@@ -167,6 +176,8 @@ async def test_each_message_is_one_turn_in_the_conversation_the_pane_shows(tmp_p
         drill.report()
         async with _owner(drill, tmp_path) as owner:
             assert json.loads(owner.ready_file.read_text())["version"] == EXTENSION_VERSION
+            said = await owner.delivery.route_words(owner.session_id)
+            assert said == "through this project's extension"
             assert ANSWER in await owner.once("the first message")
 
             await drill.gateway.send_keys(owner.session_id, tuple(DRAFT))
@@ -229,6 +240,7 @@ async def test_a_pane_without_this_releases_extension_has_it_typed(
             installed.write_text(text.replace(EXTENSION_VERSION, "0" * 12))
         async with _owner(drill, tmp_path) as owner:
             assert owner.ready_file.exists() is (extension == "earlier")
+            assert await owner.delivery.route_words(owner.session_id) is None
             result = await owner.relay.submit(owner.session_id, "typed as before")
             assert result.outcome is RelayOutcome.SENT, result
             await drill.screen(owner.session_id, lambda shown: ANSWER in shown)
