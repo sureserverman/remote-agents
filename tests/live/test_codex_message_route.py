@@ -35,7 +35,8 @@ _DRAFT = "half a thought"
 _SLOW_SECONDS = 12.0
 
 
-def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> None:
+def run_drill(script: Path, tmp_path: Path, *arguments: str) -> dict[str, Any]:
+    """Run `script` with a private Codex home and tmux server, and read back what it wrote."""
     if os.environ.get("REMOTE_AGENTS_LIVE_ACCEPTANCE") != "1":
         pytest.skip("BLOCKED: REMOTE_AGENTS_LIVE_ACCEPTANCE is not enabled")
     for needed in ("codex", "tmux", "bwrap"):
@@ -54,7 +55,7 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
     drill = str(_ROOT / "scripts/dev/drill_tmux.sh")
     try:
         done = subprocess.run(
-            [drill, "codex-route", sys.executable, __file__, str(receipt)],
+            [drill, "codex-route", sys.executable, str(script), *arguments, str(receipt)],
             env=env,
             capture_output=True,
             text=True,
@@ -66,22 +67,22 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     facts = json.loads(receipt.read_text(encoding="utf-8"))
     print(json.dumps(facts, indent=1))
+    return facts
 
-    assert facts["the_page_says"] == "through its daemon"
+
+def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> None:
+    facts = run_drill(Path(__file__), tmp_path)
+
+    assert facts["the_page_says"] == "through its daemon, also while it works"
     routed = {"outcome": "sent", "pastes": 0, "drawn": True}
     assert facts["idle"] == routed
     assert facts["over_a_draft"] == routed | {"the_draft_is_still_there": True}
     assert facts["beside_one_started_by_hand"] == routed | {"drawn_by_hand": False}
-    assert facts["during_a_turn"] == ["queued", "turn_running"]
-    assert facts["held"] == routed
-    assert facts["the_queue_afterwards"] == {"pending": False, "retried_again": None}
     assert facts["a_command"]["pastes"] == 1, "only the pane reads a command"
     assert facts["the_model_was_sent"] == [
         "MARK_IDLE hello\nand a second line",
         "MARK_DRAFT hello",
         "MARK_BESIDE hello",
-        "MARK_SLOW hello",
-        "MARK_HELD hello",
         "MARK_LAST hello",
     ]
     assert facts["the_one_by_hand_was_sent"] == ["BY_HAND hello"]
@@ -492,21 +493,6 @@ async def _drill(model: _Model) -> dict[str, Any]:
         facts["beside_one_started_by_hand"] = await message("MARK_BESIDE")
         facts["beside_one_started_by_hand"]["drawn_by_hand"] = await shows("MARK_", by_hand)
 
-        slow = await relay.submit(session, "MARK_SLOW hello")
-        assert slow.outcome.value == "sent", slow
-        await _until("the slow turn runs", lambda: service.daemon.running_turn(service.thread))
-        held = await relay.submit(session, "MARK_HELD hello")
-        facts["during_a_turn"] = [held.outcome.value, held.reason and held.reason.value]
-        # `serve` tries the waiting message on the turn's own "finished" event.
-        await _until("the slow turn ends", finished, _SLOW_SECONDS + 15)
-        before, sent = len(service.pastes), await relay.retry(session)
-        assert sent is not None, "the held message was gone before its retry"
-        facts["held"] = await settled("MARK_HELD", sent, before)
-        facts["the_queue_afterwards"] = {
-            "pending": relay.pending(session) is not None,
-            "retried_again": await relay.retry(session),
-        }
-
         before, typed = len(service.pastes), await relay.submit(session, "/status")
         facts["a_command"] = {
             "outcome": typed.outcome.value,
@@ -524,11 +510,11 @@ async def _drill(model: _Model) -> dict[str, Any]:
         # What `doctor` asks. It starts nothing: the last conversation above is still the last.
         asked = len(model.asked)
         facts["the_daemon_says_it_takes_them"] = await message_route.takes_messages(service.daemon)
-        has, message_route._METHOD = message_route._METHOD, "turn/nosuch"
+        has, message_route._START = message_route._START, "turn/nosuch"
         try:
             lacks = await message_route.takes_messages(service.daemon)
         finally:
-            message_route._METHOD = has
+            message_route._START = has
         facts["it_says_so_of_a_method_it_lacks"] = lacks
         await asyncio.sleep(1)
         assert len(model.asked) == asked, "asking ran a turn"

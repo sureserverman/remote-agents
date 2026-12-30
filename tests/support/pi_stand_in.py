@@ -38,6 +38,8 @@ class StandInModel(ThreadingLoopbackServer):
         super().__init__(("127.0.0.1", 0), _Completions)
         self.prompts: list[str] = []
         """What each request's newest user message said, oldest request first."""
+        self.conversations: list[list[str]] = []
+        """Every user message each request carried, oldest request first."""
         self.address = f"http://127.0.0.1:{self.server_port}/v1"
 
 
@@ -53,6 +55,8 @@ class _Completions(BaseHTTPRequestHandler):
         prompt = _text(messages[newest])
         ran = any(message["role"] == "tool" for message in messages[newest + 1 :])
         self.server.prompts.append(prompt)
+        said = [_text(message) for message in messages if message["role"] == "user"]
+        self.server.conversations.append(said)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
