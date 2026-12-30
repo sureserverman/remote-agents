@@ -16,14 +16,16 @@ message line. That was read off a private Claude which sent one to a listener of
 {"msgV":1,"msg_id":"<uuid>","type":"user","message":{"role":"user","content":"<text>"},"priority":"next","from":"uds:<path>", …}
 ```
 
-The drill sent the same line with its own text. The token went over the socket once, in one case.
+The drill sent that line cut down to its first five fields, with its own text. Only the message with
+a name, below, also had `from`. The token went over the socket once, in one case.
 Every other message went without it and was taken the same way. No token is in this record.
 
 ## An idle pane
 
 One turn starts, with the token or without it. The text arrives whole, line breaks kept. A draft in
 the input stays there, and the model never saw it. `/compact`, sent this way, arrived as plain text
-and ran nothing. The same holds in the manual, accept-edits, plan and auto modes.
+and ran nothing. Those details were tried in the manual mode. In accept-edits, plan and auto a plain
+message also started its turn.
 
 Verdict: idle -- one message is one turn, in every mode but bypass.
 
@@ -31,7 +33,12 @@ Verdict: idle -- one message is one turn, in every mode but bypass.
 
 Claude does not hand the message to its model. It draws `Held message from another session` over the
 input, with `Deny` marked and `Deliver this message to Claude` under it. A second message waits
-behind the first. Both a bare message and one that named a mode of its own were held.
+behind the first. A bare message was held, and so was one that named the mode `prompting`. With
+`crossSessionInbound` set to `accept` in the settings, the same message started its turn at once.
+
+The maker's page adds three things that were not tried: a message is let through when its sender says
+that it bypasses permissions too, a held one is dropped after a time (`dialogExpiry`, five minutes),
+and a session in plan mode counts as bypassing where bypass can be switched on.
 
 Verdict: bypass -- the message is held for the owner's answer in the pane, unless the owner's
 setting `crossSessionInbound` is `accept`.
@@ -84,11 +91,12 @@ Verdict: token -- it belongs to the running program, not to the conversation. A 
 
 ## What says that Claude took it
 
-The socket answers nothing: the connection stayed open and silent in every case. The
+The socket answers nothing. The connection stayed open and silent when a message was taken, when it
+was held, and after `Deny` was chosen in the pane. The
 `UserPromptSubmit` hook fires when the message reaches the model, with the very text we sent. A held
 message fires `Notification` instead: "A message from another session needs your approval".
 
 Verdict: proof -- the hook says it, the socket does not.
 
 Not measured: a real model's reading of the marking; the answer `Deliver` on a held message; a
-message to a subagent; more than one message at once; macOS; any Claude version but 2.1.358.
+sender that says it bypasses permissions; a message to a subagent; more than one message at once; macOS; any Claude version but 2.1.358.

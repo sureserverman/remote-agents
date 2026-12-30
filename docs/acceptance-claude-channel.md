@@ -6,8 +6,8 @@ Claude Code 2.1.358 on Linux, in a throwaway home on a loopback stand-in model w
 a private tmux server. The channel was a throwaway MCP server in a scratch folder that declared
 `claude/channel` and `claude/channel/permission`. Nothing here is built: Claude is still typed into.
 
-**Only the launch was measured.** Claude did not open the channel without a real login, and the drill
-did not get one: the tool that runs our commands refused to link the owner's login into a private
+**Only the launch was measured.** Claude did not open the channel in this home. The maker's page asks
+for a real login, and the drill did not get one: the tool that runs our commands refused to link the owner's login into a private
 home. The other four cases below are what the maker's page says. They are not findings.
 
 ## The launch
@@ -27,24 +27,28 @@ The maker's page (<https://code.claude.com/docs/en/channels.md>) says who may us
 require Anthropic authentication through claude.ai or a Console API key, and are not available on
 Amazon Bedrock, Google Cloud's Agent Platform, or Microsoft Foundry." It also says "Channels are a
 research preview feature. The `--channels` flag syntax and protocol contract may change based on
-feedback." With a login, it says, a warning comes first at each start and has to be answered
-(`I am using this for local development`).
+feedback."
 
-Verdict: launch -- the flag alone is not enough. Without a real login the pane ignores it and says so.
+The reference (<https://code.claude.com/docs/en/channels-reference.md>) says that a warning comes
+before the session opens and has to be answered (`I am using this for local development`).
 
-## What the maker's page says about the rest
+Verdict: launch -- the flag alone is not enough. In a home with a dummy key and a stand-in model the
+pane ignores it and says so. The pane does not say why; the missing login is the likely reason.
 
-Verdict: idle -- not shown here. The page says an event arrives in the session; no turn was seen.
+## What the maker's reference says about the rest
 
-Verdict: reads as -- not shown here. The page says the model gets a `<channel source="…">` block with
+Verdict: idle -- not shown here. The reference says an event arrives in the session; no turn was seen.
+
+Verdict: reads as -- not shown here. The reference says the model gets a `<channel source="…">` block with
 the server's name, and the pane one line, `← <name>: …`.
 
-Verdict: busy -- not shown here. The page says events wait, and come together on the next turn.
+Verdict: busy -- not shown here. The reference says events wait, and come together on the next turn.
 
-Verdict: permission relay -- not shown here. The page says the server is sent
+Verdict: permission relay -- not shown here. The reference says the server is sent
 `notifications/claude/channel/permission_request` and answers with a `request_id` and `allow` or
 `deny`, that the question stays in the pane too, and that the first answer counts.
 
 Not measured: every case but the launch, on any login; what the pane shows once a channel is open; a
 resume; macOS; any Claude version but 2.1.358. To measure them, start a private pane with a real
-login and send one event: one short turn is enough.
+login. One event on an idle pane shows idle and reads-as. An event that asks for a command, a second
+event while its question is up, and an answer sent back through the channel show the other two.

@@ -35,7 +35,7 @@ still have to type, into a window nobody sees.
 
 ## A second client while a turn runs
 
-The first pane drew `Queued 1` and `#1` with the text. The running turn went on, and the prompt became
+Both windows drew `Queued 1` and `#1` with the text. The running turn went on, and the prompt became
 the next turn. A draft in the first pane's input stayed there.
 
 Verdict: busy -- the prompt is queued in both windows and runs after the turn.
@@ -46,7 +46,7 @@ Verdict: busy -- the prompt is queued in both windows and runs after the turn.
 |---|---|---|
 | Hooks of a second pane, on its own conversation | carry that pane's `REMOTE_AGENTS_SESSION_ID` | carry the **first** pane's |
 | A permission question | in its own pane | in every window on the session; one answer closes both |
-| Another window joins on `--permission-mode bypassPermissions` | not possible | the first pane, started on `default`, runs commands without asking |
+| Another window joins on `--permission-mode bypassPermissions` | it may not send: "Nothing was sent. This session is open in another Grok window", with an offer to take over or fork | the first pane, started on `default`, runs commands without asking |
 | Trust question for a new folder | asked | asked |
 
 The hooks run in the shared service, which has the environment of the window that started it. So this
@@ -64,7 +64,11 @@ the other's. Trust does not change.
 The leader, its service and its socket were still there 6 seconds later and gone at the next look, 15
 seconds after. The guide gives 10 seconds after the last window leaves.
 
-Verdict: after exit -- nothing stays for long; the shared service ends by itself within 15 seconds.
+The guide also has a setting, `shared_daemon_keep_alive`, off by default, that keeps a service with
+work in it for up to 12 hours.
+
+Verdict: after exit -- by default nothing stays for long; the shared service ends by itself within 15
+seconds.
 
 Not measured: a home signed in to Grok, where `shared_daemon` may act; the leader's own socket, whose
 protocol the maker does not describe; work left running when the last window closes; macOS; any Grok
