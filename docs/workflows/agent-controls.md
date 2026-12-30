@@ -155,7 +155,8 @@ still required before these become canonical.
   none (Pi).
   OpenCode declares neither and refuses before anything is typed.
 - **Steps:**
-  1. The text is pasted into the agent's input, whole.
+  1. The text is pasted into the agent's input, whole. That holds too where the agent takes a plain
+     message another way: Pi's extension and Codex's daemon would hand a command over as plain text.
   2. The screen is read. `Enter` is pressed only when the menu's marked entry is exactly the command
      that was typed, or when a command with arguments has closed the menu. Codex opens a second menu
      for some arguments; its marked value has to be the one typed.
@@ -169,7 +170,7 @@ still required before these become canonical.
   - A menu that cannot be read counts as one that disagrees.
   - A bare command with more lines under it is not run in Codex, which would drop those lines.
   - A message that starts with `!` is always refused.
-- **See also:** DEC-099, DEC-103, DEC-176.
+- **See also:** DEC-099, DEC-103, DEC-176, DEC-215, DEC-217.
 - **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
   private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
   `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
