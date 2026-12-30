@@ -708,7 +708,8 @@ And every message to a Pi session in each of these (DEC-217):
 - the extension is not installed, or the one in the pane is of another release. Run
   `remote-agents install-agent-hooks --provider pi`, then type `/reload` in Pi or start the session
   again;
-- the session was started before 0.109.0. `/reload` is not enough there: start it again;
+- the session was started before 0.109.0, or from a console that was still running an earlier
+  version. `/reload` is not enough there: start it again;
 - the extension did not take the message within five seconds. It is taken back first, so it cannot
   arrive twice.
 
@@ -755,8 +756,9 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   because nothing would deliver it. Claude, Codex, OpenCode, Grok, Pi and Antigravity all have one once
   their hooks are installed; without the install, nothing
   arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
-  a compaction or a shell command of yours, which end in no "finished" event: a message is queued
-  only while a turn of Pi's is running, and refused as busy otherwise.
+  a compaction, which ends in no "finished" event: a message is queued only while a turn of Pi's is
+  running, and refused as busy otherwise. A shell command you run in Pi with `!` refuses a typed
+  message the same way. One that goes through the extension starts its turn beside the command.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
