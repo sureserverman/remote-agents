@@ -16,6 +16,7 @@ from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
     connected_resumes,
     launch_permissions,
+    message_inboxes,
     profile_composers,
     profile_names,
     profile_pairing,
@@ -266,6 +267,7 @@ def _local_runtime(
         launch_permissions=launch_permissions(descriptors),
         connected_resumes=connected_resumes(descriptors),
         server_permissions=server_permissions(descriptors),
+        message_inboxes=message_inboxes(paths.activity_directory, descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
         composers=profile_composers(descriptors),

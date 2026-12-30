@@ -246,17 +246,26 @@ export default function (pi) {
 }
 """
 
-EXTENSION_VERSION = hashlib.sha256(_SOURCE.encode()).hexdigest()[:12]
+
+def _with_the_protocol(source: str) -> str:
+    return (
+        source.replace("@INBOX@", MESSAGE_INBOX_VARIABLE)
+        .replace("@BYTES@", str(MESSAGE_BYTES))
+        .replace("@AGE@", str(MESSAGE_SECONDS * 1000))
+    )
+
+
+def extension_version() -> str:
+    """A digest of all the text but the command, so no change can be taken for the same file."""
+    return hashlib.sha256(_with_the_protocol(_SOURCE).encode()).hexdigest()[:12]
+
+
+EXTENSION_VERSION = extension_version()
 """What the extension in a pane says it is. A pane that runs another one has its messages typed."""
 
 
 def extension_source(command: list[str], *, wait_milliseconds: int = _WAIT_MILLISECONDS) -> str:
     """The file's text, with the reporting command as the words it is started with."""
-    source = (
-        _SOURCE.replace("@WAIT@", str(wait_milliseconds))
-        .replace("@INBOX@", MESSAGE_INBOX_VARIABLE)
-        .replace("@VERSION@", EXTENSION_VERSION)
-        .replace("@BYTES@", str(MESSAGE_BYTES))
-        .replace("@AGE@", str(MESSAGE_SECONDS * 1000))
-    )
+    source = _with_the_protocol(_SOURCE).replace("@WAIT@", str(wait_milliseconds))
+    source = source.replace("@VERSION@", EXTENSION_VERSION)
     return EXTENSION_MARKER + source.replace("@COMMAND@", json.dumps(command))

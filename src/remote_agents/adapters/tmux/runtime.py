@@ -75,11 +75,13 @@ from remote_agents.domain.trust import TrustState
 from remote_agents.ports.agent_server import AgentServerAddress, AgentServers, ServerHold
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.hook_review import HookAnswer, HookReview
+from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, text_refusal
 from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
 from remote_agents.ports.server_permissions import ServerPermissions
+from remote_agents.ports.session_identity import MESSAGE_INBOX_VARIABLE
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -405,6 +407,7 @@ class TmuxTerminal:
         launch_permissions: Mapping[ProfileId, LaunchPermissions] | None = None,
         connected_resumes: Mapping[ProfileId, tuple[str, ...]] | None = None,
         server_permissions: Mapping[ProfileId, ServerPermissions] | None = None,
+        message_inboxes: Mapping[ProfileId, MessageInboxes] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
         # declarations, folded by the registry and handed down like `composers`. None reads the
@@ -460,6 +463,8 @@ class TmuxTerminal:
         self._connected_resumes = dict(connected_resumes or {})
         #: The same for an agent told on its server, before its pane opens.
         self._server_permissions = dict(server_permissions or {})
+        #: Where an agent that takes messages from files has its sessions' inboxes.
+        self._message_inboxes = dict(message_inboxes or {})
         #: Called with the session being started and whether to use the agent's
         #: remote-control argv, so the second argv is resolved where the first one is.
         self._profile_factories = profile_factories or {}
@@ -848,6 +853,11 @@ class TmuxTerminal:
             return TerminalObservation(
                 session_id, live=False, preserved=False, detail="invalid_intent"
             )
+        inboxes = self._message_inboxes.get(profile_id)
+        if inboxes is not None and (inbox := inboxes.make(session_id)) is not None:
+            # A pane without one has its messages typed.
+            named = profile.environment | {MESSAGE_INBOX_VARIABLE: str(inbox)}
+            profile = replace(profile, environment=named)
         document = {
             "session_id": str(session_id),
             "profile_id": str(profile_id),
@@ -1692,11 +1702,12 @@ class TmuxTerminal:
             pass
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
-        (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        self._forget_launch(session_id)
         return "" if ended else TURN_MAY_CONTINUE
 
     async def sweep_servers(self, live: Collection[SessionId] | None) -> None:
-        """Stop the owned servers no live session answers for, once per reconcile pass.
+        """Stop the owned servers no live session answers for, once per reconcile pass, and
+        remove the message inboxes of those sessions.
 
         `None` is a pass whose inventory failed: destructive work is skipped entirely, because
         "no sessions" and "could not read the sessions" must never look alike here.
@@ -1709,6 +1720,9 @@ class TmuxTerminal:
                 await servers.sweep(live)
             except Exception:
                 _LOG.exception("sweeping the agent servers failed")
+        if live is not None:
+            for inboxes in self._message_inboxes.values():
+                inboxes.sweep(live)
 
     async def _end_turn(self, session_id: SessionId) -> bool:
         """End the turn a server would keep running without this session. False: not confirmed.
@@ -1741,6 +1755,12 @@ class TmuxTerminal:
             except Exception:
                 _LOG.exception("could not stop the agent server for %s", session_id)
 
+    def _forget_launch(self, session_id: SessionId) -> None:
+        """Remove what the launch left on the disk for a pane that is gone."""
+        (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        for inboxes in self._message_inboxes.values():
+            inboxes.remove(session_id)
+
     async def force_stop(self, session_id: SessionId) -> TerminalObservation:
         """Recheck present trusted ownership immediately before exact target removal."""
         inventory = await self._gateway.inventory()
@@ -1755,7 +1775,7 @@ class TmuxTerminal:
         await self._gateway.destroy(session_id)
         self._session_profiles.pop(session_id, None)
         await self._stop_server(session_id)
-        (self._gateway.intent_directory / f"{session_id}.json").unlink(missing_ok=True)
+        self._forget_launch(session_id)
         return TerminalObservation(
             session_id, live=False, preserved=False, detail="" if ended else TURN_MAY_CONTINUE
         )

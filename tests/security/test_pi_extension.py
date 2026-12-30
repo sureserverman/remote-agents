@@ -7,6 +7,7 @@ leave, and on what its code names at all, for a payload nobody has captured yet.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -16,6 +17,10 @@ from pi_extension import SECRET, run_extension, saved
 
 from remote_agents.adapters.agents.pi.extension import extension_source
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.pi.message_route import PiMessageRoute
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.message_inbox import MessageInboxes
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
 pytestmark = pytest.mark.requires_node
 
@@ -191,3 +196,26 @@ def test_the_command_is_run_as_words_and_through_no_shell() -> None:
     assert json.loads(line) == hostile
     assert "shell" not in CODE
     assert re.findall(r'from "(.+?)"', CODE) == ["node:child_process", "node:fs"]
+
+
+async def test_the_real_extension_takes_a_message_and_no_word_of_it_stays(
+    tmp_path: Path,
+) -> None:
+    inboxes = MessageInboxes(tmp_path / "activity" / "pi-inbox")
+    session = SessionId.new()
+    folder = inboxes.make(session)
+    assert folder is not None
+    route = PiMessageRoute(inboxes)
+    steps = [saved("session_start_startup"), {"wait": 2500}]
+    pi = asyncio.create_task(asyncio.to_thread(run_extension, tmp_path, steps, inbox=folder))
+    while not (await route.ready(session)).is_ready:
+        assert not pi.done()
+        await asyncio.sleep(0.02)
+
+    delivery = await route.send(session, SECRET, token="a" * 32)
+
+    assert delivery == PromptDelivery(PromptOutcome.SENT)
+    kept = [path for path in inboxes.directory.rglob("*") if path.is_file()]
+    assert [path.name for path in kept] == ["ready"]
+    assert SECRET not in kept[0].read_text(encoding="utf-8")
+    assert (await pi).sent == [[SECRET]]

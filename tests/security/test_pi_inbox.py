@@ -12,13 +12,11 @@ import stat
 from pathlib import Path
 
 import pytest
-from pi_extension import run_extension, saved
 
 from remote_agents.adapters.agents.pi.message_route import PiMessageRoute
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.message_route import RouteUnusable
-from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
 WORDS = "SENTINEL words of the owner's"
 
@@ -30,29 +28,6 @@ def inboxes(tmp_path: Path) -> MessageInboxes:
 
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.lstat().st_mode)
-
-
-@pytest.mark.requires_node
-async def test_the_real_extension_takes_a_message_and_no_word_of_it_stays(
-    tmp_path: Path, inboxes: MessageInboxes
-) -> None:
-    session = SessionId.new()
-    folder = inboxes.make(session)
-    assert folder is not None
-    route = PiMessageRoute(inboxes)
-    steps = [saved("session_start_startup"), {"wait": 2500}]
-    pi = asyncio.create_task(asyncio.to_thread(run_extension, tmp_path, steps, inbox=folder))
-    while not (await route.ready(session)).is_ready:
-        assert not pi.done()
-        await asyncio.sleep(0.02)
-
-    delivery = await route.send(session, WORDS, token="a" * 32)
-
-    assert delivery == PromptDelivery(PromptOutcome.SENT)
-    kept = [path for path in inboxes.directory.rglob("*") if path.is_file()]
-    assert [path.name for path in kept] == ["ready"]
-    assert WORDS not in kept[0].read_text(encoding="utf-8")
-    assert (await pi).sent == [[WORDS]]
 
 
 async def test_a_message_and_its_folders_are_the_owner_s_alone(inboxes: MessageInboxes) -> None:

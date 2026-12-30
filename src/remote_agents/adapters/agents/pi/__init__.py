@@ -8,6 +8,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.pi.context import footer_context
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.pi.key_store import PiKeyStore
+from remote_agents.adapters.agents.pi.message_route import INBOX_DIRECTORY, PiMessageRoute
 from remote_agents.adapters.agents.pi.screens import (
     PI_COMPOSER,
     PI_INTERRUPT,
@@ -18,6 +19,7 @@ from remote_agents.adapters.agents.pi.sessions import PiSessionCatalogue
 from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay
+from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -73,4 +75,8 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
         limits_layout=None,
         screen_check=PI_SCREEN_CHECK,
         key_store=PiKeyStore(user_home),
+        message_route=lambda context: PiMessageRoute(
+            MessageInboxes(context.activity_directory / INBOX_DIRECTORY)
+        ),
+        message_inbox=INBOX_DIRECTORY,
     )

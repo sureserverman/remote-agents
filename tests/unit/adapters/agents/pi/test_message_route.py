@@ -12,14 +12,19 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from remote_agents.adapters.agents.pi.extension import EXTENSION_VERSION, MESSAGE_BYTES
-from remote_agents.adapters.agents.pi.message_route import PiMessageRoute
-from remote_agents.domain.models import SessionId
+from remote_agents.adapters.agents.pi.message_route import INBOX_DIRECTORY, PiMessageRoute
+from remote_agents.adapters.agents.registry import message_inboxes
+from remote_agents.adapters.tmux.runtime import LaunchProfile, TmuxTerminal
+from remote_agents.domain.conversations import ProviderConversationId
+from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.message_route import RouteUnusable
+from remote_agents.ports.session_identity import MESSAGE_INBOX_VARIABLE
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
 
 TOKEN = "0123456789abcdef0123456789abcdef"
@@ -215,3 +220,96 @@ def test_the_inboxes_of_ended_sessions_go_and_a_new_one_stays(rig: Rig) -> None:
 
 def test_there_is_nothing_to_sweep_before_the_first_launch(tmp_path: Path) -> None:
     MessageInboxes(tmp_path / "none").sweep(set())
+
+
+PI, CLAUDE, PROJECT = ProfileId("pi"), ProfileId("claude"), ProjectId("project")
+
+
+class _Gateway:
+    """Takes a launch no further than its intent, which says what the pane would be started with."""
+
+    def __init__(self, directory: Path) -> None:
+        self.intent_directory = directory / "intents"
+        self.started: list[tuple[dict[str, str], bool]] = []
+
+    async def launch(self, session_id: SessionId, *_: object) -> None:
+        intent = self.intent_directory / f"{session_id}.json"
+        environment = json.loads(intent.read_text(encoding="utf-8"))["environment"]
+        inbox = environment.get(MESSAGE_INBOX_VARIABLE)
+        self.started.append((environment, inbox is not None and Path(inbox).is_dir()))
+        raise RuntimeError("far enough")
+
+    async def destroy(self, _session_id: SessionId) -> None:
+        pass
+
+    async def inventory(self):
+        return SimpleNamespace(managed=())
+
+
+class _Host:
+    def __init__(self, root: Path) -> None:
+        self.activity = root / "activity"
+        self.inboxes = self.activity / INBOX_DIRECTORY
+        self.gateway = _Gateway(root)
+        profile = LaunchProfile("/bin/true", ("/bin/true",), {"KEPT": "yes"}, None)
+        self.terminal = TmuxTerminal(
+            self.gateway,
+            {PROJECT: root},
+            {},
+            startup_timeout=1,
+            profile_factories={PI: lambda *_: profile, CLAUDE: lambda *_: profile},
+            resume_profile_factories={PI: lambda *_: profile},
+            message_inboxes=message_inboxes(self.activity),
+        )
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["launch", "resume"])
+async def test_the_inbox_is_there_and_named_before_the_pane_starts(
+    tmp_path: Path, resumed: bool
+) -> None:
+    host, session = _Host(tmp_path), SessionId.new()
+
+    if resumed:
+        source = ProviderConversationId("01a2c63f")
+        await host.terminal.resume(session, PROJECT, PI, source)
+    else:
+        await host.terminal.launch(session, PROJECT, PI)
+
+    ((environment, was_there),) = host.gateway.started
+    named = {"KEPT": "yes", MESSAGE_INBOX_VARIABLE: str(host.inboxes / str(session))}
+    assert environment == named and was_there
+
+
+async def test_an_agent_that_declares_no_inbox_is_given_none(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+
+    await host.terminal.launch(SessionId.new(), PROJECT, CLAUDE)
+
+    assert host.gateway.started == [({"KEPT": "yes"}, False)]
+    assert not host.activity.exists()
+
+
+async def test_an_inbox_that_cannot_be_made_does_not_stop_the_launch(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+    host.activity.mkdir()
+    host.inboxes.symlink_to(tmp_path)
+
+    await host.terminal.launch(SessionId.new(), PROJECT, PI)
+
+    assert host.gateway.started == [({"KEPT": "yes"}, False)]
+
+
+async def test_a_stop_removes_the_inbox_and_so_does_the_pass_after_a_crash(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+    stopped, crashed, running = (SessionId.new() for _ in range(3))
+    for session in (stopped, crashed, running):
+        await host.terminal.launch(session, PROJECT, PI)
+        os.utime(host.inboxes / str(session), (0, 0))
+
+    await host.terminal.cleanup(stopped)
+    assert not (host.inboxes / str(stopped)).exists()
+
+    await host.terminal.sweep_servers(None)
+    assert len(list(host.inboxes.iterdir())) == 2, "an unreadable list is not an empty one"
+    await host.terminal.sweep_servers({running})
+    assert [each.name for each in host.inboxes.iterdir()] == [str(running)]

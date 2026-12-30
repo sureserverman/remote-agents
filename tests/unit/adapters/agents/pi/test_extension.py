@@ -13,6 +13,7 @@ from pi_extension import Run, run_extension, saved
 from process_state import reaped
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES
+from remote_agents.adapters.agents.pi import extension
 from remote_agents.adapters.agents.pi.extension import (
     EXTENSION_MARKER,
     EXTENSION_VERSION,
@@ -391,7 +392,17 @@ def test_without_an_inbox_it_still_reports(tmp_path: Path) -> None:
     assert [report["hook_event_name"] for report in ran.reports] == ["agent_start", "agent_settled"]
 
 
-def test_its_version_changes_with_its_text_and_not_with_its_command() -> None:
+def test_its_version_is_the_same_for_every_command() -> None:
     line = f'const VERSION = "{EXTENSION_VERSION}";'
 
     assert line in extension_source(["python"]) and line in extension_source(["another"])
+
+
+@pytest.mark.parametrize("name", ["MESSAGE_BYTES", "MESSAGE_SECONDS", "_SOURCE"])
+def test_its_version_changes_with_all_that_the_two_sides_agree_on(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    changed = getattr(extension, name) * 2
+    monkeypatch.setattr(extension, name, changed)
+
+    assert extension.extension_version() != EXTENSION_VERSION
