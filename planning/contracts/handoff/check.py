@@ -4,10 +4,10 @@
     check.py               every event and version has a valid body, every rejected body
                            differs from a valid one in the one field it names, every rule
                            has a rejected body, no failure code is listed twice
-    check.py --consumers   the writer's test and the reader's test each ran the whole set,
-                           as it stands now
+    check.py --consumers   the writer's test and the reader's test each passed over the whole
+                           set, with the fixtures and that side's code as they stand now
 
-The tests of both sides import this file for `load`, `fill` and `record`. It is not shipped.
+The tests of both sides import this file for `load`, `fill`, `forget` and `record`. It is not shipped.
 README.md says what each folder holds. Stdlib only.
 """
 import argparse
@@ -19,7 +19,17 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SIDES = ("writer", "reader")
+REPO = HERE.parents[2]
+_SKILL = "planning/core/skills/executing-plans"
+#: Each side's code and its test. A record of a run holds only while these stay as they were.
+SIDES = {
+    "writer": [f"{_SKILL}/scripts/{n}.py" for n in
+               ("handoff-envelope", "handoff_v2", "handoff_finished", "handoff_destination")]
+    + [f"{_SKILL}/tests/test-handoff-fixtures.py"],
+    "reader": ["src/remote_agents/adapters/workflow/handoff_envelopes.py",
+               "src/remote_agents/ports/handoff_envelopes.py",
+               "src/remote_agents/ports/session_identity.py",
+               "tests/contract/test_handoff_fixtures.py"]}
 VALID = {f"{event}-{version}" for event in ("ready", "accepted", "failed") for version in (1, 2)}
 VALID.add("finished-2")
 REQUESTS = {"request-1", "request-2"}
@@ -31,7 +41,8 @@ RULES = PROTOCOL_RULES | {
     "plan-relative", "plan-null", "plan-control", "plan-bidi", "failure-code",
     "source-root", "source-plan-relative", "source-plan-canonical", "destination-keys",
     "destination-plan", "locator", "branch-empty", "branch-bidi", "master-plan-relative",
-    "selection", "predecessor-ready", "predecessor-outcome", "ready-sha256",
+    "destination-extra-key", "destination-root-relative", "selection", "selection-boundary",
+    "selection-number", "predecessor-ready", "predecessor-outcome", "predecessor-id", "ready-sha256",
     "finished-version", "finished-outcome", "finished-request-id", "finished-before-request",
     "requested-at", "request-id"}
 REJECTED_KEYS = {"rule", "reason", "base", "field", "refused_by"}
@@ -89,10 +100,28 @@ def file_name(name, handoff_id=None):
     return pattern.replace("{ID}", handoff_id or load(name).get("handoff_id", ""))
 
 
+def sources(side):
+    """The SHA256 of each file of `side`, None for one that is gone."""
+    found = {n: REPO / n for n in SIDES[side]}
+    return {n: hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+            for n, p in found.items()}
+
+
+def _record_path(side):
+    return HERE / f".consumed-{side}.json"
+
+
+def forget(side):
+    """Drop the last run's record: call it before the test runs, so a failure leaves none."""
+    _record_path(side).unlink(missing_ok=True)
+
+
 def record(side, ran):
-    """Say that `side`'s test ran these fixtures, as {name: SHA256}, for --consumers."""
-    path = HERE / f".consumed-{side}.json"
-    path.write_text(json.dumps(ran, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    """Say that `side`'s test passed over these fixtures, a list of names, for --consumers."""
+    whole = fixtures()
+    body = {"fixtures": {n: whole[n] for n in ran}, "sources": sources(side)}
+    _record_path(side).write_text(json.dumps(body, indent=1, sort_keys=True) + "\n",
+                                  encoding="utf-8")
 
 
 def _without(body, field):
@@ -184,11 +213,14 @@ def consumer_problems():
     """What a side's test did not run, or ran before the fixture changed."""
     found, whole = [], fixtures()
     for side in SIDES:
-        path = HERE / f".consumed-{side}.json"
+        path = _record_path(side)
         if not path.is_file():
-            found.append(f"the {side}'s test has not run: {path.name} is missing")
+            found.append(f"the {side}'s test has not passed: {path.name} is missing")
             continue
-        ran = json.loads(path.read_text(encoding="utf-8"))
+        last = json.loads(path.read_text(encoding="utf-8"))
+        ran = last["fixtures"]
+        found += [f"{n} changed after the {side}'s test ran" for n, digest in
+                  sources(side).items() if last["sources"].get(n) != digest]
         for name in sorted(set(whole) | set(ran)):
             if name not in ran:
                 found.append(f"the {side}'s test did not run {name}")

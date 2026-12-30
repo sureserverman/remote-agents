@@ -287,7 +287,7 @@ _TAMPERS = {
     "protocol": {"protocol": "planning-handoff-v2"},
     "retired-protocol": _shared("protocol-id"),
     "extra-key": _shared("extra-key"),
-    "session-id": _shared("session-id"),
+    "session-id": {"managed_session_id": "../escape"},
     "traversal-id": _shared("handoff-id-pattern"),
 }
 

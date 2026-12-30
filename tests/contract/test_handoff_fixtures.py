@@ -94,10 +94,10 @@ def _typed(body: dict) -> HandoffEnvelope | HandoffRequest:
 def test_the_reader_takes_every_valid_fixture_and_refuses_every_rejected_one(
     tmp_path: Path,
 ) -> None:
+    FIXTURES.forget("reader")
     assert FIXTURES.problems() == []
     root = tmp_path.resolve()
     plan = root / "work-plan.md"
-    whole = FIXTURES.fixtures()
     ran, wrong = [], []
 
     for name in FIXTURES.names("valid") + FIXTURES.names("requests"):
@@ -119,7 +119,7 @@ def test_the_reader_takes_every_valid_fixture_and_refuses_every_rejected_one(
     ran.append("names.json")
 
     assert wrong == []
-    FIXTURES.record("reader", {name: whole[name] for name in ran})
+    FIXTURES.record("reader", ran)
 
 
 def _spelled() -> dict:

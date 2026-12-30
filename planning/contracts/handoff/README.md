@@ -12,7 +12,7 @@ says what each field means.
 |---|---|
 | `valid/<event>-<version>.json` | one good body per event and version |
 | `requests/request-<version>.json` | the request a supervisor writes, per version |
-| `rejected/<base>-<rule>.json` | one bad body per rule |
+| `rejected/<base>-<rule>.json` | bad bodies, one fault each; `check.py` lists the rules |
 | `failure-codes.json` | every code a `failed` envelope may carry |
 | `names.json` | the folder, the file names, the size limit and the `.gitignore` |
 | `check.py` | checks the set against itself |
@@ -21,14 +21,16 @@ A rejected fixture differs from its `base` in the one `field` it names. The base
 that field is what gets the body refused. A body that cannot be written as JSON is in `raw`.
 
 `refused_by` says which side refuses it. The reader refuses them all. The writer reads back
-only what a writer left, and is less strict: at version 1 it checks the protocol,
-the version, the ids and the size, and no more. A test fails when its side starts or stops
+only what a writer left, and is less strict: at version 1 it checks the protocol, the version,
+the ids, the size and, for a `ready`, the event. A test fails when its side starts or stops
 refusing a body, so a change of either is an edit here.
 
 `{ROOT}` and `{PLAN}` stand for real paths each test fills in. `{READY_SHA256}` is the digest
 of the filled `valid/ready-2.json`. All ids and times are made up.
 
-Run the two tests, then check that they ran everything:
+Links, special files and planted folders are not bodies: each side's own tests hold those.
+
+Run the two tests, then check that both passed over everything as it stands now:
 
 ```
 python3 planning/core/skills/executing-plans/tests/test-handoff-fixtures.py

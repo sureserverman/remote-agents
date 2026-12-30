@@ -10,8 +10,8 @@ particular supervisor.
 Protocol id `planning-handoff`, version `1`.
 
 The examples of this page are files, in `planning/contracts/handoff/` of the plugin's source
-repository: a valid body for every event and version, a rejected body for every rule, the
-failure codes and the file names. The writer's tests and the remote-agents reader's tests both
+repository: a valid body for every event and version, rejected bodies with the reason each is
+refused, the failure codes and the file names. The writer's tests and the remote-agents reader's tests both
 run them. A change to the envelope starts there. The folder is not part of an installed plugin.
 
 ## The channel

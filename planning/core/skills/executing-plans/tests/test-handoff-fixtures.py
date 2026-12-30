@@ -201,6 +201,14 @@ class Fixtures(unittest.TestCase):
     def test_the_failure_codes_are_the_listed_ones(self):
         codes = set(WIRE.FAILURE_CODES) | set(handoff_v2.ERRORS)
         self.assertEqual(sorted(codes), FIXTURES.load("failure-codes.json"))
+        # A version-2 outcome is read back by its own list of codes, so each is tried there too.
+        scratch = Scratch(self)
+        name = "valid/failed-2.json"
+        body = FIXTURES.fill(FIXTURES.load(name), scratch.root, scratch.plan)
+        for code in FIXTURES.load("failure-codes.json"):
+            with self.subTest(code=code):
+                raw = FIXTURES.canonical(dict(body, failure_code=code))
+                self.assertTrue(self.reads(scratch, name, raw))
         RAN.add("failure-codes.json")
 
     def test_the_names_and_the_limit_are_the_listed_ones(self):
@@ -214,7 +222,8 @@ class Fixtures(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    FIXTURES.forget("writer")
     passed = unittest.main(exit=False).result.wasSuccessful()
     if passed:
-        FIXTURES.record("writer", {n: h for n, h in FIXTURES.fixtures().items() if n in RAN})
+        FIXTURES.record("writer", sorted(RAN))
     sys.exit(0 if passed else 1)
