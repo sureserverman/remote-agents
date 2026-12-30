@@ -1,0 +1,23 @@
+{
+  "rule": "finished-request-id",
+  "reason": "the request id is not the handoff id",
+  "base": "valid/finished-2.json",
+  "field": "request_id",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_FINISHED",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:05:00Z",
+    "plan": "{PLAN}",
+    "source_root": "{ROOT}",
+    "request_id": "h-fedcba9876543210fedc",
+    "requested_at": "2026-01-01T00:00:00Z",
+    "outcome": "completed"
+  }
+}

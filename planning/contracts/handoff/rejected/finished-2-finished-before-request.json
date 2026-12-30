@@ -1,0 +1,22 @@
+{
+  "rule": "finished-before-request",
+  "reason": "the answer is older than the request",
+  "base": "valid/finished-2.json",
+  "field": "requested_at",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_FINISHED",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:05:00Z",
+    "plan": "{PLAN}",
+    "source_root": "{ROOT}",
+    "request_id": "h-0123456789abcdef0123",
+    "requested_at": "2026-01-02T00:00:00Z",
+    "outcome": "completed"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "rule": "handoff-id-pattern",
+  "reason": "the id is not h- and 20 hex digits",
+  "base": "valid/ready-1.json",
+  "field": "handoff_id",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-../../x",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

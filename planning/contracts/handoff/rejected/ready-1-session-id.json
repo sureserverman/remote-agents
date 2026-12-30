@@ -1,0 +1,19 @@
+{
+  "rule": "session-id",
+  "reason": "the session id holds a slash",
+  "base": "valid/ready-1.json",
+  "field": "managed_session_id",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "a/b",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "rule": "missing-key",
+  "reason": "the timestamp is missing",
+  "base": "valid/ready-1.json",
+  "field": "timestamp",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "plan": "{PLAN}"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "rule": "destination-plan",
+  "reason": "the destination names another plan than the envelope",
+  "base": "valid/ready-2.json",
+  "field": "destination.plan",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}",
+    "source_root": "{ROOT}",
+    "source_plan": "{PLAN}",
+    "predecessor_session_id": "session-one",
+    "destination": {
+      "root": "{ROOT}",
+      "branch": "feature",
+      "plan": "{ROOT}/another-plan.md",
+      "locator": "Task 1.1",
+      "master_plan": null
+    },
+    "selection": {
+      "boundary": false,
+      "subplan": null,
+      "current_subplan": null
+    }
+  }
+}

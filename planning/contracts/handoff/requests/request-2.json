@@ -1,0 +1,7 @@
+{
+  "protocol": "planning-handoff",
+  "version": 2,
+  "managed_session_id": "session-one",
+  "requested_at": "2026-01-01T00:00:00Z",
+  "request_id": "h-0123456789abcdef0123"
+}

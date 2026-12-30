@@ -1,0 +1,11 @@
+{
+  "rule": "not-json",
+  "reason": "the file is not JSON",
+  "base": "valid/ready-1.json",
+  "field": null,
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "raw": "this is not json {"
+}
