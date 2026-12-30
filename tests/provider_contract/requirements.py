@@ -86,6 +86,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "launch: --model and --effort, measured 2026-12-28",
         ),
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "compact": (UNSUPPORTED, "only by its own `/compact`"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -126,6 +127,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "after launch: thread/settings/update, measured 2026-12-28",
         ),
         "message_route": (SUPPORTED, "a turn started on its daemon, measured 2026-12-30"),
+        "compact": (SUPPORTED, "`thread/compact/start` on its daemon, measured 2026-12-30"),
     },
     "opencode": {
         "runtime": (
@@ -184,6 +186,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "after launch: session model route, measured 2026-12-28",
         ),
         "message_route": (SUPPORTED, "a prompt posted to its server, measured 2026-12-29"),
+        "compact": (SUPPORTED, "`POST …/compact` on its server, measured 2026-12-30"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -242,6 +245,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "launch: --model and --reasoning-effort, measured 2026-12-28",
         ),
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "compact": (UNSUPPORTED, "only by its own `/compact`"),
     },
     "pi": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -282,6 +286,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "launch: --model and --thinking, measured 2026-12-28",
         ),
         "message_route": (SUPPORTED, "through its extension, 1.12.0, measured 2026-12-30"),
+        "compact": (UNSUPPORTED, "its extension delivers messages only"),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
@@ -322,5 +327,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "launch: --model and --effort beside --settings, measured 2026-12-28",
         ),
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "compact": (UNSUPPORTED, "only by its own `/compact`"),
     },
 }

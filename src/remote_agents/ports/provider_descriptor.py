@@ -55,6 +55,7 @@ from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
+from remote_agents.ports.session_compact import SessionCompact
 from remote_agents.ports.thread_permissions import ThreadPermissions
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
@@ -282,9 +283,9 @@ class ComposerScreen:
     sending nothing, and a space after the name closes it (Antigravity). The relay types that
     space."""
     busy_outside_a_turn: bool = False
-    """The screen also reads busy, or shows a dialog, over work that ends in no "finished" event: a
-    shell command of the owner's, a compaction (Pi). A message is then queued only while a turn is
-    on record, since nothing else would send it."""
+    """The agent also reads busy, or shows a dialog, over work that ends in no "finished" event: a
+    shell command of the owner's, a compaction (Pi, Codex). A message is then queued only while a
+    turn is on record, since nothing else would send it."""
     draft_line: str = r"^\s*"
     """What is stripped from each draft line before the lines are compared: its margin
     (OpenCode draws its composer inside a `┃` box), and any hint the agent draws on the composer
@@ -1076,6 +1077,11 @@ class ProviderDescriptor:
     message_route: Callable[[MessageRouteContext], MessageRoute] | None = None
     """Builds this agent's own way in for a message, or None for an agent whose messages are typed
     into its pane. Asked by the one chooser, `application.message_delivery`, and by no sender."""
+
+    compact: Callable[[MessageRouteContext], SessionCompact] | None = None
+    """Builds what asks this agent to compact a session's conversation from outside its pane, or
+    None for one that is compacted only by its own `/compact`. Both surfaces offer the action by
+    this."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

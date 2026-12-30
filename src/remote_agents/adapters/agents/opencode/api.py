@@ -366,6 +366,17 @@ class OpenCodeApi:
         held = payload.get("text", text) if isinstance(payload, Mapping) else text
         return (item.get("id"), item.get("sessionID"), held) == (identity, conversation, text)
 
+    async def compact(self, conversation: str) -> bool | None:
+        """Ask for a summary in place of the conversation so far (measured on 2.6.7: 200 with a
+        `compaction` item, before anything is summarised). False when the server refused, None
+        when no answer proves either."""
+        status, document = await self._request("POST", f"/api/session/{conversation}/compact", {})
+        item = document.get("data") if isinstance(document, Mapping) else None
+        if status == 200 and isinstance(item, Mapping):
+            taken = (item.get("type"), item.get("sessionID")) == ("compaction", conversation)
+            return True if taken else None
+        return False if 400 <= status < 500 and status != 408 else None
+
     async def inbox(self, conversation: str) -> list[dict[str, Any]] | None:
         """The session's inbox, or None when the server could not answer.
 

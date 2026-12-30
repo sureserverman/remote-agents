@@ -195,6 +195,10 @@ class ThreadsDaemon(FakeDaemon):
     def steered(self) -> list[dict]:
         return [m["params"] for m in self.received if m.get("method") == "turn/steer"]
 
+    @property
+    def compacted(self) -> list[dict]:
+        return [m["params"] for m in self.received if m.get("method") == "thread/compact/start"]
+
     def _steer(self, message):
         params = message["params"]
         self.before_a_steer()
@@ -220,6 +224,12 @@ class ThreadsDaemon(FakeDaemon):
             return ({"id": message["id"], "error": {"code": -32600, "message": text}},)
         if method == "turn/steer":
             return self._steer(message)
+        if method == "thread/compact/start":
+            if self.how == "lost":
+                return ("close",)
+            if isinstance(self.how, dict):
+                return ({"id": message["id"], "error": self.how},)
+            return ({"id": message["id"], "result": {} if self.how == "taken" else None},)
         if method == "thread/turns/list":
             result = {"data": [self.turn], "nextCursor": None}
         elif method == "thread/loaded/list":

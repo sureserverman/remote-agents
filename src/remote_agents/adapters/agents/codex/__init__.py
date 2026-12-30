@@ -7,6 +7,7 @@ from pathlib import Path
 
 from remote_agents.adapters.agents.codex.account_limits import CodexAccountLimitsReader
 from remote_agents.adapters.agents.codex.ask_answer import CodexAskAnswers
+from remote_agents.adapters.agents.codex.compact import CodexCompact
 from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
@@ -122,6 +123,11 @@ def descriptor() -> ProviderDescriptor:
             context.present_conversation,
             context.pane_title,
         ),
+        compact=lambda context: CodexCompact(
+            CodexThreadPermissions(timeout=4.0),
+            context.present_conversation,
+            context.pane_title,
+        ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(
@@ -161,6 +167,9 @@ def descriptor() -> ProviderDescriptor:
         # rate-limit and hook prompts are from the binary's strings (not raised on screen) and are
         # matched loosely: a false DIALOG holds a message, a missed one types into a prompt.
         composer=ComposerScreen(
+            # A `/compact` and a `!` command are turns to its daemon and fire no hook of ours
+            # (`docs/acceptance-compact.md`).
+            busy_outside_a_turn=True,
             # 0.158.0 draws a hint line under the model line while the composer is empty
             # (`← for agents · ? for shortcuts`, `idle_0158.txt`). Without it here the model line
             # read as a draft, every idle pane as COMPOSING, and every stop was refused.

@@ -81,7 +81,7 @@ class CodexMessageRoute:
             return RouteState.unavailable("not_offered")
         try:
             async with self._daemon.connected(thread) as line:
-                closed, _busy = await self._look(line, session_id, thread)
+                closed, _busy = await look(line, session_id, thread, self._pane_title)
         except ThreadPermissionsError:
             closed = "no_daemon"
         return RouteState.ready() if closed is None else RouteState.unavailable(closed)
@@ -102,7 +102,7 @@ class CodexMessageRoute:
         delivery: PromptDelivery | None = None
         try:
             async with self._daemon.connected(thread) as line:
-                unseen, busy = await self._look(line, session_id, thread)
+                unseen, busy = await look(line, session_id, thread, self._pane_title)
                 message, turn = _message(thread, text, token), None
                 if unseen is None and method == _STEER:
                     turn, busy = await _to_steer(line, thread, busy)
@@ -152,28 +152,30 @@ class CodexMessageRoute:
             raise RouteUnusable("no_conversation")
         return thread
 
-    async def _look(
-        self, line: DaemonLine, session_id: SessionId, thread: str
-    ) -> tuple[str | None, PromptReason | None]:
-        """Why a turn started now would not be the pane's own, and what keeps one from starting.
 
-        The title and then the thread come last, right before the turn: the owner may be at the
-        pane."""
-        others = await _others(line, thread)
-        title = await self._pane_title(session_id)
-        own = await _read(line, thread)
-        if own is None:
-            return "not_loaded", None
-        # Apart from the service's loop: it looks at each folder, and one may be on a drive that
-        # does not answer.
-        other = await asyncio.to_thread(_not_only, title, own, others)
-        if other is not None:
-            return other, None
-        if own["status"]["type"] != "active":
-            return None, None
-        # A sub-agent's question is drawn in this pane, and only the title may say so.
-        asking = own["status"].get("activeFlags") or ACTION_REQUIRED_TITLE.match(title)
-        return None, PromptReason.DIALOG if asking else PromptReason.BUSY
+async def look(
+    line: DaemonLine, session_id: SessionId, thread: str, pane_title: PaneRead
+) -> tuple[str | None, PromptReason | None]:
+    """Why work started on `thread` now would not be the pane's own, and what keeps any from
+    starting.
+
+    The title and then the thread come last, right before the call: the owner may be at the
+    pane."""
+    others = await _others(line, thread)
+    title = await pane_title(session_id)
+    own = await _read(line, thread)
+    if own is None:
+        return "not_loaded", None
+    # Apart from the service's loop: it looks at each folder, and one may be on a drive that
+    # does not answer.
+    other = await asyncio.to_thread(_not_only, title, own, others)
+    if other is not None:
+        return other, None
+    if own["status"]["type"] != "active":
+        return None, None
+    # A sub-agent's question is drawn in this pane, and only the title may say so.
+    asking = own["status"].get("activeFlags") or ACTION_REQUIRED_TITLE.match(title)
+    return None, PromptReason.DIALOG if asking else PromptReason.BUSY
 
 
 async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:

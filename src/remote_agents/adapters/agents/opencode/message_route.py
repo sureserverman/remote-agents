@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Literal
 
 from remote_agents.adapters.agents.opencode.api import SEARCH_LIMIT, OpenCodeApi
@@ -50,7 +50,7 @@ not the default one. A side panel may stand to its right, after a gap."""
 _LIMIT = re.compile(r"[ \t]{2}(?:Limit reached|<?\$[\d.,]+ left)[ \t]*$")
 """What the pane adds to that line for a model with a usage limit, after a gap of two."""
 _COVERED = "input_covered"
-_CHECK_BOUND = 6.0
+CHECK_BOUND = 6.0
 """Seconds everything before the post may take, well inside the chooser's bound on a send. Past
 it, nothing was sent, and that must be said while it is still known."""
 
@@ -67,7 +67,7 @@ class OpenCodeMessageRoute:
         pane_title: PaneRead,
         pane_screen: PaneRead,
         *,
-        check_bound: float = _CHECK_BOUND,
+        check_bound: float = CHECK_BOUND,
     ) -> None:
         self._control = control
         """None for a generation that runs no server."""
@@ -142,18 +142,12 @@ class OpenCodeMessageRoute:
             return "no_conversation"
         if status != 200:
             return "no_answer"
-        title = held.get("title")
-        if not isinstance(title, str):
-            return "another_conversation"
         choice = await _held_choice(api, held)
-        found = await api.titled(title[:_CUT_AT_LEAST])
         # The pane last, after every question to the server: the owner may move it meanwhile.
-        shown = await self._pane_title(session_id)
+        left = await not_shown(api, conversation, held, lambda: self._pane_title(session_id))
+        if left is not None:
+            return left
         drawn = _drawn_choice(await self._pane_screen(session_id))
-        if not _shows(shown, title):
-            return "another_conversation"
-        if not _only_match(found, conversation, shown):
-            return "ambiguous_title"
         if drawn is None:
             return _COVERED
         return None if drawn == choice else "another_choice"
@@ -163,6 +157,24 @@ def message_route(context: MessageRouteContext) -> OpenCodeMessageRoute:
     servers = context.servers.get("opencode")
     control = None if servers is None else OpenCodeControl(servers, context.activity_directory)
     return OpenCodeMessageRoute(control, context.pane_title, context.pane_screen)
+
+
+async def not_shown(
+    api: OpenCodeApi,
+    conversation: str,
+    held: Mapping[str, Any],
+    pane_title: Callable[[], Awaitable[str]],
+) -> str | None:
+    """Why the pane may show another conversation than this one, which the server holds as `held`,
+    or None. The pane is read last."""
+    title = held.get("title")
+    if not isinstance(title, str):
+        return "another_conversation"
+    found = await api.titled(title[:_CUT_AT_LEAST])
+    shown = await pane_title()
+    if not _shows(shown, title):
+        return "another_conversation"
+    return None if _only_match(found, conversation, shown) else "ambiguous_title"
 
 
 async def _held_choice(api: OpenCodeApi, held: Mapping[str, Any]) -> str | None:
