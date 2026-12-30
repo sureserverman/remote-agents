@@ -6,11 +6,14 @@ The daemon here answers as the real one was measured to
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import AsyncIterator
 
 import pytest
 from codex_daemon import NOT_OFFERED, THREAD, ThreadsDaemon, _client
 
+from remote_agents.adapters.agents.codex import message_route
 from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute, takes_messages
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.message_route import RouteState, RouteUnusable
@@ -239,6 +242,21 @@ async def test_another_long_name_is_not_this_one(daemon, pane) -> None:
     daemon.thread(name=LONG)
     pane.title = "other other other other other other other oth... | project"
     await _is_pasted(daemon, pane, "another_conversation")
+
+
+async def test_a_drive_that_does_not_answer_holds_nothing_but_the_route(
+    daemon, pane, monkeypatch
+) -> None:
+    """The folder of any loaded conversation is looked at, and the service shares this loop."""
+    released = threading.Event()
+    monkeypatch.setattr(message_route.os.path, "lexists", lambda _path: released.wait(5))
+    try:
+        started = time.monotonic()
+        state = await _route(daemon, pane, timeout=0.3).ready(SESSION)
+        assert time.monotonic() - started < 2
+    finally:
+        released.set()
+    assert state == RouteState.unavailable("no_daemon")
 
 
 # --- a turn is running ------------------------------------------------------------------------

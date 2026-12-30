@@ -14,8 +14,9 @@ reply in every case.
 ## An idle pane
 
 The model got the text once, line breaks kept, and the pane drew the prompt and the answer as its
-own. A `$skill` mention brought the same skill text to the model posted and pasted. Text that begins
-with `/` reached the model as words: no command ran.
+own. A `$skill` mention brought the same skill text to the model posted and pasted, and so did a
+plugin's, in the line a rollover sends (`$planning:executing-plans --adopt-handoff h-…`). Text that
+begins with `/` reached the model as words: no command ran.
 
 Verdict: pane follows -- the pane draws the message and its answer.
 
@@ -33,6 +34,11 @@ Verdict: first turn -- a thread with no turn takes a message.
 | Full access, the same way | `never`, `danger-full-access` | ran, not asked |
 
 Verdict: preset -- the turn runs under the preset the service set, first turn included.
+
+**After the daemon restarts**, the pane joins the new one by itself in about 2 seconds, and Ask me
+has lost its sandbox: a posted turn and a typed one both recorded `on-request` with the configured
+`read-only`. Full access was kept, both ways. So a paste is no safer there than the route, and it is
+the permission pass that gives the preset again.
 
 What the owner picks in the pane reaches the daemon at once, before anything is typed there. After
 Shift+Tab a posted message ran in Plan mode, and after `/permissions` it ran under the new choice. A
@@ -117,5 +123,5 @@ match shows that the proof is out of date. A message may be posted only to the p
 the title is that thread's, and while no other conversation would read the same.
 
 Not measured: a real provider's turn, since the stand-in showed every case. A pane with
-`tui.terminal_title` changed (it would not match, so its messages stay pasted). A skill of a plugin,
-named `$plugin:skill`. `/fork`, and `/new` into a separate worktree. Any other Codex version.
+`tui.terminal_title` changed (it would not match, so its messages stay pasted). `/fork`, and `/new`
+into a separate worktree. Any other Codex version.

@@ -23,6 +23,7 @@ would replace the owner's choice for every later turn too (DEC-139).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from collections.abc import Mapping
@@ -132,10 +133,11 @@ class CodexMessageRoute:
         own = await _read(line, thread)
         if own is None:
             return "not_loaded", None
-        if not _shows(title, own):
-            return "another_conversation", None
-        if others is None or any(_may_be(title, other) for other in others):
-            return "ambiguous_title", None
+        # Apart from the service's loop: it looks at each folder, and one may be on a drive that
+        # does not answer.
+        other = await asyncio.to_thread(_not_only, title, own, others)
+        if other is not None:
+            return other, None
         if own["status"]["type"] != "active":
             return None, None
         return None, PromptReason.DIALOG if own["status"].get("activeFlags") else PromptReason.BUSY
@@ -207,6 +209,17 @@ async def _read(line: DaemonLine, thread: str) -> Mapping[str, Any] | None:
     if status.get("type") == "notLoaded":
         return None
     return about
+
+
+def _not_only(
+    title: str, own: Mapping[str, Any], others: list[Mapping[str, Any]] | None
+) -> str | None:
+    """Why a pane titled `title` may show something else than `own`, or None when it cannot."""
+    if not _shows(title, own):
+        return "another_conversation"
+    if others is None or any(_may_be(title, other) for other in others):
+        return "ambiguous_title"
+    return None
 
 
 def _shows(title: str, thread: Mapping[str, Any]) -> bool:
