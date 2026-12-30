@@ -80,21 +80,6 @@ def test_the_figure_the_extension_left_is_read_with_when_it_was_written(
     assert usage.observed_at == datetime.fromtimestamp(path.stat().st_mtime, UTC)
 
 
-def test_a_figure_older_than_the_running_turn_is_not_read(
-    activity: Path, session_id: SessionId
-) -> None:
-    path = _leave(activity, session_id)
-    markers = FileTurnMarkers(activity)
-    markers.start(str(session_id), "conversation")
-    began = markers.started_at(str(session_id)).timestamp()
-
-    os.utime(path, (began - 1, began - 1))
-    assert _filed(activity, session_id) == AgentUsage()
-
-    os.utime(path, (began + 1, began + 1))
-    assert _filed(activity, session_id).context == REPORTED, "a step of this turn wrote it"
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -150,7 +135,7 @@ def test_a_file_of_another_user_is_not_believed(
     assert _filed(activity, session_id) == AgentUsage()
 
 
-def test_neither_a_link_nor_a_pipe_in_its_place_is_read(
+def test_no_link_pipe_or_folder_in_its_place_is_read(
     activity: Path, session_id: SessionId, tmp_path: Path
 ) -> None:
     path = _leave(activity, session_id)
@@ -161,6 +146,10 @@ def test_neither_a_link_nor_a_pipe_in_its_place_is_read(
 
     path.unlink()
     os.mkfifo(path, 0o600)
+    assert _filed(activity, session_id) == AgentUsage()
+
+    path.unlink()
+    path.mkdir(mode=0o600)
     assert _filed(activity, session_id) == AgentUsage()
 
 
@@ -227,6 +216,19 @@ async def test_what_pi_reports_is_shown_though_the_footer_says_nothing(
 
     assert await surfaces.context() == REPORTED
     assert surfaces.looks == 0, "the pane is captured only for a figure that nobody reported"
+
+
+async def test_the_figure_stays_through_the_first_step_of_a_turn(
+    activity: Path, session_id: SessionId
+) -> None:
+    """Nothing new is written before the step ends, and Pi still states the last count itself."""
+    surfaces = _Surfaces(activity, session_id)
+    surfaces.footer = None
+    path = _leave(activity, session_id)
+    os.utime(path, (1, 1))
+    FileTurnMarkers(activity).start(str(session_id), "conversation")
+
+    assert await surfaces.context() == REPORTED
 
 
 async def test_a_pane_with_an_earlier_extension_shows_its_footers_figure(
