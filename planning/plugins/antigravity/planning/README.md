@@ -9,7 +9,7 @@ plugin.
 ## Install
 
 ```bash
-agy plugin install <clone>/plugins/antigravity/planning
+agy plugin install <clone>/planning/plugins/antigravity/planning
 ```
 
 Antigravity copies the folder into `~/.gemini/config/plugins/planning`; its manifest's
@@ -24,12 +24,12 @@ The plugin is enabled by default; `agy plugin disable planning` turns it off and
 line if you installed it, `python3 <planning-plugin>/scripts/statusline-install.py --remove`,
 then run `agy plugin uninstall planning`. Uninstalling alone leaves a `statusLine` setting
 that points at a deleted script; the clone's copy,
-`python3 <clone>/plugins/antigravity/planning/scripts/statusline-install.py --remove`,
+`python3 <clone>/planning/plugins/antigravity/planning/scripts/statusline-install.py --remove`,
 still removes it.
 
 ## Quick start: shortest tested path
 
-1. Install: `agy plugin install <clone>/plugins/antigravity/planning`.
+1. Install: `agy plugin install <clone>/planning/plugins/antigravity/planning`.
 2. Check the loaded plugin and version: `agy plugin list --json`.
 3. Ask for a plan with `/planning-projects`, then run it with
    `/executing-plans <plan file>`.
@@ -134,7 +134,7 @@ as pending review/trust by Antigravity; approve it only for the package you inst
 
 ## Setup, trust, model and limits
 
-- **Install/remove the plugin:** `agy plugin install <clone>/plugins/antigravity/planning`;
+- **Install/remove the plugin:** `agy plugin install <clone>/planning/plugins/antigravity/planning`;
   remove with `statusline-install.py --remove`, then `agy plugin uninstall planning`. Lists with `agy plugin list --json`.
 - **Trust and hooks:** the plugin ships three hooks (`plan-continue`, `run-card`,
   `session-bind`). Antigravity may report them as pending review; approve only the

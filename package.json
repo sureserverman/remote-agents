@@ -2,7 +2,7 @@
   "name": "staged-planning",
   "version": "7.0.0",
   "private": true,
-  "description": "What `pi install git:github.com/sureserverman/staged-planning` loads: the built Pi package in planning/packages/pi.",
+  "description": "What `pi install git:github.com/sureserverman/remote-agents` loads: the built Pi package in planning/packages/pi.",
   "license": "MIT",
   "keywords": ["pi-package"],
   "pi": {

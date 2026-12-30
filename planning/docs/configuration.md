@@ -63,12 +63,12 @@ core scripts from one built package:
 
 | Host | Fresh setup | Trust or permission step | Disable or remove |
 |---|---|---|---|
-| Claude Code | `claude plugin marketplace add sureserverman/staged-planning`, then `claude plugin install planning@staged-planning` | None beyond the plugin manager's install | Through Claude Code's plugin manager |
-| Codex | `codex plugin marketplace add sureserverman/staged-planning`, then `codex plugin add planning@staged-planning` | Trust each hook in `/hooks`; trust again after an update that changes a hook | Through Codex's plugin manager |
-| Grok | `grok plugin marketplace add sureserverman/staged-planning`, then `grok plugin install planning@staged-planning --trust` | `/hooks-trust` in each project, or start with `--trust`; project folders already need trust for hooks | `grok plugin uninstall planning` |
-| OpenCode | `opencode plugin add 'github:sureserverman/staged-planning#v<version>::path:packages/opencode'` | Allow an external records home with `permission.external_directory` in `opencode.json` | `opencode plugin remove` with the same specifier |
-| Antigravity | `agy plugin install <clone>/plugins/antigravity/planning` | Approve pending hook review only for the installed `planning` package | `agy plugin disable planning`, `agy plugin enable planning`; to remove, `scripts/statusline-install.py --remove` if you installed the status line, then `agy plugin uninstall planning` |
-| Pi | `pi install git:github.com/sureserverman/staged-planning@v<version>` (6.1.0 or later); for one project add `--local --approve` | Global installs need no project trust; project-local packages and resources load only after `--approve` or the host trust prompt | `pi remove git:github.com/sureserverman/staged-planning`, or remove the entry from `.pi/settings.json` for project scope |
+| Claude Code | `claude plugin marketplace add sureserverman/remote-agents`, then `claude plugin install planning@staged-planning` | None beyond the plugin manager's install | Through Claude Code's plugin manager |
+| Codex | `codex plugin marketplace add sureserverman/remote-agents`, then `codex plugin add planning@staged-planning` | Trust each hook in `/hooks`; trust again after an update that changes a hook | Through Codex's plugin manager |
+| Grok | `grok plugin marketplace add sureserverman/remote-agents`, then `grok plugin install planning@remote-agents --trust` | `/hooks-trust` in each project, or start with `--trust`; project folders already need trust for hooks | `grok plugin uninstall planning` |
+| OpenCode | `opencode plugin add 'github:sureserverman/remote-agents#v<version>::path:planning/packages/opencode'` | Allow an external records home with `permission.external_directory` in `opencode.json` | `opencode plugin remove` with the same specifier |
+| Antigravity | `agy plugin install <clone>/planning/plugins/antigravity/planning` | Approve pending hook review only for the installed `planning` package | `agy plugin disable planning`, `agy plugin enable planning`; to remove, `scripts/statusline-install.py --remove` if you installed the status line, then `agy plugin uninstall planning` |
+| Pi | `pi install git:github.com/sureserverman/remote-agents@v<version>` (7.0.0 or later); for one project add `--local --approve` | Global installs need no project trust; project-local packages and resources load only after `--approve` or the host trust prompt | `pi remove git:github.com/sureserverman/remote-agents`, or remove the entry from `.pi/settings.json` for project scope |
 
 **Upgrading and pinning.** On Pi, repeat the install command with the newer tag; Pi stays on
 the tag it was given. On OpenCode, remove the old specifier, then add the newer one.

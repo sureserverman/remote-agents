@@ -27,7 +27,7 @@ test("name, licence, module type, and the two parts a version 2 plugin exports",
 test("npm can show who made it and where its source is", () => {
   assert.ok(manifest.author);
   assert.match(manifest.repository?.url ?? "", /^git\+https:\/\/github\.com\/.+\.git$/);
-  assert.equal(manifest.repository.directory, "packages/opencode");
+  assert.equal(manifest.repository.directory, "planning/packages/opencode");
 });
 
 test("no shipped source returns a version 1 hook", () => {

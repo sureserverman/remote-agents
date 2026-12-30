@@ -6,8 +6,8 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sureserverman/staged-planning.git",
-    "directory": "packages/opencode"
+    "url": "git+https://github.com/sureserverman/remote-agents.git",
+    "directory": "planning/packages/opencode"
   },
   "type": "module",
   "exports": {

@@ -10,14 +10,14 @@ bare name (`/executing-plans`), or as `/planning:<skill>` when another skill has
 
 Add the marketplace and install the plugin:
 ```bash
-grok plugin marketplace add sureserverman/staged-planning
-grok plugin install planning@staged-planning --trust
+grok plugin marketplace add sureserverman/remote-agents
+grok plugin install planning@remote-agents --trust
 ```
 
 From a clone, install the build folder itself. Grok names a local install after its
 folder, so install it from a folder called `planning`:
 ```bash
-grok plugin install <clone>/plugins/grok/planning --trust
+grok plugin install <clone>/planning/plugins/grok/planning --trust
 ```
 
 That install is a copy. After a `git pull`, run `grok plugin uninstall planning` and install

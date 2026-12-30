@@ -22,7 +22,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 SWITCH = SCRIPTS / "switch-install-address.sh"
 TOP = SCRIPTS.parents[1]
 OLD_COMMIT = "b1065ac2d3df1508f7b4d53ea937f72d1ee13632"  # staged-planning v6.2.0
-OLD, NEW = "sureserverman/staged-planning", "sureserverman/remote-agents"
+OLD, NEW = (f"sureserverman/{repo}" for repo in ("staged-planning", "remote-agents"))
 spec = importlib.util.spec_from_file_location("published", SCRIPTS / "published-install-check.py")
 pub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pub)

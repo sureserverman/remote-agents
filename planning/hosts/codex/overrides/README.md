@@ -10,7 +10,7 @@ backlog and decisions. This is the Codex build of the plugin; the skills are inv
 
 Add the marketplace and install the plugin:
 ```bash
-codex plugin marketplace add sureserverman/staged-planning
+codex plugin marketplace add sureserverman/remote-agents
 codex plugin add planning@staged-planning
 ```
 

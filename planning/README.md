@@ -20,7 +20,7 @@ them somewhere else is opt-in, through a records resolver: see
 ### Claude Code
 
 ```bash
-claude plugin marketplace add sureserverman/staged-planning
+claude plugin marketplace add sureserverman/remote-agents
 claude plugin install planning@staged-planning
 ```
 
@@ -34,7 +34,7 @@ third-party marketplace: take a new release with `claude plugin update planning@
 ### Codex
 
 ```bash
-codex plugin marketplace add sureserverman/staged-planning
+codex plugin marketplace add sureserverman/remote-agents
 codex plugin add planning@staged-planning
 ```
 
@@ -45,8 +45,8 @@ gives the command that copies them into your Codex home.
 ### Grok
 
 ```bash
-grok plugin marketplace add sureserverman/staged-planning
-grok plugin install planning@staged-planning --trust
+grok plugin marketplace add sureserverman/remote-agents
+grok plugin install planning@remote-agents --trust
 ```
 
 Grok holds a plugin's hooks back in a project folder you have not trusted: run
@@ -58,7 +58,7 @@ bare names (`/executing-plans`, `/backlog`). Agents run on the session's model.
 ### OpenCode
 
 ```bash
-opencode plugin add 'github:sureserverman/staged-planning#v7.0.0::path:packages/opencode'
+opencode plugin add 'github:sureserverman/remote-agents#v7.0.0::path:planning/packages/opencode'
 ```
 
 OpenCode keeps its own copy of that release and adds one entry to the `plugins` array of
@@ -76,7 +76,7 @@ and still exits 0, until `opencode.json` allows that folder:
 ### Antigravity
 
 ```bash
-agy plugin install <clone>/plugins/antigravity/planning
+agy plugin install <clone>/planning/plugins/antigravity/planning
 ```
 
 Tested on agy 1.6.4. Check what loaded with `agy plugin list --json`. The plugin is
@@ -91,20 +91,20 @@ and coexistence details.
 ### Pi
 
 ```bash
-pi install git:github.com/sureserverman/staged-planning@v7.0.0
+pi install git:github.com/sureserverman/remote-agents@v7.0.0
 ```
 
 Pi keeps its own clone at that release and stays on it. To upgrade, run the command again
 with the newer tag; `pi list` shows what is installed, and
-`pi remove git:github.com/sureserverman/staged-planning` removes it. Tested on Pi 1.11.0;
+`pi remove git:github.com/sureserverman/remote-agents` removes it. Tested on Pi 1.11.0;
 later releases are unverified. For one project, add `--local --approve`; project-local
 packages load only after trust. Skills are invoked as `/skill:<name>`, and `/planning-diagnose` reports the
 loaded version and helper reachability.
 
 ### Moving from the old address
 
-Before 7.0.0 the plugin had a repo of its own, `sureserverman/staged-planning`. From a clone
-of this repo, `bash planning/scripts/switch-install-address.sh` shows what each host has;
+Before 7.0.0 the plugin had a repo of its own, `staged-planning`. From a clone of this repo,
+`bash planning/scripts/switch-install-address.sh` shows what each host has;
 `--to new` adds the commands that move it, and `--to new --apply` runs them. `--to old`
 goes back.
 

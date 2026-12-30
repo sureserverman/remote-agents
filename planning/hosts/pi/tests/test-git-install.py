@@ -2,13 +2,15 @@
 """Installing the Pi package from Git, as the README tells a user to:
     python3 hosts/pi/tests/test-git-install.py
 
-`pi install git:github.com/sureserverman/staged-planning@vX.Y.Z` clones the whole repo, and
+`pi install git:github.com/sureserverman/remote-agents@vX.Y.Z` clones the whole repo, and
 Pi reads the package.json at its top. So that file must name the built package's resources
 and carry VERSION. With `pi` installed, the command itself runs in a throwaway HOME whose Git
 sends the GitHub address to a scratch copy of this tree: no network, sign-in or model.
 """
+import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,7 +20,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 REPO = next(d for d in Path(__file__).resolve().parents if (d / "build" / "build.py").is_file())
 TOP = REPO.parent  # the git root: Pi reads the package.json there
-URL = "github.com/sureserverman/staged-planning"
+URL = "github.com/sureserverman/remote-agents"
 FAILS = []
 SHIPPED = ("package.json", f"{REPO.name}/packages", f"{REPO.name}/CHANGELOG.md")
 
@@ -36,11 +38,28 @@ def manifest():
     want = {k: [f"./{REPO.name}/packages/pi/" + p.removeprefix("./") for p in v] for k, v in built["pi"].items()}
     check("the top package.json names every resource of the built package", top.get("pi") == want, top.get("pi"))
     check("the top package.json carries VERSION", top.get("version") == version, top.get("version"))
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
-    check("the README's Pi and OpenCode install commands name VERSION",
-          f"pi install git:{URL}@v{version}\n" in readme
-          and f"staged-planning#v{version}::path:packages/opencode'\n" in readme)
+    guides(version)
     check("the top package.json cannot be published to npm", top.get("private") is True)
+
+
+def guides(version):
+    """Each guide prints the commands published-install-check.py runs, letter for letter."""
+    spec = importlib.util.spec_from_file_location("published", REPO / "scripts/published-install-check.py")
+    published = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(published)
+    config = (REPO / "docs/configuration.md").read_text(encoding="utf-8")
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    for host in published.HOSTS:
+        lines = [shlex.join(c).replace("CLONE", "<clone>") for c in published.commands(host, clone="CLONE")]
+        loose = [ln.replace(f"v{version}", "v<version>") for ln in lines]
+        shipped = (REPO / "hosts" / host / "overrides/README.md" if host != "claude"
+                   else REPO / "core/README.md").read_text(encoding="utf-8")
+        own = [ln.removeprefix("claude ") if host == "claude" else ln for ln in loose]
+        for name, text, want in (("README.md", readme, [ln + "\n" for ln in lines]),
+                                 ("docs/configuration.md", config, [f"`{ln}`" for ln in loose]),
+                                 ("its own README", shipped, [ln + "\n" for ln in own])):
+            lost = [ln for ln in want if ln not in text]
+            check(f"{host}: {name} has the install commands that work", not lost, lost)
 
 
 def live(root):

@@ -17,7 +17,7 @@ An eleven-skill pipeline (v7.0.0) that turns a vague idea into executed work —
 
 Add the marketplace:
 ```bash
-/plugin marketplace add sureserverman/staged-planning
+/plugin marketplace add sureserverman/remote-agents
 ```
 
 Install the plugin:

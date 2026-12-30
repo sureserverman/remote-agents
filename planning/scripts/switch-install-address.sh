@@ -1,7 +1,7 @@
 #!/bin/bash
 # Move an installed planning plugin between its old and its new GitHub address.
 #
-# The plugin used to have a repo of its own, sureserverman/staged-planning. Since 7.0.0 it is
+# The plugin used to have a repo of its own, staged-planning. Since 7.0.0 it is
 # the planning/ folder of sureserverman/remote-agents. A host keeps the address it installed
 # from, so each one has to be told. This runs each host's own commands to do that; it edits
 # no host's file.

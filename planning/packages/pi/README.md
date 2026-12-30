@@ -10,10 +10,12 @@ a backlog, decisions and a maturity checklist. This is the Pi build of the plugi
 Pi 1.11.0 is the tested version; later releases are unverified. Install a release from Git:
 
 ```bash
-pi install git:github.com/sureserverman/staged-planning@v<version>
+pi install git:github.com/sureserverman/remote-agents@v<version>
 ```
 
-`<version>` is any release from 6.1.0 on; this README belongs to the one its first line names.
+`<version>` is any release from 7.0.0 on; this README belongs to the one its first line names.
+Pi installs an older tag too, without an error, and loads no planning skill: if
+`/planning-diagnose` is missing after an install, the tag is too old.
 Pi keeps its own clone at that tag, so nothing you do in another checkout changes it.
 
 Check what loaded with:
@@ -25,11 +27,11 @@ pi list
 Personal packages are written to `~/.pi/agent/settings.json`. To install into one
 project's `.pi/settings.json`, add `--local` and trust the project when Pi asks (or pass
 `--approve`). Remove the package with
-`pi remove git:github.com/sureserverman/staged-planning`.
+`pi remove git:github.com/sureserverman/remote-agents`.
 
 ## Quick start: shortest tested path
 
-1. Install: `pi install git:github.com/sureserverman/staged-planning@v<version>` (add
+1. Install: `pi install git:github.com/sureserverman/remote-agents@v<version>` (add
    `--local --approve` for one project).
 2. Check what loaded: `pi list`; `/planning-diagnose` reports the version and helper
    reachability.
@@ -37,13 +39,13 @@ project's `.pi/settings.json`, add `--local` and trust the project when Pi asks 
    `executing-plans` skill.
 4. Watch progress in the widget above the editor; click `[ Plan ]` on it, or open
    `/plan-view`, to keep the whole plan beside the editor, or `/plan-view --text` for plain text.
-5. Remove: `pi remove git:github.com/sureserverman/staged-planning`, or remove the entry from `.pi/settings.json`
+5. Remove: `pi remove git:github.com/sureserverman/remote-agents`, or remove the entry from `.pi/settings.json`
    for project scope.
 
 To upgrade, run the install command again with the newer tag: it replaces the old one.
 `pi update` never moves a tag. `/planning-diagnose` reports the version actually loaded. To
 try a checkout you are working on, load it for one session with
-`pi -e <clone>/packages/pi`; installing that folder instead makes every session run
+`pi -e <clone>/planning/packages/pi`; installing that folder instead makes every session run
 whatever it holds at the time. Pin the tested host CLI version, Pi 1.11.0, when
 reproducing a result; later releases are unverified. Disabling continuation is the
 default (opt in with `$PI_PLAN_CONTINUE=1`); removing a project package leaves global
@@ -154,9 +156,9 @@ instead of loading a partial toolset.
 
 ## Setup, trust, model selection and limits
 
-- **Install / Remove:** `pi install git:github.com/sureserverman/staged-planning@v<version>`
+- **Install / Remove:** `pi install git:github.com/sureserverman/remote-agents@v<version>`
   installs the package in the host-managed agent settings;
-  `pi remove git:github.com/sureserverman/staged-planning` removes it. Check with
+  `pi remove git:github.com/sureserverman/remote-agents` removes it. Check with
   `pi list`. For a disposable project, put the package in `.pi/settings.json` and run
   with `--approve` instead of changing global settings; remove that entry to uninstall
   the project scope. Qualification leaves unrelated settings and the owner profile
