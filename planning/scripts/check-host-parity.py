@@ -23,8 +23,8 @@ claims together, without a model or a network call:
   * both hosts/antigravity and hosts/pi qualify --check-built results when their CLI is
     installed (a missing CLI is reported as NOT CHECKED with the recheck command, never
     as a pass or a crash; ordinary CI needs no host binary);
-  * the standard runner discovers scripts/check-*.py, and the existing Linux CI job
-    runs the committed parity check while preserving its job limits.
+  * the standard runner discovers scripts/check-*.py, and the job named `planning` in the
+    workflow at the git root runs the committed parity check within its job limits.
 
 Read-only. Exit 0 when every check holds, 1 when a check or input fails, 2 on a usage
 error.
@@ -52,7 +52,9 @@ EXPECTED_FEATURES = 13
 EXPECTED_SKILLS = 11
 EXPECTED_JOBS_TIMEOUT = 35
 HOST_RUNTIMES = {"antigravity": ("agy", "1.6.4"), "pi": ("pi", "1.11.0")}
+# GitHub runs only the workflows at the git root, which may be above the plugin's folder.
 CI_FILE = Path(".github/workflows/ci.yml")
+CI_JOB = "planning"
 RUNNER_FILE = Path("scripts/run-tests.sh")
 
 LOSS_RE = re.compile(r"\b(lost|missing|no |not |unavailable|without|none|blocked|absent)\b",
@@ -465,9 +467,14 @@ def check_qualify(root, outputs, problems):
 
 
 def check_ci_wiring(root, problems):
-    ci = root / CI_FILE
+    top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True)
+    if top.returncode != 0:
+        problems.append(f"{CI_FILE}: {root} is not in a git checkout, so no workflow is found")
+        return
+    ci = Path(top.stdout.strip()) / CI_FILE
     if not ci.is_file():
-        problems.append(f"{CI_FILE}: missing CI workflow")
+        problems.append(f"{CI_FILE}: missing CI workflow at the git root")
         return
     try:
         doc = load_yaml_module().safe_load(ci.read_text(encoding="utf-8"))
@@ -475,27 +482,24 @@ def check_ci_wiring(root, problems):
         problems.append(f"{CI_FILE}: not valid YAML: {e}")
         return
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
-    if not isinstance(jobs, dict) or not jobs:
-        problems.append(f"{CI_FILE}: has no jobs")
+    if not isinstance(jobs, dict) or CI_JOB not in jobs:
+        problems.append(f"{CI_FILE}: has no job named {CI_JOB!r}")
         return
-    if len(jobs) != 1:
-        problems.append(
-            f"{CI_FILE}: expected the one existing Linux job, found {sorted(jobs)}")
-    job = jobs.get("test") if "test" in jobs else next(iter(jobs.values()))
+    job = jobs[CI_JOB]
     if not isinstance(job, dict):
         problems.append(f"{CI_FILE}: job is not a mapping")
         return
     if job.get("runs-on") != "ubuntu-latest":
         problems.append(
-            f"{CI_FILE}: job runs-on {job.get('runs-on')!r}, expected existing ubuntu-latest")
+            f"{CI_FILE}: job runs-on {job.get('runs-on')!r}, expected ubuntu-latest")
     timeout = job.get("timeout-minutes")
     if not isinstance(timeout, (int, float)) or timeout > EXPECTED_JOBS_TIMEOUT:
         problems.append(
-            f"{CI_FILE}: job timeout-minutes {timeout!r} exceeds the existing "
+            f"{CI_FILE}: job timeout-minutes {timeout!r} exceeds the "
             f"{EXPECTED_JOBS_TIMEOUT} minute limit")
     strategy = job.get("strategy")
     if isinstance(strategy, dict) and strategy.get("matrix"):
-        problems.append(f"{CI_FILE}: adds a matrix axis to the existing job")
+        problems.append(f"{CI_FILE}: adds a matrix axis to the job")
     runs = []
     steps = job.get("steps")
     if isinstance(steps, list):

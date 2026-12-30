@@ -36,6 +36,8 @@ SCRIPT = REPO / "scripts" / "check-host-parity.py"
 IGNORE = shutil.ignore_patterns(".git", ".claude", "evidence", "proof",
                                 "__pycache__", "node_modules")
 FAILS = []
+FOLDER = "planning"
+CI_FILE = Path(".github/workflows/ci.yml")
 BASE = None
 WORK = None
 
@@ -56,8 +58,13 @@ def git(repo, *args):
 def make_base():
     global BASE, WORK
     WORK = tempfile.TemporaryDirectory(prefix="host-parity-test-")
+    # The repo's own layout: the plugin in a folder, the workflow at the git root above it.
     BASE = Path(WORK.name) / "base"
-    shutil.copytree(REPO, BASE, ignore=IGNORE, symlinks=True)
+    shutil.copytree(REPO, BASE / FOLDER, ignore=IGNORE, symlinks=True)
+    top = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--show-toplevel"],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    (BASE / CI_FILE).parent.mkdir(parents=True)
+    shutil.copy(Path(top) / CI_FILE, BASE / CI_FILE)
     git(BASE, "init", "-q", "--template=")
     git(BASE, "config", "core.hooksPath", "/dev/null")
     git(BASE, "add", "-A")
@@ -66,9 +73,9 @@ def make_base():
 
 def fixture_case():
     d = tempfile.TemporaryDirectory(prefix="host-parity-case-")
-    root = Path(d.name) / "repo"
-    shutil.copytree(BASE, root, symlinks=True)
-    return d, root
+    repo = Path(d.name) / "repo"
+    shutil.copytree(BASE, repo, symlinks=True)
+    return d, repo / FOLDER
 
 
 def minimal_path():
@@ -200,16 +207,41 @@ def missing_evidence():
         check("a new cell with no evidence note fails", True)
 
 
-def unwired_ci_command():
+def edited_ci(old, new):
+    """A mutator that edits the `planning` job of the workflow at the git root."""
     def mutate(root):
-        ci = root / ".github" / "workflows" / "ci.yml"
-        text = ci.read_text(encoding="utf-8")
-        line = "run: python3 scripts/check-host-parity.py --committed"
-        assert line in text, text
-        ci.write_text(text.replace(line, "run: python3 -c 'pass'"), encoding="utf-8")
-    mutate_and_expect(mutate, "ci.yml", "check-host-parity.py --committed")
-    if SCRIPT.is_file():
-        check("a CI file with no --committed parity command fails", True)
+        ci = root.parent / CI_FILE
+        head, job = ci.read_text(encoding="utf-8").split("\n  planning:\n", 1)
+        assert old in job, job
+        ci.write_text(head + "\n  planning:\n" + job.replace(old, new, 1), encoding="utf-8")
+    return mutate
+
+
+def unwired_ci_command():
+    mutate_and_expect(
+        edited_ci("run: python3 planning/scripts/check-host-parity.py --committed",
+                  "run: python3 -c 'pass'"),
+        "ci.yml", "check-host-parity.py --committed")
+    check("a CI job with no --committed parity command fails", True)
+
+
+def reshaped_ci_job():
+    for old, new, needle in (
+            ("runs-on: ubuntu-latest", "runs-on: macos-latest", "expected ubuntu-latest"),
+            ("timeout-minutes: 35", "timeout-minutes: 90", "timeout-minutes 90"),
+            ("timeout-minutes: 35", "strategy: {matrix: {os: [a, b]}}\n    timeout-minutes: 35",
+             "matrix axis")):
+        mutate_and_expect(edited_ci(old, new), "ci.yml", needle)
+    check("a CI job on another runner, longer, or with a matrix fails", True)
+
+
+def missing_ci_job():
+    def mutate(root):
+        ci = root.parent / CI_FILE
+        ci.write_text(ci.read_text(encoding="utf-8").replace("\n  planning:\n", "\n  other:\n"),
+                      encoding="utf-8")
+    mutate_and_expect(mutate, "no job named 'planning'")
+    check("a workflow without the planning job fails", True)
 
 
 def main():
@@ -225,7 +257,9 @@ def main():
                 (changed_matrix, "changed matrix"),
                 (vacuous_probe, "vacuous probe"),
                 (missing_evidence, "missing evidence"),
-                (unwired_ci_command, "unwired CI command")):
+                (unwired_ci_command, "unwired CI command"),
+                (reshaped_ci_job, "reshaped CI job"),
+                (missing_ci_job, "missing CI job")):
             if not SCRIPT.is_file():
                 check(label, False, "parity script missing")
                 continue
