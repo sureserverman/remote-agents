@@ -142,3 +142,50 @@ def _client(
 ) -> tuple[CodexThreadPermissions, FakeRunner]:
     runner = FakeRunner(_version(socket_path))
     return CodexThreadPermissions(runner=runner, timeout=timeout), runner
+
+
+class ThreadsDaemon(FakeDaemon):
+    """A daemon with threads on it, answering what a message to one of them asks: which are
+    loaded, what each is, and `turn/start`. As measured on 0.180.0
+    (`docs/acceptance-codex-message-route.md`)."""
+
+    def __init__(self) -> None:
+        super().__init__(self._answered)
+        self.threads: dict[str, dict] = {}
+        self.how: object = "taken"
+        """What `turn/start` gets: `taken`, `other` (a reply that names no turn), `lost` (the
+        connection ends), or a JSON-RPC error."""
+
+    def thread(self, identity: str = THREAD, **fields) -> None:
+        self.threads[identity] = {
+            "id": identity,
+            "name": "Fix the tabs",
+            "cwd": "/dev/project",
+            "ephemeral": False,
+            "parentThreadId": None,
+            "status": {"type": "idle"},
+        } | fields
+
+    @property
+    def started(self) -> list[dict]:
+        return [m["params"] for m in self.received if m.get("method") == "turn/start"]
+
+    def _answered(self, message):
+        method, params = message.get("method"), message.get("params", {})
+        if method == "thread/loaded/list":
+            result = {"data": list(self.threads), "nextCursor": None}
+        elif method in ("thread/read", "turn/start") and params["threadId"] not in self.threads:
+            text = f"thread not found: {params['threadId']}"
+            return ({"id": message["id"], "error": {"code": -32600, "message": text}},)
+        elif method == "thread/read":
+            result = {"thread": self.threads[params["threadId"]]}
+        elif method == "turn/start":
+            if self.how == "lost":
+                return ("close",)
+            if isinstance(self.how, dict):
+                return ({"id": message["id"], "error": self.how},)
+            taken = {"turn": {"id": "01a2c473-9ca4-72f1-9c21-71c4da8d2aa2", "items": []}}
+            result = taken if self.how == "taken" else {}
+        else:
+            return _cooperative(message)
+        return ({"id": message["id"], "result": result},)

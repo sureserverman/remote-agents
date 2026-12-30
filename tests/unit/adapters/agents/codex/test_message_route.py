@@ -1,0 +1,277 @@
+"""A Codex message is a turn started on the daemon, on the conversation its pane shows, once.
+
+The daemon here answers as the real one was measured to
+(`docs/acceptance-codex-message-route.md`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import pytest
+from codex_daemon import THREAD, ThreadsDaemon, _client
+
+from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute
+from remote_agents.domain.models import SessionId
+from remote_agents.ports.message_route import RouteState, RouteUnusable
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
+
+SESSION = SessionId.new()
+OTHER = "01a2c474-ad9c-7b23-8448-0c935c535e88"
+TOKEN = "0123456789abcdef0123456789abcdef"
+SENT = PromptDelivery(PromptOutcome.SENT)
+UNCONFIRMED = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+
+
+class _Pane:
+    """What the service knows of the pane: the conversation it proved, and its title."""
+
+    def __init__(self) -> None:
+        self.proven: str | None = THREAD
+        self.title = "Fix the tabs | project"
+
+    async def present_conversation(self, session_id: SessionId) -> str | None:
+        assert session_id == SESSION
+        return self.proven
+
+    async def pane_title(self, session_id: SessionId) -> str:
+        assert session_id == SESSION
+        return self.title
+
+
+@pytest.fixture
+def pane() -> _Pane:
+    return _Pane()
+
+
+@pytest.fixture
+async def daemon() -> AsyncIterator[ThreadsDaemon]:
+    async with ThreadsDaemon() as daemon:
+        daemon.thread()
+        yield daemon
+
+
+def _route(daemon: ThreadsDaemon, pane: _Pane, *, timeout: float = 5.0) -> CodexMessageRoute:
+    client, _ = _client(daemon.path, timeout=timeout)
+    return CodexMessageRoute(client, pane.present_conversation, pane.pane_title)
+
+
+async def _is_pasted(daemon: ThreadsDaemon, pane: _Pane, reason: str) -> None:
+    """Closed for `reason`, asked before a message or with one in hand, and nothing is sent."""
+    route = _route(daemon, pane)
+    assert await route.ready(SESSION) == RouteState.unavailable(reason)
+    with pytest.raises(RouteUnusable, match=reason):
+        await route.send(SESSION, "hello", token=TOKEN)
+    assert daemon.started == []
+
+
+async def test_a_message_is_one_turn_on_the_proven_conversation(daemon, pane) -> None:
+    route = _route(daemon, pane)
+    assert await route.ready(SESSION) == RouteState.ready()
+    assert daemon.started == [], "asking whether it is ready sent something"
+
+    assert await route.send(SESSION, "hello\nthere", token=TOKEN) == SENT
+
+    # The whole request: a model, a sandbox or an approval policy here would replace what the
+    # owner chose, for every later turn too.
+    assert daemon.started == [
+        {
+            "threadId": THREAD,
+            "input": [{"type": "text", "text": "hello\nthere"}],
+            "clientUserMessageId": TOKEN,
+        }
+    ]
+
+
+async def test_a_conversation_its_pane_has_not_proven_gets_nothing(daemon, pane) -> None:
+    """`present_conversation` is None for one still pending and for one refused."""
+    pane.proven = None
+    await _is_pasted(daemon, pane, "no_conversation")
+    assert daemon.connections == 0
+
+
+async def test_a_conversation_the_daemon_has_let_go_gets_nothing(daemon, pane) -> None:
+    del daemon.threads[THREAD]
+    await _is_pasted(daemon, pane, "not_loaded")
+
+
+async def test_with_no_daemon_the_message_is_pasted(daemon, pane) -> None:
+    daemon.path.unlink()
+    await _is_pasted(daemon, pane, "no_daemon")
+
+
+async def test_a_conversation_nobody_has_written_to_is_addressed(daemon, pane) -> None:
+    daemon.thread(name=None)
+    pane.title = "project"
+    route = _route(daemon, pane)
+    assert await route.ready(SESSION) == RouteState.ready()
+    assert await route.send(SESSION, "hello", token=TOKEN) == SENT
+
+
+# --- a pane that has left its proven conversation ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "project",  # just after `/new`
+        "Another task | project",  # just after `/resume`
+        "Fix the tabs | and more | project",
+        "Fix | project",
+        "",
+        "user@host",
+    ],
+)
+async def test_a_pane_that_shows_another_conversation_is_pasted_into(daemon, pane, title) -> None:
+    pane.title = title
+    await _is_pasted(daemon, pane, "another_conversation")
+
+
+async def test_a_pane_whose_titles_are_off_proves_nothing_of_a_new_conversation(
+    daemon, pane
+) -> None:
+    daemon.thread(name=None)
+    pane.title = "user@host"
+    await _is_pasted(daemon, pane, "another_conversation")
+
+
+@pytest.mark.parametrize("name", ["Fix the tabs", None])
+async def test_two_conversations_that_read_the_same_are_not_told_apart(daemon, pane, name) -> None:
+    """After `/new` from one nobody wrote to, or `/resume` to one of the same name."""
+    daemon.thread(name=name)
+    daemon.thread(OTHER, name=name)
+    pane.title = "project" if name is None else f"{name} | project"
+    await _is_pasted(daemon, pane, "ambiguous_title")
+
+
+@pytest.mark.parametrize(
+    "other", [{"cwd": "/dev/elsewhere"}, {"ephemeral": True}, {"parentThreadId": THREAD}]
+)
+async def test_a_thread_this_pane_cannot_show_does_not_count(daemon, pane, other) -> None:
+    daemon.thread(OTHER, **other)
+    assert await _route(daemon, pane).send(SESSION, "hello", token=TOKEN) == SENT
+
+
+async def test_a_thread_let_go_while_the_others_are_read_does_not_count(
+    daemon, pane, monkeypatch
+) -> None:
+    answered = daemon.answer
+
+    def with_one_gone(message):
+        if message.get("method") == "thread/loaded/list":
+            return ({"id": message["id"], "result": {"data": [OTHER, THREAD]}},)
+        return answered(message)
+
+    monkeypatch.setattr(daemon, "answer", with_one_gone)
+    assert await _route(daemon, pane).ready(SESSION) == RouteState.ready()
+
+
+async def test_a_list_with_more_to_show_tells_nothing_apart(daemon, pane, monkeypatch) -> None:
+    answered = daemon.answer
+
+    def cut_short(message):
+        if message.get("method") == "thread/loaded/list":
+            return ({"id": message["id"], "result": {"data": [THREAD], "nextCursor": "more"}},)
+        return answered(message)
+
+    monkeypatch.setattr(daemon, "answer", cut_short)
+    await _is_pasted(daemon, pane, "ambiguous_title")
+
+
+LONG = "word " * 30 + "END"
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        (LONG, "word word word word word word word word word ... | project"),
+        ("tab\there  two", "tab here two | project"),
+        ("a | b", "a | b | project"),
+    ],
+)
+async def test_a_name_is_known_as_the_pane_draws_it(daemon, pane, name, title) -> None:
+    daemon.thread(name=name)
+    pane.title = title
+    assert await _route(daemon, pane).ready(SESSION) == RouteState.ready()
+
+
+# --- a turn is running ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("flags", "title", "reason"),
+    [
+        ([], "⠇ Fix the tabs | project", PromptReason.BUSY),
+        (["waitingOnApproval"], "[ . ] Action Required | Fix the tabs | project", "dialog"),
+        (["waitingOnUserInput"], "Fix the tabs | project", PromptReason.DIALOG),
+    ],
+)
+async def test_a_running_turn_is_never_joined(daemon, pane, flags, title, reason) -> None:
+    """The daemon would take the message into the turn that runs."""
+    daemon.thread(status={"type": "active", "activeFlags": flags})
+    pane.title = title
+    route = _route(daemon, pane)
+
+    assert await route.ready(SESSION) == RouteState.ready(), "it is the send's to refuse"
+    assert await route.send(SESSION, "hello", token=TOKEN) == PromptDelivery(
+        PromptOutcome.REFUSED, PromptReason(reason)
+    )
+    assert daemon.started == []
+
+
+async def test_a_turn_that_failed_is_over(daemon, pane) -> None:
+    daemon.thread(status={"type": "systemError"})
+    assert await _route(daemon, pane).send(SESSION, "hello", token=TOKEN) == SENT
+
+
+# --- what the daemon answers ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["other", "lost"])
+async def test_an_answer_that_proves_nothing_is_unconfirmed(daemon, pane, how) -> None:
+    daemon.how = how
+    assert await _route(daemon, pane).send(SESSION, "hello", token=TOKEN) == UNCONFIRMED
+    assert len(daemon.started) == 1
+
+
+async def test_no_answer_in_time_is_unconfirmed(daemon, pane, monkeypatch) -> None:
+    answered = daemon.answer
+    monkeypatch.setattr(
+        daemon, "answer", lambda m: () if m.get("method") == "turn/start" else answered(m)
+    )
+    route = _route(daemon, pane, timeout=0.5)
+    assert await route.send(SESSION, "hello", token=TOKEN) == UNCONFIRMED
+    assert len(daemon.started) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"code": -32600, "message": "Invalid request: unknown variant `turn/start`"},
+        {"code": -32602, "message": "missing field `model`"},
+        {"code": -32600, "message": f"thread not found: {THREAD}"},
+    ],
+)
+async def test_an_error_means_no_turn_was_started_so_the_message_is_pasted(
+    daemon, pane, error
+) -> None:
+    daemon.how = error
+    with pytest.raises(RouteUnusable, match="daemon|offer"):
+        await _route(daemon, pane).send(SESSION, "hello", token=TOKEN)
+    assert len(daemon.started) == 1, "it is asked once"
+
+
+@pytest.mark.parametrize("strange", [{"status": None}, {"name": 3}, {"cwd": None}])
+async def test_a_thread_that_reads_strangely_gets_nothing(daemon, pane, strange) -> None:
+    daemon.thread(**strange)
+    await _is_pasted(daemon, pane, "no_daemon")
+
+
+async def test_a_pane_whose_title_cannot_be_read_gets_nothing(daemon, pane) -> None:
+    async def gone(session_id: SessionId) -> str:
+        raise RuntimeError("no such pane")
+
+    pane.pane_title = gone
+    with pytest.raises(RouteUnusable):
+        await _route(daemon, pane).send(SESSION, "hello", token=TOKEN)
+    assert daemon.started == []
