@@ -1437,7 +1437,7 @@ it and ask for it but never act.
   context limit is unknown, is never marked. It is not a Settings row.
 - **What starts one.** Claude, Codex, OpenCode, Grok Build, Pi and Antigravity sessions take
   part: each runs a planning plugin that writes handoff envelopes. On all six that is
-  staged-planning's planning plugin, which stamps
+  the planning plugin built from `planning/` in this repo, which stamps
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
@@ -1453,7 +1453,7 @@ it and ask for it but never act.
   Grok Build; one that is unverified -- its program never read -- is never rolled over or typed
   into, and an owner's request on one fails `not-rollable`.
   A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
-  root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
+  root (the planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
   within five minutes of being written. One written while the switch was off or `serve` was
   down is cleared, never acted on: the plugin has already told you to resume by hand. So does the
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's

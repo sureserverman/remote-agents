@@ -1108,11 +1108,11 @@ note, starts a fresh session of the same agent in the same folder, types it the 
 session once the new one has finished its first turn. It needs no switch: the press is the
 consent. The service types only its two fixed sentences, never the note's words.
 
-Each of the six needs a compatible staged-planning writer installed in the agent.
+Each of the six needs the planning plugin, built from `planning/` in this repo.
 Cross-project destinations require a
 reader advertising protocol v2; existing sessions keep the capability advertised at launch.
 The reader still supports v1 and rejects the retired protocol identity. Grok Build, behind
-`cursor-agent`, rolls over with staged-planning's Grok host; a `cursor-agent` session whose program was never verified does not roll
+`cursor-agent`, rolls over with the plugin's Grok host; a `cursor-agent` session whose program was never verified does not roll
 over. A fresh Codex conversation without an independent managed
 conversation binding remains unsupervised, including its first cross-repo writer call; the
 service never falls back to the shared daemon's starter identity.
