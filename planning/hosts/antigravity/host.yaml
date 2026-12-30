@@ -1,0 +1,88 @@
+host: antigravity
+out: plugins/antigravity/planning
+probe_script: scripts/probes/antigravity-probe.py
+probe_date: '2026-12-26'
+skill_load_max_bytes: 24000
+rewrites:
+  - glob: '**/*.md'
+    pattern: \$\{CLAUDE_PLUGIN_ROOT\}
+    replace: <planning-plugin>
+  - glob: '**/*.md'
+    pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
+    replace: \1
+  - glob: '**/*.md'
+    pattern: /planning:([a-z][a-z0-9-]*)
+    replace: /\1
+  - glob: references/handoff-protocol.md
+    pattern: \(on Claude Code,\s+`/executing-plans --adopt-handoff <id>`\)
+    replace: (on Antigravity, ask for the `executing-plans` skill with `--adopt-handoff <id>`)
+  - glob: skills/*/SKILL.md
+    pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
+    replace: '\1
+
+      > On Antigravity, `<planning-plugin>` is this plugin''s installed folder: the folder
+
+      > that holds `skills/` and `plugin.json` (by default `~/.gemini/config/plugins/planning`,
+
+      > or wherever `agy plugin install` placed it). In a shell command use its absolute path,
+
+      > quoted. Ask the owner with `ask_question` and wait for the answer; in print mode
+
+      > persist the pending question and stop safely. A timeout or cancellation is never
+
+      > consent.'
+  - glob: '**/*.md'
+    pattern: \bBash\b
+    replace: run_command
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+    replace: "## Delegation\n\nKeep input detection, normalization, the inventory, the fidelity map, the\nreconciliation report, and its sign-off in this session — that's where the judgment\nlives. Delegate with `invoke_subagent`:\n\n- **Code reproduction** → the `design-handoff-reproducer` agent per spec slice; on\n  browser stacks it renders each slice with Playwright and follows the mock as it builds.\n- **Platform best-practice** → an installed skill for the target stack where the session\n  has one; elsewhere the reproducer's own standard-components-first judgment. The plugin\n  ships no per-surface UI agent, so there is none to brief.\n- **Fidelity grading** → a fresh evaluator briefed ONLY with the normalized pack, the\n  rubric, and the **Playwright captures** (implementation ± the pack's reference render) —\n  never the implementation diff or this transcript."
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+    replace: "- **In the skill session:** prefer a **Playwright MCP** server if one is installed; if\n  none is loaded, fall back to the headless script.\n- **In the `design-handoff-reproducer` subagent (`run_command` only, no MCP):** always\n  use the headless-script path via `npx playwright` (see below). It has `run_command`,\n  so it can serve, render, and screenshot without the MCP."
+exclude:
+  - hooks/plan-continue.sh
+  - hooks/run-card.sh
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+features:
+  - id: skills
+    status: native
+    note: 'probe: test-loader.py,test-skills.py — agy 1.6.4 installed and listed all 11 skills; skill bodies split under the 24000-byte load limit with references reachable; a same-named skill in a second installed plugin lists under both owners, so duplicate detection reads plugin list owners (planning-projects and executing-plans seen in model runs on agy 1.6.4; provisional: the other nine not exercised with a model)'
+  - id: agents
+    status: equivalent
+    note: 'probe: test-loader.py,test-dispatch.py — five agents ship with explicit tool arrays, subagent/mainAgent flags and excludeDefaultComponents; reviewer only read_file+send_message; no model/effort pins (general-worker and code-reviewer seen in model runs on agy 1.6.4; provisional: the other three not exercised with a model)'
+  - id: review-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — dispatch.py builds fresh allowlisted briefs, read-only diffs and blocks missing/unsafe reviewer roles; reviewer isolation verified offline (in one model run on agy 1.6.4 the reviewer read its checklist and found a seeded bug, and a fresh one approved the fix; provisional: one small plan, and the repair was seen with a non-Google model only)'
+  - id: parallel-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — WorkerPool overlaps two children, reports ids and cancels on cancel/handoff; overlapping scopes refused (two workers dispatched together in two model runs on agy 1.6.4; provisional: cancelling a running worker not exercised with a model)'
+  - id: stop-continue
+    status: equivalent
+    note: 'probe: test-continue.py,test-usage.py — root hooks.json Stop adapter with opt-in env, classifier, session-bound transition ownership, durable 0600 counter and replay guard; offline tests pass (an early stop was continued once in each of two model runs on agy 1.6.4, and a stop with a reviewer still running was left alone; provisional: repairing and master close-out continuation not exercised with a model)'
+  - id: handoff-envelope
+    status: native
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py,scripts/tests/test-host-interchange.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD; checkpoint/verify/one-shot accept exercised offline, and cross-host crossings involving this build cover same-root and v2 destination adoption with refusal paths (in one model run on agy 1.6.4 a new session accepted the handoff, was bound by its resume and carried on, with a stand-in for the supervisor; provisional: a real supervisor starting the successor is unverified)'
+  - id: plan-progress
+    status: native
+    note: 'probe: test-view.py,test-build.py — core plan-state.py/plan-progress.py ship unchanged; statusline and plan-view render the core rows/JSON; master, sub-plan and blocked rows covered (counts moved from 0/3 to 3/3 and the run reached finish on agy 1.6.4, in a resumed session; provisional: master and multi-plan rows not exercised with a model)'
+  - id: statusline
+    status: equivalent
+    note: 'probe: test-view.py — opt-in statusLine setup writes stack_with_default, supports preview/idempotent install/--chain/removal preserving edits and renders bounded core multiline output, its filled cells Antigravity''s own blue, #1a73e8, while capturing usage; offline tests pass (the bar was seen updating in interactive tmux in model runs on agy 1.6.4, set through a session settings file; provisional: other terminals and the IDE window not exercised)'
+  - id: band-pane-mod
+    status: absent
+    note: 'probe: test-view.py — lost: no in-client panel or band contribution is documented for agy 1.6.4; plan-view.py provides a static stage/task/agent detail dump without interactive navigation or live worker focus'
+  - id: design-sync
+    status: equivalent
+    note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset checks; installed agy --help CLI surface scan shows no design connector command, so no connector or Claude Design access is claimed (connector live test unavailable)'
+  - id: context-usage
+    status: equivalent
+    note: 'probe: test-usage.py — statusLine sample stores exact input+cache tokens and window with run/session/revision/branch/model checks; context-usage override returns unknown for unsafe/stale/foreign/disabled data and keeps core thresholds/limit_source (in one model run on agy 1.6.4 the gate check read a real sample and answered continue at 10.4% of the window; provisional: a handoff verdict and the default compaction ceiling not exercised)'
+  - id: run-card
+    status: equivalent
+    note: 'probe: test-recovery.py — PreInvocation adapter injects core run-card once after an explicit transcript/locator boundary in a bound session, records private recovery state, suppresses foreign/held/stale/ambiguous and supports manual fallback (in one signed-in run on agy 1.6.4 the card arrived once after automatic compaction, one request late; provisional: compaction at the default threshold not exercised)'
+  - id: commands
+    status: equivalent
+    note: 'probe: test-view.py — statusLine setup is a bundled script; utility routes use the existing bundled /backlog, /decisions and /project-maturity skills without shadowing user commands; offline statusline setup tested (/executing-plans was invoked by name in a model run on agy 1.6.4; provisional: the three utility routes not exercised with a model)'

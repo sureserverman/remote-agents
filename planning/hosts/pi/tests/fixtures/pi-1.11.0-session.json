@@ -1,0 +1,14 @@
+{
+  "source": "Captured 2026-12-26 from Pi 1.11.0 with a local stub provider named `fake`: PI_* variables its bash tool gives a command, and the model fields the extension stored for that session.",
+  "bash_tool_env": {
+    "PI_MODEL": "default-model",
+    "PI_PROVIDER": "fake",
+    "PI_REASONING_LEVEL": "off",
+    "PI_CODING_AGENT": "true"
+  },
+  "sample_model_fields": {
+    "provider": "fake",
+    "model_id": "default-model",
+    "model": "fake/default-model"
+  }
+}

@@ -1,0 +1,6 @@
+# Frontmatter description budget allowlist.
+# One entry per line for components that are permitted to exceed the char
+# budget enforced by scripts/check-frontmatter-budget.py:
+#   <repo-relative path> <chars>  # <reason>
+# <chars> pins the description's size: it may not grow past it, and an entry
+# with no size is an error. Ships empty — add sparingly.

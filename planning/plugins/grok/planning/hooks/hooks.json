@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "bash \"${GROK_PLUGIN_ROOT}/hooks/plan-continue.sh\"", "timeout": 10}]}
+    ]
+  }
+}

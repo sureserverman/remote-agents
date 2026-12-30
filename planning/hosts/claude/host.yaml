@@ -1,0 +1,33 @@
+# Claude is the identity host: its output is core/ plus add/, with no rewrites,
+# no overrides and no excludes.
+host: claude
+out: plugins/claude/planning
+features:
+  - id: skills
+    status: native
+  - id: agents
+    status: native
+  - id: review-dispatch
+    status: native
+  - id: parallel-dispatch
+    status: native
+  - id: stop-continue
+    status: native
+  - id: handoff-envelope
+    status: native
+  - id: plan-progress
+    status: native
+  - id: statusline
+    status: native
+  - id: band-pane-mod
+    status: native
+  - id: design-sync
+    status: native
+  - id: context-usage
+    status: native
+    note: 'the limit is the point where the session compacts, not the window: on a 1M model the default auto-compact window is 400000 and compaction runs at about 367000 (240 automatic compactions read on 2026-12-22; median 367551 on the model with the most, 210). CLAUDE_CODE_AUTO_COMPACT_WINDOW, autoCompactWindow (/autocompact saves it per model) and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE move it. Checked live on Claude Code 2.1.355, 2026-12-22, by scripts/probes/claude-compact-probe.sh: with a 100000 window the session compacted four times, the latest at 75244, and the reading used that point'
+  - id: run-card
+    status: native
+    note: 'SessionStart with the matcher compact runs hooks/run-card.sh, whose output reaches the model before its next reply; checked live on Claude Code 2.1.355, 2026-12-22 (the card followed 4 of 4 automatic compactions, and none with the entry removed)'
+  - id: commands
+    status: native

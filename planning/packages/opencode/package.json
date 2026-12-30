@@ -1,0 +1,37 @@
+{
+  "name": "opencode-staged-planning",
+  "version": "6.2.0",
+  "description": "Staged planning for OpenCode: plans with stage gates, Red-Green task loops and proof-backed commits, as skills, agents and commands.",
+  "author": "Sure Serverman",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sureserverman/staged-planning.git",
+    "directory": "packages/opencode"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "engines": {
+    "opencode": ">=2.0.0"
+  },
+  "files": [
+    "src/",
+    "skills/",
+    "agents/",
+    "commands/",
+    "hooks/",
+    "lib/",
+    "references/",
+    "README.md",
+    "LICENSE",
+    "agent-plugin.json"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "planning"
+  ]
+}

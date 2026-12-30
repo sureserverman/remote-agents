@@ -1,0 +1,8 @@
+{
+  "name": "foreign-pi",
+  "version": "1.0.0",
+  "keywords": ["pi-package"],
+  "pi": {
+    "skills": ["./skills"]
+  }
+}

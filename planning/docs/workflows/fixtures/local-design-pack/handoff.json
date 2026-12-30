@@ -1,0 +1,16 @@
+{
+  "name": "local-design-fixture",
+  "version": "1.0.0",
+  "assets": [
+    "tokens.json",
+    "components/button.json",
+    "screens/home.json"
+  ],
+  "snapshot": {
+    "files": {
+      "tokens.json": "931aaffe3c0cd408ca234f278b53ad0897c4624862c67c9d1d7128d2013a25e0",
+      "components/button.json": "7aea9d135b06997f8ed9482eeeae1dff5b77ef2352634f2ff8e58a1b1d0cd5dc",
+      "screens/home.json": "82f8d0acd4837dcd1164e2ecc91310ba1cbf376a4cb3f1ffc822167380353def"
+    }
+  }
+}

@@ -1,0 +1,195 @@
+# Pi: facts measured by scripts/probes/pi-probe.py in throwaway HOMEs
+# (pi 1.11.0, Node 22.19.0, no login and no model).
+host: pi
+out: packages/pi
+probe_date: '2026-12-26'
+probe_script: scripts/probes/pi-probe.py
+# Measured by pi-probe.py --case loader against installed pi 1.11.0: DEFAULT_MAX_BYTES
+# 51200 and DEFAULT_MAX_LINES 2000 in the installed read tool; explicit /skill:<name>
+# expansion reads the full body without that cut.
+skill_load_max_bytes: 51200
+skill_load_max_lines: 2000
+install_shape:
+  # A local package directory listed in ~/.pi/agent/settings.json `packages` loads its
+  # explicit pi manifest; project .pi/settings.json packages load only after trust
+  # (--approve) and not with --no-approve.
+  local_package: true
+  project_trust: --approve
+  # Skills are listed as `skill:<name>` in RPC get_commands; extension commands and
+  # tools register from the package's pi.extensions entry.
+  skill_command_prefix: 'skill:'
+  # First listed package wins a same-named skill collision; the interactive startup
+  # screen reports the skipped loser, while RPC get_commands lists the winner only.
+  collision_order: first-wins
+  # A broken extension is warned by `pi list` (exit 0, package still listed) and fails
+  # RPC startup with the extension error; reload reruns the factory once per session.
+  extension_error_surface: rpc-startup
+  reload_reason: reload
+rewrites:
+  - glob: '**/*.md'
+    pattern: \$\{CLAUDE_PLUGIN_ROOT\}
+    replace: <planning-plugin>
+  # A specific Claude Code example in the handoff protocol comes before the generic rule.
+  - glob: references/handoff-protocol.md
+    pattern: \(on Claude Code,\s+`/planning:executing-plans --adopt-handoff <id>`\)
+    replace: (on Pi, run `executing-plans` with `--adopt-handoff <id>`)
+  - glob: '**/*.md'
+    pattern: \bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b
+    replace: \1
+  - glob: skills/*/SKILL.md
+    pattern: \A(---\n(?:(?!---\n).*\n)*?---\n)
+    replace: '\1
+
+      > On Pi, `<planning-plugin>` is this package''s installed folder: the folder that
+
+      > holds `package.json` and `skills/`. In a shell command use its absolute path,
+
+      > quoted. Invoke a skill with `/skill:<name>` or load it by name. Role agents
+
+      > ship as data in `agents/`. Ask the owner with the `ask_owner` tool and wait for
+
+      > the answer; in non-interactive mode persist the pending question and stop safely.
+
+      > A timeout or cancellation is never consent.'
+  - glob: skills/executing-plans/SKILL.md
+    pattern: 'the Stop hook reads the snapshot, not prose'
+    replace: 'plan-state.py records it in the snapshot, not prose'
+  - glob: '**/*.md'
+    pattern: 'the host''s question tool'
+    replace: 'the `ask_owner` tool'
+  - glob: '**/*.md'
+    pattern: \bBash\b
+    replace: bash
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Delegation \(Claude Code only\)[\s\S]*?(?=\n## Integration)'
+    replace: |
+      ## Delegation
+
+      Keep input detection, normalization, the inventory, the fidelity map, the
+      reconciliation report, and its sign-off in this session — that's where the judgment
+      lives. Delegate with the `planning_dispatch` tool and the `design-handoff-reproducer`
+      role data in `<planning-plugin>/agents/`:
+
+      - **Code reproduction** → the `design-handoff-reproducer` role per spec slice; on
+        browser stacks it renders each slice with Playwright and follows the mock as it builds.
+      - **Platform best-practice** → an installed skill for the target stack where the session
+        has one; elsewhere the reproducer's own standard-components-first judgment. The package
+        ships no per-surface UI agent, so there is none to brief.
+      - **Fidelity grading** → a fresh `goal-evaluator` child briefed ONLY with the
+        normalized pack, the rubric, and the **Playwright captures** (implementation ± the
+        pack's reference render) — never the implementation diff or this transcript.
+
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## What the skill owns vs delegates[\s\S]*?(?=\n## Reference map)'
+    replace: |
+      ## What the skill owns vs delegates
+
+      - **This skill owns the judgment:** input detection, pack normalization, app +
+        behavior inventory, the design→app fidelity map, the reconciliation report and its
+        sign-off gate, platform-aware delegation, and the fidelity verify loop.
+      - **Dispatch:** the extension's `planning_dispatch` tool runs a fresh
+        `design-handoff-reproducer` child from `<planning-plugin>/agents/` per slice with a
+        clean brief; routing is the shared table at
+        [../executing-plans/references/stack-routing.md](../executing-plans/references/stack-routing.md).
+
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'The subagent this skill dispatches is always'
+    replace: 'The role this workflow follows is always'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '— which subagent and stack skill a stack routes to'
+    replace: '— which role and stack skill a stack routes to'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'reproducer loads in Phase 6'
+    replace: 'role applies in Phase 6'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '3\. \*\*Per component/screen\*\*, dispatch `design-handoff-reproducer` with the[\s\S]*?(?=\n4\. \*\*Assets\.\*\*)'
+    replace: |
+      3. **Per component/screen**, dispatch the `design-handoff-reproducer` role through
+         `planning_dispatch` with the normalized spec slice (the component/screen + its
+         referenced tokens + asset refs), the target stack, and the exact file paths. Self-check
+         against the fidelity rubric before returning. On **browser-renderable stacks** render
+         the slice with Playwright and compare it to the mock/spec **as it builds** — following
+         the mocks is a tight render loop, not a final gate. Where step 1 found a stack skill,
+         apply that standard-component idiom; where it found none, say so and apply
+         standard-components-first judgment. Wait on any background job by its own completion
+         (`../executing-plans/references/task-execution.md` § Waiting on background work).
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'the brief says\s+so instead of naming a skill that is not there\.'
+    replace: 'say so instead of naming a skill that is not there.'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '## Phase 6 — Implement \(delegate by stack\)'
+    replace: '## Phase 6 — Implement'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: 'The evaluator is a fresh agent briefed ONLY\s+with the normalized pack, the rubric, and the captures — never this session''s\s+transcript\.'
+    replace: 'The evaluator is a fresh `goal-evaluator` child dispatched through `planning_dispatch` and briefed ONLY with the normalized pack, the rubric, and the captures — never this session''s transcript.'
+  - glob: skills/applying-design-handoff/SKILL.md
+    pattern: '- \*\*executing-plans\*\* — its `stack-routing\.md` picks the reproducer\s+subagent and the stack skill it loads\.'
+    replace: '- **executing-plans** — its `stack-routing.md` names the `design-handoff-reproducer` role and the stack skill a dispatch loads.'
+  - glob: skills/honest-gates/SKILL.md
+    pattern: 'consent\.(# Honest Gates)'
+    replace: "consent.\n\n\\1"
+
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '- \*\*In the skill session \(Claude Code\):\*\*[\s\S]*?without the MCP\.'
+    replace: |
+      - **In the skill session:** prefer a **Playwright MCP** server if one is installed; if
+        none is loaded, fall back to the headless script.
+      - **In the `design-handoff-reproducer` role child (`bash` only, no MCP):** always use the
+        headless-script path via `npx playwright` (see below). It has `bash`, so it can serve,
+        render, and screenshot without the MCP.
+
+  - glob: skills/planning-projects/SKILL.md
+    pattern: 'Use WebSearch / WebFetch to pull documentation'
+    replace: 'Use `bash` (for example `curl`) or any web-fetch tool the session exposes to pull documentation'
+
+  - glob: skills/executing-plans/SKILL.md
+    pattern: 'When this session has a task-list tool \(`TodoWrite` or the like\), mirror the plan in it: one task per stage, sub-items per task, the current stage `in_progress` only when Preflight passes\. The plan''s `Status:` fields and the execution state are the record either way\.'
+    replace: 'Pi has no built-in task-list tool: the plan''s `Status:` fields and the execution state are the record.'
+
+exclude:
+  - hooks/plan-continue.sh
+  - hooks/run-card.sh
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+
+features:
+  - id: skills
+    status: native
+    note: 'probe: test-loader.py,test-build.py — pi 1.11.0 loads the package manifest skills as skill:<name> commands with full bodies under the 51200-byte read limit; when two packages share a skill name the first listed wins and interactive startup reports the skipped loser, while RPC lists only the winner (planning-projects and executing-plans seen in one signed-in run on pi 1.11.0; provisional: the other nine not exercised with a model)'
+  - id: agents
+    status: equivalent
+    note: 'probe: test-build.py,test-dispatch.py — five unpinned Pi role definitions ship in agents/ with Pi tool names; code-reviewer declares only read/grep/find/ls; planning_dispatch supplies named role briefs into fresh children (general-worker and code-reviewer seen in one signed-in run on pi 1.11.0; provisional: the other three not exercised with a model)'
+  - id: review-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — planning_dispatch spawns isolated Pi children with read-only reviewer allowlist and parent-prepared diff; missing/unsafe reviewer blocks required review (in one signed-in run on pi 1.11.0 the reviewer found a seeded bug and a fresh one approved the fix; provisional: one small plan and one model only)'
+  - id: parallel-dispatch
+    status: equivalent
+    note: 'probe: test-dispatch.py — bounded WorkerPool overlaps two children, reports ids and cancels process groups on cancel or handoff; overlapping parallel scopes refused (two workers dispatched together, and two running workers cancelled, in separate signed-in runs on pi 1.11.0; provisional: one model only)'
+  - id: stop-continue
+    status: equivalent
+    note: 'probe: test-continue.py — opt-in agent_before_settle adapter uses core classifier --inputs, positive session-to-run binding, durable per-run/key 0600 counter, sanitized custom_message and fails open on abort/stale/pending/malformed/timeout/counter-write failure; repairing and owed master close-out continue (an early stop was continued once in one signed-in run on pi 1.11.0; provisional: repairing and master close-out continuation not exercised with a model)'
+  - id: handoff-envelope
+    status: native
+    note: 'probe: test-recovery.py,scripts/tests/test-host-handoff-copies.py,scripts/tests/test-host-interchange.py — core handoff scripts ship unchanged and resolve their id from $PLANNING_SUPERVISOR_ID_CMD, and cross-host crossings involving this build cover same-root and v2 destination adoption with refusal paths (in one signed-in run on pi 1.11.0 a new session accepted the handoff and carried on, with a stand-in for the supervisor; provisional: a real supervisor starting the successor is unverified)'
+  - id: plan-progress
+    status: native
+    note: 'probe: test-view.py,test-build.py — core plan-state.py and plan-progress.py ship unchanged in the package; the Pi widget/plan-view read plan-progress.py --json ordering, palette colors and width rules (counts moved from 0/3 to 3/3 in one signed-in run on pi 1.11.0; provisional: master and multi-plan rows not exercised with a model)'
+  - id: statusline
+    status: equivalent
+    note: 'probe: test-view.py — the extension sets one widget above the editor via setWidget from plan-progress.py --json, redraws on writing tool results, polls external edits with a bounded renderer call, truncates to terminal width, draws the filled cells in Pi''s own violet, #8b5bd6, preserves the footer and other widgets, and releases its timer/key on reload or shutdown; RPC/print receive plain text without terminal escapes (the widget was seen updating in interactive tmux in one signed-in run on pi 1.11.0; provisional: other terminals not exercised)'
+  - id: band-pane-mod
+    status: equivalent
+    note: 'probe: test-view.py,pi-probe.py — widget above the editor plus a pane, opened and closed by /plan-view or in fullscreen mode by a click on [ Plan ] at the end of the widget''s first row (no button in regular mode, where the terminal keeps the mouse, or under 24 columns), with every plan in flight, selected stage/task/gate detail and sub-plans; from 100 columns it stays open beside the editor, follows the run and takes the keyboard only on /plan-view focus, below that it is a centred overlay that holds the keyboard until Esc; a headless plain text route; retains existing footer/widgets (the pane case drives it in interactive tmux without a model; provisional: not exercised during a signed-in run)'
+  - id: design-sync
+    status: equivalent
+    note: 'probe: test-claims.py — local read-only design-pack intake validates and copies packs with snapshot/asset/symlink/denied-access checks through scripts/design-intake.py; --probe-connector reads installed pi 1.11.0 CLI help and configured mcp.json server names (runtime tool inventory is not fabricated), reporting configured design-named MCP candidates without claiming a connector; generic MCP support is not a design connector and Claude Design access is not claimed (provisional: connector unavailable; local pack only)'
+  - id: context-usage
+    status: equivalent
+    note: 'probe: test-usage.py — extension captures ctx.getContextUsage() with active session, branch and provider/model plus model-override compaction settings into a bounded private sample; the context-usage override preserves core verdicts, limit_source and projection and returns unknown for stale, foreign, disabled, wrong-model or null inputs (in one signed-in run on pi 1.11.0 a sample at a reduced 75,000-token threshold gave the handoff verdict; provisional: the default threshold not exercised)'
+  - id: run-card
+    status: equivalent
+    note: 'probe: test-recovery.py — session_compact arms a marker and context includes the verified run-card.py output once; compaction failure, retry, reload, branch change, shutdown, held/foreign/ambiguous/stale bindings suppress stale cards; manual fallback and supervisor checkpoint/verify/one-shot accept work (in one signed-in run on pi 1.11.0 the card was in the first request after automatic compaction, in both sessions; provisional: compaction at the default threshold not exercised)'
+  - id: commands
+    status: equivalent
+    note: 'probe: test-view.py — /plan-view opens the plan-view overlay or emits plain text headlessly and /backlog, /decisions, /project-maturity route arguments to bundled skills; user or other-extension command names are not shadowed, a planning-<name> fallback is registered and the conflict is visible in stderr and /planning-diagnose (provisional: live skill handoff not exercised)'

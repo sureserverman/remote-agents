@@ -1,0 +1,179 @@
+# Codex: the plugin Codex installs from .agents/plugins/marketplace.json.
+# Tests and fixtures are left out by default (every host but the identity host).
+# The statuses below are the Codex design; the Codex layer's overrides and add/ files
+# carry the forks they name.
+host: codex
+out: plugins/codex/planning
+# The status-line provider surface, measured by scripts/probes/statusline-surfaces-probe.sh
+# on 2026-12-11 (codex-cli 0.177.1, throwaway CODEX_HOME); evidence in the records home,
+# evidence/2026-12-10-statusline-surfaces.txt.
+install_shape:
+  statusline_provider:
+    # "Custom status line": on by default from 0.178.0 (stable there, an experiment that had to
+    # be turned on in 0.177.3: codex-rs/features at both tags; measured on 0.180.0).
+    feature: tui_extensions_statusline
+    # Written by /statusline's picker, and selecting the provider when written by hand.
+    config_key: tui.status_line_provider = { server, tool }
+    # A plugin's stdio server starts in the session folder; ${PLUGIN_ROOT} is passed
+    # unexpanded. "cwd": "." resolves to the installed plugin root.
+    mcp_json: '{"command": "python3", "cwd": ".", "args": ["-u", "./scripts/<file>.py"]}'
+    # The snapshot carries app.cli_version and thread.workspace.cwd.
+    measured_cli_version: 0.177.1
+    # The tree a row uses, read from the reference the 0.178.0 and 0.179.0 binaries carry
+    # (create-statusline, UiTree): a text colour may be `#RRGGBB`, and
+    # text.preserveWhitespace keeps repeated spaces across styled children (maxLines on
+    # the same element overrides it, so a row sets no clamp). Measured 2026-12-21 on
+    # 0.179.0 (statusline-surfaces-probe.sh --built): a master and its sub-plan drew as the
+    # status line's two rows, bars on one column; in tmux the colours reached the pane as
+    # 256-colour codes (38;5;30, 38;5;28), as Grok's did.
+    row_tree_min_cli_version: 0.178.0
+    # MCP servers run in an app-server daemon that outlives the TUI; a changed .mcp.json
+    # takes effect after `codex app-server daemon stop`.
+    daemon_restart_needed: true
+exclude:
+  # The status-line bar's installer and chain: Codex's status line runs no command; its bar
+  # is the MCP provider scripts/statusline-provider.py.
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+  # Claude's Markdown agents: on Codex the roles are the TOML files under add/agents/.
+  - agents/*.md
+rewrites:
+  # Skills reach the plugin root through the placeholder core already uses for it.
+  - glob: '**/*.md'
+    pattern: '\$\{CLAUDE_PLUGIN_ROOT\}'
+    replace: '<planning-plugin>'
+  # A skill is invoked as $planning:<skill>, not /planning:<skill>.
+  - glob: '**/*.md'
+    pattern: '(^|[^$\w/.])/planning:'
+    replace: '\1$planning:'
+  # Codex's skill catalog shares one small budget, so each description stays within 120
+  # characters. The match stays inside the frontmatter and takes a folded description's
+  # continuation lines, blank ones included. A skill this host overrides carries its own
+  # description in the override.
+  - glob: skills/backlog/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Deferred-work register (backlog.md): add, list, remove and unify deferred improvements and decisions."\n'
+  - glob: skills/brainstorming/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Question-driven design before non-trivial work: purpose, constraints and alternatives, then a validated design."\n'
+  - glob: skills/decisions/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Decision register: record, read, promote and supersede architectural decisions and the reasons behind them."\n'
+  - glob: skills/executing-plans/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Execute a staged, master or light plan: Red-Green loops, stage gates, parallel dispatch, honest close-out."\n'
+  - glob: skills/honest-gates/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Integrity rules for gates and done claims: green only when the real check ran here and passed."\n'
+  - glob: skills/planning-projects/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Use when asked for a plan or roadmap, to break this down, or how to build a project of any size."\n'
+  - glob: skills/project-maturity/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Ship-readiness checklist (MATURITY.md) across six axes: scaffold it, audit it with detectors, read it."\n'
+  - glob: skills/workflow-spec/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Behavior contracts under docs/workflows/ with stable IDs; audit a diff against them for lost behavior."\n'
+  - glob: skills/migrating-plans/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?)description:.*\n(?:[ \t]+\S.*\n|[ \t]*\n(?=[ \t]+\S))*'
+    replace: '\1description: "Use to bring a plan from an earlier version of this plugin to the current format, keeping done work."\n'
+  # Skills name the plugin root as <planning-plugin>; nothing substitutes it on Codex,
+  # so each skill says where it is.
+  - glob: skills/*/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n)'
+    replace: '\1\n> On Codex, `<planning-plugin>` is this plugin''s installed folder: the folder that holds `skills/` and `.codex-plugin/`, which is `../..` from this SKILL.md. In a shell command use its absolute path, quoted.\n'
+  # A shell read of a long SKILL.md comes back cut in the middle, so its first lines say how
+  # to read the rest.
+  - glob: skills/planning-projects/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n\n)'
+    replace: '\1> **This file is long.** If the output you got was cut ("truncated"), read the file again before you act on it: `sed -n ''1,300p''`, then the next 300 lines, to the last line.\n>\n'
+  - glob: skills/executing-plans/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n\n)'
+    replace: '\1> **This file is long.** If the output you got was cut ("truncated"), read the file again before you act on it: `sed -n ''1,300p''`, then the next 300 lines, to the last line.\n>\n'
+  # Outside Plan mode, Codex asks through request_user_input_async, which returns
+  # {"accepted":true} at once; the reply comes later as a user message. Planning sessions
+  # took that as leave to go on: they wrote the plan seconds later on assumed answers,
+  # always the narrowest scope. So the plan waits for the reply.
+  - glob: skills/planning-projects/SKILL.md
+    pattern: '\n(### Ask execution''s questions now\n)'
+    replace: '\n### On Codex: wait for the answers\n\nOn Codex, `request_user_input_async` returns `{"accepted":true}` at once. That is not an answer. The owner replies later, in a user message that holds `<send_user_message_question_reply>`. Every question this phase asks, and every question of § Ask execution''s questions now, waits for that reply:\n\n- Ask with `request_user_input` when this turn lists it (Plan mode): it waits for the reply. Otherwise ask with `request_user_input_async` and treat each question as required.\n- While a question is open, do only the work its answer cannot change: read the repo, the records and the docs. Do not pick the format, set the scope or write the draft.\n- Elapsed time is not an answer. If that work is done and no reply has come, end the turn. The final message repeats the open questions and says the plan waits on them. Never write a plan on assumed answers.\n- No reply is not a decline: do not record it `ask at execution`.\n- An open scope question is never settled by its narrowest option. A list of features says what the product must do, not how complete it should be.\n\n\1'
+  # The same async question tool, in brainstorming: its questions and the design's
+  # approval wait for the reply.
+  - glob: skills/brainstorming/SKILL.md
+    pattern: '\n(## Ground the idea in the repo\n)'
+    replace: '\n### On Codex: wait for the answers\n\nOn Codex, `request_user_input_async` returns `{"accepted":true}` at once. That is not an answer. The owner replies later, in a user message that holds `<send_user_message_question_reply>`. Every question in this skill waits for that reply: each question it asks and the approval of the design.\n\n- Ask with `request_user_input` when this turn lists it (Plan mode): it waits for the reply. Otherwise ask with `request_user_input_async` and treat each question as required.\n- While a question is open, do only the work its answer cannot change: read the repo, the records and the docs. Do not propose the design, write the design document or hand off.\n- Elapsed time is not an answer, and no reply is not a yes. If that work is done and no reply has come, end the turn. The final message repeats the open question and says the design waits on it. Never design on assumed answers.\n- An open scope question is never settled by its narrowest option. A list of features says what the product must do, not how complete it should be.\n\n\1'
+  # What this host does where the skill dispatches, waits, asks or stops.
+  - glob: skills/executing-plans/SKILL.md
+    pattern: '\n(## Master plans\n)'
+    replace: |
+
+      ## On Codex
+
+      - **Dispatching** is `spawn_agent` with the role's name and `fork_turns: "none"`, always: left
+        out, the child starts as a copy of this conversation and cannot review it. Spawn the whole batch,
+        then collect with `wait_agent`, giving it several minutes. No more at once than Codex has free
+        slots; "agent thread limit reached" means wait for one. A spawned agent spawns none. Name the
+        resolved `<planning-plugin>` path in every brief.
+      - **The roles are installed, not shipped.** `python3 <planning-plugin>/scripts/install-agents.py --install`
+        writes them under `$CODEX_HOME/agents` (`~/.codex/agents` when unset). The code review is
+        `planning:code-reviewer`, the demo is `planning:goal-evaluator`. A missing role for one of those two
+        stops the run until it is installed; any other task then runs here. Stack work always runs here:
+        Codex has no stack agent.
+      - **Waiting happens inside the turn.** Codex does not wake a session when an agent or a background job
+        finishes: use `wait_agent`, `wait <pid>`, or a file the job writes last. A shell call keeps neither its
+        folder nor its jobs for the next one, so write the pid down. Stop a job with `kill <pid>`, an agent with
+        `interrupt_agent`; `list_agents` shows them.
+      - **Stopping on purpose is a state change first.** Once trusted in `/hooks`, and in a session started
+        with `CODEX_PLAN_CONTINUE=1`, the Stop hook sends a run that is still `working` back to work. So run
+        `plan-state.py set-blocker` or `finish` before the report that asks or ends
+        (`references/plan-continue-hook.md`).
+      - **Asking** has no structured prompt: number the options in the `ACTION NEEDED:` block.
+      - **Preflight also runs** `python3 <planning-plugin>/scripts/host-check.py --project <repo>`, in the sandbox and
+        without asking for approval. Repeat its three lines in the report; none of them stops the run.
+      - **Progress**: mirror the plan in `update_plan` when this session lists it. The footer bar is opt-in
+        (`references/progress-state-file.md`).
+
+      ---
+
+      \1
+features:
+  - id: skills
+    status: native
+    note: 'each skill appears as planning:<skill> and is invoked as $planning:<skill>'
+  - id: agents
+    status: equivalent
+    note: 'a plugin cannot ship agent roles, so an installer writes them as TOML under $CODEX_HOME/agents, at each install on the newest model of the template''s tier that the account''s list (models_cache.json) shows and does not ask to upgrade; Codex has no name for a tier without a version. scripts/install-agents.py says what it does with no such model, no list, or an edited role'
+  - id: review-dispatch
+    status: equivalent
+    note: 'a review runs as an agent spawned from an installed role'
+  - id: parallel-dispatch
+    status: equivalent
+    note: 'spawn_agent with fork_turns none, as many at once as Codex has free slots (it tells the session how many)'
+  - id: stop-continue
+    status: equivalent
+    note: 'a Stop hook fork continues every final stop of a plan in flight by returning decision block with a reason, since nothing resumes a Codex turn; it runs once the user trusts it in /hooks, in a session started with CODEX_PLAN_CONTINUE=1'
+  - id: handoff-envelope
+    status: native
+    note: 'the writer learns its id from $PLANNING_SUPERVISOR_ID_CMD, as on every host'
+  - id: plan-progress
+    status: native
+    note: 'the run state is kept in the git folder (plan-state-runs), which the workspace-write sandbox keeps read-only, so each change asks for approval; a linked worktree has two such folders and writable_roots must list both; a records home outside the project is read-only until writable_roots lists it, and is skipped when it does not exist (codex-cli 0.179.0, folders measured with `codex sandbox`). Codex''s docs say a hook runs only once trusted, and again after it changes. scripts/host-check.py says at Preflight what holds in the session'
+  - id: statusline
+    status: equivalent
+    note: 'the plugin''s MCP server scripts/statusline-provider.py draws the bar in Codex''s footer once the user picks the provider Plan progress in /statusline (Codex''s custom status line is on by default from 0.178.0, measured on 0.180.0); the footer keeps the user''s status-line items above the bar, all but task-progress; each plan row is the status line''s own text and colours (the tree glyph under a master, the names on one column, the 20-cell bar, its filled cells Codex''s own cyan, #168191), kept by text.preserveWhitespace and `#RRGGBB` colours; it needs codex-cli 0.178.0 or later'
+  - id: band-pane-mod
+    status: equivalent
+    note: 'probe: codex-sidebar-probe.py,test-codex-plan-view.py — the whole plan is a Markdown file, plan-view.md in the user''s cache folder, shown in Codex''s own sidebar: the row of every plan in flight, a master''s register, each stage with its gate count and each task with its mark. The run''s first report links it and the user opens it with Ctrl+X then t; asked to show the plan, a model opens it with open_in_codex, as a snapshot until the user presses Enter on the tab (one signed-in run on 0.180.0). It follows the run only while Plan progress is the status line, whose reads rewrite the file; otherwise it is written when the plan_view tool is called. The sidebar sits beside the chat from 100 columns. The footer bar is the band; the list of dispatched agents is not drawn'
+  - id: design-sync
+    status: equivalent
+    note: 'a local handoff pack only; Codex has no design tool to read from'
+  - id: context-usage
+    status: equivalent
+    note: 'a fork reads Codex''s session rollout files instead of a transcript; the limit is where Codex compacts: seen in the session, else configured, else 90% of the model''s window (codex-cli 0.179.0; 19 compactions inside a turn read on 2026-12-22, 235101 to 244769 of 244800 and 448117 of 450000)'
+  - id: run-card
+    status: equivalent
+    note: 'SessionStart with the matcher compact runs hooks/run-card.sh once the user trusts it; Codex documents that the hook''s stdout reaches the model. Checked with Codex''s payload shape and real rollouts, not in a live compaction'
+  - id: commands
+    status: absent
+    note: 'no slash commands: Codex invokes skills by name, and the one command installs a status line Codex does not have'

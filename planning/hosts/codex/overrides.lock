@@ -1,0 +1,36 @@
+README.md:
+  base_sha256: 141652cae978aa4b97981bf18868e2094696d7b3747d16b07377b60d106df662
+hooks/plan-continue.sh:
+  base_sha256: 9172eded495360cd2aa6a16c95be0df24c717cbadbc4226de64bb4fa8c632776
+  host_fact: A final message ends a Codex turn and nothing resumes it (there is no task notification), so the Stop fork, opt-in per session with CODEX_PLAN_CONTINUE=1, continues every final stop of a plan in flight that the state does not record as a stop, reading Codex's last_assistant_message.
+  depends_on:
+    hooks/plan_continue_classify.py: 63f9175b29b08417bee996094ae517492732544f6490cf2bc73c6500bcb18d5e
+skills/applying-design-handoff/SKILL.md:
+  base_sha256: d46a3dac8738606a2a55f921fb38bda4e6ae6c1a559ad9a7cfa7aeda61d47fb4
+skills/applying-design-handoff/references/handoff-pack-format.md:
+  base_sha256: f7b0a89982bed0c7859956b6e9ebb2157d4747825420a4a304b1cfd002e463c1
+skills/applying-design-handoff/references/playwright-capture.md:
+  base_sha256: 744f361cebb7be0c7c047be7e0f0a5d2183cab5927938f063e72b2cc5ffd62c3
+skills/applying-design-handoff/scripts/validate-handoff-pack.py:
+  base_sha256: 55ff3a73d82e0a126460e5bca1f6569a36c8e4a9b2993243ddf455d11ad2c374
+  host_fact: Codex has no design tool to read a handoff pack from, so the docstring's live read path names a tool the Codex model cannot call; only the docstring differs.
+skills/architecting-projects/SKILL.md:
+  base_sha256: ed3ebb1b9a9b8f98802f1c5722aa1b45c0d46aafe2fe1329bbce35fcb1c3cbb5
+skills/executing-plans/references/plan-continue-hook.md:
+  base_sha256: 01d9caef17b3e0338ac8761d021c50abdb3f09b55054dbacacf9f5801ad73b1c
+skills/executing-plans/references/progress-state-file.md:
+  base_sha256: 52d8bc981714915f5134e28a6c810e9a1549b531c648bb420b6b82920230388e
+skills/executing-plans/references/session-handoff.md:
+  base_sha256: 278f60ce70c032c6dc8c53fd6d8e2839e60de31f08cf2efa3ecfb9c4dcf2568d
+skills/executing-plans/references/stack-routing.md:
+  base_sha256: df03565ab402810827dc8a8aac2d7bdee88b08a8b2d10fb2884916d0b97f54b8
+skills/executing-plans/scripts/context-usage.py:
+  base_sha256: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+  host_fact: Codex records each turn's token use and the context window in its session rollout under $CODEX_HOME/sessions, not in a Claude Code transcript, so the fork reads the rollout.
+  depends_on:
+    hooks/plan_continue_classify.py: 63f9175b29b08417bee996094ae517492732544f6490cf2bc73c6500bcb18d5e
+    skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
+    skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
+skills/executing-plans/scripts/validate-stack-routing.py:
+  base_sha256: 25b8f76e828df535a7e1270559709e367fec4068668665e8886cdaf9581d7bb2
+  host_fact: A Codex plugin's agents are TOML role files (name = "<plugin>:<role>") that its installer copies under $CODEX_HOME/agents, and Claude's Markdown agents do not ship, so the validator reads the shipped roles from agents/*.toml.

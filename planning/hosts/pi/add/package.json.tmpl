@@ -1,0 +1,41 @@
+{
+  "name": "pi-staged-planning",
+  "version": "{{VERSION}}",
+  "description": "Staged planning for Pi: plans with stage gates, Red-Green task loops and proof-backed commits, as skills, agents and one extension.",
+  "author": "Sure Serverman",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sureserverman/staged-planning.git",
+    "directory": "packages/pi"
+  },
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "staged-planning",
+    "planning"
+  ],
+  "engines": {
+    "pi": "1.11.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": ["./src/index.ts"],
+    "skills": ["./skills"]
+  },
+  "files": [
+    "src/",
+    "skills/",
+    "agents/",
+    "hooks/",
+    "lib/",
+    "references/",
+    "scripts/",
+    "README.md",
+    "LICENSE",
+    "agent-plugin.json"
+  ]
+}

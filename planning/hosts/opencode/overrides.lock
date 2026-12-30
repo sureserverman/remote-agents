@@ -1,0 +1,33 @@
+README.md:
+  base_sha256: 141652cae978aa4b97981bf18868e2094696d7b3747d16b07377b60d106df662
+agents/architecture-researcher.md:
+  base_sha256: a86aa8da79eddb2182f9a90fc0a87846a36e9ae432d2aa6f6803e0e002cc4090
+agents/code-reviewer.md:
+  base_sha256: d04d373307bd3802261fdad18695cae486686d7a428e41b2762cd61f29e8b927
+agents/design-handoff-reproducer.md:
+  base_sha256: 73089a291824b2d23d08bdd2a3ddaa6bdd45722c4973cf921fe2b33522c2d334
+skills/applying-design-handoff/SKILL.md:
+  base_sha256: d46a3dac8738606a2a55f921fb38bda4e6ae6c1a559ad9a7cfa7aeda61d47fb4
+skills/applying-design-handoff/references/fidelity-rubric.md:
+  base_sha256: d3d108d3619f3a8c46216101c4e70a71eeb266594664f129fa27ff456e4b5609
+skills/applying-design-handoff/references/handoff-pack-format.md:
+  base_sha256: f7b0a89982bed0c7859956b6e9ebb2157d4747825420a4a304b1cfd002e463c1
+skills/architecting-projects/SKILL.md:
+  base_sha256: ed3ebb1b9a9b8f98802f1c5722aa1b45c0d46aafe2fe1329bbce35fcb1c3cbb5
+skills/executing-plans/references/plan-continue-hook.md:
+  base_sha256: 01d9caef17b3e0338ac8761d021c50abdb3f09b55054dbacacf9f5801ad73b1c
+skills/executing-plans/references/progress-state-file.md:
+  base_sha256: 52d8bc981714915f5134e28a6c810e9a1549b531c648bb420b6b82920230388e
+skills/executing-plans/references/session-handoff.md:
+  base_sha256: 278f60ce70c032c6dc8c53fd6d8e2839e60de31f08cf2efa3ecfb9c4dcf2568d
+skills/executing-plans/references/stack-routing.md:
+  base_sha256: df03565ab402810827dc8a8aac2d7bdee88b08a8b2d10fb2884916d0b97f54b8
+skills/executing-plans/scripts/context-usage.py:
+  base_sha256: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+  host_fact: 'OpenCode keeps no transcript file and sets no session id in a shell''s environment: it records each model call''s token use in its SQLite session store (opencode.db in its data directory) and each model''s context limit in its config or the store''s model catalog, so the fork reads those, newest top-level session for the working directory unless --session names one; the sidecar writer goes with the planning mod, which OpenCode does not ship.'
+  depends_on:
+    skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
+    skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
+skills/executing-plans/scripts/validate-stack-routing.py:
+  base_sha256: 25b8f76e828df535a7e1270559709e367fec4068668665e8886cdaf9581d7bb2
+  host_fact: OpenCode registers an agent under its file name (agents/<name>.md carries no name field), has no plugin namespacing, and its built-in subagents are general and explore, so the fork reads the shipped agents from their file names, accepts the bare name and refuses a planning:<name> id.

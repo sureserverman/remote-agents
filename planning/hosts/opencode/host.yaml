@@ -1,0 +1,233 @@
+# OpenCode: facts measured by scripts/probes/opencode-probe.sh in throwaway HOMEs
+# (opencode 2.5.1, no login and no model). Probe keys only; the host layer's own keys are
+# added when that layer is built. Where these differ from the docs, the measurement
+# stands. A fact still from version 1 (probe of 2026-10-24) says so.
+host: opencode
+out: packages/opencode
+install_shape:
+  # Measured 2026-12-15 (opencode-probe.sh --case load): the package's folder named in
+  # opencode.json's `plugins` loads it. A private `opencode serve` (basic auth, user
+  # `opencode`, password from OPENCODE_SERVER_PASSWORD) lists the plugin staged-planning
+  # active, with features server and tui, every skill the package ships with its
+  # SKILL.md path, its 4 agents with no model and its 3 commands. The package's default
+  # export is a plain {id, setup} with no imports, so it needs no dependencies. The
+  # version 1 package, loaded by its folder, failed with "Plugin must export a default
+  # definition" (dry run, 2026-12-15). A skill root in the config's skills.paths still
+  # loads (config parser).
+  skills: plugin-skill-transform
+  # setup() registers skills, agents and commands through ctx.skill.transform,
+  # ctx.agent.transform and ctx.command.transform. The agent transform sees only the
+  # built-in agents: OpenCode applies the user's own config and files after every plugin
+  # transform, so a user's same-named agent, skill or command wins.
+  agents_commands: plugin-transforms
+  # `plugins: ["<abs path to the package folder>"]` loads the package.
+  plugin_local_path: true
+  # Version 1: a .ts file in ~/.config/opencode/plugins/ loaded with no config entry; not
+  # re-measured on 2.5.1.
+  plugin_dir_autoload: true
+  # The TUI surface, measured by scripts/probes/statusline-surfaces-probe.sh on 2026-12-11
+  # (opencode 2.5.1, --standalone, model ollama-cloud/kimi-k3); evidence in the records home,
+  # evidence/2026-12-10-statusline-surfaces.txt. Not the 1.x type file, which names slots
+  # with underscores and the package @opencode-ai/plugin.
+  tui_statusline:
+    # `export default Plugin.define({ id, setup(context) { context.ui.slot({ append, render }) } })`;
+    # the binary serves this import itself, with no node_modules, and solid-js resolves too.
+    import: '@opencode/plugin/tui'
+    # A package whose exports hold only ./tui loaded when listed by local folder in
+    # <config>/opencode/cli.json "plugins", and not from opencode.json (2026-12-11). The
+    # built package, which also exports `.`, draws its bar from its one opencode.json
+    # `plugins` entry with no cli.json: `1/2 (50%)` on screen 8 s after a bare
+    # `opencode --standalone` start over a scratch run (2026-12-15, no login, no model),
+    # then in the footer row's status slot, on the home screen.
+    load: opencode-json-plugins
+    # ./tui pointing at src/tui.tsx loaded with no build step.
+    tsx_without_build: true
+    # On screen during a session on 2.5.1 (2026-12-15): the status slot of the prompt's
+    # footer row (also on the home screen), session.composer.top and sidebar.content. On
+    # 2.6.4 every slot of that footer row is laid out in one flex row with the location,
+    # the file slot and OpenCode's hints (read from the binary, 2026-12-20), which squeezed
+    # the bar into the row's left end. session.composer.top is a column of its own
+    # directly above the prompt, as wide as the session, so the bar goes there: in this
+    # order of preference. It exists in a session only, so the home screen shows no bar.
+    # Measured 2026-12-20 on 2.6.4 (statusline-surfaces-probe.sh --built, a 170x45 pane,
+    # one short prompt): the line sits directly above the prompt's box and is as wide as
+    # it, 124 cells. Measured 2026-12-21 on 2.6.4 (the same probe, a master and its
+    # sub-plan): the two rows read as the status line's text, the sub-plan under `└─`,
+    # both bars 20 cells on one column, and a <span style={{fg: "#rrggbb"}}> inside <text>
+    # reached the pane as that 24-bit colour (name 38;2;22;129;145, fill 38;2;0;140;47).
+    slots_on_screen: [session.composer.top, sidebar.content]
+    slot: session.composer.top
+    # A setInterval updating a Solid signal redrew the slot each second.
+    timer_redraw: true
+# Version 1 (2026-10-24), not re-measured on 2.5.1. Other tools' skill roots OpenCode also lists. ~/.claude/plugins/cache/<mkt>/<plugin>/<ver>/skills
+# is NOT read. With one same-named skill in ~/.config/opencode/skills, ~/.claude/skills and
+# ~/.agents/skills, only the ~/.config/opencode/skills copy is listed and served; the
+# others are hidden, not reported.
+co_visible_roots:
+  - ~/.claude/skills
+  - ~/.agents/skills
+# Version 1 (2026-10-24). On 2.5.1 the package's permission `evaluate` hook allows an
+# external_directory request inside its own folder. From the sentinel token in each run's
+# output, never the exit code: both runs exited 0.
+# With default permissions `opencode run` printed "permission requested:
+# external_directory (...); auto-rejecting" and the read failed. Allowing
+# <home>/outside/** under permission.external_directory let the read through.
+external_directory:
+  default: rejected
+  with_permission: allowed
+# What the `skill` tool returns of one skill before it cuts the middle out. Read from the
+# 2.6.4 binary on 2026-12-21 (its tool-output defaults, `rbH=2000,XeH=51200`), and seen in
+# 11 of 11 plan runs: 50,901 to 50,911 characters of a 65,138-byte trunk, truncated.
+# opencode.json's `tool_output` raises it for every tool whose output it cuts, so the package
+# fits the default instead. The `read` tool has its own page of the same size and loses
+# nothing: it says at which line to go on (2.6.4 binary, 2026-12-22). scripts/check-trunk-budget.py fails a built skill above 94% of either.
+skill_load_max_bytes: 51200
+skill_load_max_lines: 2000
+# The plugin writes the package's folder in place of this token as a skill loads
+# (add/src/index.ts), so the text that meets the limit is longer than the file. Measured
+# 2026-12-22 on 2.6.4 (opencode-probe.sh --case skill-load) with a 91-character folder: the
+# 45,305-byte trunk came back as 48,030 bytes, of which 1,110 are the 15 paths and the rest
+# OpenCode's own header, base folder and sampled file list.
+skill_load_path_token: '<planning-plugin>'
+# Where OpenCode compacts a session by itself: 15% under the model's window, and never less
+# than 16,000 tokens under it when the window holds 32,000 or more. Read from the 2.6.4
+# binary on 2026-12-22; seven real sessions compacted at 887,544 to 891,370 of 1,048,576
+# (computed: 891,290). `compaction.buffer` in opencode.json sets another distance, a share or
+# a count, and `compaction.auto: false` turns it off. Near the point OpenCode prepares the
+# summary in the background and applies it at the next step; `session.compaction.started` and
+# `.ended` then reach a plugin after the session hook `experimental.step` has run (2.6.4, live).
+probe_date: 2026-12-15
+probe_script: scripts/probes/opencode-probe.sh
+# The owner's rulings on the probe evidence. Each names the probe and its date.
+rulings:
+  names:
+    choice: {planning: bare}
+    note: a same-named skill in ~/.config/opencode/skills was served over the ~/.claude/skills and ~/.agents/skills copies (probe); a skills.paths entry against those roots was not measured
+    date: 2026-10-24
+    evidence: opencode-probe 2026-10-24
+  external_directory:
+    choice: document-and-check
+    note: the README documents the permission.external_directory entry a records home outside the repo needs; a caller checks that each write landed and fails loudly instead of reporting a preamble
+    date: 2026-10-24
+    evidence: opencode-probe 2026-10-24
+# The host layer's build keys. Tests and fixtures are left out by default (every host but
+# the identity host). Skills keep their bare names (rulings.names); agents are the files
+# under agents/, each registered by its file name.
+exclude:
+  # Claude Code's command hook; OpenCode continues a run through src/plan-continue.ts on its
+  # experimental.idle session hook, deciding with the shipped plan_continue_classify.py.
+  - hooks/plan-continue.sh
+  # Prints run-card.py's card from a command hook's payload; src/run-card.ts runs the script itself.
+  - hooks/run-card.sh
+  # The status-line bar's installer and chain: OpenCode runs no status-line command; its
+  # bar is the package's TUI slot, src/tui.tsx.
+  - skills/executing-plans/scripts/statusline-install.py
+  - skills/executing-plans/scripts/statusline-install-grok.py
+  - skills/executing-plans/scripts/statusline-chain.sh
+rewrites:
+  # Skills reach the plugin root through the placeholder core already uses for it; each
+  # SKILL.md says below where it is.
+  - glob: '**/*.md'
+    pattern: '\$\{CLAUDE_PLUGIN_ROOT\}'
+    replace: '<planning-plugin>'
+  # A skill is invoked by its bare name (rulings.names), not /planning:<skill>. Every core
+  # file that writes /planning:<skill> is overridden or excluded, except the handoff
+  # protocol's one Claude Code example, which the next rule rewrites to OpenCode's form.
+  - glob: references/handoff-protocol.md
+    pattern: '\(on Claude Code,\s+`/planning:executing-plans --adopt-handoff <id>`\)'
+    replace: '(on OpenCode, a request to run `executing-plans` with `--adopt-handoff <id>`)'
+  # This package's agents are registered by their bare file names.
+  - glob: '**/*.md'
+    pattern: '\bplanning:(code-reviewer|architecture-researcher|design-handoff-reproducer)\b'
+    replace: '\1'
+  # OpenCode 2 names its shell tool `shell`; core's capture recipe says Claude's `Bash`.
+  - glob: skills/applying-design-handoff/references/playwright-capture.md
+    pattern: '\bBash\b'
+    replace: 'shell'
+  # Natural-language auto-trigger is unreliable on OpenCode, so every description says
+  # the skill is invoked by name. The match stays inside the frontmatter and takes a
+  # folded description's continuation lines; the added line continues the same scalar.
+  # A skill this host overrides carries the sentence in the override.
+  - glob: skills/*/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?description:.*\n(?:[ \t]+\S.*\n)*)'
+    replace: '\1  On OpenCode, invoke this skill by name.\n'
+  # Skills name the plugin root as <planning-plugin>; nothing substitutes it on OpenCode,
+  # so each skill says where it is.
+  - glob: skills/*/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n)'
+    replace: '\1\n> On OpenCode, `<planning-plugin>` is this package''s folder: the folder that holds `skills/`, `../..` from the base directory OpenCode prints with this skill. In a shell command use its absolute path, quoted.\n'
+  # What this host does where the skill dispatches, waits, asks or stops.
+  - glob: skills/executing-plans/SKILL.md
+    pattern: '\n(## Master plans\n)'
+    replace: |
+
+      ## On OpenCode
+
+      - **Dispatching** is the `subagent` tool with the agent's bare name; the calling agent needs the
+        `subagent` permission. The code review is `code-reviewer`, the demo runs on the built-in `general`. A
+        call returns at once and the result arrives later as a `<background-result>`, so send the whole batch and
+        then wait. If `subagent` is denied, a task runs here; a denied review or demo stops the run: say which
+        permission to grant.
+      - **Read what came back, never the exit status.** Under `opencode run` a refused permission can print a
+        preamble and exit 0. A records home outside the repo needs a `permission.external_directory` entry: check
+        that each edit landed.
+      - **Waiting**: OpenCode wakes the session when a background result lands, and moves a shell command that
+        outlasts its timeout to the background itself. Never run that command again. Stop a job or an agent with
+        the `cancel` tool and the id its launch returned, or `kill <pid>`.
+      - **A server restart ends no agent.** After its notice, wait for the agents already sent. For one whose
+        result is lost, call `subagent` with its `sessionID` and ask it once to report; never send the task again
+        while it may still be running. If its id is gone, ask the user. A shell command was cut off: look at what
+        it left before running it again.
+      - **Stopping on purpose is a state change first.** Unless `OPENCODE_PLAN_CONTINUE=0`, the idle hook sends a
+        run that is still `working` back to work. So run `plan-state.py set-blocker` or `finish` before the report
+        that asks or ends (`references/plan-continue-hook.md`).
+      - **Asking** uses the `question` tool; `opencode run` denies it, so number the options in the
+        `ACTION NEEDED:` block there.
+      - **Skills are loaded by name** (`backlog`, `decisions`, a platform stage-verify skill): auto-trigger is
+        unreliable. Mirror the plan in `todowrite` when this session has it.
+
+      ---
+
+      \1
+# What the host matrix reports for OpenCode, from the probe facts above and the package's
+# own suite. A note says where a claim was not measured.
+features:
+  - id: skills
+    status: native
+    note: 'the plugin''s setup registers each skill the package ships through ctx.skill.transform, and the server''s skill list held every one (probe, 2.5.1); each is invoked by its bare name (the names ruling), since natural-language auto-trigger is unreliable on OpenCode; a permission evaluate hook allows reads across the package folder, which OpenCode otherwise asks about as an external directory'
+  - id: agents
+    status: equivalent
+    note: 'no plugin manifest ships agents: the plugin''s setup creates the three through ctx.agent.transform, each named by its file name, with mode subagent, a `permissions` list and no model; the server''s agent list held them with no model (probe, 2.5.1). Lost: the per-agent model and effort pins core agents carry, as setup sets neither; reopen if OpenCode gains a provider-neutral per-agent model or effort setting a package can ship'
+  - id: review-dispatch
+    status: native
+    note: 'a review is a subagent-tool dispatch of code-reviewer and an evaluator runs on the built-in general agent. The reviewer''s shell is held by src/read-only-shell.ts: OpenCode matches an agent''s shell rules against the text of each command, the last match deciding and * crossing spaces, so a rule cannot tell a redirect or an option from an argument; the hook reads the whole call before it runs and lets only reads through (live, 2.6.4: its reads ran, an agent told to write was refused)'
+  - id: parallel-dispatch
+    status: native
+    note: 'every selected task is dispatched through the subagent tool before waiting on any; on 2.5.1 a subagent runs in the background and its call returns at once, so the dispatches overlap; not measured live. A server restart ends no child: OpenCode wakes each session again, so a run waits for the agents already sent (session store, 2.6.4)'
+  - id: stop-continue
+    status: equivalent
+    note: 'plan-continue.ts answers OpenCode''s experimental.idle session hook: when a turn ends while the owned run is working or repairing, or is finished with only its master''s close-out left, it admits core''s classifier reason with ctx.session.synthetic and the session answers it in the same execution (probed on 2.6.4 and 2.6.7); the hook adds input and cannot veto a stop; on by default, off with OPENCODE_PLAN_CONTINUE=0 on the server, capped by OPENCODE_PLAN_CONTINUE_MAX (default 25), one session driving a run'
+  - id: handoff-envelope
+    status: native
+    note: 'the writer learns its id from $PLANNING_SUPERVISOR_ID_CMD, as on every host'
+  - id: plan-progress
+    status: native
+    note: 'the state file is written as on every host, and the build ships core''s plan-progress.py with its budget and stage-order checks'
+  - id: statusline
+    status: equivalent
+    note: 'the package''s TUI part (src/tui.tsx, export ./tui) draws the bar on its own lines directly above the prompt (the session.composer.top slot, so in a session only, not on the home screen), each row the status line''s own text and colours (the tree glyph under a master, the names on one column, the 20-cell bar; a row longer than the slot is cut with …; the filled cells are OpenCode''s own orange, #c8590f), refreshed every 2 seconds, from the package''s one opencode.json plugins entry; it needs no dependencies, as OpenCode 2.5.1 and 2.6.4 serve @opencode/plugin/tui and solid-js themselves. statusline-install.py and statusline-chain.sh do not ship'
+  - id: band-pane-mod
+    status: equivalent
+    note: 'probe: opencode-panel-probe.py — /plan-view, typed or picked in the command palette, or a click on [ Plan ] at the end of the bar''s first row (none under 24 columns), opens the whole plan in OpenCode''s session panel (the session.panel slot): the row of every plan in flight, a master''s register, each stage with its gate count and each task with its mark, redrawn by the bar''s 2-second timer. The prompt keeps the keyboard; /plan-view again, a second click, or q in the panel, closes it. It needs an open session (the home screen gets a toast) and 108 columns to sit beside the chat; a narrower terminal shows it full screen. Measured on 2.6.7 without a model; a build with no session panels gets the bar with no command and no button. The bar above the prompt is the band; the list of dispatched agents is not drawn'
+  - id: design-sync
+    status: equivalent
+    note: 'a local handoff pack only; DesignSync is a Claude Code connector that OpenCode does not have'
+  - id: context-usage
+    status: equivalent
+    note: 'a fork reads OpenCode 2''s SQLite session store (session_v2, session_message, session_part) and the window from opencode.json or the store''s model catalog instead of a transcript, takes the limit from the session''s last automatic compaction, opencode.json or OpenCode''s default (60 now, 90 for the next stage), with core''s five stop rules (the owner''s rollover request read through the shipped handoff-envelope.py); a store with only version 1 tables reads unknown'
+  - id: run-card
+    status: equivalent
+    note: 'run-card.ts adds run-card.py''s card to the first model request after a compaction, through the session hook experimental.step, for the session that drives the run only; live on 2.6.4 it followed 32 of 32 compactions before the next answer (opencode-probe.sh --case compaction-card); it fails open'
+  - id: commands
+    status: equivalent
+    note: 'the plugin''s setup registers backlog, decisions and project-maturity through ctx.command.transform, each a prompt that hands off to its skill; the server''s command list held all three (probe, 2.5.1); no statusline command, since the bar is the package''s TUI slot and needs no setup step'
