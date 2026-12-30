@@ -22,7 +22,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 from remote_agents.ports.agent_server import AgentServerAddress
@@ -339,17 +339,25 @@ class OpenCodeApi:
         )
         return status == 200 and isinstance(document, Mapping) and "data" in document
 
-    async def prompt(self, conversation: str, text: str, *, token: str) -> bool:
+    async def prompt(
+        self,
+        conversation: str,
+        text: str,
+        *,
+        token: str,
+        delivery: Literal["queue", "steer"] = "queue",
+    ) -> bool:
         """Post one message, and say whether the answer proves this server took it (measured on
         2.6.7: 200 with the item under this id, in this session).
 
         A used id is answered with the message it was first given to, and the new text never runs.
+        A message that meets a running turn waits for its end, or is read in it with `steer`.
         """
         identity = _message_id(token)
         status, document = await self._request(
             "POST",
             f"/api/session/{conversation}/prompt",
-            {"id": identity, "text": text, "delivery": "queue"},
+            {"id": identity, "text": text, "delivery": delivery},
         )
         item = document.get("data") if isinstance(document, Mapping) else None
         if status != 200 or not isinstance(item, Mapping):

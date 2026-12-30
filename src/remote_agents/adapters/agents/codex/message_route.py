@@ -14,8 +14,13 @@ owner sees.
 **A turn is never joined.** The daemon takes a message sent during one into it, so a running turn is
 looked for first. One that starts in the milliseconds between is joined.
 
-**A daemon without the method is asked once.** Its maker promises it to no second client, so a new
-version may drop it. The route is then closed until another daemon runs.
+**Unless it is steered** (`docs/acceptance-steer.md`). `turn/steer` names the turn that was seen
+running, so the message cannot land in a later one. The daemon takes it beside an open question
+and during a `!` command too, where the model hears it late or beside the answer. Both are looked
+for first.
+
+**A daemon without a method is asked once.** Its maker promises it to no second client, so a new
+version may drop it. That way in is then closed until another daemon runs.
 
 The request holds the text and nothing that sets a model, a sandbox or an approval policy: each
 would replace the owner's choice for every later turn too (DEC-139).
@@ -38,7 +43,8 @@ from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptRe
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import PresentConversation
 
-_METHOD = "turn/start"
+_START = "turn/start"
+_STEER = "turn/steer"
 _SEPARATOR = " | "
 _SPINNER = re.compile(r"^[\u2800-\u28ff] ")
 """What leads the title while a turn runs."""
@@ -53,7 +59,7 @@ class CodexMessageRoute:
     pane has proven, or none (as `CodexTurnInterrupt`)."""
 
     words = "through its daemon"
-    steers = False
+    steers = True
 
     def __init__(
         self,
@@ -64,14 +70,14 @@ class CodexMessageRoute:
         self._daemon = daemon
         self._present_conversation = present_conversation
         self._pane_title = pane_title
-        self._without_it: set[str | None] = set()
-        """Each daemon that said it does not have the method, by its identity."""
+        self._without: set[tuple[str, str | None]] = set()
+        """Each method a daemon said it does not have, with that daemon's identity."""
 
     async def ready(self, session_id: SessionId) -> RouteState:
         thread = await self._present_conversation(session_id)
         if thread is None:
             return RouteState.unavailable("no_conversation")
-        if await self._is_without_it():
+        if await self._is_without(_START):
             return RouteState.unavailable("not_offered")
         try:
             async with self._daemon.connected(thread) as line:
@@ -81,28 +87,50 @@ class CodexMessageRoute:
         return RouteState.ready() if closed is None else RouteState.unavailable(closed)
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._put(_START, session_id, text, token)
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._put(_STEER, session_id, text, token)
+
+    async def _put(
+        self, method: str, session_id: SessionId, text: str, token: str
+    ) -> PromptDelivery:
         thread = await self._thread(session_id)
-        if await self._is_without_it():
+        if await self._is_without(method):
             raise RouteUnusable("not_offered")
         closed: str | None = "no_daemon"
         delivery: PromptDelivery | None = None
         try:
             async with self._daemon.connected(thread) as line:
-                closed, busy = await self._look(line, session_id, thread)
-                if closed is None and busy is not None:
+                unseen, busy = await self._look(line, session_id, thread)
+                message, turn = _message(thread, text, token), None
+                if unseen is None and method == _STEER:
+                    turn, busy = await _to_steer(line, thread, busy)
+                    message["expectedTurnId"] = turn
+                if unseen is not None:
+                    closed = unseen
+                elif busy is not None:
                     delivery = PromptDelivery(PromptOutcome.REFUSED, busy)
-                elif closed is None:
+                else:
                     # From here on, only a reply says what became of the message.
                     delivery = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
                     try:
-                        reply = await line.call(_METHOD, _turn(thread, text, token))
+                        reply = await line.call(method, message)
                     except ThreadPermissionsError as refused:
-                        # The daemon's own answer that it started nothing.
+                        # The daemon's own answer that it took nothing.
                         closed, delivery = refused.reason, None
                         if refused.not_offered:
-                            self._without_it.add(await self._daemon.server_identity())
+                            self._without.add((method, await self._daemon.server_identity()))
+                        elif method == _STEER:
+                            # Why is in its words only, so the thread is read again.
+                            delivery = PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+                            own = await _read(line, thread)
+                            if own is not None and own["status"]["type"] != "active":
+                                delivery = PromptDelivery(
+                                    PromptOutcome.REFUSED, PromptReason.NO_TURN
+                                )
                     else:
-                        if _started(reply):
+                        if _started(reply) if turn is None else _steered(reply, turn):
                             delivery = PromptDelivery(PromptOutcome.SENT)
         except ThreadPermissionsError:
             pass  # the connection ended: `delivery` says whether the message had left
@@ -110,8 +138,10 @@ class CodexMessageRoute:
             raise RouteUnusable(closed)
         return delivery
 
-    async def _is_without_it(self) -> bool:
-        return bool(self._without_it) and await self._daemon.server_identity() in self._without_it
+    async def _is_without(self, method: str) -> bool:
+        return (
+            bool(self._without) and (method, await self._daemon.server_identity()) in self._without
+        )
 
     async def _thread(self, session_id: SessionId) -> str:
         try:
@@ -152,7 +182,7 @@ async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
     try:
         async with daemon.connected(None) as line:
             try:
-                await line.call(_METHOD, {})
+                await line.call(_START, {})
             except ThreadPermissionsError as refused:
                 return not refused.not_offered
     except ThreadPermissionsError:
@@ -160,7 +190,7 @@ async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
     return None
 
 
-def _turn(thread: str, text: str, token: str) -> dict[str, object]:
+def _message(thread: str, text: str, token: str) -> dict[str, object]:
     return {
         "threadId": thread,
         "input": [{"type": "text", "text": text}],
@@ -171,6 +201,35 @@ def _turn(thread: str, text: str, token: str) -> dict[str, object]:
 def _started(reply: object) -> bool:
     turn = reply.get("turn") if isinstance(reply, Mapping) else None
     return isinstance(turn, Mapping) and isinstance(turn.get("id"), str) and bool(turn["id"])
+
+
+def _steered(reply: object, turn: str) -> bool:
+    return isinstance(reply, Mapping) and reply.get("turnId") == turn
+
+
+async def _to_steer(
+    line: DaemonLine, thread: str, busy: PromptReason | None
+) -> tuple[str | None, PromptReason | None]:
+    """The turn a message can be put into, or what keeps it out."""
+    if busy is None:
+        return None, PromptReason.NO_TURN
+    if busy is not PromptReason.BUSY:
+        return None, busy
+    listed = await line.call(
+        "thread/turns/list", {"threadId": thread, "limit": 1, "itemsView": "summary"}
+    )
+    turns = listed.get("data") if isinstance(listed, Mapping) else None
+    newest = turns[0] if isinstance(turns, list) and turns else None
+    if not isinstance(newest, Mapping) or newest.get("status") != "inProgress":
+        return None, PromptReason.NO_TURN
+    turn, items = newest.get("id"), newest.get("items")
+    # A `!` command of the owner's is a turn too, and it holds no message.
+    heard = isinstance(items, list) and any(
+        isinstance(item, Mapping) and item.get("type") == "userMessage" for item in items
+    )
+    if not isinstance(turn, str) or not turn or not heard:
+        return None, PromptReason.BUSY
+    return turn, None
 
 
 async def _others(line: DaemonLine, thread: str) -> list[Mapping[str, Any]] | None:

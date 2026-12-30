@@ -11,7 +11,7 @@ import time
 from collections.abc import AsyncIterator
 
 import pytest
-from codex_daemon import NOT_OFFERED, THREAD, ThreadsDaemon, _client
+from codex_daemon import NOT_OFFERED, THREAD, TURN, ThreadsDaemon, _client, refused
 
 from remote_agents.adapters.agents.codex import message_route
 from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute, takes_messages
@@ -281,6 +281,139 @@ async def test_a_running_turn_is_never_joined(daemon, pane, flags, title, reason
         PromptOutcome.REFUSED, PromptReason(reason)
     )
     assert daemon.started == []
+
+
+def _refused(reason: PromptReason) -> PromptDelivery:
+    return PromptDelivery(PromptOutcome.REFUSED, reason)
+
+
+@pytest.fixture
+def working(daemon) -> ThreadsDaemon:
+    daemon.thread(status={"type": "active", "activeFlags": []})
+    return daemon
+
+
+async def test_a_message_is_steered_into_the_turn_that_was_seen_running(working, pane) -> None:
+    pane.title = "⠇ Fix the tabs | project"
+    route = _route(working, pane)
+    assert route.steers
+
+    assert await route.steer(SESSION, "hello\nthere", token=TOKEN) == SENT
+
+    # Without the turn's id the message could land in a later turn.
+    assert working.steered == [
+        {
+            "threadId": THREAD,
+            "input": [{"type": "text", "text": "hello\nthere"}],
+            "clientUserMessageId": TOKEN,
+            "expectedTurnId": TURN,
+        }
+    ]
+    assert working.started == []
+
+
+async def test_an_idle_thread_has_nothing_to_steer(daemon, pane) -> None:
+    assert await _route(daemon, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.NO_TURN
+    )
+    assert daemon.steered == []
+
+
+@pytest.mark.parametrize("flag", ["waitingOnApproval", "waitingOnUserInput"])
+async def test_a_turn_that_asks_something_is_not_steered(daemon, pane, flag) -> None:
+    """The daemon would take the message, and the model would read it with the answer."""
+    daemon.thread(status={"type": "active", "activeFlags": [flag]})
+    assert await _route(daemon, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.DIALOG
+    )
+    assert daemon.steered == []
+
+
+@pytest.mark.parametrize(
+    ("turn", "reason"),
+    [
+        # A `!` command of the owner's: the daemon takes the message, and no model hears it.
+        ({"items": []}, PromptReason.BUSY),
+        ({"items": [{"type": "commandExecution"}]}, PromptReason.BUSY),
+        # The turn ended after the thread was read.
+        ({"status": "completed"}, PromptReason.NO_TURN),
+    ],
+)
+async def test_only_a_turn_that_holds_the_owner_s_message_is_steered(
+    working, pane, turn, reason
+) -> None:
+    working.turn |= turn
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(reason)
+    assert working.steered == []
+
+
+async def test_a_turn_that_ends_before_the_steer_arrives_took_nothing(working, pane) -> None:
+    working.before_a_steer = lambda: working.thread(status={"type": "idle"})
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.NO_TURN
+    )
+    assert len(working.steered) == 1
+
+
+async def test_a_message_for_a_turn_that_gave_way_to_another_is_not_sent(working, pane) -> None:
+    def another() -> None:
+        working.turn["id"] = "01a2c694-70f1-74e2-8e2d-f0781f112ce6"
+
+    working.before_a_steer = another
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.BUSY
+    )
+    assert len(working.steered) == 1
+
+
+async def test_a_compaction_takes_no_message(working, pane) -> None:
+    working.how = refused("cannot steer a compact turn")
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.BUSY
+    )
+
+
+@pytest.mark.parametrize("how", ["other", "lost"])
+async def test_a_steer_whose_answer_proves_nothing_is_unconfirmed(working, pane, how) -> None:
+    working.how = how
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == UNCONFIRMED
+    assert len(working.steered) == 1
+
+
+async def test_a_refused_steer_whose_thread_cannot_be_read_again_still_sent_nothing(
+    working, pane
+) -> None:
+    working.how = refused("no active turn to steer")
+    working.before_a_steer = lambda: working.thread(status=None)
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.BUSY
+    )
+
+
+@pytest.mark.parametrize("title", ["project", "Another task | project"])
+async def test_a_pane_that_shows_another_conversation_steers_nothing(working, pane, title) -> None:
+    pane.title = title
+    with pytest.raises(RouteUnusable, match="another_conversation"):
+        await _route(working, pane).steer(SESSION, "hello", token=TOKEN)
+    assert working.steered == []
+
+
+async def test_a_daemon_without_steer_still_takes_messages(working, pane, monkeypatch) -> None:
+    async def server_identity() -> str:
+        return "daemon-A"
+
+    route = _route(working, pane)
+    monkeypatch.setattr(route._daemon, "server_identity", server_identity)
+    working.how = refused("Invalid request: unknown variant `turn/steer`, expected one of `x`")
+    for _ in range(2):
+        with pytest.raises(RouteUnusable, match="offer"):
+            await route.steer(SESSION, "hello", token=TOKEN)
+    assert len(working.steered) == 1, "the method was tried again"
+
+    working.how = "taken"
+    working.thread(status={"type": "idle"})
+    assert await route.ready(SESSION) == RouteState.ready()
+    assert await route.send(SESSION, "hello", token=TOKEN) == SENT
 
 
 async def test_a_turn_that_failed_is_over(daemon, pane) -> None:

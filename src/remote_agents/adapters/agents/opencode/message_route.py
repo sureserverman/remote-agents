@@ -15,6 +15,10 @@ Build, which may edit files.
 So the route is ready only while the title is this conversation's and no other's, and the line
 under the input names what the server holds. In every other case the message is pasted into what
 the owner sees.
+
+**A steered message needs more** (`docs/acceptance-steer.md`). OpenCode takes one at any time: with
+no turn running it starts one, and with a question open the model reads it beside the answer. So
+both are asked first, and a state that cannot be read steers nothing.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 from remote_agents.adapters.agents.opencode.api import SEARCH_LIMIT, OpenCodeApi
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
@@ -55,7 +59,7 @@ class OpenCodeMessageRoute:
     """One host's OpenCode sessions, each addressed through the server it already runs on."""
 
     words = "through its server"
-    steers = False
+    steers = True
 
     def __init__(
         self,
@@ -82,9 +86,17 @@ class OpenCodeMessageRoute:
         return RouteState.unavailable(why)
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._post(session_id, text, token, "queue")
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._post(session_id, text, token, "steer")
+
+    async def _post(
+        self, session_id: SessionId, text: str, token: str, delivery: Literal["queue", "steer"]
+    ) -> PromptDelivery:
         try:
             async with asyncio.timeout(self._check_bound):
-                checked = await self._checked(session_id)
+                checked = await self._checked(session_id, steering=delivery == "steer")
         except RouteUnusable:
             raise
         except Exception as error:
@@ -92,22 +104,29 @@ class OpenCodeMessageRoute:
         if isinstance(checked, PromptDelivery):
             return checked
         api, conversation = checked
-        if await api.prompt(conversation, text, token=token):
+        if await api.prompt(conversation, text, token=token, delivery=delivery):
             return PromptDelivery(PromptOutcome.SENT)
         return PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
 
-    async def _checked(self, session_id: SessionId) -> PromptDelivery | tuple[OpenCodeApi, str]:
+    async def _checked(
+        self, session_id: SessionId, *, steering: bool
+    ) -> PromptDelivery | tuple[OpenCodeApi, str]:
         """Where to post, or the refusal. The pane is compared last, right before the post: the
         owner may be at it."""
         target = None if self._control is None else await self._control.target(session_id)
         if self._control is None or target is None:
             raise RouteUnusable("no_server")
-        # A state that cannot be read stops nothing: OpenCode itself holds a message that meets a
-        # running turn or an open question.
-        if await self._control.asking(session_id):
+        # A state that cannot be read stops no queued message: OpenCode itself holds one that
+        # meets a running turn or an open question.
+        asking = await self._control.asking(session_id)
+        if asking:
             return PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
-        if await self._control.working(session_id):
-            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+        working = await self._control.working(session_id)
+        if steering and (asking is None or working is None):
+            raise RouteUnusable("no_answer")
+        if working is not None and working is not steering:
+            reason = PromptReason.NO_TURN if steering else PromptReason.BUSY
+            return PromptDelivery(PromptOutcome.REFUSED, reason)
         why = await self._why_not(session_id, *target)
         if why is not None:
             raise RouteUnusable(why)

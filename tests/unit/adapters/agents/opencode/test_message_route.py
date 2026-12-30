@@ -392,3 +392,69 @@ async def test_another_message_kept_under_the_same_id_is_unconfirmed(rig: Rig) -
     delivery = await rig.route.send(rig.session, "hello", token="abc")
 
     assert delivery == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+
+
+# --- a message for the turn that runs -----------------------------------------------------------
+
+_NO_TURN = PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN)
+
+
+@pytest.fixture
+def working(rig: Rig) -> Rig:
+    rig.active = (200, {"data": {rig.own: {"type": "running"}}})
+    return rig
+
+
+async def test_a_running_turn_is_steered_once_under_the_token(working: Rig) -> None:
+    assert working.route.steers
+    delivery = await working.route.steer(working.session, "one\ntwo", token="abc")
+
+    assert delivery == PromptDelivery(PromptOutcome.SENT)
+    assert working.posted == [
+        (
+            f"/api/session/{working.own}/prompt",
+            {"id": "msg_abc", "text": "one\ntwo", "delivery": "steer"},
+        )
+    ]
+
+
+async def test_an_idle_session_has_nothing_to_steer(rig: Rig) -> None:
+    """OpenCode itself would answer 200 and start a turn."""
+    assert await rig.route.steer(rig.session, "hello", token="abc") == _NO_TURN
+    assert rig.posted == []
+
+
+async def test_a_turn_that_asks_something_is_not_steered(working: Rig) -> None:
+    working.covered, working.asked = "△ Permission required", [{"id": "per_1"}]
+
+    delivery = await working.route.steer(working.session, "hello", token="abc")
+
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+    assert working.posted == []
+
+
+async def test_a_state_that_cannot_be_read_is_not_steered(rig: Rig) -> None:
+    rig.active = (500, None)
+    with pytest.raises(RouteUnusable):
+        await rig.route.steer(rig.session, "hello", token="abc")
+    assert rig.posted == []
+
+
+@pytest.mark.parametrize(
+    ("change", "value"), [("pane", "OpenCode"), ("line", "Plan · Drill One Drill")]
+)
+async def test_a_pane_that_moved_on_steers_nothing(working: Rig, change, value) -> None:
+    setattr(working, change, value)
+    with pytest.raises(RouteUnusable):
+        await working.route.steer(working.session, "hello", token="abc")
+    assert working.posted == []
+
+
+@pytest.mark.parametrize("reply", [(0, None), (200, {"data": {"id": "msg_other"}})])
+async def test_a_steer_the_answer_does_not_name_is_unconfirmed(working: Rig, reply) -> None:
+    working.reply = reply
+
+    delivery = await working.route.steer(working.session, "hello", token="abc")
+
+    assert delivery == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert len(working.posted) == 1

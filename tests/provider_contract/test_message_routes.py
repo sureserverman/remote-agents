@@ -151,6 +151,9 @@ class _OpenCodeRig:
     def work(self) -> None:
         self._working = True
 
+    def finish(self) -> None:
+        self._working = False
+
     def answer(self, how: str) -> None:
         self._how = how
 
@@ -206,10 +209,17 @@ class _CodexRig:
             try:
                 return await self._route.send(session_id, text, token=token)
             finally:
-                self.sent += [
-                    (each["clientUserMessageId"], each["input"][0]["text"])
-                    for each in daemon.started
-                ]
+                self._reached(daemon.started)
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        async with self._daemon() as daemon:
+            try:
+                return await self._route.steer(session_id, text, token=token)
+            finally:
+                self._reached(daemon.steered)
+
+    def _reached(self, requests: list[dict]) -> None:
+        self.sent += [(each["clientUserMessageId"], each["input"][0]["text"]) for each in requests]
 
     @contextlib.asynccontextmanager
     async def _daemon(self):
@@ -226,6 +236,9 @@ class _CodexRig:
 
     def work(self) -> None:
         self._status = {"type": "active", "activeFlags": []}
+
+    def finish(self) -> None:
+        self._status = {"type": "idle"}
 
     def answer(self, how: str) -> None:
         self._how = how
