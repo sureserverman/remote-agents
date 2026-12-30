@@ -28,6 +28,9 @@ executor writes envelopes -- take part:
   BL-146) is held the same way, under the same patience, with its own history detail
   (`OWNER_HOLD`) naming the dialog; nothing is pressed on it, and the hold goes on by itself
   once the owner has answered it in the pane;
+- a successor stopped by a usage limit holds the rollover, and once that hold ends the pass types
+  the same one message again: once per hold, through the same guarded send, only while neither
+  session works (`_type_again`, DEC-172 as amended);
 - an `accepted` envelope from that successor moves to SUCCESSOR_ACCEPTED, and only then is the
   predecessor stopped -- gracefully, against an idle pane, never by force (DEC-007).
 
@@ -45,7 +48,7 @@ code it is recorded under:
 - `FAILED: successor-failed` -- the successor failed to start, or its pane went away
 - `FAILED: not-typed` -- the template could not be typed, or its send was not confirmed
 - `FAILED: adoption-timeout` -- no `accepted` within `ADOPTION_PATIENCE`, not counting the
-  time a spent usage limit held it
+  time a spent usage limit held it, and counted anew from the second typing after one
 - `FAILED: <any code of DESTINATION_FAILURE_CODES>` -- the successor's own `failed` envelope:
   the writer's whole closed set, at either version (R6); `branch-mismatch` is also this
   pass's own, from revalidating the frozen destination
@@ -106,6 +109,7 @@ from remote_agents.application.commands import (
     LaunchCommand,
 )
 from remote_agents.application.errors import DuplicateCommandError, MutationsDraining
+from remote_agents.application.limit_lifts import LIFT_GRACE
 from remote_agents.application.notification_policy import rollover_told
 from remote_agents.application.permission_apply import Readiness
 from remote_agents.application.prompt_delivery import DeliveryVerdict, delivery_verdict
@@ -141,6 +145,8 @@ from remote_agents.ports.rollover_store import (
     HANDOFF_SPENT,
     HANDOFF_WAITS,
     LIMIT_HOLD,
+    LIMIT_OVER,
+    NOT_TYPED_AGAIN,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     NOTE_FOLDER,
@@ -149,6 +155,8 @@ from remote_agents.ports.rollover_store import (
     TRUST_HOLD,
     TRUST_UNANSWERED,
     TRUSTED_WAITING,
+    TYPED_AGAIN,
+    TYPING_AGAIN,
     IllegalRolloverMove,
     ResolvedRolloverDestination,
     Rollover,
@@ -159,7 +167,7 @@ from remote_agents.ports.rollover_store import (
     handoff_spent,
     handoff_taken,
     handoff_waits,
-    held_until,
+    limit_hold,
     retryable,
 )
 from remote_agents.ports.terminal import (
@@ -187,7 +195,8 @@ NOT_IDLE_SCREEN = "not-idle screen"
 
 ADOPTION_PATIENCE = timedelta(minutes=30)
 """How long a typed successor has to write `accepted`, counted from entering ADOPTING or, when
-a spent usage limit held it, from that limit's reset (R7): time behind a limit is no wait."""
+a spent usage limit held it, from the message typed again after it, else from the limit's end (R7):
+time behind a limit is no wait."""
 
 TRUST_PATIENCE = timedelta(hours=2)
 """How long a successor may wait on its folder-trust dialog, counted from the hold (DEC-125).
@@ -330,6 +339,10 @@ class _Seen:
         return record is not None and record.state in _UP
 
 
+class _NotYet(Exception):
+    """The pane took nothing now and may take it later; its text says what is in the way."""
+
+
 class RolloverPass:
     """One pass over envelopes and open rollovers. Everything outside is handed in."""
 
@@ -445,6 +458,11 @@ class RolloverPass:
         #: note rollover's adoption. Without it no note successor is ever taken as adopted,
         #: and such a rollover ends `adoption-timeout` with its predecessor running.
         self._finished_turn = finished_turn
+        #: What keeps a held successor's message from being typed again, by rollover id, as the
+        #: last look had it. An entry is also this process's knowledge that nothing was typed
+        #: since the intent it wrote: an intent with no entry is another process's, or one whose
+        #: outcome could not be recorded, and is never typed on (`_type_again`).
+        self._untyped: dict[str, str] = {}
         self._recovered = False
         self._notes_recovered = False
 
@@ -638,6 +656,7 @@ class RolloverPass:
                 has_successor_id=rollover.successor_session_id is not None,
                 successor_alive=seen.up(rollover.successor_session_id),
                 timed_out=rollover.state is _S.ADOPTING
+                and not await self._owes_typing(rollover)
                 and self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE,
                 trust_held=rollover.state is _S.SUCCESSOR_STARTING
                 and (
@@ -1532,9 +1551,12 @@ class RolloverPass:
             return
         await self._store.advance(rollover.id, _S.ADOPTING, at=self._now())
 
-    async def _type_into_successor(self, rollover: Rollover, successor: SessionId) -> str | None:
+    async def _type_into_successor(
+        self, rollover: Rollover, successor: SessionId, *, booting: bool = True
+    ) -> str | None:
         """Type the successor its one message: a workflow's adopt template, or a note
-        rollover's `NOTE_FIRST_MESSAGE`. None once it landed, else why it was not typed."""
+        rollover's `NOTE_FIRST_MESSAGE`. None once it landed, else why it was not typed. A
+        successor past its boot (not `booting`) is not waited for: `_NotYet`."""
         if rollover.kind is RolloverKind.NOTE:
             root = rollover.source_root
             notes = self._notes
@@ -1549,7 +1571,9 @@ class RolloverPass:
             # (BL-119, Task 2.4 review); Grok's counts only an `end_turn` that names the prompt it
             # answered (`grok_hooks._finished_turn`).
             await self._store.note(rollover.id, NOTE_FIRST_TYPED, at=self._now())
-            return await self._type_text(successor, _note_first_message(path, base))
+            return await self._type_text(
+                successor, _note_first_message(path, base), booting=booting
+            )
         assert rollover.handoff_id is not None  # a workflow's successor starts from a `ready`
         return await self._type_template(
             successor,
@@ -1557,6 +1581,7 @@ class RolloverPass:
             source_root=rollover.source_root
             if rollover.target and rollover.target.version == 2
             else None,
+            booting=booting,
         )
 
     async def _held(self, session_id: SessionId, profile_id: ProfileId) -> tuple[str, str] | None:
@@ -1582,6 +1607,7 @@ class RolloverPass:
         handoff_id: str,
         *,
         source_root: Path | None = None,
+        booting: bool = True,
     ) -> str | None:
         """None once the template landed, else why it was not typed. Never typed twice: a send
         that may have typed is given up (DEC-099), as the schedules' first prompt is.
@@ -1606,11 +1632,14 @@ class RolloverPass:
         text = template.format(handoff_id=handoff_id)
         if source_root is not None:
             text += " --handoff-root " + shlex.quote(str(source_root))
-        return await self._type_text(session_id, text)
+        return await self._type_text(session_id, text, booting=booting)
 
-    async def _type_text(self, session_id: SessionId, text: str) -> str | None:
+    async def _type_text(
+        self, session_id: SessionId, text: str, *, booting: bool = True
+    ) -> str | None:
         """Type one fixed text into a successor with the schedules' retry while it boots; None
-        once it landed. Never typed twice: a send that may have typed is given up (DEC-099)."""
+        once it landed. Never typed twice: a send that may have typed is given up (DEC-099).
+        Not `booting`, nothing is retried here: `_NotYet` where a later look may find it idle."""
         retries = 0  # counted, never read off the clock (`STARTUP_RETRIES`)
         while True:
             try:
@@ -1630,6 +1659,10 @@ class RolloverPass:
                     # A `/` command whose menu cannot be read: no dialog is up, so say which.
                     return PromptReason.MENU.value
                 return verdict.value
+            if not booting:
+                raise _NotYet(
+                    "the successor is busy" if verdict is DeliveryVerdict.WAIT else verdict.value
+                )
             if retries >= STARTUP_RETRIES:
                 if verdict in (DeliveryVerdict.NOT_RUNNING, DeliveryVerdict.UNRECOGNISED):
                     return verdict.value
@@ -1787,32 +1820,150 @@ class RolloverPass:
     async def _limit_held(self, rollover: Rollover, session_id: SessionId | None) -> bool:
         """Hold while the profile's usage limit is spent -- or, given the successor, while it
         is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
-        rollover timed out behind it). Noted once per reset instant, never acted on."""
+        rollover timed out behind it). Noted once per reset instant and state, and again after
+        the message was typed again: that is a new hold. Never acted on."""
         if self._limit_reset is None:
             return False
+        events = await self._store.events(rollover.id)
+        hold = limit_hold(events)
+        ahead = hold is not None and hold.stands and hold.until > self._now()
         try:
             until = await asyncio.wait_for(
                 self._limit_reset(rollover.profile_id, session_id), self._limit_read_timeout
             )
         except Exception:
-            # A timeout included. Not a hold: the rollover goes on as it would with no reader,
-            # said loudly, so a broken reader does not pass for "nothing is spent".
+            # A timeout included. Not a hold of its own: the rollover goes on as it would with no
+            # reader, said loudly, so a broken reader does not pass for "nothing is spent". Nor
+            # does it end one already noted, which its own reset ends.
             _LOG.warning("reading the limit for rollover %s failed", rollover.id, exc_info=True)
-            return False
+            return ahead
         if until is None or until <= self._now():
+            if not ahead:
+                return False
+            assert hold is not None
+            if hold.repeated:
+                # The first lift was called too early. A second early one is not believed, or a
+                # reading that is wrong would have the pass type into a stopped agent for hours.
+                return True
+            await self._store.note(
+                rollover.id, LIMIT_OVER, at=self._now(), expected_state=rollover.state
+            )
             return False
         detail = f"{LIMIT_HOLD}{until.isoformat()}"
-        if not any(e.detail == detail for e in await self._store.events(rollover.id)):
+        if detail not in _standing_holds(events):
             await self._store.note(
                 rollover.id, detail, at=self._now(), expected_state=rollover.state
             )
         return True
 
     async def _waited_from(self, rollover: Rollover) -> datetime:
-        """Where this state's patience starts: its last move, or the latest reset a limit hold
-        waited for, whichever is later -- time spent behind a spent limit is not a wait."""
-        reset = held_until(await self._store.events(rollover.id))
-        return rollover.updated_at if reset is None else max(rollover.updated_at, reset)
+        """Where this state's patience starts: its last move, or the end of the latest limit hold
+        and what was typed after it, whichever is later -- time spent behind a spent limit is not
+        a wait."""
+        hold = limit_hold(await self._store.events(rollover.id))
+        return rollover.updated_at if hold is None else max(rollover.updated_at, hold.over_at)
+
+    async def _owes_typing(self, rollover: Rollover) -> bool:
+        """Whether a hold of this state has had no second typing yet, tried or done."""
+        hold = limit_hold(await self._store.events(rollover.id))
+        return hold is not None and hold.outcome is None
+
+    async def _type_again(self, rollover: Rollover, seen: _Seen) -> None:
+        """Type the successor its one message again, once its limit hold is over: the limit was
+        its only answer to the first, and nothing else would restart it (2026-12-29).
+
+        Once per hold, whatever the "resume after a limit" switch says: the message is the
+        rollover's own. The intent is recorded first and the outcome over it, so a restart
+        between them gives it up (DEC-099). Only while neither session works: a working
+        successor may be adopting, and beside a working predecessor two sessions would work one
+        plan. Both, and permissions still to be applied, are looked at again next pass."""
+        hold = limit_hold(await self._store.events(rollover.id))
+        successor = rollover.successor_session_id
+        if hold is None or hold.outcome is not None or successor is None:
+            return
+        if hold.typing and rollover.id not in self._untyped:
+            await self._note_typing(rollover, NOT_TYPED_AGAIN + DeliveryVerdict.UNCONFIRMED.value)
+            return
+        if hold.ended_at is None and self._now() < hold.until + LIFT_GRACE:
+            # The provider rolls its counters on its own clock: the lift rule's own margin.
+            return
+        try:
+            if await self._works(successor):
+                raise _NotYet("the successor is busy")
+            if seen.running(rollover.predecessor_session_id) and not await self._looks_idle(
+                rollover
+            ):
+                raise _NotYet("the predecessor is not idle")
+            held = await self._held(successor, rollover.profile_id)
+            if held is not None:
+                raise _NotYet(held[1])
+            if await self._has_answered(rollover, seen):
+                return
+            async with self._operation():
+                if not hold.typing:
+                    await self._store.note(
+                        rollover.id, TYPING_AGAIN, at=self._now(), expected_state=rollover.state
+                    )
+                self._untyped.pop(rollover.id, None)
+                reason = await self._type_into_successor(rollover, successor, booting=False)
+                await self._note_typing(
+                    rollover, TYPED_AGAIN if reason is None else NOT_TYPED_AGAIN + reason
+                )
+        except _NotYet as waits:
+            self._untyped[rollover.id] = str(waits)
+
+    async def _note_typing(self, rollover: Rollover, outcome: str) -> None:
+        self._untyped.pop(rollover.id, None)
+        await self._store.note(rollover.id, outcome, at=self._now(), expected_state=rollover.state)
+
+    async def _works(self, session_id: SessionId) -> bool:
+        """Whether a turn runs in this session, by its provider's word or its screen. A look that
+        failed counts as one: nothing is typed on a doubt."""
+        if await says_running(self._turn_running, session_id):
+            return True
+        if self._pane_look is None:
+            return False
+        try:
+            look = await self._pane_look(session_id)
+        except Exception:
+            _LOG.exception("could not look at %s; read as working", session_id)
+            return True
+        return look is not None and look.state == "busy"
+
+    async def _has_answered(self, rollover: Rollover, seen: _Seen) -> bool:
+        """Whether the successor took the work, or refused it, since this pass looked."""
+        if rollover.kind is RolloverKind.WORKFLOW:
+            return self._adoption(rollover, seen) is not None
+        typed_at = await self._first_typed(rollover)
+        successor = rollover.successor_session_id
+        return (
+            typed_at is not None
+            and successor is not None
+            and self._finished_turn is not None
+            and await self._finished_turn(successor, typed_at)
+        )
+
+    async def _first_typed(self, rollover: Rollover) -> datetime | None:
+        """When a note rollover's first message was first typed, or None if it never was."""
+        for event in await self._store.events(rollover.id):
+            if event.detail == NOTE_FIRST_TYPED:
+                return event.created_at
+        return None
+
+    async def _await_the_answer(self, rollover: Rollover, seen: _Seen, silence: str) -> None:
+        """No answer, and no limit holds: type the message again if a hold just ended, else
+        time the wait out, saying `silence` and what kept the message from being typed again."""
+        await self._type_again(rollover, seen)
+        if self._now() - await self._waited_from(rollover) < ADOPTION_PATIENCE:
+            return
+        hold = limit_hold(await self._store.events(rollover.id))
+        said = None if hold is None else hold.outcome
+        if hold is not None and said is None:
+            why = self._untyped.pop(rollover.id, "its time ran out first")
+            said = NOT_TYPED_AGAIN + why
+        if said is not None and said != TYPED_AGAIN:
+            silence = f"{silence}; {said}"
+        await self._fail(rollover, seen, ADOPTION_TIMEOUT, silence)
 
     async def _trust_hold(self, rollover: Rollover) -> datetime | None:
         """When this rollover's successor was held on its trust dialog, or None if it never was."""
@@ -1837,25 +1988,17 @@ class RolloverPass:
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
         elif await self._limit_held(rollover, rollover.successor_session_id):
             return
-        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
-            await self._fail(
+        else:
+            await self._await_the_answer(
                 rollover,
                 seen,
-                ADOPTION_TIMEOUT,
                 f"no accepted or failed from the successor within {_span(ADOPTION_PATIENCE)}",
             )
 
     async def _await_note_adoption(self, rollover: Rollover, seen: _Seen) -> None:
         """A note successor has adopted the work once it finishes a turn begun after its first
         message was typed -- one it finished before never read the note."""
-        typed_at = next(
-            (
-                e.created_at
-                for e in await self._store.events(rollover.id)
-                if e.detail == NOTE_FIRST_TYPED
-            ),
-            None,
-        )
+        typed_at = await self._first_typed(rollover)
         successor = rollover.successor_session_id
         if typed_at is None:
             # Recorded before the keys, so its absence proves nothing was typed: a restart came
@@ -1863,11 +2006,7 @@ class RolloverPass:
             # it is never typed to now (DEC-099), so the rollover ends here, its predecessor kept.
             await self._fail(rollover, seen, NOT_TYPED, "a restart came before the first message")
             return
-        if (
-            successor is not None
-            and self._finished_turn is not None
-            and await self._finished_turn(successor, typed_at)
-        ):
+        if await self._has_answered(rollover, seen):
             accepted = await self._store.advance(
                 rollover.id,
                 _S.SUCCESSOR_ACCEPTED,
@@ -1879,11 +2018,10 @@ class RolloverPass:
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
         elif await self._limit_held(rollover, successor):
             return
-        elif self._now() - await self._waited_from(rollover) >= ADOPTION_PATIENCE:
-            await self._fail(
+        else:
+            await self._await_the_answer(
                 rollover,
                 seen,
-                ADOPTION_TIMEOUT,
                 f"the successor finished no turn within {_span(ADOPTION_PATIENCE)} of its note",
             )
 
@@ -2141,6 +2279,23 @@ bounded as well as its characters."""
 _PLAIN_PATH_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@~"
 )
+
+
+def _standing_holds(events: Sequence[RolloverEvent]) -> set[str]:
+    """The limit holds noted since the state's last move, an early end or a second typing: the
+    ones a pass need not note again."""
+    noted: set[str] = set()
+    for event in reversed(events):
+        detail = event.detail or ""
+        if (
+            event.from_state is not event.to_state
+            or detail in (LIMIT_OVER, TYPING_AGAIN, TYPED_AGAIN)
+            or detail.startswith(NOT_TYPED_AGAIN)
+        ):
+            break
+        if detail.startswith(LIMIT_HOLD):
+            noted.add(detail)
+    return noted
 
 
 def _recorded_note_folder(events: Sequence[RolloverEvent]) -> Path | None:

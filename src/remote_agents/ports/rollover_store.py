@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -34,22 +34,81 @@ LIMIT_HOLD = "waiting: usage limit resets at "
 """A rollover held on a spent usage limit (R7), followed by the reset's ISO instant."""
 
 
-def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
-    """The reset the newest limit hold of the current state named, or None.
+LIMIT_OVER = "usage limit lifted early"
+"""Noted when a hold ends before the reset it named: the waits then count from this row."""
 
-    `events` in history order. Only a hold noted after the state's last move counts: one
-    noted before it held a state the rollover has left. Order, never timestamps, decides,
-    since a move and a note can share an instant."""
+TYPING_AGAIN = "typing again after the limit"
+"""Noted *before* a successor's one message is typed a second time. Found by a process that did
+not write it, with no outcome after it, whether the text landed is unknown (DEC-099)."""
+
+TYPED_AGAIN = "typed again after the limit"
+"""Noted once that second typing landed: the adoption wait counts from this row."""
+
+NOT_TYPED_AGAIN = "not typed again after the limit: "
+"""Noted when it was refused or may not have landed, followed by why: it is not tried again."""
+
+
+@dataclass(frozen=True, slots=True)
+class LimitHold:
+    """The newest usage-limit hold of a rollover's current state, read off its history."""
+
+    until: datetime
+    """The reset it waits for."""
+    repeated: bool
+    """The message was typed again after an earlier hold of this state, and met a limit again."""
+    ended_at: datetime | None = None
+    """When it ended ahead of its reset; None while it stands, and when the reset ended it."""
+    typing: bool = False
+    """The second typing was begun (`TYPING_AGAIN`)."""
+    outcome: str | None = None
+    """What came of it: `TYPED_AGAIN`, or `NOT_TYPED_AGAIN` and why."""
+    outcome_at: datetime | None = None
+
+    @property
+    def over_at(self) -> datetime:
+        """Where a wait behind this hold starts to count."""
+        return self.outcome_at or self.ended_at or self.until
+
+    @property
+    def stands(self) -> bool:
+        """Whether nothing but its own reset can have ended it yet."""
+        return self.ended_at is None and not self.typing and self.outcome is None
+
+
+def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
+    """The newest limit hold noted since the state's last move, or None.
+
+    `events` in history order. A hold noted before the last move held a state the rollover has
+    left. Order, never timestamps, decides, since a move and a note can share an instant."""
+    ended_at = outcome = outcome_at = None
+    typing = False
+    found: LimitHold | None = None
     for event in reversed(events):
         if event.from_state is not event.to_state:
-            return None
+            break
         detail = event.detail or ""
-        if detail.startswith(LIMIT_HOLD):
+        if found is not None:
+            if detail == TYPED_AGAIN:
+                return replace(found, repeated=True)
+        elif detail.startswith(LIMIT_HOLD):
             try:
-                return datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                until = datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
             except ValueError:
                 return None
-    return None
+            found = LimitHold(until, False, ended_at, typing, outcome, outcome_at)
+        elif detail == LIMIT_OVER:
+            ended_at = event.created_at
+        elif detail == TYPING_AGAIN:
+            typing = True
+        elif outcome is None and (detail == TYPED_AGAIN or detail.startswith(NOT_TYPED_AGAIN)):
+            outcome, outcome_at = detail, event.created_at
+    return found
+
+
+def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
+    """The reset the current state's standing limit hold waits for, or None."""
+    hold = limit_hold(events)
+    return hold.until if hold is not None and hold.stands else None
 
 
 HANDOFF_KEPT = "handoff kept for a retry"

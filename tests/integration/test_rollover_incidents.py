@@ -1629,14 +1629,14 @@ def _limited(until: dict[str, datetime | None], clock: list[datetime], *, sessio
     return limit
 
 
-async def _ready_pass(tmp_path: Path, clock: list[datetime], limit, **extra):
+async def _ready_pass(tmp_path: Path, clock: list[datetime], limit, *, envelopes=None, **extra):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     rollovers = SQLiteRolloverStore(connection)
     terminal = SwitchTerminal()
     service = SessionService(store, terminal)
     predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
-    envelopes = Envelopes()
+    envelopes = Envelopes() if envelopes is None else envelopes
     envelopes.files.append(
         HandoffEnvelope(
             HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
@@ -1696,16 +1696,18 @@ async def test_R7_limit_holds_launch(tmp_path: Path) -> None:
 
 async def test_R7_limit_reply_on_successor(tmp_path: Path) -> None:
     """2026-11-22 18:32: the successor answered "You've hit your 5-hour limit" to the adopt
-    command and the rollover ended `adoption-timeout` at 19:02. It holds instead, and its
-    adoption wait starts again at the reset."""
+    command and the rollover ended `adoption-timeout` at 19:02. It holds instead, types
+    the command again after the reset, and completes on the `accepted` that follows."""
     from remote_agents.application.rollover import ADOPTION_PATIENCE
+    from remote_agents.ports.rollover_store import TYPED_AGAIN
 
     clock = [NOW]
     until: dict[str, datetime | None] = {"at": None}
     holder: dict[str, SessionId | None] = {"successor": None}
     limit = _limited(until, clock, session=lambda: holder["successor"])
+    envelopes = Envelopes()
     connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
-        tmp_path, clock, limit
+        tmp_path, clock, limit, envelopes=envelopes
     )
     try:
         for _ in range(4):
@@ -1728,11 +1730,22 @@ async def test_R7_limit_reply_on_successor(tmp_path: Path) -> None:
         await rollover_pass.run_once()
         (row,) = rollovers._select("1 = 1", ())
         assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        details = [event.detail for event in await rollovers.events(row.id)]
+        assert details.count(TYPED_AGAIN) == 1, details
 
-        clock[0] = until["at"] + ADOPTION_PATIENCE + timedelta(minutes=1)
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.ACCEPTED,
+                HANDOFF,
+                str(row.successor_session_id),
+                clock[0],
+                "/abs/plan.md",
+                None,
+            )
+        )
         await rollover_pass.run_once()
         (row,) = rollovers._select("1 = 1", ())
-        assert row.failure_code == "adoption-timeout"
+        assert row.state is RolloverState.COMPLETED, (row.state, row.failure_code)
     finally:
         connection.close()
 

@@ -1,0 +1,522 @@
+"""A rollover outlives a usage limit.
+
+2026-12-29: a Codex successor was typed its adopt command at 09:56:10, answered with its usage
+limit nine seconds later, and the rollover held until the reset at 14:24. Nothing was typed
+after it, so thirty minutes later the rollover failed `adoption-timeout`; the handoff was good,
+and the owner's own "Resume" finished it. Here the real rollover store and the real pass walk
+both kinds of rollover -- a plan's handoff and the owner's note -- through a limit, with stand-in
+panes and one clock.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from remote_agents.adapters.agents.registry import adopt_templates
+from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
+from remote_agents.application.commands import GracefulStopCommand, LaunchCommand
+from remote_agents.application.limit_lifts import LIFT_GRACE
+from remote_agents.application.permission_apply import Readiness
+from remote_agents.application.rollover import (
+    ADOPTION_PATIENCE,
+    NOTE_FIRST_MESSAGE,
+    RolloverPass,
+)
+from remote_agents.application.rollover_book import RolloverBook
+from remote_agents.application.session_views import rollover_marks, rollover_note
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
+from remote_agents.domain.rollover import RolloverKind, RolloverState
+from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
+from remote_agents.ports.rollover_store import Rollover
+from remote_agents.ports.terminal import (
+    PaneLook,
+    PromptDelivery,
+    PromptOutcome,
+    PromptReason,
+    TerminalObservation,
+)
+
+NOW = datetime(2026, 12, 29, 9, 56, tzinfo=UTC)
+HANDOFF = "h-0123456789abcdef0123"
+PROJECT = ProjectId("anon-pack")
+CODEX = ProfileId("codex")
+PLAN = "/abs/plan.md"
+S = RolloverState
+WORKFLOW, NOTE = RolloverKind.WORKFLOW, RolloverKind.NOTE
+SENT = PromptDelivery(PromptOutcome.SENT)
+BUSY = PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
+DRAFT = PromptDelivery(PromptOutcome.REFUSED, PromptReason.COMPOSING)
+DIALOG = PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+UNSURE = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.SUBMIT_NOT_SEEN)
+MINUTE = timedelta(minutes=1)
+
+
+class _Envelopes:
+    def __init__(self) -> None:
+        self.files: list[HandoffEnvelope] = []
+        self.request: str | None = None
+
+    def events(self, _root: Path) -> tuple[HandoffEnvelope, ...]:
+        return tuple(self.files)
+
+    def write_request(self, _root: Path, managed_session_id: str) -> bool:
+        self.request = managed_session_id
+        return True
+
+    def requested(self, _root: Path) -> str | None:
+        return self.request
+
+    def discard(self, _root: Path, handoff_id: str) -> None:
+        self.files = [e for e in self.files if e.handoff_id != handoff_id]
+
+    def clear_request(self, _root: Path, managed_session_id: str) -> None:
+        if self.request == managed_session_id:
+            self.request = None
+
+
+@dataclass(frozen=True)
+class _Launched:
+    record: SessionRecord
+
+
+@dataclass
+class Rig:
+    """The real store and pass; the panes, the limits reading and the clock are the test's."""
+
+    store: SQLiteRolloverStore
+    root: Path
+    kind: RolloverKind
+    predecessor: SessionId = field(default_factory=SessionId.new)
+    successor: SessionId = field(default_factory=SessionId.new)
+    sessions: dict[SessionId, SessionRecord] = field(default_factory=dict)
+    clock: datetime = NOW
+    limits: dict[SessionId, object] = field(default_factory=dict)
+    """What stops each session: the instant its limit resets."""
+    limits_broken: bool = False
+    deliveries: list[PromptDelivery] = field(default_factory=list)
+    sends: list[tuple[SessionId, str]] = field(default_factory=list)
+    looks: dict[SessionId, str] = field(default_factory=dict)
+    """Each pane's state; `idle` where nothing is said."""
+    turns: dict[SessionId, datetime] = field(default_factory=dict)
+    unready: str | None = None
+    envelopes: _Envelopes = field(default_factory=_Envelopes)
+    _pass: RolloverPass | None = None
+
+    def __post_init__(self) -> None:
+        self._starts(self.predecessor)
+
+    def _starts(self, session: SessionId) -> SessionRecord:
+        record = SessionRecord(
+            session,
+            PROJECT,
+            CODEX,
+            SessionDisplayIdentity("anon-pack", "codex", "regular", len(self.sessions) + 1),
+            SessionState.RUNNING,
+            self.clock,
+        )
+        self.sessions[session] = record
+        return record
+
+    async def _list(self) -> tuple[SessionRecord, ...]:
+        return tuple(self.sessions.values())
+
+    async def _enabled(self) -> bool:
+        return True
+
+    async def _idle(self, session: SessionId) -> bool:
+        return self.looks.get(session, "idle") == "idle"
+
+    async def _look(self, session: SessionId) -> PaneLook:
+        return PaneLook(self.looks.get(session, "idle"), "")
+
+    async def _launch(self, _command: LaunchCommand) -> _Launched:
+        return _Launched(self._starts(self.successor))
+
+    async def _send(self, session: SessionId, text: str) -> PromptDelivery:
+        self.sends.append((session, text))
+        return self.deliveries.pop(0) if self.deliveries else SENT
+
+    async def _stop(self, command: GracefulStopCommand) -> TerminalObservation:
+        self.sessions[command.session_id] = replace(
+            self.sessions[command.session_id], state=SessionState.ENDED
+        )
+        return TerminalObservation(command.session_id, False, True)
+
+    async def _finished_turn(self, session: SessionId, since: datetime) -> bool:
+        return session in self.turns and self.turns[session] >= since
+
+    async def _ready(self, _session: SessionId, _profile: ProfileId) -> Readiness:
+        return Readiness(unapplied=self.unready)
+
+    async def _limit(self, _profile: ProfileId, session: SessionId | None) -> object:
+        if self.limits_broken:
+            raise RuntimeError("limits read failed")
+        until = None if session is None else self.limits.get(session)
+        if isinstance(until, datetime) and until <= self.clock:
+            return None
+        return until
+
+    async def _sleep(self, seconds: float) -> None:
+        self.clock += timedelta(seconds=seconds)
+
+    def restart(self) -> None:
+        """A new process: the rows stay, and what the pass held in memory is gone."""
+        self._pass = RolloverPass(
+            self.store,
+            self.envelopes,
+            adopt_templates={CODEX: adopt_templates()[CODEX]},
+            note_rollable=frozenset({CODEX}),
+            notes=FileHandoffNotes(),
+            sessions=self._list,
+            handoff_root=lambda _project: self.root,
+            enabled=self._enabled,
+            idle=self._idle,
+            look=self._look,
+            launch=self._launch,
+            send=self._send,
+            ready=self._ready,
+            finished_turn=self._finished_turn,
+            graceful_stop=self._stop,
+            limit_reset=self._limit,
+            now=lambda: self.clock,
+            sleep=self._sleep,
+        )
+
+    async def run(self, passes: int = 1) -> Rollover:
+        if self._pass is None:
+            self.restart()
+        assert self._pass is not None
+        for _ in range(passes):
+            await self._pass.run_once()
+        return self.row()
+
+    async def run_at(self, moment: datetime) -> Rollover:
+        self.clock = moment
+        return await self.run()
+
+    def row(self) -> Rollover:
+        (row,) = self.store._select("1 = 1", ())
+        return row
+
+    async def details(self) -> list[str]:
+        return [e.detail or "" for e in await self.store.events(self.row().id)]
+
+    async def marks(self) -> list[str]:
+        """The history's words on the second typing."""
+        return [d for d in await self.details() if "after the limit" in d and "typing" not in d]
+
+    def writes(self, event: HandoffEvent, session: SessionId) -> None:
+        self.envelopes.files.append(
+            HandoffEnvelope(event, HANDOFF, str(session), self.clock, PLAN, None)
+        )
+
+    async def asked(self) -> Rollover:
+        """The owner's press, before any pass has seen it."""
+        row = await self.store.request(
+            self.predecessor, project_id=PROJECT, profile_id=CODEX, at=self.clock, kind=self.kind
+        )
+        assert row is not None
+        return row
+
+    def answers_request(self) -> None:
+        """The predecessor hands over: its `ready`, or its note."""
+        if self.kind is WORKFLOW:
+            self.writes(HandoffEvent.READY, self.predecessor)
+            return
+        path = self.root / f".remote-agents-note-{self.row().id}" / "note.md"
+        path.write_bytes(b"# Handoff\nDoing X; next Y.\n")
+
+    async def adopting(self) -> Rollover:
+        """Walked to ADOPTING, its successor typed its one message."""
+        await self.asked()
+        await self.run()
+        self.answers_request()
+        for _ in range(4):
+            if (await self.run()).state is S.ADOPTING:
+                break
+        assert self.row().state is S.ADOPTING, self.row()
+        assert len(self.typed()) == 1, self.sends
+        return self.row()
+
+    def typed(self) -> list[str]:
+        return [text for session, text in self.sends if session == self.successor]
+
+    def successor_answers(self) -> None:
+        """The successor takes the work: its `accepted`, or a finished turn."""
+        if self.kind is WORKFLOW:
+            self.writes(HandoffEvent.ACCEPTED, self.successor)
+        else:
+            self.turns[self.successor] = self.clock
+
+    async def stopped_by_a_limit(self) -> datetime:
+        """ADOPTING, and held: the successor answered its message with a limit. The reset."""
+        await self.adopting()
+        reset = self.clock + timedelta(hours=4, minutes=28)
+        self.limits[self.successor] = reset
+        await self.run_at(self.clock + MINUTE)
+        assert (await self.run_at(self.clock + 2 * ADOPTION_PATIENCE)).state is S.ADOPTING
+        assert len(self.typed()) == 1, "nothing is typed behind the limit"
+        return reset
+
+    async def row_note(self) -> str:
+        marks = await rollover_marks(
+            RolloverBook(self.store), [self.sessions[self.predecessor]], now=self.clock
+        )
+        return " ".join(rollover_note(mark) or "" for mark in marks.values())
+
+
+@pytest.fixture(params=[WORKFLOW, NOTE], ids=["workflow", "note"])
+def rig(request, tmp_path: Path):
+    root = tmp_path / "anon-pack"
+    root.mkdir()
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    yield Rig(SQLiteRolloverStore(connection), root, request.param)
+    connection.close()
+
+
+async def test_the_message_is_typed_again_after_the_reset_and_the_rollover_completes(
+    rig: Rig,
+) -> None:
+    reset = await rig.stopped_by_a_limit()
+
+    row = await rig.run_at(reset + LIFT_GRACE)
+
+    first, second = rig.typed()
+    assert first == second, "the successor's one message, word for word"
+    expected = HANDOFF if rig.kind is WORKFLOW else NOTE_FIRST_MESSAGE.split("{path}")[0]
+    assert expected in second
+    assert row.state is S.ADOPTING
+    assert await rig.marks() == ["typed again after the limit"]
+
+    rig.clock += MINUTE
+    rig.successor_answers()
+    assert (await rig.run()).state is S.COMPLETED
+    assert rig.sessions[rig.predecessor].state is SessionState.ENDED
+
+
+async def test_it_is_typed_once_however_many_passes_run_and_waits_from_the_typing(
+    rig: Rig,
+) -> None:
+    reset = await rig.stopped_by_a_limit()
+    typed = reset + 2 * ADOPTION_PATIENCE  # the service was down over the reset
+
+    await rig.run_at(typed)
+    await rig.run(passes=3)
+    rig.restart()
+    row = await rig.run_at(typed + ADOPTION_PATIENCE - MINUTE)
+    assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
+    assert len(rig.typed()) == 2
+
+    row = await rig.run_at(typed + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout"
+    assert "not typed again" not in (row.failure_detail or "")
+    assert len(rig.typed()) == 2
+
+
+async def test_nothing_is_typed_in_the_minute_after_the_reset(rig: Rig) -> None:
+    """The provider rolls its counters on its own clock: the lift rule's grace is asked."""
+    reset = await rig.stopped_by_a_limit()
+
+    await rig.run_at(reset + timedelta(seconds=1))
+    assert len(rig.typed()) == 1
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 2
+
+
+async def test_a_limit_that_lifts_early_types_then_and_the_row_stops_naming_it(rig: Rig) -> None:
+    reset = await rig.stopped_by_a_limit()
+    assert "limit reset" in await rig.row_note()
+
+    rig.limits.clear()
+    early = reset - timedelta(hours=2)
+    await rig.run_at(early)
+
+    assert len(rig.typed()) == 2
+    assert "limit reset" not in await rig.row_note()
+    row = await rig.run_at(early + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout", "the wait counts from the typing"
+
+
+@pytest.mark.parametrize("busy", ["successor", "predecessor"])
+async def test_a_working_session_is_left_alone_and_gets_the_full_wait(rig: Rig, busy: str) -> None:
+    """A working successor may be adopting already; beside a working predecessor a second
+    session would be told to work the same plan."""
+    reset = await rig.stopped_by_a_limit()
+    rig.looks[getattr(rig, busy)] = "busy"
+
+    await rig.run_at(reset + LIFT_GRACE)
+    row = await rig.run_at(reset + ADOPTION_PATIENCE - MINUTE)
+    assert row.state is S.ADOPTING
+    assert len(rig.typed()) == 1 and await rig.marks() == []
+
+    rig.looks.clear()
+    await rig.run()
+    assert len(rig.typed()) == 2, "typed once the pane is idle"
+
+
+async def test_a_successor_that_stays_busy_times_out_and_the_detail_says_so(rig: Rig) -> None:
+    reset = await rig.stopped_by_a_limit()
+    rig.looks[rig.successor] = "busy"
+
+    await rig.run_at(reset + LIFT_GRACE)
+    row = await rig.run_at(reset + ADOPTION_PATIENCE)
+
+    assert row.failure_code == "adoption-timeout"
+    assert "not typed again after the limit: the successor is busy" in (row.failure_detail or "")
+    assert len(rig.typed()) == 1
+
+
+async def test_a_send_that_finds_the_pane_busy_is_tried_again_next_pass(rig: Rig) -> None:
+    """The look said idle and the send's own, later look did not: nothing was typed."""
+    reset = await rig.stopped_by_a_limit()
+    rig.deliveries = [BUSY, BUSY, SENT]
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert await rig.marks() == []
+    await rig.run(passes=4)
+
+    assert rig.deliveries == [] and len(rig.typed()) == 4
+    assert await rig.marks() == ["typed again after the limit"]
+
+
+@pytest.mark.parametrize(("refusal", "why"), [(DRAFT, "composing"), (DIALOG, "dialog")])
+async def test_a_draft_or_a_dialog_is_left_and_the_timeout_names_it(
+    rig: Rig, refusal: PromptDelivery, why: str
+) -> None:
+    reset = await rig.stopped_by_a_limit()
+    rig.deliveries = [refusal]
+    asked = reset + LIFT_GRACE
+
+    await rig.run_at(asked)
+    await rig.run(passes=3)
+    assert len(rig.typed()) == 2, "asked once, refused, and never asked again"
+    assert await rig.marks() == [f"not typed again after the limit: {why}"]
+
+    assert (await rig.run_at(asked + ADOPTION_PATIENCE - MINUTE)).state is S.ADOPTING
+    row = await rig.run_at(asked + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout"
+    assert f"not typed again after the limit: {why}" in (row.failure_detail or "")
+    assert rig.sessions[rig.predecessor].state is SessionState.RUNNING
+
+
+async def test_a_send_that_may_have_typed_is_never_repeated(rig: Rig) -> None:
+    reset = await rig.stopped_by_a_limit()
+    rig.deliveries = [UNSURE]
+
+    await rig.run_at(reset + LIFT_GRACE)
+    rig.restart()
+    await rig.run(passes=3)
+
+    assert len(rig.typed()) == 2
+    assert await rig.marks() == ["not typed again after the limit: unconfirmed"]
+
+
+async def test_a_restart_between_the_intent_and_the_typing_s_record_types_nothing(
+    rig: Rig,
+) -> None:
+    """The process ended inside the send: whether it typed is unknown (DEC-099)."""
+    reset = await rig.stopped_by_a_limit()
+
+    class Killed(BaseException):
+        pass
+
+    async def killed(session: SessionId, text: str) -> PromptDelivery:
+        rig.sends.append((session, text))
+        raise Killed
+
+    send, rig._send = rig._send, killed  # type: ignore[method-assign]
+    rig.restart()
+    with pytest.raises(Killed):
+        await rig.run_at(reset + LIFT_GRACE)
+    rig._send = send  # type: ignore[method-assign]
+    rig.restart()
+    await rig.run(passes=3)
+
+    assert len(rig.typed()) == 2
+    assert await rig.marks() == ["not typed again after the limit: unconfirmed"]
+
+
+async def test_a_failed_limits_read_neither_ends_the_hold_nor_types(rig: Rig) -> None:
+    reset = await rig.stopped_by_a_limit()
+    rig.limits_broken = True
+
+    await rig.run_at(reset - timedelta(hours=1))
+    assert len(rig.typed()) == 1
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 2, "past the reset it noted, the hold is over without a reading"
+
+
+async def test_permissions_not_yet_applied_keep_the_message_back(rig: Rig) -> None:
+    """A daemon that restarted meanwhile has forgotten the session's preset (DEC-139)."""
+    reset = await rig.stopped_by_a_limit()
+    rig.unready = "the daemon did not take the preset"
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 1
+    rig.unready = None
+    await rig.run()
+    assert len(rig.typed()) == 2
+
+
+async def test_a_second_limit_is_a_second_hold_and_ends_at_its_own_reset_only(rig: Rig) -> None:
+    """The first lift was called early and was wrong: the message met the limit again. A
+    reading that calls the second one lifted early too is not believed, or the pass would type
+    into a stopped agent again and again."""
+    reset = await rig.stopped_by_a_limit()
+    rig.limits.clear()
+    await rig.run_at(reset - timedelta(hours=2))
+    assert len(rig.typed()) == 2
+
+    rig.limits[rig.successor] = reset  # the same reset: the same window, still spent
+    await rig.run_at(rig.clock + MINUTE)
+    rig.limits.clear()
+    row = await rig.run_at(rig.clock + 2 * ADOPTION_PATIENCE)
+    assert row.state is S.ADOPTING and len(rig.typed()) == 2
+    assert "limit reset" in await rig.row_note()
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 3
+    rig.successor_answers()
+    assert (await rig.run()).state is S.COMPLETED
+
+
+async def test_a_reset_already_noted_before_the_launch_still_holds_the_adoption(rig: Rig) -> None:
+    """The launch waited for a reset, the reading went quiet, and the successor then met the
+    same limit: the same instant is a hold of this state too, and is noted again."""
+    await rig.asked()
+    await rig.run()
+    rig.answers_request()
+    reset = rig.clock + timedelta(hours=3)
+    real, spent = rig._limit, True
+
+    async def limit(profile: ProfileId, session: SessionId | None) -> object:
+        return reset if spent and rig.clock < reset else await real(profile, session)
+
+    rig._limit = limit  # type: ignore[method-assign]
+    rig.restart()
+    for _ in range(3):
+        await rig.run()
+    assert rig.row().state is S.HANDOFF_READY
+    spent = False
+    for _ in range(3):
+        await rig.run()
+    assert rig.row().state is S.ADOPTING
+    spent = True
+    await rig.run_at(rig.clock + MINUTE)
+    assert (await rig.run_at(rig.clock + 2 * ADOPTION_PATIENCE)).state is S.ADOPTING
+
+    await rig.run_at(reset + LIFT_GRACE)
+    assert len(rig.typed()) == 2
