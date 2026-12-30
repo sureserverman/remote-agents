@@ -87,7 +87,9 @@ def host_env(home):
     tmp = Path(home).parent / "tmp"
     tmp.mkdir(exist_ok=True)
     return {**keep, "HOME": str(home), "TERM": "dumb", "TMPDIR": str(tmp),
-            "GIT_TERMINAL_PROMPT": "0", "PI_OFFLINE": "1"}
+            "GIT_TERMINAL_PROMPT": "0", "PI_OFFLINE": "1",
+            # The name kill_grok_home finds a scratch home's processes by.
+            "GROK_HOME": str(Path(home) / ".grok")}
 
 
 def redirect(home, source):

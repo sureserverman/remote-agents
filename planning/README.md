@@ -108,6 +108,10 @@ of this repo, `bash planning/scripts/switch-install-address.sh` shows what each 
 `--to new` adds the commands that move it, and `--to new --apply` runs them. `--to old`
 goes back.
 
+`v7.0.0` is the first tag of this repo that carries the plugin. OpenCode reports the package
+missing at an older one. Pi does not: it prints `Installed` and loads no planning skill. If Pi
+has no `/planning-diagnose` after an install, the tag is too old.
+
 ## Use
 
 Start with `/planning:brainstorming` or just ask for a plan ("plan this", "break this

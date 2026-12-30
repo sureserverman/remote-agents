@@ -75,6 +75,12 @@ def make_repos(root):
         git("-C", root / name, "checkout", "-q", "-B", "main", commit)
         for tag, at in tags.items():
             git("-C", root / name, "tag", tag, at)
+    # A tag from before the plugin was here, and a repo that never held it.
+    empty = git("-C", root / "new", "commit-tree", "-m", "empty",
+                "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+    git("-C", root / "new", "tag", "v0.1.0", empty)
+    git("init", "-q", "--template=", "-b", "main", root / "without")
+    git("-C", root / "without", "commit", "-q", "--allow-empty", "-m", "nothing here")
     return root / "old", root / "new"
 
 
@@ -89,9 +95,12 @@ def redirect(home, repos):
     (home / ".gitconfig").write_text(text, encoding="utf-8")
 
 
-def switch(home, *args, prefix=()):
+def switch(home, *args, prefix=(), path=None):
+    env = pub.host_env(home)
+    if path:
+        env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     r = subprocess.run([*prefix, "bash", str(SWITCH), "--home", str(home), *args],
-                       env=pub.host_env(home), cwd=home, capture_output=True, text=True,
+                       env=env, cwd=home, capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=300)
     return r.returncode, r.stdout + r.stderr
 
@@ -99,6 +108,36 @@ def switch(home, *args, prefix=()):
 def config_text(host, home):
     return {rel: (home / rel).read_text(encoding="utf-8") for rel in CONFIGS[host]
             if (home / rel).is_file()}
+
+
+def interrupted(host, root, home):
+    """The new address answers, and the host then fails to install from it."""
+    out = []
+    broken = root / host / "bin"
+    broken.mkdir()
+    fails = {"claude": "marketplace add sureserverman/remote-agents",
+             "codex": "marketplace add sureserverman/remote-agents",
+             "grok": "install planning@remote-agents"}[host]
+    stub = broken / BINARY[host]
+    stub.write_text(f'#!/bin/sh\ncase "$*" in *"{fails}"*) echo no network; exit 1 ;; esac\n'
+                    f'exec "{shutil.which(BINARY[host])}" "$@"\n')
+    stub.chmod(0o755)
+    rc, text = switch(home, "--host", host, "--to", "new", "--apply", path=broken)
+    now = "".join(config_text(host, home).values())
+    version, skills = pub.listed(host, home)
+    out.append((f"{host}: a move that fails half way puts the old address back",
+                rc == 1 and OLD in now and version == "6.2.0" and skills, (rc, text, now)))
+    # Nothing left at all, as after a crash: naming the host installs it.
+    pub.run({"claude": ["claude", "plugin", "marketplace", "remove", "staged-planning"],
+             "codex": ["codex", "plugin", "remove", pub.ID],
+             "grok": ["grok", "plugin", "uninstall", "planning"]}[host], home)
+    rc, text = switch(home, "--to", "new", "--apply", "--host", host)
+    now = "".join(config_text(host, home).values())
+    out.append((f"{host}: naming a host that lost the plugin installs it",
+                rc == 0 and NEW in now and pub.listed(host, home)[1], (rc, text, now)))
+    rc, text = switch(home, "--to", "old", "--apply", "--host", host)
+    out.append((f"{host}: and it goes back from there", rc == 0, text))
+    return out
 
 
 def case(host, root, repos):
@@ -142,6 +181,8 @@ def case(host, root, repos):
             entries = json.loads((home / CONFIGS[host][0]).read_text())["plugins"]
             out.append(("opencode: the older release's entry is gone too", len(entries) == 1,
                         entries))
+        if host in ("claude", "codex", "grok"):
+            out += interrupted(host, root, home)
         rc, text = switch(home, "--host", host)
         lines = [ln for ln in text.splitlines() if "6.2.0" in ln]
         out.append((f"{host}: the bare report is one line with the version",
@@ -169,15 +210,78 @@ def refusals(root, repos):
         rc, text = switch(home, "--host", "codex", "--to", "new", "--apply")
         check("an address that does not answer is found out before anything is removed",
               rc == 1 and config_text("codex", home) == before, (rc, text))
-        # The host this runs under goes last: a stand-in parent whose name is a host's.
-        parent = root / "none" / "claude"
+        redirect(home, (repos[0], root / "without"))
+        rc, text = switch(home, "--host", "codex", "--to", "new", "--apply")
+        check("so is an address that answers and does not hold the plugin",
+              rc == 1 and config_text("codex", home) == before, (rc, text))
+        # The host this runs under goes last: a stand-in parent whose name is a host's. Pi
+        # comes after a real Claude, Codex, Grok or OpenCode above this test.
+        parent = root / "none" / "pi"
         parent.write_text('#!/bin/sh\n"$@"\nexit $?\n')
         parent.chmod(0o755)
         rc, text = switch(home, prefix=[str(parent)])
         order = [ln.split()[0] for ln in text.splitlines() if ln.split()
                  and ln.split()[0] in pub.HOSTS]
         check("the host the script runs under comes last",
-              len(order) == len(pub.HOSTS) and order[-1] == "claude", (order, text))
+              len(order) == len(pub.HOSTS) and order[-1] == "pi", (order, text))
+
+
+def left_alone(root, repos):
+    """[(name, ok, detail)]: what the script must not move, or must not call done."""
+    out = []
+
+    def home_of(name):
+        home = root / name / "home"
+        home.mkdir(parents=True)
+        redirect(home, repos)
+        return home
+
+    def refused(name, host, home, *args):
+        before = config_text(host, home)
+        rc, text = switch(home, "--host", host, "--to", "new", "--apply", *args)
+        out.append((name, rc == 1 and config_text(host, home) == before, (rc, text)))
+    if shutil.which("grok"):
+        home = home_of("foreign-grok")
+        other = root / "foreign-grok" / "planning"
+        for rel, text in ((".grok-plugin/plugin.json", '{"name": "planning", "version": "0.0.9"}'),
+                          ("skills/mine/SKILL.md", "---\nname: mine\ndescription: d\n---\nx\n")):
+            (other / rel).parent.mkdir(parents=True, exist_ok=True)
+            (other / rel).write_text(text, encoding="utf-8")
+        pub.run(["grok", "plugin", "install", str(other), "--trust"], home)
+        refused("grok: another plugin named planning is left alone", "grok", home)
+        pub.qualify("grok").kill_grok_home(str(home / ".grok"))
+    if shutil.which("agy"):
+        home = home_of("foreign-agy")
+        other = root / "foreign-agy" / "planning"
+        shutil.copytree(repos[0] / "plugins/antigravity/planning", other)
+        doc = json.loads((other / "plugin.json").read_text())
+        (other / "plugin.json").write_text(json.dumps(
+            {**doc, "version": "0.0.9", "repository": "https://example.invalid/other"}))
+        pub.run(["agy", "plugin", "install", str(other)], home)
+        refused("antigravity: another plugin named planning is left alone", "antigravity", home)
+        rows = json.loads(pub.run(["agy", "plugin", "list", "--json"], home))
+        out.append(("antigravity: and it is still the one installed",
+                    [r["version"] for r in rows if r["name"] == "planning"] == ["0.0.9"], rows))
+    if shutil.which("claude"):
+        home = home_of("disabled-claude")
+        for cmd in (*SEED["claude"], ["claude", "plugin", "disable", pub.ID]):
+            pub.run(cmd, home)
+        refused("claude: a disabled plugin is not silently turned on", "claude", home)
+    if shutil.which("opencode"):
+        home = home_of("unread-opencode")
+        conf = home / CONFIGS["opencode"][0]
+        conf.parent.mkdir(parents=True)
+        conf.write_text(f'{{"plugins": ["github:{OLD}#v6.2.0::path:packages/opencode"], oops')
+        rc, text = switch(home, "--host", "opencode")
+        out.append(("opencode: a config that cannot be read is said so, not called empty",
+                    rc == 1 and "could not be read" in text, (rc, text)))
+    if shutil.which("pi"):
+        home = home_of("early-pi")
+        for cmd in SEED["pi"]:
+            pub.run(cmd, home)
+        refused("pi: a tag from before the plugin was here is refused", "pi", home,
+                "--ref", "v0.1.0")
+    return out
 
 
 def main():
@@ -191,8 +295,9 @@ def main():
         if repos is None:
             print("NOT CHECKED: this checkout does not hold the old repo's last commit")
             return 0
-        with concurrent.futures.ThreadPoolExecutor(len(here) + 1) as pool:
+        with concurrent.futures.ThreadPoolExecutor(len(here) + 2) as pool:
             cases = [pool.submit(case, h, root, repos) for h in here]
+            cases.append(pool.submit(left_alone, root, repos))
             refusals(root, repos)
             for done in cases:
                 for row in done.result():
