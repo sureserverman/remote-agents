@@ -50,7 +50,7 @@ def main():
     tags = git(args.root, "tag", "-l", "planning--v*", "--sort=v:refname").decode().split()
     found = {}                                  # (file hash, text hash, name) -> first seen in
     for tag in tags:
-        for path in git(args.root, "ls-tree", "--name-only", tag, BUILT + "/").decode().splitlines():
+        for path in git(args.root, "ls-tree", "--full-tree", "--name-only", tag, BUILT + "/").decode().splitlines():
             if path.endswith(".toml"):
                 found.setdefault((*digest(git(args.root, "show", f"{tag}:{path}")), path.rsplit("/", 1)[1]), tag)
     for path in sorted((args.root / SOURCE).glob("*.toml")):

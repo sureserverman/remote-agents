@@ -316,6 +316,16 @@ try:
     rc, o = ship("--check")
     os.remove(draft)
     check(rc == 1 and "the tree" in o, f"--check names the tree's own template when it is not listed ({rc} {o[:200]})")
+    # The plugin's folder is now below the git root, and its releases were cut when it was the root.
+    below = os.path.join(tags, "planning", os.path.dirname(listed))
+    os.makedirs(below)
+    with open(os.path.join(below, "shipped.sha256"), "w") as fh:
+        fh.write(rows[0] + "\n")
+    r = subprocess.run([sys.executable, shipped_roles, "--root", os.path.join(tags, "planning"), "--check"],
+                       capture_output=True, text=True, env=env)
+    shutil.rmtree(os.path.join(tags, "planning"))
+    check(r.returncode == 1 and "UNLISTED" in r.stdout and "planning--v" in r.stdout,
+          f"--check reads the old releases from a folder below the git root ({r.returncode} {r.stdout[:200]}{r.stderr[:200]})")
     subprocess.run([*git, "tag", "-d", "planning--v1.0.0"], check=True, env=env, capture_output=True)
     rc, o = ship("--write")
     with open(os.path.join(tags, listed)) as fh:
