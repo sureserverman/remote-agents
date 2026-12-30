@@ -209,7 +209,8 @@ async def test_the_real_extension_takes_a_message_and_no_word_of_it_stays(
     steps = [saved("session_start_startup"), {"wait": 2500}]
     pi = asyncio.create_task(asyncio.to_thread(run_extension, tmp_path, steps, inbox=folder))
     while not (await route.ready(session)).is_ready:
-        assert not pi.done()
+        if pi.done():
+            pytest.fail(f"it ended before it was ready: {await pi}")  # or skips, with no node
         await asyncio.sleep(0.02)
 
     delivery = await route.send(session, SECRET, token="a" * 32)
