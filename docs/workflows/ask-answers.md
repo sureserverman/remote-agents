@@ -76,7 +76,12 @@ required before these become canonical.
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
   - For Codex the ask is read and answered only in the conversation the pane has proven. The ask of a
     Codex started by hand in the same folder is never answered (DEC-207).
-  - A Codex file edit of more than 20 files shows 20 and how many more, and has no buttons. A Codex
+  - The console opens a request with the cursor on the request, at its top, where `Enter` does
+    nothing: Allow once is below what it allows.
+  - An option whose meaning does not fit the bot's message is not offered there, and the page says to
+    choose it in the pane.
+  - A Codex file edit of more than 20 files, or whose names do not fit, shows as many as it can and
+    how many more, and has no buttons. A Codex
     request with a field this version does not know, or whose files Codex did not send, adds nothing
     to the notice.
   - A question of Codex's own is answered as a whole: an option for each of its fields, or typed words
