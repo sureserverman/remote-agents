@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from os.path import realpath
 
 import pytest
 from codex_ask import (
@@ -235,7 +236,7 @@ async def test_a_file_edit_is_shown_as_its_files_and_answered_for_this_one_edit(
                 added=1,
                 removed=1,
             ),
-            Touch(TouchKind.ADD, "/etc/hosts", outside=True, replaces=True, added=1),
+            Touch(TouchKind.ADD, realpath("/etc/hosts"), outside=True, replaces=True, added=1),
         )
         assert said is AskDelivery.TAKEN
         assert daemon.replies == [{"id": 0, "result": {"decision": decision}}]
@@ -301,7 +302,7 @@ async def test_wider_permissions_are_shown_each_and_given_for_the_turn_alone(ans
         assert ask.action == "Wider permissions" and ask.resources == ("Reason: Need a folder",)
         assert ask.touches == (
             Touch(TouchKind.NETWORK),
-            Touch(TouchKind.READ, "/etc/ssl", outside=True),
+            Touch(TouchKind.READ, realpath("/etc/ssl"), outside=True),
             Touch(TouchKind.WRITE, ".git"),
         )
         assert said is AskDelivery.TAKEN
