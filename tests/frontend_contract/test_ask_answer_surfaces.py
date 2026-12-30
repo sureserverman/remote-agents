@@ -1,9 +1,10 @@
-"""A permission ask, answered from the bot's notice, for every agent that can be answered there.
+"""A permission ask, answered from both surfaces, for every agent that can be answered there.
 
 The bot is the surface away from the pane, so its "needs your input" notice carries the request
-and two answers. The console is the surface with the pane in it: it draws no answer for an agent
-that asks in its pane (DEC-047). Driven through the real bot boundary and the real answering rule;
-only the agent's own side of the ask is a double.
+and two answers. The console is the surface with the pane in it: it answers only what lives at an
+agent's server or daemon, and draws no answer for one that asks in its pane alone (DEC-047). Driven
+through the real bot boundary and the real answering rule; only the agent's own side of the ask is
+a double.
 """
 
 from __future__ import annotations
@@ -14,24 +15,29 @@ from dataclasses import replace
 
 import pytest
 from ask_phone import (
+    ACCESS,
     ANSWERED,
     ASK,
+    EDIT,
     IN_PANE,
     NEXT,
+    ON_THE_CONSOLE,
+    QUESTION,
     SERVED,
     AskingAgent,
     AskPhone,
     AskSessions,
     asked_phone,
+    console,
 )
 from backends import backend_for
 from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
-from remote_agents.application.ask_answers import AskOutcome
+from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
-from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.agent_control import PermissionAnswer, Touch, TouchKind
 
 
 def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
@@ -158,30 +164,127 @@ async def test_the_session_page_tells_the_notice_whether_the_agent_was_answered(
     assert held.answered is reaches and not held.waiting
 
 
-@pytest.mark.parametrize("profile", IN_PANE)
+@pytest.mark.parametrize("profile", [one for one in ANSWERED if one not in ON_THE_CONSOLE])
 async def test_the_console_leaves_the_ask_to_the_pane_it_shows(profile) -> None:
-    from remote_agents.adapters.tui.app import RemoteAgentsTui
-    from remote_agents.adapters.tui.context import TuiContext
-
-    sessions = AskSessions(profile, AskingAgent())
-    app = RemoteAgentsTui(
-        TuiContext(
-            backend=backend_for(
-                sessions=sessions,  # type: ignore[arg-type]
-                projects=object(),  # type: ignore[arg-type]
-                refresh_catalogue=tuple,
-            ),
-            profiles=(ProfileAvailability(profile, True),),
-            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
-        )
-    )
-    async with app.run_test() as pilot:
-        await app.show_detail(str(sessions.record.session_id))
-        await pilot.pause()
-        rows = [str(one.prompt) for one in app.screen.query_one("#choices", OptionList).options]
+    async with console(AskSessions(profile, AskingAgent())) as page:
+        rows = list(page.rows().values())
 
     assert rows
     assert not [row for row in rows if re.search(r"allow|deny|reject", row, re.IGNORECASE)]
+
+
+KINDS = {"command": replace(ASK, save=()), "file edit": EDIT, "permissions": ACCESS}
+
+
+async def _bot_page(sessions: AskSessions):
+    phone = AskPhone(sessions)
+    page = await phone.boundary.sessions._detail_reply(str(sessions.record.session_id))
+    text = html.unescape(re.sub(r"</?(?:b|i|pre|code|blockquote)[^>]*>", "", page.text))
+    return phone, text, {unpadded(button.text) for row in page.keyboard for button in row}
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+@pytest.mark.parametrize("ask", KINDS.values(), ids=KINDS)
+async def test_both_surfaces_show_each_kind_in_the_same_words_with_the_same_answers(
+    profile, ask
+) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending = ask
+    words = shown_whole(ask)
+    assert words is not None
+    _, text, buttons = await _bot_page(sessions)
+    async with console(sessions) as page:
+        rows = page.rows()
+
+    assert words in text and any(words in row for row in rows.values())
+    answers = {"Allow once", "Always allow", "Deny"}
+    assert buttons & answers == set(rows.values()) & answers == {"Allow once", "Deny"}
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+@pytest.mark.parametrize("ask", KINDS.values(), ids=KINDS)
+@pytest.mark.parametrize(
+    ("key", "answer"),
+    (("ask.once", PermissionAnswer.ONCE), ("ask.reject", PermissionAnswer.REJECT)),
+)
+async def test_the_console_answers_each_kind_once(profile, ask, key, answer) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending = ask
+    async with console(sessions) as page:
+        said = await page.choose(key)
+        rows = page.rows()
+
+    assert sessions.agent.told == [("r1", answer)] and "Answered: " in said
+    assert "ask.once" not in rows
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+@pytest.mark.parametrize("now", (None, NEXT), ids=("answered in the pane", "replaced"))
+async def test_a_console_answer_to_an_ask_that_is_over_sends_nothing(profile, now) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    async with console(sessions) as page:
+        sessions.agent.pending = now
+        said = await page.choose("ask.once")
+
+    assert sessions.agent.told == []
+    assert ("no longer waiting" if now is None else "changed since") in said
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_a_request_too_long_to_show_has_no_answer_on_either_surface(profile) -> None:
+    files = tuple(Touch(TouchKind.CHANGE, f"{n}.py") for n in range(30))
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending = replace(EDIT, touches=files)
+    phone, text, buttons = await _bot_page(sessions)
+    await phone.notice()
+    async with console(sessions) as page:
+        rows = page.rows()
+
+    for shown in (text, phone.text, " ".join(rows.values())):
+        assert "Change (+0 -0): 0.py" in shown and "and 10 more" in shown
+        assert "Cannot be shown whole here" in shown
+    for offered in (buttons, set(phone.buttons), set(rows.values())):
+        assert not {"Allow", "Allow once", "Deny"} & offered
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_both_surfaces_open_the_same_question(profile) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending, sessions.agent.form = None, QUESTION
+    _, text, buttons = await _bot_page(sessions)
+    async with console(sessions) as page:
+        rows = page.rows()
+
+    assert "Which <colour>?" in text and "Answer question" in buttons
+    assert rows["form"] == "Answer question"
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_the_bot_writes_out_what_each_option_means(profile) -> None:
+    """A phone cuts a long button short, so the words of a choice stand in the message too."""
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending, sessions.agent.form = None, QUESTION
+    phone = AskPhone(sessions)
+    page = await phone.boundary.sessions._form_open(str(sessions.record.session_id))
+    assert "<b>Red</b>: Warm &amp; loud" in page.text and "<b>Blue</b>: Cold" in page.text
+
+
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+async def test_a_question_the_pane_answered_first_says_so_on_both(profile) -> None:
+    sessions = AskSessions(profile, AskingAgent())
+    sessions.agent.pending, sessions.agent.form = None, QUESTION
+    phone = AskPhone(sessions)
+    pages = phone.boundary.sessions
+    await pages._form_open(str(sessions.record.session_id))
+    async with console(sessions) as page:
+        await page.choose("form")
+        sessions.agent.form = None
+        await page.choose("pick.0")
+        status = str(page.app.screen.query_one("#status").content)
+    picked = await pages._form_pick(next(iter(pages.form_progress)), 0)
+
+    assert sessions.agent.told == []
+    assert "no longer waiting" in status and "no longer waiting" in picked.text
 
 
 HELPER_ASK = replace(ASK, asker="0123456789abcdef")
@@ -200,7 +303,7 @@ async def test_the_notice_and_session_page_show_the_same_helper_words(profile) -
     assert HELPER_ASK_NOTE in html.unescape(detail.text)
 
 
-@pytest.mark.parametrize("profile", SERVED)
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
 async def test_the_console_shows_the_same_helper_words(profile) -> None:
     from remote_agents.adapters.tui.app import RemoteAgentsTui
     from remote_agents.adapters.tui.context import TuiContext

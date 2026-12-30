@@ -24,6 +24,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from ask_phone import AskPhone, AskSessions
+from codex_ask import (
+    ADDED,
+    ASK,
+    EDIT_ASK,
+    GRANT_ASK,
+    QUESTION_ASK,
+    WAITING,
+    WAITING_FOR_WORDS,
+    AskingDaemon,
+    asking,
+    codex_answers,
+    editing,
+)
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
@@ -41,6 +55,7 @@ from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, 
 from remote_agents.application.notification_policy import SessionGroup, current, merged, unheard
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
+    ActivityConfidence,
     ActivityKind,
     AgentActivity,
 )
@@ -286,3 +301,38 @@ def test_no_other_grok_notification_is_told(tmp_path: Path, kind: str | None) ->
     payload = {**_ASKS["grok"], "notificationType": kind, "notification_type": kind}
 
     assert _heard(tmp_path, "grok", *_GROK_TURN[:2], payload) == ()
+
+
+@pytest.mark.parametrize(
+    ("asks", "waits", "words"),
+    (
+        ((ASK,), WAITING, ("Permission request: Command", "cp /etc/hostname made.txt")),
+        ((editing(ADDED), EDIT_ASK), WAITING, ("Permission request: File edit", "New file")),
+        ((GRANT_ASK,), WAITING, ("Permission request: Wider permissions", "until this turn ends")),
+        ((QUESTION_ASK,), WAITING_FOR_WORDS, ("Question", "1 of 2", "Which colour?")),
+    ),
+    ids=("command", "file edit", "permissions", "question"),
+)
+@pytest.mark.parametrize("confidence", ActivityConfidence)
+async def test_the_notice_of_a_waiting_codex_session_names_the_kind(
+    asks, waits, words, confidence
+) -> None:
+    """Codex tells of a command and an edit by its hook, of the others by its title alone."""
+    async with AskingDaemon(*asks, thread=waits) as daemon:
+        phone = AskPhone(AskSessions("codex", codex_answers(daemon)))
+        await phone.notice(confidence)
+
+        assert all(word in phone.text for word in words), phone.text
+        assert "guess" not in phone.text, "it was read, not guessed"
+        assert ("Allow" in phone.buttons) is (waits is WAITING)
+
+        daemon.thread = {"type": "idle"}
+        await phone.later()
+        assert "no longer waiting" in phone.text and "Allow" not in phone.buttons
+
+
+async def test_a_kind_codex_asks_that_is_not_understood_is_left_to_the_pane() -> None:
+    async with AskingDaemon(asking(EDIT_ASK, grantRoot="/")) as daemon:
+        phone = AskPhone(AskSessions("codex", codex_answers(daemon)))
+        await phone.notice(ActivityConfidence.INFERRED)
+        assert "Permission request" not in phone.text and len(phone.buttons) == 1

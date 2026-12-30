@@ -315,8 +315,10 @@ class SessionUseCaseDouble:
         return False
 
     async def waiting_ask(self, session_id: object) -> AskReading:
-        """What `pending_permission` says, so a double models an ask in one place."""
-        return AskReading(await self.pending_permission(session_id))
+        """What `pending_permission` and `pending_form` say: one place to model an ask."""
+        pending = await self.pending_permission(session_id)
+        question = None if pending is not None else await self.pending_form(session_id)
+        return AskReading(pending, question=question)
 
     async def answer_ask(self, session_id: object, expected: object, answer: object) -> AskOutcome:
         taken = await self.answer_permission(

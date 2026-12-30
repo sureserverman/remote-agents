@@ -43,6 +43,10 @@ class AskDelivery(StrEnum):
 class AskAnswers(Protocol):
     """One agent's asks, read and answered without its pane being typed into."""
 
+    served: bool
+    """The ask lives at a server or a daemon, which tells every client of it, so the console
+    answers it too. One that lives in its pane alone is answered there on the console."""
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         """The ask this session waits on, whole, or None when there is none that may be answered
         from outside. Raises `AskUnreadable` when that cannot be told.
@@ -81,6 +85,8 @@ class AskAnswers(Protocol):
 
 class NoForms:
     """The form half of `AskAnswers` for an agent whose own questions only its pane answers."""
+
+    served = False
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
         return None

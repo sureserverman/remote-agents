@@ -114,6 +114,8 @@ class CodexAskAnswers:
         self._daemon = daemon
         self._present_conversation = present_conversation
 
+    served = True
+
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         return await self._read(session_id, _APPROVAL, _shown)
 

@@ -46,6 +46,12 @@ QUESTION_CHANGED = (
 )
 """What both surfaces say to an answer for a form that is no longer the one shown."""
 
+QUESTION_GONE = (
+    "Nothing was sent: that question is no longer waiting. It was answered in the pane, or its "
+    "agent cannot be reached."
+)
+"""The same, when no form is there any more."""
+
 
 def form_exact(form: PendingForm) -> tuple:
     """Everything about a form that an answer is an answer to.
@@ -75,6 +81,11 @@ def form_exact(form: PendingForm) -> tuple:
             for field in form.fields
         ),
     )
+
+
+def not_the_one_shown(form: PendingForm | None) -> str:
+    """What to say when `form`, read again, is not the one an answer was for."""
+    return QUESTION_GONE if form is None else QUESTION_CHANGED
 
 
 def answerable(field: FormField) -> bool:

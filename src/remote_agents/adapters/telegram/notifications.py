@@ -436,8 +436,10 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     # Leading is the fix rather than per-line hedging because the hedge is deliberately one
     # statement about the group (see below): placed first it qualifies what follows, which is
     # what it always meant, and it cannot acquire a referent by adjacency.
-    if not inferred:
-        leaders = []
+    if not inferred or (
+        ask is not None and all(one.kind is ActivityKind.NEEDS_ANSWER for one in inferred)
+    ):
+        leaders = []  # what it waits on was read from the agent since, and stands below
     elif all(activity.kind is ActivityKind.LIMIT_REACHED for activity in inferred):
         leaders = [_SEEN_ON_SCREEN]
     else:

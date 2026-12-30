@@ -42,14 +42,17 @@ from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
+from remote_agents.application.ask_answers import shown_whole
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
     HELPER_ASK_NOTE,
     PERMISSION_CHANGED,
+    PERMISSION_GONE,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
+    ask_words,
     whole_request,
 )
 from remote_agents.application.captures import render_capture
@@ -2299,13 +2302,17 @@ class SessionDetailScreen(ChoiceScreen):
         # markup: the command is the agent's text, and what is approved must be what is read.
         shown = grants = None
         if permission is not None:
-            shown = whole_request(permission.resources, ASK_TEXT_LIMIT)
+            words = ask_words(permission)
+            shown = shown_whole(permission)
             if shown is None:
-                entries.append(
-                    (PERMISSION_ENTRY, Content(f"Permission request: {PERMISSION_TOO_LONG}"))
-                )
+                told = PERMISSION_TOO_LONG
+                if words is not None:
+                    told = f"{permission.action or ''}\n{words.text}\n{told}"
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: {told}")))
             else:
-                entries.append((PERMISSION_ENTRY, Content(f"Permission request: $ {shown}")))
+                bare = not permission.touches and len(permission.resources) == 1
+                told = f"$ {shown}" if bare else f"{permission.action or ''}\n{shown}"
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: {told}")))
                 grants = whole_request(permission.save, ASK_TEXT_LIMIT)
                 if grants is not None:
                     entries.append(
@@ -2915,14 +2922,14 @@ class SessionDetailScreen(ChoiceScreen):
                 return
             pending = await self._pending_permission(record)
             if drawn is None or pending is None or pending != drawn:
-                await self.refuse(PERMISSION_CHANGED)
+                await self.refuse(PERMISSION_GONE if pending is None else PERMISSION_CHANGED)
                 return
             if answer is PermissionAnswer.ALWAYS and (
                 whole_request(pending.save, ASK_TEXT_LIMIT) is None
             ):
                 await self.refuse(PERMISSION_GRANT_UNSHOWN)
                 return
-            if whole_request(pending.resources, ASK_TEXT_LIMIT) is None:
+            if shown_whole(pending) is None:
                 await self.refuse(PERMISSION_TOO_LONG)
                 return
             try:

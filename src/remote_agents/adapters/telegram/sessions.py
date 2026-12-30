@@ -15,8 +15,8 @@ from pathlib import Path
 
 from remote_agents.adapters.telegram.ask_notice import (
     NOT_ANSWERED,
-    REQUEST_TITLE,
     request_markup,
+    unanswerable_markup,
 )
 from remote_agents.adapters.telegram.inspection import InspectionResult
 from remote_agents.adapters.telegram.labels import (
@@ -44,9 +44,9 @@ from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
     PERMISSION_CHANGED,
+    PERMISSION_GONE,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
-    PERMISSION_TOO_LONG,
     whole_request,
 )
 from remote_agents.application.commands import (
@@ -111,9 +111,9 @@ from remote_agents.application.session_actions import (
 from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
-    QUESTION_CHANGED,
     answerable_form,
     form_exact,
+    not_the_one_shown,
     settles_inline,
 )
 from remote_agents.application.session_queue import QueueEntry, QueueMutation, queue_sentence
@@ -790,17 +790,14 @@ class SessionScreens(ScreenActions):
         pending_form = None
         ask_block = ""
         if record.state is SessionState.RUNNING:
-            pending_permission = (
-                await self.backend.sessions.waiting_ask(record.session_id)
-            ).pending
-            if pending_permission is None:
-                pending_form = await self.backend.sessions.pending_form(record.session_id)
+            asked = await self.backend.sessions.waiting_ask(record.session_id)
+            pending_permission, pending_form = asked.pending, asked.question
         if pending_permission is not None:
             # The approval view: the request's own text, whole. A surface that shows a preview
             # and then authorises the whole thing is asking for a decision nobody made.
             shown = request_markup(pending_permission)
             if shown is None:
-                ask_block = f"\n\n<b>{REQUEST_TITLE}</b>\n{PERMISSION_TOO_LONG}"
+                ask_block = f"\n\n{unanswerable_markup(pending_permission)}"
             else:
                 grants = whole_request(pending_permission.save, ASK_TEXT_LIMIT)
                 lines = ["", "", shown]
@@ -1638,7 +1635,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(QUESTION_CHANGED)
+            return self._message(not_the_one_shown(form))
         index = max(0, min(progress.index, len(form.fields) - 1))
         field = form.fields[index]
         lines = [
@@ -1666,6 +1663,8 @@ class SessionScreens(ScreenActions):
                 # to the choice the owner is about to make, and a line separated from its
                 # button is one the owner can pair with the wrong one.
                 words = f"{words} — {option.description}"
+                # And whole in the message: a phone cuts a long button short.
+                lines.append(f"<b>{escape(option.label)}</b>: {escape(option.description)}")
             rows.append(
                 (
                     Button(
@@ -1727,7 +1726,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(QUESTION_CHANGED)
+            return self._message(not_the_one_shown(form))
         field = form.fields[progress.index]
         if position >= len(field.options):
             return await self._form_render(handle)
@@ -1763,7 +1762,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(QUESTION_CHANGED)
+            return self._message(not_the_one_shown(form))
         if index != progress.index or index >= len(form.fields):
             return self._message("That field is no longer the one on screen. Nothing was sent.")
         field = form.fields[index]
@@ -1816,7 +1815,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(QUESTION_CHANGED)
+            return self._message(not_the_one_shown(form))
         missing = [field for field in form.fields if field.key not in progress.answers]
         if missing:
             self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
@@ -1862,7 +1861,7 @@ class SessionScreens(ScreenActions):
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             return self._message(
-                QUESTION_CHANGED,
+                not_the_one_shown(form),
                 back=back,
                 back_label="Back",
             )
@@ -1950,7 +1949,7 @@ class SessionScreens(ScreenActions):
         pending = await self.backend.sessions.pending_form(session_id)
         if pending is None or form_exact(pending) != binding.exact:
             return self._message(
-                QUESTION_CHANGED,
+                not_the_one_shown(pending),
                 back=back,
                 back_label="Back",
             )
@@ -2003,11 +2002,9 @@ class SessionScreens(ScreenActions):
         if not reading.readable:
             return self._message(NOT_ANSWERED[AskOutcome.UNREACHABLE], back=back, back_label="Back")
         pending = reading.pending
-        if (
-            pending is None
-            or pending.request_id != binding.request_id
-            or (pending,) != binding.exact
-        ):
+        if pending is None:
+            return self._message(PERMISSION_GONE, back=back, back_label="Back")
+        if pending.request_id != binding.request_id or (pending,) != binding.exact:
             # The request on the server is not the one whose text this handle showed. That is
             # the whole failure this binding exists for: sending the decision anyway would
             # approve the replacement, which nobody read.

@@ -67,6 +67,9 @@ _RIGHT_TO_LEFT = frozenset({"R", "AL", "AN"})
 PERMISSION_CHANGED = (
     "The request changed since this was shown. Nothing was sent. Refresh the session."
 )
+PERMISSION_GONE = (
+    "Nothing was sent: that request is no longer waiting. It was answered in the pane, or it ended."
+)
 PERMISSION_GRANT_UNSHOWN = "Review the persistent grant in the pane."
 PERMISSION_UNCONFIRMED = "The decision was not confirmed. Check the pane before acting again."
 

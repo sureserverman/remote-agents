@@ -2096,19 +2096,13 @@ class SessionService:
         return self._control.get(record.profile_id)
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
-        """The permission request this session is blocked on, when its provider can be asked.
+        """The permission request this session is blocked on, when it lives at a server or a
+        daemon. This is what the console asks: it shows the pane the others are answered in.
 
         Read at call time, never cached: the ask exists while the agent waits, and a surface
         that asked a moment ago may be showing a request that has since been answered.
         """
-        control = await self._running_control(session_id)
-        if control is None:
-            return None
-        try:
-            return await control.pending_permission(session_id)
-        except Exception:
-            _LOG.exception("reading the pending permission for %s failed", session_id)
-            return None
+        return (await self._asking.read(session_id, served=True)).pending
 
     async def answer_permission(
         self,
@@ -2123,10 +2117,9 @@ class SessionService:
         return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED
 
     async def waiting_ask(self, session_id: SessionId) -> AskReading:
-        """The permission ask this session waits on, for any agent that takes an answer from
-        outside its pane. `pending_permission` knows only those answered over their own server,
-        and is what the console asks: it shows the pane the others are answered in."""
-        return await self._asking.read(session_id)
+        """The permission ask or the question this session waits on, for any agent that takes an
+        answer from outside its pane."""
+        return await self._asking.look(session_id)
 
     async def answer_ask(
         self, session_id: SessionId, expected: PendingPermission, answer: PermissionAnswer

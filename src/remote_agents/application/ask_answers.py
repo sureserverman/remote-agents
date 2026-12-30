@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from hashlib import sha256
 
@@ -52,6 +52,8 @@ class AskReading:
 
     pending: PendingPermission | None
     readable: bool = True
+    question: PendingForm | None = None
+    """The agent's own question, where it was looked for and no permission is asked."""
 
 
 def shown_whole(ask: PendingPermission) -> str | None:
@@ -88,10 +90,18 @@ class AskAnswering:
         self._controls = controls
         self._asks = asks
 
-    async def read(self, session_id: SessionId) -> AskReading:
-        """The ask that waits now. Read at call time, never kept: it ends with its answer."""
+    async def look(self, session_id: SessionId) -> AskReading:
+        """The ask that waits now, or the agent's own question when there is none."""
+        reading = await self.read(session_id)
+        if reading.pending is not None or not reading.readable:
+            return reading
+        return replace(reading, question=await self.read_form(session_id))
+
+    async def read(self, session_id: SessionId, *, served: bool = False) -> AskReading:
+        """The ask that waits now. Read at call time, never kept: it ends with its answer.
+        `served` leaves out an ask that lives in its pane alone."""
         agent = await self._agent(session_id)
-        if agent is None:
+        if agent is None or (served and agent not in self._controls.values() and not agent.served):
             return AskReading(None)
         try:
             return await self._reading(session_id, agent)
