@@ -12,7 +12,16 @@ import pytest
 from ask_phone import ANSWERED, asked_phone
 from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
-from codex_ask import ASK, AskingDaemon, asking, codex_answers
+from codex_ask import (
+    ADDED,
+    ASK,
+    EDIT_ASK,
+    GRANT_ASK,
+    AskingDaemon,
+    asking,
+    codex_answers,
+    editing,
+)
 from interrupt_pane import FIXTURES, InterruptPane
 
 from remote_agents.adapters.agents.agy.ask_answer import AgyAskAnswers
@@ -83,6 +92,28 @@ async def test_codex_gets_one_reply_for_one_press_on_the_request_that_was_shown(
         assert await rule.answer(SESSION, new, PermissionAnswer.REJECT) is AskOutcome.ANSWERED
         assert await rule.answer(SESSION, new, PermissionAnswer.ONCE) is not AskOutcome.ANSWERED
         assert daemon.replies == [{"id": 4, "result": {"decision": "decline"}}]
+
+
+CODEX_KINDS = {"command": (ASK,), "edit": (editing(ADDED), EDIT_ASK), "access": (GRANT_ASK,)}
+
+
+@pytest.mark.parametrize("asked", CODEX_KINDS.values(), ids=CODEX_KINDS)
+async def test_no_answer_to_codex_lasts_beyond_its_request(asked) -> None:
+    """Whatever the owner may press. The turn is the shortest time a permission has."""
+    sent = []
+    for answer in PermissionAnswer:
+        async with AskingDaemon(*asked) as daemon:
+            codex = codex_answers(daemon)
+            ask = await codex.pending_permission(SESSION)
+            await codex.answer_permission(SESSION, ask.request_id, answer, expected=ask)
+            sent += [reply["result"] for reply in daemon.replies]
+
+    assert len(sent) == 2, "a lasting yes is not sent at all"
+    for result in sent:
+        if asked[-1] is GRANT_ASK:
+            assert set(result) == {"permissions", "scope"} and result["scope"] == "turn"
+        else:
+            assert result in ({"decision": "accept"}, {"decision": "decline"})
 
 
 async def test_grok_gets_one_key_for_one_press_on_the_card_that_was_shown(tmp_path) -> None:

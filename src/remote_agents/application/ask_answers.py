@@ -1,4 +1,4 @@
-"""The one rule for answering an agent's permission ask, for every agent and both surfaces.
+"""The one rule for answering an agent's ask, for every agent and both surfaces.
 
 An ask is answered only by the owner's press, only while it still waits, only as it was shown and
 only once. An adapter reads an ask and carries an answer; whether to is decided here.
@@ -7,15 +7,21 @@ only once. An adapter reads an ask and carries an answer; whether to is decided 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from hashlib import sha256
 
-from remote_agents.application.ask_text import ASK_TEXT_LIMIT, whole_request
+from remote_agents.application.ask_text import ASK_TEXT_LIMIT, ask_words, whole_request
 from remote_agents.application.reconcile import SessionLocks
+from remote_agents.application.session_form import takes_answer
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
-from remote_agents.ports.agent_control import AgentControl, PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    AgentControl,
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+)
 from remote_agents.ports.ask_answer import AskAnswers, AskDelivery, AskUnreadable
 from remote_agents.ports.session_store import SessionStore
 
@@ -46,11 +52,14 @@ class AskReading:
 
     pending: PendingPermission | None
     readable: bool = True
+    question: PendingForm | None = None
+    """The agent's own question, where it was looked for and no permission is asked."""
 
 
 def shown_whole(ask: PendingPermission) -> str | None:
     """The ask's own text when a surface can show all of it, else None: then it is not answered."""
-    return whole_request(ask.resources, ASK_TEXT_LIMIT)
+    words = ask_words(ask)
+    return words.text if words is not None and words.whole else None
 
 
 def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None) -> bool:
@@ -62,7 +71,7 @@ def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None)
         and now != shown
         and bool(now.generation)
         and (now.generation, now.request_id) == (shown.generation, shown.request_id)
-        and not now.resources
+        and not (now.resources or now.touches)
     )
 
 
@@ -81,10 +90,21 @@ class AskAnswering:
         self._controls = controls
         self._asks = asks
 
-    async def read(self, session_id: SessionId) -> AskReading:
-        """The ask that waits now. Read at call time, never kept: it ends with its answer."""
+    async def look(self, session_id: SessionId) -> AskReading:
+        """The ask that waits now, or the agent's own question when there is none."""
+        reading = await self.read(session_id)
+        if reading.pending is not None or not reading.readable:
+            return reading
+        try:
+            return replace(reading, question=await self._form(session_id))
+        except Exception:
+            return replace(reading, readable=False)
+
+    async def read(self, session_id: SessionId, *, served: bool = False) -> AskReading:
+        """The ask that waits now. Read at call time, never kept: it ends with its answer.
+        `served` leaves out an ask that lives in its pane alone."""
         agent = await self._agent(session_id)
-        if agent is None:
+        if agent is None or (served and agent not in self._controls.values() and not agent.served):
             return AskReading(None)
         try:
             return await self._reading(session_id, agent)
@@ -120,34 +140,105 @@ class AskAnswering:
                 return AskOutcome.UNREACHABLE
             if now.pending != expected:
                 return AskOutcome.GONE
-            # An opaque claim, shared by every surface and both answers, and kept even when the
-            # agent's reply is lost: a second press must not settle what the first one did.
-            key = sha256(
-                repr((True, expected.generation, expected.request_id)).encode()
-            ).hexdigest()
-            try:
-                if not await self._store.claim_idempotency_key("ask:" + key):
-                    return AskOutcome.REPEATED
-            except Exception:
-                _LOG.exception("an answer for %s could not be claimed", session_id)
-                return AskOutcome.UNREACHABLE
-            try:
-                sent = await agent.answer_permission(
+            sent = await self._send_once(
+                session_id,
+                (True, expected.generation, expected.request_id),
+                lambda: agent.answer_permission(
                     session_id, expected.request_id, answer, expected=expected
-                )
-            except AskUnreadable:
-                sent = AskDelivery.NOT_SENT
-            except Exception:
-                _LOG.warning("Could not confirm the decision for %s", session_id)
-                return AskOutcome.UNCONFIRMED
-            if sent is True or sent is AskDelivery.TAKEN:
-                return AskOutcome.ANSWERED
-            if sent is not AskDelivery.NOT_SENT:
-                # A server control's False is any reply but a yes, a lost one included.
-                return AskOutcome.UNCONFIRMED
+                ),
+            )
+            if sent is not AskOutcome.NOT_SENT:
+                return sent
             after = await self.read(session_id)
             settled = after.readable and after.pending != expected
             return AskOutcome.GONE if settled else AskOutcome.NOT_SENT
+
+    async def read_form(self, session_id: SessionId) -> PendingForm | None:
+        """The agent's own question that waits now. None for one that could not be read, too."""
+        try:
+            return await self._form(session_id)
+        except Exception:
+            return None
+
+    async def _form(self, session_id: SessionId) -> PendingForm | None:
+        try:
+            agent = await self._agent(session_id)
+            return None if agent is None else await agent.pending_form(session_id)
+        except Exception as error:  # by its type alone: its words may hold the question's
+            _LOG.warning(
+                "reading the pending form for %s failed: %s", session_id, type(error).__name__
+            )
+            raise
+
+    async def answer_form(
+        self, session_id: SessionId, expected: PendingForm, answer: Mapping[str, str] | None
+    ) -> AskOutcome:
+        """Give `expected`, the form as it was shown, one answer; None dismisses it."""
+        if not expected.generation or (answer is not None and not takes_answer(expected, answer)):
+            return AskOutcome.REFUSED
+        async with self._locks.for_session(session_id):
+            agent = await self._agent(session_id)
+            if agent is None:
+                return AskOutcome.GONE
+            try:
+                if await agent.pending_form(session_id) != expected:
+                    return AskOutcome.GONE
+            except Exception as error:
+                _LOG.warning(
+                    "the form of %s could not be read: %s", session_id, type(error).__name__
+                )
+                return AskOutcome.UNREACHABLE
+            sent = await self._send_once(
+                session_id,
+                (False, expected.generation, expected.form_id),
+                lambda: self._give(agent, session_id, expected, answer),
+            )
+            if sent is not AskOutcome.NOT_SENT:
+                return sent
+            try:
+                settled = await agent.pending_form(session_id) != expected
+            except Exception:
+                settled = False
+            return AskOutcome.GONE if settled else AskOutcome.NOT_SENT
+
+    async def _give(
+        self,
+        agent: AgentControl | AskAnswers,
+        session_id: SessionId,
+        form: PendingForm,
+        answer: Mapping[str, str] | None,
+    ) -> bool | AskDelivery:
+        if answer is None and agent in self._controls.values():
+            return await agent.cancel_form(session_id, form.form_id, expected=form)
+        return await agent.answer_form(session_id, form.form_id, answer, expected=form)
+
+    async def _send_once(
+        self,
+        session_id: SessionId,
+        claim: tuple[bool, str, str],
+        send: Callable[[], Awaitable[bool | AskDelivery]],
+    ) -> AskOutcome:
+        """What came of the one try. The claim is opaque, shared by every surface and every answer,
+        and kept even when the agent's reply is lost: a second press must not settle what the first
+        one did."""
+        key = sha256(repr(claim).encode()).hexdigest()
+        try:
+            if not await self._store.claim_idempotency_key("ask:" + key):
+                return AskOutcome.REPEATED
+        except Exception:
+            _LOG.exception("an answer for %s could not be claimed", session_id)
+            return AskOutcome.UNREACHABLE
+        try:
+            sent = await send()
+        except AskUnreadable:
+            return AskOutcome.NOT_SENT
+        except Exception:
+            _LOG.warning("Could not confirm the decision for %s", session_id)
+            return AskOutcome.UNCONFIRMED
+        if sent is True or sent is AskDelivery.TAKEN:
+            return AskOutcome.ANSWERED
+        # A server control's False is any reply but a yes, a lost one included.
+        return AskOutcome.NOT_SENT if sent is AskDelivery.NOT_SENT else AskOutcome.UNCONFIRMED
 
     async def _agent(self, session_id: SessionId) -> AgentControl | AskAnswers | None:
         record = await self._store.get(session_id)

@@ -21,6 +21,8 @@ typed answer that finds a different tuple settles nothing.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from remote_agents.ports.agent_control import FormField, PendingForm
 
 #: The field types this project has measured and can answer.
@@ -43,6 +45,12 @@ QUESTION_CHANGED = (
     "The question changed since this was shown. Nothing was sent. Refresh the session."
 )
 """What both surfaces say to an answer for a form that is no longer the one shown."""
+
+QUESTION_GONE = (
+    "Nothing was sent: that question is no longer waiting. It was answered in the pane, or its "
+    "agent cannot be reached."
+)
+"""The same, when no form is there any more."""
 
 
 def form_exact(form: PendingForm) -> tuple:
@@ -75,6 +83,11 @@ def form_exact(form: PendingForm) -> tuple:
     )
 
 
+def not_the_one_shown(form: PendingForm | None) -> str:
+    """What to say when `form`, read again, is not the one an answer was for."""
+    return QUESTION_GONE if form is None else QUESTION_CHANGED
+
+
 def answerable(field: FormField) -> bool:
     """Whether a surface may offer this field as a keyed answer at all.
 
@@ -93,6 +106,20 @@ def answerable(field: FormField) -> bool:
 def answerable_form(form: PendingForm) -> bool:
     """Whether every field of this form can be answered from a surface without the pane."""
     return all(answerable(field) for field in form.fields)
+
+
+def takes_answer(form: PendingForm, answer: Mapping[str, str]) -> bool:
+    """Whether `answer` gives every field of the form, and no other, a value the field takes."""
+    if not answerable_form(form) or set(answer) != {field.key for field in form.fields}:
+        return False
+    for field in form.fields:
+        value = answer[field.key]
+        if not isinstance(value, str) or (
+            value not in {option.value for option in field.options}
+            and not (field.custom and value.strip() and len(value) <= MAX_ANSWER_CHARS)
+        ):
+            return False
+    return True
 
 
 def settles_inline(field: FormField) -> bool:

@@ -184,7 +184,7 @@ async def _until(what: str, check: Callable[[], Awaitable[Any]], seconds: float 
 
 
 @contextlib.asynccontextmanager
-async def _served(model: _Model) -> AsyncIterator[_Service]:
+async def _served(model: _Model, more_config: str = "") -> AsyncIterator[_Service]:
     """The service's own composition over a private Codex, with one session up, its conversation
     proven and its preset applied. The passes run once a second, as `serve` runs them."""
     from codex_home import retire_codex_home, short_codex_home
@@ -286,7 +286,7 @@ wire_api = "responses"
 requires_openai_auth = false
 [notice]
 hide_rate_limit_model_nudge = true
-""",
+{more_config}""",
             encoding="utf-8",
         )
         install_agent_hooks(
@@ -329,6 +329,7 @@ hide_rate_limit_model_nudge = true
         )
         # The composed route, reaching the private daemon in place of this host's.
         backend.message_delivery._routes[codex_id]._daemon = daemon
+        backend.sessions._asking._asks[codex_id]._daemon = daemon
         common = {
             "store": store,
             "descriptors": descriptors,

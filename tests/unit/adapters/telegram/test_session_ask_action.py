@@ -149,7 +149,7 @@ async def test_a_pending_request_offers_its_three_answers_and_names_the_command(
     labels = _labels(chat.messages[anchor])
     assert "Allow once" in labels
     assert "Always allow" in labels
-    assert "Reject" in labels
+    assert "Deny" in labels
     assert "echo proof" in unescape(chat.messages[anchor].text)
 
 
@@ -160,8 +160,7 @@ async def test_nothing_pending_offers_no_answer_row() -> None:
     anchor = await _detail(chat, boundary)
 
     assert not any(
-        label in {"Allow once", "Always allow", "Reject"}
-        for label in _labels(chat.messages[anchor])
+        label in {"Allow once", "Always allow", "Deny"} for label in _labels(chat.messages[anchor])
     )
 
 
@@ -183,7 +182,7 @@ async def test_reject_answers_with_the_refusal() -> None:
     boundary = _boundary(sessions)
     anchor = await _detail(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Reject")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Deny")), None)
 
     assert sessions.answers == [("per_1", PermissionAnswer.REJECT)]
 
@@ -200,7 +199,7 @@ async def test_a_press_with_nothing_pending_says_so_and_answers_nothing() -> Non
 
     assert sessions.answers == []
     said = unescape(chat.messages[anchor].text)
-    assert "The request changed" in said and "Refresh the session" in said
+    assert "that request is no longer waiting" in said
 
 
 def _form() -> PendingForm:
@@ -283,7 +282,7 @@ async def test_a_request_that_cannot_be_shown_whole_offers_no_answer() -> None:
     anchor = await _detail(chat, boundary)
 
     labels = _labels(chat.messages[anchor])
-    assert not any(label in {"Allow once", "Always allow", "Reject"} for label in labels)
+    assert not any(label in {"Allow once", "Always allow", "Deny"} for label in labels)
     assert "Open the pane" in unescape(chat.messages[anchor].text)
 
 
@@ -628,7 +627,7 @@ async def test_a_question_whose_wording_changed_is_not_answered_by_old_buttons()
 
 
 async def test_same_text_different_permission_id_never_receives_old_decision():
-    for decision in ("Allow once", "Always allow", "Reject"):
+    for decision in ("Allow once", "Always allow", "Deny"):
         chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
         sessions = _Sessions(_record(), _pending())
         boundary = _boundary(sessions)

@@ -29,7 +29,13 @@ from remote_agents.adapters.agents.cursor.grok_screens import GROK_COMPOSER
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable, NewestReport
+from remote_agents.ports.ask_answer import (
+    AskDelivery,
+    AskPane,
+    AskUnreadable,
+    NewestReport,
+    NoForms,
+)
 
 #: The card's rows, below everything else on the screen but Grok's own hint row. That row offers
 #: `N/M:select` only while the card has the keys: after an `Esc` a digit goes elsewhere, and while
@@ -180,8 +186,10 @@ def _answers(rows: list[str]) -> tuple[tuple[str, str], ...] | None:
 
 
 @dataclass(frozen=True, slots=True)
-class GrokAskAnswers:
+class GrokAskAnswers(NoForms):
     """`AskAnswers` for Grok Build: the card on its pane, while its last word was that it asks."""
+
+    asks = "a command"
 
     pane: AskPane
     newest: NewestReport

@@ -42,14 +42,18 @@ from remote_agents.adapters.tui.screens.confirm import (
     ForceConfirmModal,
 )
 from remote_agents.adapters.tui.screens.validation import LabelWithinBound
+from remote_agents.application.ask_answers import AskReading, shown_whole
 from remote_agents.application.ask_text import (
     ASK_TEXT_LIMIT,
     HELPER_ASK_NOTE,
     PERMISSION_CHANGED,
+    PERMISSION_GONE,
     PERMISSION_GRANT_UNSHOWN,
     PERMISSION_LABELS,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
+    PERMISSION_UNREACHABLE,
+    ask_words,
     whole_request,
 )
 from remote_agents.application.captures import render_capture
@@ -2115,9 +2119,12 @@ class SessionDetailScreen(ChoiceScreen):
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
-        permission = await self._pending_permission(record)
-        # One ask at a time, as the bot reads them: a pending permission is the question.
-        form = None if permission is not None else await self._pending_form(record)
+        reading = await self._waiting_permission(record)
+        permission = reading.pending
+        # One ask at a time, as the bot reads them: a pending permission is the question. An agent
+        # that did not answer is not waited for twice.
+        asked = permission is None and reading.readable
+        form = await self._pending_form(record) if asked else None
         self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
@@ -2181,8 +2188,12 @@ class SessionDetailScreen(ChoiceScreen):
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
-        facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
-        self.show_choices(entries, highlight=facts if resting else None)
+        rest = sum(1 for key, _ in entries if key in FACT_ENTRIES)
+        if permission is not None:
+            # On the request, not on its Allow: the page opens at the request's top, and a first
+            # Enter approves nothing (DEC-007).
+            rest = [key for key, _ in entries].index(PERMISSION_ENTRY)
+        self.show_choices(entries, highlight=rest if resting else None)
 
     async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
         """What this detail says of the context, from one read: that the figure was read off the
@@ -2299,13 +2310,17 @@ class SessionDetailScreen(ChoiceScreen):
         # markup: the command is the agent's text, and what is approved must be what is read.
         shown = grants = None
         if permission is not None:
-            shown = whole_request(permission.resources, ASK_TEXT_LIMIT)
+            words = ask_words(permission)
+            shown = shown_whole(permission)
             if shown is None:
-                entries.append(
-                    (PERMISSION_ENTRY, Content(f"Permission request: {PERMISSION_TOO_LONG}"))
-                )
+                told = PERMISSION_TOO_LONG
+                if words is not None:
+                    told = f"{permission.action or ''}\n{words.text}\n{told}"
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: {told}")))
             else:
-                entries.append((PERMISSION_ENTRY, Content(f"Permission request: $ {shown}")))
+                bare = not permission.touches and len(permission.resources) == 1
+                told = f"$ {shown}" if bare else f"{permission.action or ''}\n{shown}"
+                entries.append((PERMISSION_ENTRY, Content(f"Permission request: {told}")))
                 grants = whole_request(permission.save, ASK_TEXT_LIMIT)
                 if grants is not None:
                     entries.append(
@@ -2886,15 +2901,16 @@ class SessionDetailScreen(ChoiceScreen):
             return
         await self.advance_to(QueueReplaceScreen(self.session_value, entry))
 
-    async def _pending_permission(self, record: SessionRecord) -> PendingPermission | None:
-        """The permission request this session is blocked on, or None; read as the form is."""
+    async def _waiting_permission(self, record: SessionRecord) -> AskReading:
+        """The permission request this session is blocked on, read as the form is, and whether it
+        could be read: a request that was not is not one that ended."""
         if record.state is not SessionState.RUNNING:
-            return None
+            return AskReading(None)
         try:
-            return await self.services.backend.sessions.pending_permission(record.session_id)
+            return await self.services.backend.sessions.served_ask(record.session_id)
         except Exception:
             _LOG.debug("the pending permission request could not be read", exc_info=True)
-            return None
+            return AskReading(None, readable=False)
 
     async def answer_permission(self, answer: PermissionAnswer) -> None:
         """Answer the request this detail drew, only if it is still the one pending.
@@ -2913,16 +2929,20 @@ class SessionDetailScreen(ChoiceScreen):
             if record is None:
                 await self.refuse()
                 return
-            pending = await self._pending_permission(record)
+            reading = await self._waiting_permission(record)
+            if not reading.readable:
+                await self.refuse(PERMISSION_UNREACHABLE)
+                return
+            pending = reading.pending
             if drawn is None or pending is None or pending != drawn:
-                await self.refuse(PERMISSION_CHANGED)
+                await self.refuse(PERMISSION_GONE if pending is None else PERMISSION_CHANGED)
                 return
             if answer is PermissionAnswer.ALWAYS and (
                 whole_request(pending.save, ASK_TEXT_LIMIT) is None
             ):
                 await self.refuse(PERMISSION_GRANT_UNSHOWN)
                 return
-            if whole_request(pending.resources, ASK_TEXT_LIMIT) is None:
+            if shown_whole(pending) is None:
                 await self.refuse(PERMISSION_TOO_LONG)
                 return
             try:

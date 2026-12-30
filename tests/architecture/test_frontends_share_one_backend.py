@@ -690,8 +690,12 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # after the two Interrupt all names landed.)
     # 40 -> 42 on 2026-12-30: `session_actions.compact_offered` and `compact_sentence`, the Compact
     # row's availability and what its press came to (DEC-219).
-    assert len(names) == 42, (
-        f"the shared use-case modules now define {len(names)} public names, not 42. Adding one "
+    # 42 -> 43 the same day: `session_form.takes_answer`, whether an answer gives every field of a
+    # form a value it takes, asked by the one answering rule for every agent.
+    # 43 -> 44 the same day: `session_form.not_the_one_shown`, what both surfaces say to an answer
+    # for a question that changed or is over (DEC-220).
+    assert len(names) == 44, (
+        f"the shared use-case modules now define {len(names)} public names, not 44. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

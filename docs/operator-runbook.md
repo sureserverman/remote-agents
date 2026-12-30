@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.110.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.111.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.110.0 bash
+  | REMOTE_AGENTS_VERSION=v0.111.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -940,7 +940,7 @@ section is the operator summary.
   keystrokes to restore it.
 - **Request review.** On a verified running OpenCode 2 session, a permission request shows the
   complete escaped command and any persistent grant pattern before **Allow once**, **Always
-  allow** and **Reject**; an oversized or unfaithful rendering offers only the pane. A form
+  allow** and **Deny**; an oversized or unfaithful rendering offers only the pane. A form
   shows every field with its options, descriptions and custom entry, paging and reviewing before
   **Submit**, with **Back** and **Dismiss**. Multi-select and unobserved field types stay
   pane-only. Every press or typed answer re-reads the message, running state, server generation
@@ -1309,6 +1309,10 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
   ask is read and answered in the conversation the pane itself said it shows. After `/new` or
   `/resume` there are no buttons until the pane, empty and idle, has been asked again (DEC-207).
+  A file edit shows its files and line counts, not the new text: open the session to read it. Wider
+  permissions last until the turn ends. A question of Codex's own is named on the notice; open the
+  session and press **Answer question**. The session's page on the console has the same answers
+  (DEC-220).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long
@@ -1342,7 +1346,7 @@ and takes its place:
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
 - "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
   unanswered; answer it in its pane.
-- "Nothing was sent: that request is no longer waiting."
+- "Nothing was sent: that request is no longer waiting. It was answered in the pane, or it ended."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
   Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
   another `agy` ran a command while it waited: then answer in the pane.
@@ -1353,9 +1357,11 @@ and takes its place:
   line. For Antigravity also: its card does not show for certain which command it is. There are no
   buttons.
 
-A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
-any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
-agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
+A file edit in Grok or Antigravity, any other card of theirs that is not for a command, a question with
+choices in Claude, Grok or Antigravity, a plan, a Codex request that this version does not know, and
+anything asked by a helper agent that Antigravity started have no buttons either, and the notice does
+not say why. A Codex edit of more than 20 files, or with very long names, shows as many as fit,
+says how many more there are, and is answered in the pane. A Claude
 helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
 a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
 (DEC-192). For a file edit
@@ -2086,7 +2092,7 @@ class and the command (`resources[0]`), a form ask carries its question, and tra
 stays out. A failed execution ends its marker and announces nothing (terminal failure remains
 unclaimed), and no limit kind is reported. A `session.model.selected` that names another model is
 a line in the console's Feed, `new model`, with the names of both, and is sent to nobody. **The session screen answers both asks** through that
-server: complete command and grant pattern with Allow once / Always allow / Reject, or every
+server: complete command and grant pattern with Allow once / Always allow / Deny, or every
 form field with paging, option descriptions, custom entry, Review, Submit and Dismiss; unknown
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
 request and full displayed payload, so a stale or changed request refuses by name and never
@@ -3625,6 +3631,9 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.111.0 leaves Codex's file edits, wider permissions and questions to its pane
+again.** Nothing has to be undone first, and nothing has to be run after an upgrade to it.
 
 **Rolling back below 0.110.0 takes Compact away, and a message to a working agent waits for the end of
 its turn again.** Nothing has to be undone first. For Pi, run `remote-agents install-agent-hooks

@@ -10,7 +10,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
-from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4, uuid5
 
@@ -46,7 +45,6 @@ from remote_agents.application.session_actions import (
     pane_is_attachable,
 )
 from remote_agents.application.session_folders import FreshTarget, SessionFolders, live_folder
-from remote_agents.application.session_form import MAX_ANSWER_CHARS, answerable_form
 from remote_agents.application.session_queue import (
     QueueEntry,
     QueueMutation,
@@ -2098,19 +2096,17 @@ class SessionService:
         return self._control.get(record.profile_id)
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
-        """The permission request this session is blocked on, when its provider can be asked.
+        """The permission request this session is blocked on, when it lives at a server or a
+        daemon: what the console answers, since it shows the pane the others are answered in.
 
         Read at call time, never cached: the ask exists while the agent waits, and a surface
         that asked a moment ago may be showing a request that has since been answered.
         """
-        control = await self._running_control(session_id)
-        if control is None:
-            return None
-        try:
-            return await control.pending_permission(session_id)
-        except Exception:
-            _LOG.exception("reading the pending permission for %s failed", session_id)
-            return None
+        return (await self.served_ask(session_id)).pending
+
+    async def served_ask(self, session_id: SessionId) -> AskReading:
+        """`pending_permission`, and whether it could be read at all."""
+        return await self._asking.read(session_id, served=True)
 
     async def answer_permission(
         self,
@@ -2125,10 +2121,9 @@ class SessionService:
         return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED
 
     async def waiting_ask(self, session_id: SessionId) -> AskReading:
-        """The permission ask this session waits on, for any agent that takes an answer from
-        outside its pane. `pending_permission` knows only those answered over their own server,
-        and is what the console asks: it shows the pane the others are answered in."""
-        return await self._asking.read(session_id)
+        """The permission ask or the question this session waits on, for any agent that takes an
+        answer from outside its pane."""
+        return await self._asking.look(session_id)
 
     async def answer_ask(
         self, session_id: SessionId, expected: PendingPermission, answer: PermissionAnswer
@@ -2137,15 +2132,8 @@ class SessionService:
         return await self._asking.answer(session_id, expected, answer)
 
     async def pending_form(self, session_id: SessionId) -> PendingForm | None:
-        """The form this session is blocked on, when its provider can be asked."""
-        control = await self._running_control(session_id)
-        if control is None:
-            return None
-        try:
-            return await control.pending_form(session_id)
-        except Exception:
-            _LOG.exception("reading the pending form for %s failed", session_id)
-            return None
+        """The form this session is blocked on, when it can be answered from outside its pane."""
+        return await self._asking.read_form(session_id)
 
     async def answer_form(
         self,
@@ -2155,53 +2143,17 @@ class SessionService:
         *,
         expected: PendingForm | None = None,
     ) -> bool:
-        if (
-            expected is None
-            or expected.form_id != form_id
-            or not answerable_form(expected)
-            or set(answer) != {field.key for field in expected.fields}
-        ):
+        if expected is None or expected.form_id != form_id:
             return False
-        for field in expected.fields:
-            value = answer[field.key]
-            if not isinstance(value, str) or (
-                value not in {option.value for option in field.options}
-                and not (field.custom and value.strip() and len(value) <= MAX_ANSWER_CHARS)
-            ):
-                return False
-        return await self._settle_ask(session_id, expected, dict(answer))
+        outcome = await self._asking.answer_form(session_id, expected, dict(answer))
+        return outcome is AskOutcome.ANSWERED
 
     async def cancel_form(
         self, session_id: SessionId, form_id: str, *, expected: PendingForm | None = None
     ) -> bool:
         if expected is None or expected.form_id != form_id:
             return False
-        return await self._settle_ask(session_id, expected, None)
-
-    async def _settle_ask(
-        self, session_id: SessionId, expected: PendingForm, answer: dict[str, str] | None
-    ) -> bool:
-        """Serialize decisions, claim sibling choices together and never retry a lost reply."""
-        async with self._locks.for_session(session_id):
-            control = await self._running_control(session_id)
-            if control is None:
-                return False
-            try:
-                pending = await control.pending_form(session_id)
-                if pending != expected or not expected.generation:
-                    return False
-                identity = expected.form_id
-                # Store an opaque claim only. Both frontends and every sibling decision
-                # share it, even if the provider times out after accepting a reply.
-                key = sha256(repr((False, expected.generation, identity)).encode()).hexdigest()
-                if not await self._store.claim_idempotency_key("ask:" + key):
-                    return False
-                if answer is None:
-                    return await control.cancel_form(session_id, identity, expected=expected)
-                return await control.answer_form(session_id, identity, answer, expected=expected)
-            except Exception:
-                _LOG.warning("Could not confirm the decision for %s", session_id)
-                return False
+        return await self._asking.answer_form(session_id, expected, None) is AskOutcome.ANSWERED
 
     async def _require_session(self, session_id: SessionId) -> SessionRecord:
         record = await self._store.get(session_id)

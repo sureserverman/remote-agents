@@ -311,7 +311,6 @@ class RemoteAgentsTui(App[AttachRequest | None]):
        keeps the rows beneath it still, and the attach command it sometimes has to hold wraps
        across both of its rows at 80 columns. */
     ChoiceScreen #hint { height: 1; padding: 0 1; color: $text-muted; text-overflow: ellipsis; }
-    SessionFormScreen #hint { height: auto; max-height: 40%; }
     ChoiceScreen #hint.-empty { display: none; }
     /* Severity from the design system, so it resolves per theme rather than assuming a dark
        one — and always as the *second* signal: every caller that sets a severity has already

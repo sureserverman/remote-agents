@@ -24,12 +24,15 @@ from remote_agents.application.ask_answers import (
 from remote_agents.application.ask_text import (
     HELPER_ASK_NOTE,
     HELPER_IN_THE_PANE,
+    PERMISSION_GONE,
     PERMISSION_TOO_LONG,
     PERMISSION_UNCONFIRMED,
+    PERMISSION_UNREACHABLE,
+    ask_words,
     whole_request,
 )
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import PendingForm, PendingPermission, PermissionAnswer
 from remote_agents.ports.callback_state import CallbackStatePort
 
 _LOG = logging.getLogger(__name__)
@@ -45,17 +48,17 @@ NOTICE_ANSWERS = {
 }
 _LABELS = {PermissionAnswer.ONCE: ALLOW_LABEL, PermissionAnswer.REJECT: DENY_LABEL}
 
-NO_LONGER_WAITING = "Nothing was sent: that request is no longer waiting."
+NO_LONGER_WAITING = PERMISSION_GONE
 #: An ask that is not there any more, without a press here. An interrupted turn ends its ask too,
 #: and a hook that stopped waiting leaves the question open in the pane.
 IN_THE_PANE = "Answered in the pane, or no longer waiting here."
+QUESTION_OVER = "Answered, or no longer waiting."
+ANSWER_ON_THE_PAGE = "Open the session to answer it."
 #: What a press that did not answer is told, on this notice and on the session page.
 NOT_ANSWERED = {
     AskOutcome.GONE: NO_LONGER_WAITING,
     AskOutcome.REPEATED: "An answer to this was already sent. Nothing more was sent.",
-    AskOutcome.UNREACHABLE: (
-        "The agent cannot be reached, so nothing was sent. The question stays in its pane."
-    ),
+    AskOutcome.UNREACHABLE: PERMISSION_UNREACHABLE,
     AskOutcome.NOT_SENT: "The answer did not reach the agent. Answer it in the pane.",
     AskOutcome.UNCONFIRMED: PERMISSION_UNCONFIRMED,
     AskOutcome.REFUSED: PERMISSION_TOO_LONG,
@@ -86,6 +89,27 @@ def request_markup(ask: PendingPermission) -> str | None:
     return markup if _utf16_units(markup) <= _REQUEST_UNITS else None
 
 
+def unanswerable_markup(ask: PendingPermission) -> str:
+    """A request that is not answered from here: as much of it as can be shown, and where to go."""
+    words = ask_words(ask)
+    action = whole_request((ask.action or "",), _ACTION_LIMIT)
+    if words is not None and not words.whole and action is not None and "\n" not in action:
+        markup = f"<b>{REQUEST_TITLE}: {escape(action)}</b>\n<pre>{escape(words.text)}</pre>"
+        if _utf16_units(markup) <= _REQUEST_UNITS:
+            return f"{markup}\n{PERMISSION_TOO_LONG}"
+    return f"<b>{REQUEST_TITLE}</b>\n{PERMISSION_TOO_LONG}"
+
+
+def question_markup(form: PendingForm) -> str:
+    """The agent's own question, its first when it asks several. It is answered on the page."""
+    count = len(form.fields)
+    title = "Question" if count < 2 else f"Question 1 of {count}"
+    markup = f"<b>{title}</b>\n{escape(form.question or '')}\n{ANSWER_ON_THE_PAGE}"
+    if _utf16_units(markup) <= _REQUEST_UNITS:
+        return markup
+    return f"<b>{title}</b>\n{ANSWER_ON_THE_PAGE}"
+
+
 class Asks(Protocol):
     async def waiting_ask(self, session_id: SessionId) -> AskReading: ...
 
@@ -100,6 +124,8 @@ class AskView:
 
     text: str
     buttons: tuple[Button, ...] = ()
+    waiting: bool = False
+    """The agent was read to wait on this very ask."""
 
 
 @dataclass(slots=True)
@@ -107,6 +133,8 @@ class _Ask:
     since: datetime
     next_look: datetime
     pending: PendingPermission | None = None
+    question: PendingForm | None = None
+    """The agent's own question, shown while no permission is asked."""
     waiting: bool = False
     said: str | None = None
     #: This ask's buttons, and the message they were drawn on.
@@ -192,11 +220,12 @@ class AskBook:
         one still there: its words and its buttons must not stand under the report. A press on its
         way to the agent keeps it only from the report of that ask itself."""
         ask = self._held.get(session_id)
-        if ask is None or ask.pending is None or ask.current:
+        if ask is None or ask.current or (ask.pending is None and ask.question is None):
             return
         if ask.answering and ask.seen is not None and reported_at <= ask.seen:
             return
         ask.pending, ask.said, ask.answered, ask.waiting, ask.tokens = None, None, False, False, {}
+        ask.question = None
         ask.since = ask.next_look = self._now()  # the new question is looked for at once
         ask.revision += 1
 
@@ -219,13 +248,17 @@ class AskBook:
         if out_of_sight(reading.pending, ask.pending):
             reading = AskReading(None, readable=False)
         ask.applied, ask.over = number, False
-        ask.current = reading.pending is not None and (
+        ask.current = (reading.pending or reading.question) is not None and (
             not ask.answering or reading.pending == ask.pending
         )
         if not reading.readable or ask.answering:
             return
-        if reading.pending is None:
-            if ask.waiting:
+        if reading.pending is None and reading.question is not None:
+            self._ask_in_words(ask, reading.question)
+        elif reading.pending is None:
+            if ask.question is not None and ask.said is None:
+                self._settle(ask, QUESTION_OVER)
+            elif ask.waiting:
                 helper = ask.pending is not None and ask.pending.asker is not None
                 self._settle(ask, HELPER_IN_THE_PANE if helper else IN_THE_PANE)
             ask.over = True
@@ -235,11 +268,23 @@ class AskBook:
                 ask.revision += 1
             ask.over = not ask.waiting
         else:
-            ask.news = ask.pending is not None
+            ask.news = ask.pending is not None or ask.question is not None
             ask.pending, ask.waiting, ask.said = reading.pending, True, None
+            ask.question = None
             ask.tokens, ask.answered, ask.seen = {}, False, self._now()
             ask.revision += 1
             ask.since, ask.next_look = now, now + _SOONEST
+
+    def _ask_in_words(self, ask: _Ask, question: PendingForm) -> None:
+        """The agent waits on a question of its own, which has no button on the notice."""
+        if question == ask.question and ask.said is None:
+            return
+        ask.news = ask.pending is not None or ask.question not in (None, question)
+        ask.pending, ask.question, ask.said = None, question, None
+        ask.waiting, ask.answered, ask.tokens, ask.seen = False, False, {}, self._now()
+        ask.revision += 1
+        ask.since = self._now()
+        ask.next_look = ask.since + _SOONEST
 
     def _settle(self, ask: _Ask, said: str) -> None:
         ask.waiting, ask.said, ask.tokens = False, said, {}
@@ -250,10 +295,16 @@ class AskBook:
     def view(self, session_id: str, message_id: int | None) -> AskView | None:
         """The ask for that message, or None. Its buttons only on the message they belong to."""
         ask = self._held.get(session_id)
-        if ask is None or ask.pending is None:
+        if ask is None:
             return None
-        request = request_markup(ask.pending)
-        lines = [request or f"<b>{REQUEST_TITLE}</b>\n{PERMISSION_TOO_LONG}"]
+        if ask.pending is None:
+            if ask.question is None:
+                return None
+            over = f"<b>Question</b>\n{ask.said}"
+            return (
+                AskView(over) if ask.said else AskView(question_markup(ask.question), waiting=True)
+            )
+        lines = [request_markup(ask.pending) or unanswerable_markup(ask.pending)]
         if ask.said is not None:
             lines.append(escape(ask.said))
         buttons = (
@@ -261,7 +312,7 @@ class AskBook:
             if message_id is not None and ask.message_id == message_id
             else ()
         )
-        return AskView("\n".join(lines), buttons)
+        return AskView("\n".join(lines), buttons, waiting=ask.waiting)
 
     def arm(self, session_id: str, message_id: int) -> None:
         """Mint the two answers for a message that exists, unless it already carries them."""

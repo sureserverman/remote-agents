@@ -91,6 +91,35 @@ class PermissionAnswer(Enum):
     REJECT = "reject"
 
 
+class TouchKind(Enum):
+    """What an approval lets an agent do to one thing it names."""
+
+    ADD = "add"
+    CHANGE = "change"
+    DELETE = "delete"
+    MOVE = "move"
+    READ = "read"
+    WRITE = "write"
+    NETWORK = "network"
+
+
+@dataclass(frozen=True, slots=True)
+class Touch:
+    """One thing a request names that is no command: a file it edits, or an access it wants."""
+
+    kind: TouchKind
+    path: str | None = None
+    """From the session's folder when it ends in there on the disk, else whole."""
+    moved_to: str | None = None
+    outside: bool = False
+    """`path` or `moved_to` is not in the session's folder."""
+    replaces: bool = False
+    """A new or moved file takes the place of one that is there."""
+    added: int = 0
+    removed: int = 0
+    """Lines of the edit."""
+
+
 @dataclass(frozen=True, slots=True)
 class PendingPermission:
     """One permission request an agent is blocked on, as the surface needs to show it.
@@ -106,6 +135,8 @@ class PendingPermission:
     """The class of thing being approved (`shell`, `edit`, ...), read as a plain token."""
     resources: tuple[str, ...]
     """Everything the request is about, in the provider's order, unabridged."""
+    touches: tuple[Touch, ...] = field(default=(), kw_only=True)
+    """What it edits or wants access to, all of it, where the provider names these apart."""
     save: tuple[str, ...] = ()
     generation: str = field(default="", repr=False)
     payload_digest: str = field(default="", repr=False)

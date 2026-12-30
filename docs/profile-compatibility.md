@@ -500,7 +500,7 @@ pairing. The acceptance records are `docs/acceptance-2026-12-14-opencode-events.
   build on `--standalone` keep pane and relay use but expose no remote request/queue/interrupt
   controls until restarted as a new managed session.
 - **Request review and turn outcomes.** A permission ask shows the complete command and any
-  persistent grant pattern before Allow once / Always allow / Reject; oversized or unfaithful
+  persistent grant pattern before Allow once / Always allow / Deny; oversized or unfaithful
   renderings offer only the pane. A form shows every field with paging, option descriptions and
   custom entry, Review/Submit/Dismiss; multi-select and unobserved field types stay pane-only.
   Every press or typed answer re-reads the exact request and displayed payload — a stale or

@@ -508,7 +508,7 @@ async def run(root, *, queue_only=False):
             no_buttons = not any(
                 choice in label
                 for label in labels
-                for choice in ("Allow once", "Always allow", "Reject")
+                for choice in ("Allow once", "Always allow", "Deny")
             )
             assert only and no_buttons and not writes
             measurements.append(

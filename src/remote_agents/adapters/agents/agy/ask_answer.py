@@ -47,7 +47,7 @@ from remote_agents.adapters.agents.agy.ask_card import (
 from remote_agents.adapters.agents.agy.screens import MARKED_BOX
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
-from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable
+from remote_agents.ports.ask_answer import AskDelivery, AskPane, AskUnreadable, NoForms
 from remote_agents.ports.ask_notes import ASIDE_CALLS_KEPT, CALLS_KEPT, AskNote, AskNotes
 
 _BOX = re.compile(MARKED_BOX, re.MULTILINE)
@@ -128,8 +128,10 @@ def digits(answers: Sequence[str]) -> dict[str, str] | None:
 
 
 @dataclass(frozen=True, slots=True)
-class AgyAskAnswers:
+class AgyAskAnswers(NoForms):
     """`AskAnswers` for Antigravity: the command card on its pane, and the call its hook noted."""
+
+    asks = "a command"
 
     notes: AskNotes
     pane: AskPane

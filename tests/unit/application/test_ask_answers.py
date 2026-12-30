@@ -14,7 +14,15 @@ from remote_agents.domain.models import (
     SessionId,
     SessionState,
 )
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    FormField,
+    FormOption,
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
 
 SESSION = SessionId(UUID(int=1))
@@ -142,8 +150,9 @@ async def test_an_agent_that_cannot_be_reached_is_not_an_ask_that_is_gone() -> N
         replace(ASK, resources=("cp a\x1b[2K b",)),
         replace(ASK, resources=()),
         replace(ASK, generation=""),
+        replace(ASK, touches=(Touch(TouchKind.WRITE, "/etc/\u202egnp"),)),
     ),
-    ids=("too-long", "hidden-bytes", "nothing-shown", "no-identity"),
+    ids=("too-long", "hidden-bytes", "nothing-shown", "no-identity", "hidden-in-a-name"),
 )
 async def test_an_ask_that_cannot_be_shown_whole_is_never_answered(ask) -> None:
     agent = _Agent(ask)
@@ -187,3 +196,112 @@ async def test_a_server_control_answers_through_the_sameask_rule() -> None:
     assert await rule.answer(SESSION, ASK, PermissionAnswer.ONCE) is AskOutcome.GONE
     control.said = None
     assert await rule.read(SESSION) == AskReading(None, readable=False)
+
+
+# --- a question of the agent's own ----------------------------------------------------------
+
+FORM = PendingForm(
+    "f1",
+    "Question",
+    (
+        FormField("q", "string", options=(FormOption("a", "A"),), custom=True),
+        FormField("r", "string", options=(FormOption("b", "B"),)),
+    ),
+    generation="g1",
+    payload_digest="d1",
+)
+GIVEN = {"q": "a", "r": "b"}
+
+
+class _Wondering:
+    """An agent with no `AgentControl` that waits on a form."""
+
+    def __init__(self, form=FORM, *, takes=AskDelivery.TAKEN, settles=True) -> None:
+        self.form, self.takes, self.settles = form, takes, settles
+        self.unreadable = False
+        self.sent: list[tuple[str, dict[str, str] | None]] = []
+
+    async def pending_form(self, _session_id):
+        if self.unreadable:
+            raise AskUnreadable("no daemon")
+        return self.form
+
+    async def answer_form(self, _session_id, form_id, answer, *, expected):
+        self.sent.append((form_id, answer))
+        if self.settles:
+            self.form = None
+        return self.takes
+
+
+@pytest.mark.parametrize("answer", (GIVEN, GIVEN | {"q": "my own words"}, None))
+async def test_a_form_is_answered_through_the_port_once(answer) -> None:
+    agent = _Wondering(settles=False)
+    rule = ask_rule(agent)
+    assert await rule.read_form(SESSION) == FORM
+    assert await rule.answer_form(SESSION, FORM, answer) is AskOutcome.ANSWERED
+    assert await rule.answer_form(SESSION, FORM, GIVEN) is AskOutcome.REPEATED
+    assert agent.sent == [("f1", answer)]
+
+
+@pytest.mark.parametrize("now", (None, replace(FORM, payload_digest="d2")), ids=("gone", "changed"))
+async def test_a_form_that_is_over_or_changed_sends_nothing(now) -> None:
+    agent = _Wondering(now)
+    assert await ask_rule(agent).answer_form(SESSION, FORM, GIVEN) is AskOutcome.GONE
+    assert not agent.sent
+
+
+@pytest.mark.parametrize(
+    ("form", "answer"),
+    (
+        (FORM, {"q": "a"}),
+        (FORM, GIVEN | {"s": "x"}),
+        (FORM, GIVEN | {"r": "my own words"}),
+        (FORM, GIVEN | {"q": " "}),
+        (FORM, GIVEN | {"q": "x" * 1001}),
+        (replace(FORM, generation=""), GIVEN),
+        (replace(FORM, fields=(replace(FORM.fields[0], multiple=True),)), {"q": "a"}),
+    ),
+    ids=("part", "more", "no-typing", "blank", "too-long", "no-identity", "several-values"),
+)
+async def test_an_answer_the_form_does_not_take_is_refused(form, answer) -> None:
+    agent = _Wondering(form)
+    assert await ask_rule(agent).answer_form(SESSION, form, answer) is AskOutcome.REFUSED
+    assert not agent.sent
+
+
+@pytest.mark.parametrize(
+    ("takes", "settles", "outcome"),
+    (
+        (AskDelivery.NOT_SENT, True, AskOutcome.GONE),
+        (AskDelivery.NOT_SENT, False, AskOutcome.NOT_SENT),
+        (AskDelivery.UNCONFIRMED, True, AskOutcome.UNCONFIRMED),
+    ),
+)
+async def test_what_became_of_a_forms_answer_is_told_as_it_was(takes, settles, outcome) -> None:
+    agent = _Wondering(takes=takes, settles=settles)
+    assert await ask_rule(agent).answer_form(SESSION, FORM, GIVEN) is outcome
+
+
+async def test_a_form_that_cannot_be_read_is_none_and_gets_no_answer() -> None:
+    agent = _Wondering()
+    agent.unreadable = True
+    rule = ask_rule(agent)
+    assert await rule.read_form(SESSION) is None
+    assert await rule.answer_form(SESSION, FORM, GIVEN) is AskOutcome.UNREACHABLE
+    agent.unreadable = False
+    assert await rule.answer_form(SESSION, FORM, GIVEN) is AskOutcome.ANSWERED
+
+
+async def test_a_question_that_could_not_be_read_is_not_one_that_ended() -> None:
+    class Both(_Wondering):
+        async def pending_permission(self, _session_id):
+            return None
+
+    agent = Both()
+    rule = ask_rule(agent)
+    assert (await rule.look(SESSION)).question == FORM
+    agent.unreadable = True
+    looked = await rule.look(SESSION)
+    assert looked.question is None and not looked.readable
+    agent.unreadable, agent.form = False, None
+    assert await rule.look(SESSION) == AskReading(None)

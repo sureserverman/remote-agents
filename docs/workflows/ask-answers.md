@@ -1,13 +1,16 @@
 # Answering a permission ask
 
-Contracts for what happens when an agent asks for permission and the owner is not at its pane.
+Contracts for what happens when an agent asks for permission, or asks a question of its own, and the
+owner is not at its pane.
 Claude, Codex, OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Human review is still
 required before these become canonical.
 
 ## WF-ASK-001 — Answer from the bot
 
 - **Entry:** The "needs your input" notice → `Allow` or `Deny`. The session's page on the bot has the
-  same answers, and `Always allow` for OpenCode only.
+  same answers (`Allow once`, `Deny`), and `Always allow` for OpenCode only. For Codex and OpenCode the
+  session's page on the console has them too (DEC-220). A question of Codex's or OpenCode's own is named on
+  the notice and answered on the session's page: `Answer question`.
 - **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
   it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
   says so; one that cannot be read adds nothing to the notice. Claude, Grok and Antigravity need their
@@ -21,7 +24,11 @@ required before these become canonical.
      whose question Claude draws only after its hook has left.
   2. The notice shows the action and the whole request, then the two buttons. For a Claude helper
      agent it says a helper agent asks and that it waits 30 seconds. An OpenCode request for a
-     file edit names the file and not the new text, so the notice does too.
+     file edit names the file and not the new text, so the notice does too. For Codex the action is one
+     of three. A command is shown whole. A file edit is shown as every file it adds, changes, deletes
+     or moves, with its line counts, whether it replaces a file that is there, and `OUTSIDE THE PROJECT`
+     where that holds. Wider permissions are shown as the network and each folder, and that they last
+     until the turn ends.
   3. A press is checked: the owner, this chat, this message, this ask, and not used before.
   4. The request is read again and compared with the one that was shown. Any difference sends nothing.
   5. The answer goes the agent's own way: Claude's waiting hook prints it, Codex's daemon and
@@ -69,9 +76,23 @@ required before these become canonical.
     keep one shortened line of the command, for the notice and the feed, as before (DEC-098, DEC-162).
   - For Codex the ask is read and answered only in the conversation the pane has proven. The ask of a
     Codex started by hand in the same folder is never answered (DEC-207).
-- **See also:** DEC-192, DEC-207; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
+  - The console opens a request with the cursor on the request, at its top, where `Enter` does
+    nothing: Allow once is below what it allows. A question opens the same way, and the review of its
+    answers opens on the first answer, not on `Submit answers`.
+  - An option whose meaning does not fit the bot's message is not offered there, and the page says to
+    choose it in the pane.
+  - A Codex file edit of more than 20 files, or whose names do not fit, shows as many as it can and
+    how many more, and has no buttons. A Codex
+    request with a field this version does not know, or whose files Codex did not send, adds nothing
+    to the notice.
+  - A question of Codex's own is answered as a whole: an option for each of its fields, or typed words
+    where Codex takes them. `Dismiss question` closes it with no answer, and the turn goes on.
+- **See also:** DEC-192, DEC-207, DEC-220; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
   "Answering a permission request from the bot".
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Tasks 1.4 and
+- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for Codex's file
+  edit, wider permissions and question, by `tests/live/test_codex_questions.py`,
+  `docs/acceptance-codex-questions.md` and `tests/frontend_contract/test_ask_answer_surfaces.py`.
+  Before that: 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Tasks 1.4 and
   3.4): the Codex conversation the pane shows, by
   `tests/unit/adapters/agents/codex/test_ask_answer.py` and
   `docs/acceptance-codex-present-conversation.md`; the Claude helper's 30-second wait and own
@@ -85,11 +106,12 @@ required before these become canonical.
 - **Entry:** The agent's own question in its pane, on the computer.
 - **Preconditions:** None from this project. The question is there with or without the bot.
 - **Steps:**
-  1. The owner answers in the pane.
+  1. The owner answers in the pane: a command, and for Codex also a file edit, wider permissions or a
+     question of its own, whether or not it had buttons on the bot.
   2. The service looks again at what the session waits on, every few seconds at first and then less
      often.
   3. The ask is no longer there: its buttons go, and the notice says "Answered in the pane, or no
-     longer waiting here."
+     longer waiting here." Of a question it says "Answered, or no longer waiting."
 - **Postconditions:** The agent has the pane's answer, and only that one. A Claude helper agent's
   question is in the pane after its 30-second wait ends unanswered, or at once when the service did
   not acknowledge its hook within 3 seconds.
@@ -104,8 +126,10 @@ required before these become canonical.
   - A Grok question that is over before the service first looks, about half a minute at most, is not
     told and leaves no row in the feed. Grok reports a helper agent's request also when it approved it
     itself, and only its pane tells the two apart. A pane that cannot be read is told (DEC-213).
-- **See also:** DEC-213; DEC-189 for the row's `waiting for input`.
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 3.4),
+- **See also:** DEC-213, DEC-220; DEC-189 for the row's `waiting for input`.
+- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for a Codex question
+  that the pane answered first, by `tests/live/test_codex_questions.py`. Before that: 2026-12-27 on
+  branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 3.4),
   by `tests/live/test_claude_helper_ask.py`, `docs/acceptance-claude-helper-ask.md` and
   `tests/unit/adapters/telegram/test_ask_notice.py`; before that 2026-12-23 on branch
   `bot-answers`, by the three `*-ask-answer.md` records of 2026-12-21.
