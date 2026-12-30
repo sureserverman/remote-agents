@@ -1,0 +1,113 @@
+# Codex: what a turn started by a second client does
+
+Date: 2026-12-30. Task: message-routes Sub-plan 2, 1.1.
+
+Codex 0.180.0 with a short private `CODEX_HOME`, its own shared daemon and a stand-in model on
+127.0.0.1. No account was used and no quota was spent. The panes ran on private tmux servers opened
+by `scripts/dev/drill_tmux.sh`, with a throwaway `HOME` and `TMUX_TMPDIR`. The configured defaults
+were `on-request` and `read-only`, which no preset sets, so a turn that ignored its preset shows it.
+
+The call is `turn/start` with `{threadId, input: [{type: "text", text}], clientUserMessageId}`, over
+the client in `adapters/agents/codex/thread_settings.py`. The connection was closed right after the
+reply in every case.
+
+## An idle pane
+
+The model got the text once, line breaks kept, and the pane drew the prompt and the answer as its
+own. A `$skill` mention brought the same skill text to the model posted and pasted. Text that begins
+with `/` reached the model as words: no command ran.
+
+Verdict: pane follows -- the pane draws the message and its answer.
+
+A thread nobody had written to took the turn too, both with only the binding `!` line in it and with
+nothing at all. The failure of openai/codex issue 43053 is about resuming one, which the route does
+not do.
+
+Verdict: first turn -- a thread with no turn takes a message.
+
+## The preset
+
+| set before the message | what the turn recorded (`turn_context`) | a copy |
+|---|---|---|
+| Ask me, by `thread/settings/update` | `on-request`, `workspace-write`, `user` | to a place outside the sandbox: asked |
+| Full access, the same way | `never`, `danger-full-access` | ran, not asked |
+
+Verdict: preset -- the turn runs under the preset the service set, first turn included.
+
+What the owner picks in the pane reaches the daemon at once, before anything is typed there. After
+Shift+Tab a posted message ran in Plan mode, and after `/permissions` it ran under the new choice. A
+message posted while the `/permissions` list was open ran, and the list stayed open.
+
+Verdict: the pane's own choice -- a posted message runs under it, as a typed one does.
+
+## Our connection has gone
+
+The pane drew `Would you like to run the following command?` with our connection closed since the
+reply. `y` in the pane ran the command and the turn went on.
+
+Verdict: disconnect -- the pane still asks, and its answer counts.
+
+## A turn is running
+
+`turn/start` is taken, and answers with the id of the turn **already running**. The text joins that
+turn: the model gets it as a second message of the same turn. While a question was open the reply
+named a new turn, the question stayed, and the model got the text after the answer.
+
+Verdict: busy -- a message sent then is a steer, and nothing refuses it. The route must look first.
+
+## A draft in the composer
+
+The turn ran, the pane drew it, the draft was still in the input afterwards, and the model never
+saw it.
+
+Verdict: draft -- untouched, and no reason to refuse.
+
+## The reply
+
+It comes within 3 ms, before the turn runs:
+
+```json
+{"turn": {"id": "01a2c473-9ca4-…", "clientTurnId": null, "rootTurnId": "01a2c473-9ca4-…",
+ "items": [], "itemsView": "notLoaded", "status": "inProgress", "startedAt": null, "error": null}}
+```
+
+It does not repeat our `clientUserMessageId`. The same id sent twice started two turns, so it
+protects from nothing. A thread the daemon has not loaded is `thread not found`. A method it does not have
+is error -32600, `unknown variant`.
+
+Verdict: accepted -- a reply with a turn's id proves the daemon took the message. An error proves it
+did not. Nothing else proves either.
+
+## A pane that has left its conversation
+
+After `/new`, a message sent to the old thread **ran there, and the pane showed nothing of it**. The
+same holds after `/resume`, and for a thread whose pane was closed. The service learns of a `/new`
+at its next look at the daemon, and of a `/resume` to a thread still loaded only at that thread's
+next turn (`docs/acceptance-codex-rebinding.md`). Until then its last proof names the wrong thread.
+
+The pane's terminal title changes at once. It is `<name> | <project>`, where the name is the
+daemon's own (`thread/read`, `name`):
+
+| the pane shows | its title | the daemon's `name` |
+|---|---|---|
+| a conversation with no turn yet, `/new` included | `workspace` | none |
+| one with a turn, idle | `MARK_S0 first words \| workspace` | the same |
+| just after `/resume` to it | `MARK_S0 first words \| workspace` | the same |
+| one whose turn runs | `⠇ plain \| workspace` | `plain` |
+| one that asks | `[ . ] Action Required \| plain \| workspace` | `plain` |
+| a name of 153 characters | `word word … word ... \| workspace`, 60 in all | the whole name |
+
+A tab or two spaces in a name are drawn as one space. Two live panes of the owner's, with their own
+configuration, had titles of this form that matched the daemon's names (compared, not recorded).
+
+Two conversations can have one name, and every new one has none. `thread/loaded/list` holds each
+conversation a pane can show, and `thread/read` its name and folder. Sub-agents' threads and the one
+that writes a title are on it too, told apart by `parentThreadId` and `ephemeral`.
+
+Verdict: the pane's own conversation -- the title is no proof of a thread, but one that does not
+match shows that the proof is out of date. A message may be posted only to the proven thread, while
+the title is that thread's, and while no other conversation in the folder would read the same.
+
+Not measured: a real provider's turn, since the stand-in showed every case. A pane with
+`tui.terminal_title` changed (it would not match, so its messages stay pasted). A skill of a plugin,
+named `$plugin:skill`. `/fork`, and `/new` into a separate worktree. Any other Codex version.
