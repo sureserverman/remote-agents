@@ -11,6 +11,7 @@ from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
+from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute
 from remote_agents.adapters.agents.codex.remote_control import host_remote_control
 from remote_agents.adapters.agents.codex.sessions import (
     CodexAppServerClient,
@@ -113,6 +114,13 @@ def descriptor() -> ProviderDescriptor:
         ask_answers=lambda context: CodexAskAnswers(
             CodexThreadPermissions(timeout=5.0),
             context.present_conversation,
+        ),
+        # Within what `application.message_delivery` gives a route to say it is ready, so a daemon
+        # that hangs is an answer, and the message is pasted.
+        message_route=lambda context: CodexMessageRoute(
+            CodexThreadPermissions(timeout=4.0),
+            context.present_conversation,
+            context.pane_title,
         ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).

@@ -11,6 +11,7 @@ thing it talks to.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -22,7 +23,12 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
 from remote_agents.ports.agent_server import AgentServerAddress
-from remote_agents.ports.message_route import MessageRoute, MessageRouteContext, RouteUnusable
+from remote_agents.ports.message_route import (
+    MessageRoute,
+    MessageRouteContext,
+    RouteState,
+    RouteUnusable,
+)
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
 
 TOKEN = "0123456789abcdef0123456789abcdef"
@@ -140,7 +146,84 @@ class _OpenCodeRig:
         self._how = how
 
 
-RIGS: dict[str, Callable[[Path, pytest.MonkeyPatch], Rig]] = {"opencode": _OpenCodeRig}
+class _CodexRig:
+    """Its shared daemon, on a real socket. It is up only while the route is asked something,
+    since each call here has an event loop of its own."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from codex_daemon import THREAD, ThreadsDaemon, _version
+
+        from remote_agents.adapters.agents.codex import thread_settings
+        from remote_agents.adapters.agents.codex.remote_control import CommandResult
+
+        self.session = SessionId.new()
+        self.sent: list[tuple[str, str]] = []
+        self._daemon_class, self._running, self._how = ThreadsDaemon, True, "taken"
+        self._status: dict[str, object] = {"type": "idle"}
+        rig = self
+
+        class Probe:
+            async def run(self, argv, *, timeout):
+                del argv, timeout
+                return _version(rig._path) if rig._running else CommandResult(1, "", "")
+
+        monkeypatch.setattr(thread_settings, "AsyncCommandRunner", Probe)
+
+        async def pane_title(session_id: SessionId) -> str:
+            assert session_id == self.session
+            return "Fix the tabs | project"
+
+        async def pane_screen(session_id: SessionId) -> str:
+            raise AssertionError("its daemon says what its pane shows")
+
+        async def present(session_id: SessionId) -> str:
+            assert session_id == self.session
+            return THREAD
+
+        (declared,) = (
+            each.message_route for each in provider_descriptors() if str(each.profile_id) == "codex"
+        )
+        self._route = declared(MessageRouteContext(tmp_path, present, {}, pane_title, pane_screen))
+        self.route, self.words = self, self._route.words
+
+    async def ready(self, session_id: SessionId) -> RouteState:
+        async with self._daemon():
+            return await self._route.ready(session_id)
+
+    async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        async with self._daemon() as daemon:
+            try:
+                return await self._route.send(session_id, text, token=token)
+            finally:
+                self.sent += [
+                    (each["clientUserMessageId"], each["input"][0]["text"])
+                    for each in daemon.started
+                ]
+
+    @contextlib.asynccontextmanager
+    async def _daemon(self):
+        async with self._daemon_class() as daemon:
+            daemon.thread(status=self._status)
+            daemon.how, self._path = self._how, daemon.path
+            yield daemon
+
+    def unusable(self) -> None:
+        self._running = False
+
+    def ask(self) -> None:
+        self._status = {"type": "active", "activeFlags": ["waitingOnApproval"]}
+
+    def work(self) -> None:
+        self._status = {"type": "active", "activeFlags": []}
+
+    def answer(self, how: str) -> None:
+        self._how = how
+
+
+RIGS: dict[str, Callable[[Path, pytest.MonkeyPatch], Rig]] = {
+    "codex": _CodexRig,
+    "opencode": _OpenCodeRig,
+}
 
 
 @pytest.fixture(params=sorted(RIGS))

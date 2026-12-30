@@ -28,10 +28,13 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.agent_control import guarded_send
 from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Once, Repeat, Schedule
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
+
+from .routed_sessions import RoutedSessions
 
 BERLIN = ZoneInfo("Europe/Berlin")
 FIRE = datetime(2026, 10, 2, 7, 0, tzinfo=UTC)  # 09:00 Berlin, a Friday
@@ -730,6 +733,33 @@ async def test_applied_permissions_let_the_prompt_be_typed_after_the_wait() -> N
     assert report.outcome is FireOutcome.STARTED
     assert [text for _, text in rig.sends] == ["reply with OK"]
     assert [profile for _, profile in asked] == [ProfileId("claude")]
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_routed_first_prompt_waits_for_the_binding_and_the_preset(refused: bool) -> None:
+    """DEC-139: a route needs no idle screen, so nothing but this wait keeps the prompt from
+    running under the agent's own default."""
+    store, rig, launched = MemoryScheduleStore(_schedule()), Rig(), []
+    launch = rig.launch
+
+    async def kept(command: LaunchCommand):
+        answer = await launch(command)
+        launched.append(answer.record)
+        return answer
+
+    rig.launch = kept
+    routed = RoutedSessions(ProfileId("claude"), lambda: tuple(launched), rig.sleep)
+    routed.server.failures = ["timed out"] * 2 if refused else []
+    rig.ready, rig.send = routed.ready, routed.delivery.send
+
+    (report,) = await _run(store, rig, FIRE)
+
+    assert routed.pasted == []
+    if refused:
+        assert routed.received == [] and report.reason == PERMISSIONS_HELD
+    else:
+        assert routed.received == [("reply with OK", True, PermissionPreset.ASK)]
+        assert report.outcome is FireOutcome.STARTED
 
 
 async def test_an_unbound_session_owed_no_permissions_is_still_typed_its_prompt() -> None:

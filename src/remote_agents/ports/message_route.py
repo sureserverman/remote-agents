@@ -97,6 +97,8 @@ class MessageRouteContext:
 
     activity_directory: Path
     present_conversation: PresentConversation
+    """The proven conversation, and None too for a session with no permission row: an older build
+    started its pane with flags, off the server its agent shares."""
     servers: Mapping[str, AgentServers]
     """The servers this service owns, by profile. An agent with none is absent."""
     pane_title: PaneRead

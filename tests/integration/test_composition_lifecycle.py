@@ -2649,6 +2649,71 @@ async def test_present_conversation_is_only_ever_one_the_pane_has_proven(
         connection.close()
 
 
+async def test_a_route_is_told_no_conversation_of_a_session_with_no_permission_row(
+    composed_home, tmp_path
+) -> None:
+    """An older build started such a pane with flags, so its turns run off the shared daemon. A
+    message posted there would run where its pane shows nothing of it."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.composition.backend import compose_backend
+    from remote_agents.config import load_config
+    from remote_agents.domain.models import (
+        ProfileId,
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+        SessionState,
+    )
+    from remote_agents.domain.profiles import PermissionPreset
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(composed_home)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        backend = compose_backend(
+            load_config(_config_file(composed_home, paths)), connection, paths
+        )
+        project = ProjectId(
+            next(item.opaque_id for item in backend.catalogue if item.name == "existing")
+        )
+        store, codex = SQLiteSessionStore(connection), ProfileId("codex")
+        paths.activity_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        async def resumed(conversation: str, **row) -> SessionId:
+            session = SessionId.new()
+            await store.save(
+                SessionRecord(
+                    session,
+                    project,
+                    codex,
+                    SessionDisplayIdentity("existing", "codex", "regular", 1),
+                    SessionState.RUNNING,
+                    datetime.now(UTC),
+                    resume_profile_id=codex,
+                    resume_source_id=conversation,
+                ),
+                **row,
+            )
+            return session
+
+        older = await resumed("01a2b7a4-0000-7000-8000-000000000001")
+        ours = await resumed(
+            "01a2b7a4-0000-7000-8000-000000000002", permissions=PermissionPreset.ASK
+        )
+        proven = backend.sessions._interrupts[codex]._present_conversation
+        routed = backend.message_delivery._routes[codex]._present_conversation
+
+        assert await proven(older) == "01a2b7a4-0000-7000-8000-000000000001"
+        assert await routed(older) is None
+        assert await routed(ours) == "01a2b7a4-0000-7000-8000-000000000002"
+    finally:
+        connection.close()
+
+
 async def test_a_composed_launch_knows_which_default_model_it_owes(
     composed_home: Path, tmp_path: Path
 ) -> None:

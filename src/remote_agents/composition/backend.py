@@ -787,6 +787,15 @@ def compose_backend(
     async def present_conversation(session_id: SessionId) -> str | None:
         return (await resolve_conversation(session_id)).addressable
 
+    permission_bindings = SQLitePermissionBindings(connection)
+
+    async def routed_conversation(session_id: SessionId) -> str | None:
+        # With no row its pane was started with flags, off the shared server: a turn started
+        # there would run where the pane shows nothing of it.
+        if await permission_bindings.state(session_id) is None:
+            return None
+        return await present_conversation(session_id)
+
     async def conversation_awaited(session_id: SessionId) -> str | None:
         return (await resolve_conversation(session_id)).pending
 
@@ -966,7 +975,7 @@ def compose_backend(
             message_routes(
                 MessageRouteContext(
                     paths.activity_directory,
-                    present_conversation,
+                    routed_conversation,
                     getattr(runtime, "servers", {}),
                     lambda session_id: runtime.terminal.pane_title(session_id),
                     lambda session_id: runtime.terminal.capture(session_id),
