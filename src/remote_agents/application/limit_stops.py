@@ -380,8 +380,12 @@ class LimitScreenWatcher:
     **Except a stop the record has not seen.** A stop printed between a restart and the first
     pass after it was lost to the seed: on 2026-10-17 Codex stopped 24 seconds after a restart,
     the stop was never recorded, and nothing resumed it after the reset. So a stop on screen at
-    first sight is checked against the session's `history`, and reported when the session has
-    recorded news and its newest recorded stop says something else.
+    first sight is checked against the session's `history`, and reported when its newest recorded
+    stop says something else -- or when it has none, for a session with news, or with no news but
+    a conversation of its own. Only a session that resumed an older conversation can show a
+    sentence from before it, so only there does "nothing recorded" leave the stop unproven. On
+    2026-12-29 a rollover's successor stopped ten seconds after it started, ahead of its first
+    look, and the seed lost that stop too.
 
     The words, not the kind of the newest row, because the kind cannot tell the two cases
     apart: a recorded stop that was nudged, answered in a few lines and finished leaves its
@@ -389,8 +393,8 @@ class LimitScreenWatcher:
     question. Codex names its retry time in the sentence, so a later stop reads differently; a
     sentence that matches is the recorded one, and reporting it again would be a second nudge
     (DEC-099). Compared without whitespace, because the wrap the capture keeps follows the pane's
-    width, and as far as the shorter runs, because a recorded line may have been cut. No
-    readable news, or a read that fails, gives no ground to call a stop new, and the seed stands.
+    width, and as far as the shorter runs, because a recorded line may have been cut. A read
+    that fails gives no ground to call a stop new, and the seed stands.
     """
 
     def __init__(
@@ -448,7 +452,9 @@ class LimitScreenWatcher:
             count, line = _limit_lines(screen, self._watched[str(record.profile_id)])
             seen_before = key in self._showing
             if line is not None and (
-                count > self._showing[key] if seen_before else await self._unrecorded(key, line)
+                count > self._showing[key]
+                if seen_before
+                else await self._unrecorded(key, line, resumed=record.resume_source_id is not None)
             ):
                 stops.append(
                     AgentActivity(
@@ -464,12 +470,13 @@ class LimitScreenWatcher:
             self._showing[key] = count
         return tuple(stops)
 
-    async def _unrecorded(self, session_id: str, line: str) -> bool:
-        """Whether a stop on screen at first sight is one the session's record has not seen."""
+    async def _unrecorded(self, session_id: str, line: str, *, resumed: bool) -> bool:
+        """Whether a stop on screen at first sight is one the session's record has not seen.
+        `resumed`: it continues an older conversation, whose words its screen can still show."""
         if self._history is None:
             return False
         try:
-            if await self._history.newest_kind(session_id) is None:
+            if resumed and await self._history.newest_kind(session_id) is None:
                 return False
             recorded = await self._history.newest_stop_detail(session_id)
         except Exception:

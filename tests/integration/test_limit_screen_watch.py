@@ -46,13 +46,18 @@ def _codex_limit(apostrophe: str = "’") -> str:
 
 
 class _Store:
-    def __init__(self, sessions: dict[str, str]) -> None:
+    def __init__(self, sessions: dict[str, str], resumed: str | None = None) -> None:
         self.sessions = sessions
+        self.resumed = resumed
 
     async def list(self, states):
         assert tuple(states) == (SessionState.RUNNING,)
         return [
-            SimpleNamespace(session_id=SessionId.parse(key), profile_id=ProfileId(profile))
+            SimpleNamespace(
+                session_id=SessionId.parse(key),
+                profile_id=ProfileId(profile),
+                resume_source_id=self.resumed,
+            )
             for key, profile in self.sessions.items()
         ]
 
@@ -71,9 +76,12 @@ class _Panes:
         return screen
 
 
-def _watcher(panes: _Panes, sessions: dict[str, str], history=None) -> LimitScreenWatcher:
+def _watcher(
+    panes: _Panes, sessions: dict[str, str], history=None, *, resumed: str | None = None
+) -> LimitScreenWatcher:
+    """`resumed` is the older conversation every session here continues, or None for its own."""
     return LimitScreenWatcher(
-        _Store(sessions),
+        _Store(sessions, resumed),
         panes.capture,
         {"codex": CODEX, "claude": SimpleNamespace(markers=(".",))},
         now=lambda: _NOW,
@@ -441,13 +449,37 @@ async def test_the_recorded_words_match_across_a_rewrap_and_a_cut(recorded: str)
     assert await watcher.poll() == ()
 
 
-async def test_a_session_with_no_recorded_news_seeds_its_stop_on_screen() -> None:
-    """A session that has recorded nothing gives no ground to call a stop on screen new."""
+async def test_a_resumed_session_with_no_recorded_news_seeds_its_stop_on_screen() -> None:
+    """A session that continues an older conversation can show a sentence from before it: with
+    nothing recorded, that gives no ground to call the stop on screen new."""
+    panes = _Panes()
+    watcher = _watcher(panes, {_CODEX: "codex"}, _History(None), resumed="older-conversation")
+    panes.screens[_CODEX] = _codex_limit()
+
+    assert await watcher.poll() == ()
+
+
+async def test_a_new_session_reports_the_stop_its_first_look_finds() -> None:
+    """2026-12-29 09:56: a rollover's successor hit its limit ten seconds after it started,
+    before the watch had looked at it once. The stop was taken as old and never recorded, so
+    nothing resumed it. A session that started its own conversation can show only its own."""
     panes = _Panes()
     watcher = _watcher(panes, {_CODEX: "codex"}, _History(None))
     panes.screens[_CODEX] = _codex_limit()
 
-    assert await watcher.poll() == ()
+    (stop,) = await watcher.poll()
+    assert stop.kind is ActivityKind.LIMIT_REACHED
+    assert "hit your usage limit" in (stop.detail or "")
+    assert await watcher.poll() == (), "one stop, not one per pass"
+
+
+async def test_a_new_session_s_unrecorded_stop_is_reported_after_a_restart_and_once() -> None:
+    panes = _Panes()
+    panes.screens[_CODEX] = _codex_limit()
+
+    (stop,) = await _watcher(panes, {_CODEX: "codex"}, _History(None)).poll()
+    recorded = _History(ActivityKind.LIMIT_REACHED, stop.detail)
+    assert await _watcher(panes, {_CODEX: "codex"}, recorded).poll() == ()
 
 
 async def test_a_failed_read_of_the_record_keeps_the_stop_on_screen_unreported() -> None:
