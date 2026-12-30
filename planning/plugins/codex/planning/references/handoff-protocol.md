@@ -9,6 +9,11 @@ particular supervisor.
 
 Protocol id `planning-handoff`, version `1`.
 
+The examples of this page are files, in `planning/contracts/handoff/` of the plugin's source
+repository: a valid body for every event and version, a rejected body for every rule, the
+failure codes and the file names. The writer's tests and the remote-agents reader's tests both
+run them. A change to the envelope starts there. The folder is not part of an installed plugin.
+
 ## The channel
 
 Every file lives in `<root>/.claude/handoffs/`, where `<root>` is the project's git top
@@ -58,8 +63,9 @@ Every envelope is one JSON object with exactly these keys:
   **Identity**): 1–128 characters of `[A-Za-z0-9_-]`.
 - `timestamp` is UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 - `plan` is an absolute path. In a `failed` envelope it may be `null`.
-- A `failed` envelope adds `failure_code`: `no-ready`, `plan-missing`, `id-mismatch`,
-  `cwd-mismatch` or `branch-mismatch`.
+- A `failed` envelope adds `failure_code`. Version 1's `verify` gives `no-ready`,
+  `plan-missing`, `id-mismatch`, `cwd-mismatch` or `branch-mismatch`. At either version the
+  writer may publish any code of its closed set, the codes `fail --code` offers.
 
 `request.json` is `{"protocol": "planning-handoff", "version": 1, "managed_session_id":
 "<session id>", "requested_at": "<UTC timestamp>"}`. It is honoured only when its

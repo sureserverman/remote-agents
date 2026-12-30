@@ -374,6 +374,8 @@ OpenCode's plain sentence and Grok Build's `/planning:...` command.
   plugin's envelopes and write `request.json` under each session's handoff root: the git top
   level its writer last reported (DEC-131), else its worktree's, else its project's
   (`adapters/workflow/roots.py`). Every envelope is untrusted until checked.
+  The bodies the reader takes and refuses are written once, in `planning/contracts/handoff/`.
+  The writer's tests and the reader's tests both run them, so a change to the envelope starts there.
 - `adapters/sqlite/rollover_store.py` stores rollovers and their append-only history in the
   **domain** store (migration 18), so a move wakes `StoreWatch` (DEC-090). Lineage is derived
   from COMPLETED rows, never stored on a session.
