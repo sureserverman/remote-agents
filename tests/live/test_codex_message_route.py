@@ -67,6 +67,7 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
     facts = json.loads(receipt.read_text(encoding="utf-8"))
     print(json.dumps(facts, indent=1))
 
+    assert facts["the_page_says"] == "through its daemon"
     routed = {"outcome": "sent", "pastes": 0, "drawn": True}
     assert facts["idle"] == routed
     assert facts["over_a_draft"] == routed | {"the_draft_is_still_there": True}
@@ -88,6 +89,7 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
     assert facts["it_says_so_of_a_method_it_lacks"] is False
     # Codex keeps the pane up and tries to reach its daemon, so the message waits in the input.
     assert facts["with_no_daemon"]["pastes"] == 1 and facts["with_no_daemon"]["typed"]
+    assert facts["the_page_says_with_no_daemon"] == "typed into its pane"
 
 
 # --- run by the drill, with its server in $RA_DRILL_SOCKET -----------------------------------
@@ -436,11 +438,18 @@ async def _drill(model: _Model) -> dict[str, Any]:
 
     from remote_agents.adapters.agents.codex import message_route
     from remote_agents.application.activity import drain_activity
+    from remote_agents.application.session_views import message_line
     from remote_agents.ports.agent_activity import ActivityKind
 
     facts: dict[str, Any] = {}
     async with _served(model) as service:
         session, pane, relay = service.session, service.pane, service.relay
+
+        async def page() -> str | None:
+            (record,) = await service.backend.sessions.refresh_readiness()
+            return await message_line(service.backend.message_delivery, record)
+
+        facts["the_page_says"] = await page()
 
         async def shows(words: str, where: str = pane) -> bool:
             return words in _capture(where)
@@ -529,6 +538,7 @@ async def _drill(model: _Model) -> dict[str, Any]:
         )
         assert stopped.returncode == 0, stopped.stderr
         await asyncio.sleep(3)
+        facts["the_page_says_with_no_daemon"] = await page()
         before, gone = len(service.pastes), await relay.submit(session, "MARK_GONE hello")
         facts["with_no_daemon"] = {
             "outcome": gone.outcome.value,
