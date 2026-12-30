@@ -118,19 +118,23 @@ class Rig:
     """Each pane's state; `idle` where nothing is said."""
     turns: dict[SessionId, datetime] = field(default_factory=dict)
     unready: str | None = None
+    launches: SessionState = SessionState.RUNNING
+    """What a launch settles as: UNTRUSTED is a successor on its folder question."""
     envelopes: _Envelopes = field(default_factory=_Envelopes)
     _pass: RolloverPass | None = None
 
     def __post_init__(self) -> None:
         self._starts(self.predecessor)
 
-    def _starts(self, session: SessionId) -> SessionRecord:
+    def _starts(
+        self, session: SessionId, state: SessionState = SessionState.RUNNING
+    ) -> SessionRecord:
         record = SessionRecord(
             session,
             PROJECT,
             CODEX,
             SessionDisplayIdentity("anon-pack", "codex", "regular", len(self.sessions) + 1),
-            SessionState.RUNNING,
+            state,
             self.clock,
         )
         self.sessions[session] = record
@@ -149,7 +153,7 @@ class Rig:
         return PaneLook(self.looks.get(session, "idle"), "")
 
     async def _launch(self, _command: LaunchCommand) -> _Launched:
-        return _Launched(self._starts(self.successor))
+        return _Launched(self._starts(self.successor, self.launches))
 
     async def _send(self, session: SessionId, text: str) -> PromptDelivery:
         self.sends.append((session, text))
@@ -752,3 +756,123 @@ async def test_a_limit_is_not_read_as_a_wait_for_the_checkout_s_request(rig: Rig
     rig.clock += MINUTE
 
     assert "another" not in await rig.row_note()
+
+
+# --- every step that waits, and none that runs out behind a limit ----------------------------
+
+
+async def _waits_for_the_handover(rig: Rig) -> SessionId:
+    await rig.asked()
+    await rig.run()
+    return rig.predecessor
+
+
+async def _waits_to_launch(rig: Rig) -> SessionId:
+    await rig.asked()
+    await rig.run()
+    rig.answers_request()
+    if rig.kind is WORKFLOW:
+        rig.looks[rig.predecessor] = "dialog"
+        await rig.run()
+    else:  # a note is taken only off an idle pane
+        await rig.store.advance(rig.row().id, S.HANDOFF_READY, at=rig.clock)
+        rig.looks[rig.predecessor] = "dialog"
+        await rig.run()
+    return rig.predecessor
+
+
+async def _waits_after_the_trust(rig: Rig) -> SessionId:
+    """The successor asked about its folder; the owner has answered, and the predecessor is no
+    longer idle."""
+    rig.launches = SessionState.UNTRUSTED
+    await rig.asked()
+    await rig.run()
+    rig.answers_request()
+    for _ in range(3):
+        await rig.run()
+    rig.sessions[rig.successor] = replace(rig.sessions[rig.successor], state=SessionState.RUNNING)
+    rig.looks[rig.predecessor] = "dialog"
+    await rig.run()
+    return rig.predecessor
+
+
+async def _waits_for_the_successor(rig: Rig) -> SessionId:
+    await rig.adopting()
+    return rig.successor
+
+
+async def _waits_to_stop_the_predecessor(rig: Rig) -> SessionId:
+    await rig.adopting()
+    rig.looks[rig.predecessor] = "dialog"
+    rig.successor_answers()
+    await rig.run()
+    return rig.predecessor
+
+
+WAITS = {
+    S.REQUESTED: _waits_for_the_handover,
+    S.HANDOFF_READY: _waits_to_launch,
+    S.SUCCESSOR_STARTING: _waits_after_the_trust,
+    S.ADOPTING: _waits_for_the_successor,
+    S.SUCCESSOR_ACCEPTED: _waits_to_stop_the_predecessor,
+}
+"""The states that wait on a session's agent, each with a walk to it and the session it is on."""
+
+WAITS_ON_NO_AGENT = {
+    S.PREDECESSOR_STOPPING,  # on the stop being recorded, which no agent's limit delays
+    S.COMPLETED,
+    S.FAILED,
+    S.STOP_FAILED,
+    S.CANCELLED,
+    S.WORKFLOW_FINISHED,
+}
+
+
+def _patience(state: RolloverState, kind: RolloverKind) -> tuple[timedelta, str]:
+    if state is S.REQUESTED:
+        return (
+            (REQUEST_PATIENCE, "request-unanswered")
+            if kind is WORKFLOW
+            else (NOTE_PATIENCE, "note-unwritten")
+        )
+    if state is S.ADOPTING:
+        return ADOPTION_PATIENCE, "adoption-timeout"
+    return NOT_IDLE_PATIENCE, "predecessor-not-idle"
+
+
+def test_no_wait_runs_out_behind_a_limit_is_asked_of_every_state() -> None:
+    """Red when a state is added and nobody has said whether it waits on an agent."""
+    assert set(WAITS) | WAITS_ON_NO_AGENT == set(RolloverState)
+    assert not set(WAITS) & WAITS_ON_NO_AGENT
+
+
+@pytest.mark.parametrize("dated", [True, False], ids=["dated", "undated"])
+@pytest.mark.parametrize("state", list(WAITS), ids=lambda state: state.value)
+async def test_no_wait_runs_out_behind_a_limit(rig: Rig, state: RolloverState, dated: bool) -> None:
+    patience, code = _patience(state, rig.kind)
+    stopped = await WAITS[state](rig)
+    assert rig.row().state is state, rig.row()
+    lift = rig.clock + 4 * patience
+    rig.limits[stopped] = lift if dated else UndatedStop(rig.clock)
+
+    for wait in (MINUTE, 2 * patience, patience):
+        row = await rig.run_at(rig.clock + wait)
+        assert row.state is state, (row.state, row.failure_code, row.failure_detail)
+        assert "rollover waits for the" in await rig.row_note()
+
+    rig.limits.clear()
+    for moment in (lift + LIFT_GRACE, lift + patience - MINUTE):
+        row = await rig.run_at(moment)
+        assert row.state is state, (row.state, row.failure_code, row.failure_detail)
+    row = await rig.run_at(lift + LIFT_GRACE + patience + MINUTE)
+    assert row.failure_code == code, "and a full patience after the lift it does end"
+
+
+async def test_a_predecessor_that_no_longer_runs_is_handed_over_on_time(rig: Rig) -> None:
+    """No agent is left there for a limit to stop, so the account's limit delays nothing."""
+    predecessor = await _waits_to_stop_the_predecessor(rig)
+    rig.sessions[predecessor] = replace(rig.sessions[predecessor], state=SessionState.ORPHANED)
+    rig.limits[predecessor] = rig.clock + timedelta(hours=4)
+
+    row = await rig.run_at(rig.clock + NOT_IDLE_PATIENCE)
+    assert row.state is S.STOP_FAILED

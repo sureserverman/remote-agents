@@ -464,11 +464,7 @@ async def rollover_marks(
                 and REQUEST_WRITTEN not in details
             ):
                 waiting.add(str(record.session_id))
-        if latest is not None and state in {
-            RolloverState.REQUESTED,
-            RolloverState.HANDOFF_READY,
-            RolloverState.ADOPTING,
-        }:
+        if latest is not None and state is not None and state not in TERMINAL:
             hold = limit_hold(history(latest.id))
             if hold is not None and hold.open_at(now or datetime.now(UTC)):
                 # Held on a spent usage limit (R7): said with the instant it lifts, if known.

@@ -1434,9 +1434,12 @@ class RolloverPass:
                 _gone(seen.sessions.get(rollover.predecessor_session_id), "predecessor"),
             )
             return
-        if await self._limit_held(rollover, None):
+        # An idle predecessor waits on nothing, so only the account's limit holds the launch. One
+        # that is not idle may be on its own limit's dialog, which its stop says.
+        idle = await self._looks_idle(rollover)
+        if await self._limit_held(rollover, None if idle else rollover.predecessor_session_id):
             return
-        if not await self._looks_idle(rollover):
+        if not idle:
             if self._now() - await self._waited_from(rollover) >= NOT_IDLE_PATIENCE:
                 await self._fail(
                     rollover,
@@ -1800,7 +1803,11 @@ class RolloverPass:
             waiting_since = details.get(TRUSTED_WAITING)
             if waiting_since is None:
                 await self._store.note(rollover.id, TRUSTED_WAITING, at=self._now())
-            elif self._now() - waiting_since >= NOT_IDLE_PATIENCE:
+            elif (
+                not await self._limit_held(rollover, rollover.predecessor_session_id)
+                and self._now() - await self._waited_from(rollover, waiting_since)
+                >= NOT_IDLE_PATIENCE
+            ):
                 await self._fail(
                     rollover,
                     seen,
@@ -1872,11 +1879,12 @@ class RolloverPass:
             assert hold is not None
             if (
                 hold.until is not None
-                and rollover.state is not _S.HANDOFF_READY
+                and session_id is not None
                 and not await self._lifted_early(hold, session_id)
             ):
-                # No reading says "spent", which a missing or stale one says too. A launch goes
-                # on, and its successor's own stop would hold it; a session already stopped waits.
+                # No reading says "spent", which a missing or stale one says too. A launch, which
+                # asks of no session, goes on, and its successor's own stop would hold it; a
+                # session already stopped waits.
                 # An undated hold ends here: its stop is no longer the session's undecided news.
                 return True
             await self._store.note(
@@ -2102,7 +2110,10 @@ class RolloverPass:
         # Anything but a running, idle pane waits, and not forever: an ORPHANED or still-starting
         # predecessor is handed to the owner as a failed stop rather than left holding the row.
         if predecessor.state is not SessionState.RUNNING or not await self._looks_idle(rollover):
-            if self._now() - rollover.updated_at >= NOT_IDLE_PATIENCE:
+            held = predecessor.state is SessionState.RUNNING and await self._limit_held(
+                rollover, rollover.predecessor_session_id
+            )
+            if not held and self._now() - await self._waited_from(rollover) >= NOT_IDLE_PATIENCE:
                 stopping = await self._store.advance(
                     rollover.id, _S.PREDECESSOR_STOPPING, at=self._now()
                 )
