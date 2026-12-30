@@ -19,7 +19,7 @@ from remote_agents.adapters.agents.codex.sessions import (
     CodexSessionCatalogue,
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
-from remote_agents.adapters.agents.codex.thread_watch import CodexThreadWatch
+from remote_agents.adapters.agents.codex.thread_watch import RESUME, CodexThreadWatch
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay, PermissionPreset
@@ -139,6 +139,7 @@ def descriptor() -> ProviderDescriptor:
             pid=daemon_pid,
             stop_hint="stop Codex's app-server daemon (`codex app-server daemon stop`)",
             takes_messages=lambda: takes_messages(daemon),
+            tells_a_listener=lambda: daemon.offers(RESUME),
         ),
         # Observed in the managed Codex TUI while a native local approval is open (BL-034,
         # DEC-063): Codex animates the bracket (`[ ! ]` and `[ . ]` alternate), so one

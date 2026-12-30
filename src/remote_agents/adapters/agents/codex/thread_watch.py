@@ -39,6 +39,9 @@ from remote_agents.ports.turn_interrupt import PresentConversation
 
 _LOG = logging.getLogger(__name__)
 
+#: What makes the daemon tell a client of a thread.
+RESUME = "thread/resume"
+
 #: The requests that wait for the owner. An MCP server's own question is left to the pane's title:
 #: it was not measured.
 _ASKS: Mapping[str, WaitKind] = MappingProxyType(
@@ -181,9 +184,7 @@ class CodexThreadWatch:
             "notLoaded",
         ):
             return False
-        status, thread.stood = _status(
-            await line.call("thread/resume", {**about, "excludeTurns": True})
-        )
+        status, thread.stood = _status(await line.call(RESUME, {**about, "excludeTurns": True}))
         if thread.unlisted or (thread.running is None and status != "active"):
             thread.running, thread.unlisted = None, False
             return True

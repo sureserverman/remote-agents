@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import threading
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -134,6 +135,7 @@ from remote_agents.ports.turn_interrupt import (
     UNPROVEN_CONVERSATION_PREFIX,
     UNTRUSTED_CONVERSATION_PREFIX,
     ConversationResolution,
+    PresentConversation,
 )
 from remote_agents.ports.worktree_store import Worktree, WorktreeStore
 from remote_agents.production import ProductionPaths
@@ -552,6 +554,23 @@ def _limits_reader(
     return read
 
 
+def build_routed_conversation(
+    store: SessionStore, activity_directory: Path, connection: sqlite3.Connection
+) -> PresentConversation:
+    """The conversation a pane shows and has proven, for a pane on its agent's shared server."""
+    resolve = build_conversation_resolution(store, activity_directory)
+    permission_bindings = SQLitePermissionBindings(connection)
+
+    async def routed_conversation(session_id: SessionId) -> str | None:
+        # With no row its pane was started with flags, off the shared server: a turn started
+        # there would run where the pane shows nothing of it.
+        if await permission_bindings.state(session_id) is None:
+            return None
+        return (await resolve(session_id)).addressable
+
+    return routed_conversation
+
+
 def build_conversation_resolution(
     store: SessionStore, activity_directory: Path
 ) -> Callable[[SessionId], Awaitable[ConversationResolution]]:
@@ -795,14 +814,9 @@ def compose_backend(
     async def present_conversation(session_id: SessionId) -> str | None:
         return (await resolve_conversation(session_id)).addressable
 
-    permission_bindings = SQLitePermissionBindings(connection)
-
-    async def routed_conversation(session_id: SessionId) -> str | None:
-        # With no row its pane was started with flags, off the shared server: a turn started
-        # there would run where the pane shows nothing of it.
-        if await permission_bindings.state(session_id) is None:
-            return None
-        return await present_conversation(session_id)
+    routed_conversation = build_routed_conversation(
+        backend_store, paths.activity_directory, connection
+    )
 
     async def conversation_awaited(session_id: SessionId) -> str | None:
         return (await resolve_conversation(session_id)).pending

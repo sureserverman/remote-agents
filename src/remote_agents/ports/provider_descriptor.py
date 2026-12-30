@@ -715,6 +715,10 @@ class AgentDaemon:
     """Whether the running daemon still takes a message by the agent's `message_route`, or None
     when it does not say. Starts nothing. Asked by `doctor`, which runs apart from the service."""
 
+    tells_a_listener: Callable[[], Awaitable[bool | None]] | None = None
+    """Whether the running daemon tells a second client of a session, for the agent's
+    `thread_watch`, or None when it does not say. As `takes_messages`: it starts nothing."""
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeContext:

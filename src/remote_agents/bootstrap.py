@@ -1054,6 +1054,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         screen_checks=_screen_check_lines(paths),
         remote_control=_remote_control_lines(paths),
         typed_again=_typed_again(),
+        heard_from_daemon=_heard_from_daemon(),
     )
 
 
@@ -1121,7 +1122,33 @@ def _remote_control_lines(paths: ProductionPaths) -> dict[str, str]:
     return dict(zip(declared, map(remote_control_line, read_now), strict=True))
 
 
-_TAKES_MESSAGES_TIMEOUT_SECONDS = 15.0
+_ASK_A_DAEMON_TIMEOUT_SECONDS = 15.0
+
+
+def _daemon_says(asked: Callable[[], Awaitable[bool | None]]) -> bool | None:
+    """What a running daemon answers `doctor`, or None when it does not say."""
+
+    async def ask() -> bool | None:
+        try:
+            return await asyncio.wait_for(asked(), _ASK_A_DAEMON_TIMEOUT_SECONDS)
+        except Exception as error:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+            _LOG.warning("could not ask an agent's daemon: %s", type(error).__name__)
+            return None
+
+    return asyncio.run(ask())
+
+
+def _heard_from_daemon() -> dict[str, bool]:
+    """Of each agent that declares a `thread_watch`, whether its running daemon tells of it."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    return {
+        str(descriptor.profile_id): descriptor.daemon is not None
+        and descriptor.daemon.tells_a_listener is not None
+        and _daemon_says(descriptor.daemon.tells_a_listener) is True
+        for descriptor in provider_descriptors()
+        if descriptor.thread_watch is not None
+    }
 
 
 def _typed_again() -> tuple[str, ...]:
@@ -1129,19 +1156,12 @@ def _typed_again() -> tuple[str, ...]:
     that does not say is left out."""
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    async def gone(asked: Callable[[], Awaitable[bool | None]]) -> bool:
-        try:
-            return await asyncio.wait_for(asked(), _TAKES_MESSAGES_TIMEOUT_SECONDS) is False
-        except Exception as error:  # noqa: BLE001 — a diagnostic probe reports, it never raises
-            _LOG.warning("could not ask how messages travel: %s", type(error).__name__)
-            return False
-
     return tuple(
         str(descriptor.profile_id)
         for descriptor in provider_descriptors()
         if descriptor.daemon is not None
         and descriptor.daemon.takes_messages is not None
-        and asyncio.run(gone(descriptor.daemon.takes_messages))
+        and _daemon_says(descriptor.daemon.takes_messages) is False
     )
 
 

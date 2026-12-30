@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -2167,6 +2169,123 @@ def test_the_bot_composition_wires_the_screen_check_pass(tmp_path: Path, monkeyp
     asyncio.run(checks._notify(alert))
     asyncio.run(checks._resolve("codex"))
     assert told == [("notify", alert), ("resolve", "codex")]
+
+
+async def test_the_composed_service_listens_to_codex_and_stops_with_serve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`serve` begins to listen to a running Codex session, what it hears wakes the activity pass
+    at once, and it leaves no listener behind."""
+    from types import SimpleNamespace
+
+    from owner_channels import RecordingChannel
+
+    from remote_agents.adapters.agents.codex.thread_watch import CodexThreadWatch
+    from remote_agents.composition import service
+    from remote_agents.domain.models import ProfileId, SessionId
+    from remote_agents.ports.agent_activity import ActivityKind
+    from remote_agents.ports.thread_watch import TurnEnded
+
+    monkeypatch.setattr(service, "_THREAD_WATCH_POLL_SECONDS", 0.01)
+    config, connection, paths, ui, _secrets = _compose_inputs(tmp_path, monkeypatch)
+    try:
+        composition = service.compose_service(
+            config, connection, paths, ui_connection=ui, channels=(lambda _: RecordingChannel(),)
+        )
+        watching = composition.codex_watch
+        assert {str(key) for key in watching._watches} == {"codex"}
+        (built,) = watching._watches.values()
+        assert isinstance(built, CodexThreadWatch)
+
+        session, left = SessionId("01234567-89ab-cdef-0123-456789abcdef"), []
+
+        async def listen(session_id, tell) -> None:
+            await tell(TurnEnded("thread", "t1", datetime.now(UTC), True))
+            try:
+                await asyncio.Event().wait()
+            finally:
+                left.append(session_id)
+
+        async def running(_states) -> tuple[object, ...]:
+            return (SimpleNamespace(session_id=session, profile_id=ProfileId("codex")),)
+
+        watching._watches = {ProfileId("codex"): SimpleNamespace(listen=listen)}
+        watching._store = SimpleNamespace(list=running)
+        heard: list = []
+
+        async def look(which) -> None:
+            heard.extend(which.codex_watch.told_once(which.codex_watch.take(), ()))
+
+        monkeypatch.setattr(service, "_watch_activity_once", look)
+        before = asyncio.all_tasks()
+        passes = [
+            asyncio.create_task(service._listen_to_threads_periodically(composition, 0.01)),
+            asyncio.create_task(service._watch_activity_periodically(composition, 60.0)),
+        ]
+        async with asyncio.timeout(5):
+            while not heard:
+                await asyncio.sleep(0.01)
+        for task in passes:
+            task.cancel()
+        await asyncio.gather(*passes, return_exceptions=True)
+    finally:
+        connection.close()
+
+    assert [each.kind for each in heard] == [ActivityKind.COMPLETED]
+    assert left == [session]
+    assert asyncio.all_tasks() == before
+
+
+async def test_the_serve_loop_starts_the_thread_watch() -> None:
+    """Read from the loop's own source, because `serve` needs a live bot to run."""
+    import inspect
+
+    from remote_agents.composition import service
+
+    source = inspect.getsource(service._serve_with_reconciliation)
+    assert "_listen_to_threads_periodically(composition" in source
+
+
+async def test_a_watch_that_fails_costs_the_activity_pass_nothing(tmp_path: Path) -> None:
+    """The hooks' records are off the disk by then: they are told whatever the watch does."""
+    from types import SimpleNamespace
+
+    from remote_agents.composition import service
+
+    def fails(*_: object) -> None:
+        raise RuntimeError("the watch")
+
+    spool = tmp_path / "activity"
+    spool.mkdir(mode=0o700)
+    record = {
+        "session_id": "s-1",
+        "kind": "completed",
+        "confidence": "reported",
+        "observed_at": datetime.now(UTC).isoformat(),
+    }
+    (spool / "s-1-20261230T120000000000Z.json").write_text(json.dumps(record))
+    told: list = []
+
+    async def deliver(activities) -> None:
+        told.extend(activities)
+
+    async def nothing(*_: object) -> tuple[()]:
+        return ()
+
+    composition = service.ServiceComposition(
+        SimpleNamespace(deliver=deliver),
+        SimpleNamespace(),
+        SimpleNamespace(),
+        SimpleNamespace(
+            mark_needs_answer_reported=fails, mark_wait_told=fails, poll=nothing, waiting=tuple
+        ),
+        spool,
+        codex_watch=SimpleNamespace(take=fails, told_once=fails, asked=fails, unexplained=fails),
+    )
+
+    await service._watch_activity_once(composition)
+
+    assert [each.session_id for each in told] == ["s-1"]
 
 
 def _compose_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

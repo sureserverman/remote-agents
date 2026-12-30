@@ -181,6 +181,7 @@ from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
+from remote_agents.ports.thread_watch import ThreadWatch, ThreadWatchContext
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 ProjectPaths = Mapping[ProjectId, Path]
@@ -719,6 +720,19 @@ def session_compacts(
         descriptor.profile_id: descriptor.compact(context)
         for descriptor in built
         if descriptor.compact is not None
+    }
+
+
+def thread_watches(
+    context: ThreadWatchContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, ThreadWatch]:
+    """What hears each declaring profile's turns and waits from its agent's shared server."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.thread_watch(context)
+        for descriptor in built
+        if descriptor.thread_watch is not None
     }
 
 

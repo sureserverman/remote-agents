@@ -48,6 +48,14 @@ TYPED_AGAIN = "typed into its pane again: the version that runs no longer takes 
 """Of an agent whose messages had a way of their own (`ports.message_route`) that has gone."""
 
 
+_HEARD = {
+    True: "heard from its daemon, beside its hooks and its pane's title",
+    False: "by its hooks and its pane's title: no daemon that runs tells of them",
+}
+"""How the end of a turn and a question reach the owner, for an agent that declares a
+`thread_watch`."""
+
+
 def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: int | None) -> str:
     """One agent's hooks in a sentence that ends with what the reader can do.
 
@@ -185,6 +193,7 @@ def production_doctor(
     screen_checks: Mapping[str, str] | None = None,
     remote_control: Mapping[str, str] | None = None,
     typed_again: tuple[str, ...] = (),
+    heard_from_daemon: Mapping[str, bool] | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -264,6 +273,9 @@ def production_doctor(
     # The agents whose own way in for a message has gone. Never a verdict: messages still arrive.
     if typed_again:
         report["messages"] = dict.fromkeys(typed_again, TYPED_AGAIN)
+    # Never a verdict either: what the daemon does not tell, the hooks and the title do.
+    if heard_from_daemon:
+        report["turns_and_waits"] = {key: _HEARD[on] for key, on in heard_from_daemon.items()}
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:

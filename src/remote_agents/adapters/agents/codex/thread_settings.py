@@ -379,6 +379,20 @@ class CodexThreadPermissions:
             # not handle. Cancellation is not an Exception and still propagates.
             raise ThreadPermissionsError("unexpected reply from the Codex daemon") from None
 
+    async def offers(self, method: str) -> bool | None:
+        """Whether the running daemon has a method, or None when it does not say. It is called
+        with nothing in it, so only for a method that needs something to act on."""
+        try:
+            async with self.connected(None) as line:
+                try:
+                    await line.call(method, {})
+                except ThreadPermissionsError as refused:
+                    return not refused.not_offered
+                return True
+        except ThreadPermissionsError:
+            pass  # no daemon, or none that answered
+        return None
+
     async def _socket_path(self) -> Path:
         try:
             result = await self._runner.run(

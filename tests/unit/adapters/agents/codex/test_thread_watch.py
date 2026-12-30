@@ -387,3 +387,15 @@ async def test_a_connection_that_stood_long_is_opened_again_at_once(monkeypatch)
             await daemon.hang_up()
             await heard.until(lambda count=count: len(heard.pauses) > count)
         assert heard.pauses[:3] == [1.0, 1.0, 1.0]
+
+
+async def test_the_daemon_says_whether_it_tells_a_listener_and_resumes_nothing() -> None:
+    """What `doctor` asks, which runs apart from the service."""
+    async with ListenedDaemon() as daemon:
+        client, _ = _client(daemon.path)
+
+        assert await client.offers(thread_watch.RESUME) is True
+        (asked,) = [m for m in daemon.received if m.get("method") == thread_watch.RESUME]
+        assert asked["params"] == {}, "it names no thread"
+
+    assert await client.offers(thread_watch.RESUME) is None, "no daemon says nothing"
