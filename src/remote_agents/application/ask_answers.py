@@ -50,6 +50,8 @@ class AskReading:
 
 def shown_whole(ask: PendingPermission) -> str | None:
     """The ask's own text when a surface can show all of it, else None: then it is not answered."""
+    if ask.touches:
+        return None  # no words for them yet
     return whole_request(ask.resources, ASK_TEXT_LIMIT)
 
 
@@ -62,7 +64,7 @@ def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None)
         and now != shown
         and bool(now.generation)
         and (now.generation, now.request_id) == (shown.generation, shown.request_id)
-        and not now.resources
+        and not (now.resources or now.touches)
     )
 
 

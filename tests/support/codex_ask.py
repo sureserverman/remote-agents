@@ -32,21 +32,69 @@ ASK = {
     },
 }
 WAITING = {"type": "active", "activeFlags": ["waitingOnApproval"]}
+FOLDER = "/home/user/project"
+"""Where the thread works, by the daemon."""
+
+_IDS = {"threadId": THREAD, "turnId": "01a2c71a-2c01-7c93-a081-9356c3cfd213", "itemId": "call_1"}
+#: The three others, as Codex 0.180.0 sent them (docs/acceptance-codex-questions.md).
+EDIT_ASK = {
+    "method": "item/fileChange/requestApproval",
+    "id": 0,
+    "params": {**_IDS, "startedAtMs": 1798636711329, "reason": None, "grantRoot": None},
+}
+ADDED = {"path": f"{FOLDER}/.git/z.txt", "kind": {"type": "add"}, "diff": "z\ny\n"}
+GRANT_ASK = {
+    "method": "item/permissions/requestApproval",
+    "id": 5,
+    "params": {
+        **_IDS,
+        "environmentId": "local",
+        "startedAtMs": 1798636524018,
+        "cwd": FOLDER,
+        "reason": "Need a folder",
+        "permissions": {
+            "network": {"enabled": True},
+            "fileSystem": {
+                "read": ["/etc/ssl"],
+                "write": [f"{FOLDER}/.git"],
+                "entries": [
+                    {"path": {"type": "path", "path": "/etc/ssl"}, "access": "read"},
+                    {"path": {"type": "path", "path": f"{FOLDER}/.git"}, "access": "write"},
+                ],
+            },
+        },
+    },
+}
 
 
-def asking(**changed) -> dict:
-    ask = copy.deepcopy(ASK)
+def asking(ask: dict = ASK, **changed) -> dict:
+    ask = copy.deepcopy(ask)
     ask["params"].update(changed)
     return ask
+
+
+def editing(*changes, **changed) -> dict:
+    """The edit's `item/started`, which a client that resumes is sent before the request."""
+    item = {
+        "type": "fileChange",
+        "id": "call_1",
+        "changes": list(changes),
+        "status": "inProgress",
+        "startedAtMs": 1798636711141,
+        "completedAtMs": None,
+    }
+    about = {"threadId": THREAD, "turnId": _IDS["turnId"]}
+    return {"method": "item/started", "params": {"item": item | changed, **about}}
 
 
 class AskingDaemon(FakeDaemon):
     """A daemon with one thread: its status, and what it sends a client that resumes it."""
 
-    def __init__(self, *asks, thread=WAITING, first=False, resolves=True) -> None:
+    def __init__(self, *asks, thread=WAITING, first=False, resolves=True, folder=FOLDER) -> None:
         super().__init__(self._said)
         #: From that many looks at the thread on, it waits on nothing; `closed` is told by then.
         self.waits_until, self.closed, self.reads = None, (), 0
+        self.folder = folder
         self.asks, self.thread, self.first, self.resolves = list(asks), thread, first, resolves
 
     def _said(self, message):
@@ -67,7 +115,9 @@ class AskingDaemon(FakeDaemon):
                 return ({"id": message["id"], "error": self.thread},)
             over = self.waits_until is not None and self.reads >= self.waits_until
             status = {"type": "active", "activeFlags": []} if over else self.thread
-            return ({"id": message["id"], "result": {"thread": {"status": status}}},)
+            return (
+                {"id": message["id"], "result": {"thread": {"status": status, "cwd": self.folder}}},
+            )
         if method == "thread/resume":
             answer = {"id": message["id"], "result": {"thread": {}}}
             asked = (*self.asks, *self.closed)

@@ -1,34 +1,45 @@
-"""Codex's permission ask, read and answered over the shared daemon.
+"""Codex's permission asks, read and answered over the shared daemon.
 
-Measured on 0.180.0 (`docs/acceptance-2026-12-21-codex-ask-answer.md`): a client that resumes a
-thread which waits on an approval is sent that approval again, under the same id. Its reply is
-taken as the pane's own answer is, the pane's question closes, and `serverRequest/resolved` tells
-every client. So no connection is kept: one reads the ask, a second one reads it again and answers.
+Measured on 0.180.0 (`docs/acceptance-2026-12-21-codex-ask-answer.md`,
+`docs/acceptance-codex-questions.md`): a client that resumes a thread which waits on an approval is
+sent that approval again, under the same id. Its reply is taken as the pane's own answer is, the
+pane's question closes, and `serverRequest/resolved` tells every client. So no connection is kept:
+one reads the ask, a second one reads it again and answers.
 
-Only a command is answered. A file edit's request names no file, and any request that carries more
-than a command -- network access, wider permissions, a field this version did not have -- is left
-to the pane, as is every other thing the daemon may ask a client.
+Three kinds are answered: a command, a file edit and wider permissions. An edit's request names no
+file; the resume sends the edit itself first, under the item id the request has. A request that
+carries more than is read here is left to the pane: network access beside a command, a field this
+version did not have, an edit whose files did not come. So is every other thing the daemon may ask.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, DaemonLine
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    PendingPermission,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import PresentConversation
 
 _COMMAND = "item/commandExecution/requestApproval"
+_EDIT = "item/fileChange/requestApproval"
+_ACCESS = "item/permissions/requestApproval"
 #: Every request that puts a question on this thread's pane. The first one sent is the one shown.
 _ASKS = "/requestApproval"
 _WAITING = "waitingOnApproval"
-#: `cancel` refuses too, and ends the turn; the owner said no to one command.
+#: `cancel` refuses too, and ends the turn; the owner said no to one request.
 _DECISIONS = {PermissionAnswer.ONCE: "accept", PermissionAnswer.REJECT: "decline"}
 #: How long the daemon has to send a waiting approval again (it follows the resume's own reply).
 _REPLAY_SECONDS = 1.5
@@ -49,8 +60,25 @@ _ABOUT = frozenset(
 )
 
 
-#: The fields `_shown` reads. With any other set, this is not a request it understands.
-_READ = frozenset({"availableDecisions", "command", "cwd", "environmentId", "kind", "reason"})
+#: The fields read of each kind. With any other set, this is not a request that is understood.
+_READ = {
+    _COMMAND: frozenset(
+        {"availableDecisions", "command", "cwd", "environmentId", "kind", "reason"}
+    ),
+    _EDIT: frozenset({"reason"}),
+    _ACCESS: frozenset({"cwd", "environmentId", "permissions", "reason"}),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _Asked:
+    """One request of the daemon's, and what else says what it is about."""
+
+    request: dict
+    changes: object
+    """The files of the edit the request is about, or None when the daemon did not send them."""
+    folder: str | None
+    """Where the thread works."""
 
 
 class CodexAskAnswers:
@@ -71,12 +99,12 @@ class CodexAskAnswers:
             return None
         try:
             async with self._daemon.connected(thread) as line:
-                request = await _waiting(line, thread)
+                asked = await _waiting(line, thread)
         except ThreadPermissionsError as error:
             if error.not_loaded:
                 return None  # off the daemon, or let go by it: only the pane asks
             raise AskUnreadable(error.reason) from None
-        return None if request is None else _shown(request)
+        return None if asked is None else await asyncio.to_thread(_shown, asked)
 
     async def answer_permission(
         self,
@@ -88,16 +116,16 @@ class CodexAskAnswers:
     ) -> AskDelivery:
         """`TAKEN` is the daemon closing this request after our reply. An answer the pane gives
         while that reply is on its way closes it too, and cannot be told from ours."""
-        decision = _DECISIONS.get(answer)
         thread = await self._thread(session_id)
-        if decision is None or thread is None or request_id != expected.request_id:
+        if answer not in _DECISIONS or thread is None or request_id != expected.request_id:
             return AskDelivery.NOT_SENT
         sent = False
         try:
             async with self._daemon.connected(thread) as line:
-                request = await _waiting(line, thread)
-                if request is None or _shown(request) != expected:
+                asked = await _waiting(line, thread)
+                if asked is None or await asyncio.to_thread(_shown, asked) != expected:
                     return AskDelivery.NOT_SENT
+                request = asked.request
                 # One more round trip, so that a pane's answer the daemon has already told of is
                 # heard before the reply, and its closing is not taken for ours.
                 if not await _waits(line, thread) or any(
@@ -105,7 +133,7 @@ class CodexAskAnswers:
                 ):
                     return AskDelivery.NOT_SENT
                 sent = True
-                await line.reply(request["id"], {"decision": decision})
+                await line.reply(request["id"], _reply(request, answer))
                 while not _closes(await line.next(), thread, request):
                     pass
                 return AskDelivery.TAKEN
@@ -121,24 +149,37 @@ class CodexAskAnswers:
             raise AskUnreadable("the session's thread could not be read") from None
 
 
-async def _waiting(line: DaemonLine, thread: str) -> dict | None:
+def _reply(request: Mapping[str, object], answer: PermissionAnswer) -> dict[str, object]:
+    """The answer in the words of its kind, never one that lasts. Permissions are given as they
+    were asked for, or none of them, and `turn` is the shortest time Codex has for them."""
+    if request["method"] != _ACCESS:
+        return {"decision": _DECISIONS[answer]}
+    wanted = _access(request["params"]["permissions"]) if answer is PermissionAnswer.ONCE else None
+    return {"permissions": {} if wanted is None else _granted(wanted), "scope": "turn"}
+
+
+async def _waiting(line: DaemonLine, thread: str) -> _Asked | None:
     """The approval `thread` waits on, as the daemon sends it again, or None when it waits on
     none. The thread is asked first, so that one at rest is never resumed."""
-    if not await _waits(line, thread):
+    folder = await _folder_if_waiting(line, thread)
+    if folder is None:
         return None
+    items: dict[object, object] = {}
     await line.call("thread/resume", {"threadId": thread, "excludeTurns": True})
     try:
         async with asyncio.timeout(_REPLAY_SECONDS):
             while True:
                 said = await line.next()
                 params = said.get("params")
-                if (
-                    "id" in said
-                    and str(said["method"]).endswith(_ASKS)
-                    and isinstance(params, dict)
-                    and params.get("threadId") == thread
-                ):
-                    return said
+                if not isinstance(params, dict) or params.get("threadId") != thread:
+                    continue
+                if said["method"] == "item/started" and isinstance(params.get("item"), dict):
+                    item = params["item"]
+                    items[item.get("id")] = (
+                        item.get("changes") if item.get("type") == "fileChange" else None
+                    )
+                elif "id" in said and str(said["method"]).endswith(_ASKS):
+                    return _Asked(said, items.get(params.get("itemId")), folder or None)
     except TimeoutError:
         pass
     if await _waits(line, thread):
@@ -148,13 +189,22 @@ async def _waiting(line: DaemonLine, thread: str) -> dict | None:
 
 async def _waits(line: DaemonLine, thread: str) -> bool:
     """Whether `thread` waits on an approval now."""
+    return await _folder_if_waiting(line, thread) is not None
+
+
+async def _folder_if_waiting(line: DaemonLine, thread: str) -> str | None:
+    """The folder of a thread that waits on an approval now, empty when the daemon names none.
+    None for one that waits on none."""
     result = await line.call("thread/read", {"threadId": thread, "includeTurns": False})
     about = result.get("thread") if isinstance(result, dict) else None
     status = about.get("status") if isinstance(about, dict) else None
     if not isinstance(status, dict):
         raise ThreadPermissionsError("unexpected reply from the Codex daemon")
     flags = status.get("activeFlags")
-    return status.get("type") == "active" and isinstance(flags, list) and _WAITING in flags
+    if status.get("type") != "active" or not isinstance(flags, list) or _WAITING not in flags:
+        return None
+    folder = about.get("cwd")
+    return folder if isinstance(folder, str) else ""
 
 
 def _closes(said: Mapping[str, object], thread: str, request: Mapping[str, object]) -> bool:
@@ -168,44 +218,179 @@ def _closes(said: Mapping[str, object], thread: str, request: Mapping[str, objec
     )
 
 
-def _shown(request: Mapping[str, object]) -> PendingPermission | None:
-    """The request as the owner reads it, or None when it asks for more than one command.
+def _shown(asked: _Asked) -> PendingPermission | None:
+    """The request as the owner reads it, or None when it asks for more than is understood.
 
-    The command comes last, so that a line break in it cannot pass for the folder or the reason.
+    A command comes last, so that a line break in it cannot pass for the folder or the reason.
     The reason is on one line for the same cause. Codex gives its own there too, not only the
     model's: the pane shows it, and so does the bot."""
-    params = request["params"]
-    if request["method"] != _COMMAND or not isinstance(params, dict):
-        return None
-    command, folder, reason = (params.get(name) for name in ("command", "cwd", "reason"))
-    offered = params.get("availableDecisions")
-    rest = {
-        name
-        for name, value in params.items()
-        if value is not None and name not in _ABOUT and name not in _READ
-    }
+    request, params = asked.request, asked.request["params"]
+    known = _READ.get(request["method"])
+    reason = params.get("reason")
     if (
-        rest
-        or params.get("kind", "command") != "command"
-        or not isinstance(command, str)
-        or not command
-        or not isinstance(folder, str)
-        or "\n" in folder  # it would pass for the lines below it
+        known is None
         or not isinstance(reason, str | None)
         or params.get("environmentId") not in (None, "local")
-        or (offered is not None and not (isinstance(offered, list) and "accept" in offered))
+        or any(
+            value is not None and name not in _ABOUT and name not in known
+            for name, value in params.items()
+        )
     ):
+        return None
+    touches: tuple[Touch, ...] | None = ()
+    before: tuple[str, ...] = ()
+    command: tuple[str, ...] = ()
+    if request["method"] == _COMMAND:
+        folder, text = params.get("cwd"), params.get("command")
+        offered = params.get("availableDecisions")
+        if (
+            params.get("kind", "command") != "command"
+            or not isinstance(text, str)
+            or not text
+            or not isinstance(folder, str)
+            or "\n" in folder  # it would pass for the lines below it
+            or (offered is not None and not (isinstance(offered, list) and "accept" in offered))
+        ):
+            return None
+        action, before, command = "Command", (f"in {folder}",), (text,)
+    elif request["method"] == _EDIT:
+        action, touches = "File edit", _edited(asked.changes, asked.folder)
+    else:
+        action, touches = "Wider permissions", _wanted(params.get("permissions"), asked.folder)
+    if touches is None:
         return None
     why = " ".join((reason or "").split())
     ids = [params.get(name) for name in ("threadId", "turnId", "itemId", "approvalId")]
-    asked = json.dumps([*ids, params.get("startedAtMs")])
+    generation = json.dumps([*ids, params.get("startedAtMs")])
+    payload = params if asked.changes is None else [params, asked.changes]
     return PendingPermission(
         request_id=json.dumps(request["id"]),
-        action="Command",
-        resources=(f"in {folder}", *((f"Reason: {why}",) if why else ()), command),
-        generation=sha256(asked.encode()).hexdigest(),
-        payload_digest=sha256(json.dumps(params, sort_keys=True).encode()).hexdigest(),
+        action=action,
+        resources=(*before, *((f"Reason: {why}",) if why else ()), *command),
+        touches=touches,
+        generation=sha256(generation.encode()).hexdigest(),
+        payload_digest=sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
     )
+
+
+def _edited(changes: object, folder: str | None) -> tuple[Touch, ...] | None:
+    """Every file of an edit, or None when one of them cannot be read."""
+    if not isinstance(changes, list) or not changes:
+        return None
+    touches = [_change(change, folder) for change in changes]
+    return None if None in touches else tuple(touches)  # type: ignore[arg-type]
+
+
+def _change(change: object, folder: str | None) -> Touch | None:
+    if not isinstance(change, dict) or set(change) != {"path", "kind", "diff"}:
+        return None
+    how, diff = change["kind"], change["diff"]
+    if not isinstance(how, dict) or not set(how) <= {"type", "move_path"}:
+        return None
+    kind, target = how.get("type"), how.get("move_path")
+    if kind not in ("add", "delete", "update") or not isinstance(diff, str):
+        return None
+    if target is not None and kind != "update":
+        return None
+    # What is deleted or moved is the name itself, and not what a link of that name leads to.
+    place = _place(change["path"], folder, follow=kind != "delete" and target is None)
+    goal = None if target is None else _place(target, folder)
+    if place is None or (target is not None and goal is None):
+        return None
+    if kind == "update":
+        lines = diff.split("\n")
+        added = sum(line.startswith("+") for line in lines)
+        removed = sum(line.startswith("-") for line in lines)
+        return Touch(
+            TouchKind.CHANGE if goal is None else TouchKind.MOVE,
+            place[0],
+            moved_to=None if goal is None else goal[0],
+            outside=place[1] or (goal is not None and goal[1]),
+            added=added,
+            removed=removed,
+        )
+    count = diff.count("\n") + (diff != "" and not diff.endswith("\n"))
+    if kind == "add":
+        return Touch(TouchKind.ADD, place[0], outside=place[1], added=count)
+    return Touch(TouchKind.DELETE, place[0], outside=place[1], removed=count)
+
+
+def _place(path: object, folder: str | None, *, follow: bool = True) -> tuple[str, bool] | None:
+    """Where `path` ends on the disk, and whether that is outside `folder`: from the folder when it
+    is in it, else whole. None for one that cannot be told or drawn on one line."""
+    if folder is None or not isinstance(path, str) or not path.isprintable():
+        return None
+    if not os.path.isabs(path) or not os.path.isabs(folder):
+        return None
+    root = os.path.realpath(folder)
+    if follow:
+        end = os.path.realpath(path)
+    else:
+        above, name = os.path.split(os.path.normpath(path))
+        end = os.path.join(os.path.realpath(above), name)
+    if os.path.commonpath((root, end)) != root:
+        return end, True
+    return (os.path.relpath(end, root) if end != root else end), False
+
+
+type _Access = tuple[tuple[TouchKind, str | None], ...]
+
+
+def _wanted(permissions: object, folder: str | None) -> tuple[Touch, ...] | None:
+    """Every access a permissions request names, or None when it names one not understood."""
+    touches: list[Touch] = []
+    for kind, path in _access(permissions) or ():
+        place = None if path is None else _place(path, folder)
+        if path is not None and place is None:
+            return None
+        touches.append(Touch(kind) if place is None else Touch(kind, place[0], outside=place[1]))
+    return tuple(touches) or None
+
+
+def _access(permissions: object) -> _Access | None:
+    """The network and each folder, or None when there is anything else in it."""
+    asked = _set_fields(permissions, {"network", "fileSystem"})
+    if asked is None:
+        return None
+    network = _set_fields(asked.get("network", {}), {"enabled"})
+    files = _set_fields(asked.get("fileSystem", {}), {"read", "write", "entries"})
+    if network is None or files is None or network.get("enabled", True) is not True:
+        return None
+    wanted: list[tuple[TouchKind, str | None]] = [(TouchKind.NETWORK, None)] if network else []
+    entries: list[object] = []
+    for name, kind in (("read", TouchKind.READ), ("write", TouchKind.WRITE)):
+        paths = files.get(name, [])
+        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+            return None
+        wanted += [(kind, path) for path in paths]
+        entries += [{"path": {"type": "path", "path": path}, "access": name} for path in paths]
+    said = files.get("entries", entries)
+    # Codex names each folder twice, and either list may be the one that counts.
+    if (
+        not isinstance(said, list)
+        or any(entry not in entries for entry in said)
+        or any(entry not in said for entry in entries)
+    ):
+        return None
+    return tuple(wanted) or None
+
+
+def _set_fields(value: object, known: set[str]) -> dict[str, object] | None:
+    """The fields that are set, or None when one of them is not `known`."""
+    if not isinstance(value, dict):
+        return None
+    found = {name: one for name, one in value.items() if one is not None}
+    return found if set(found) <= known else None
+
+
+def _granted(wanted: _Access) -> dict[str, object]:
+    files = {
+        name: paths
+        for name, kind in (("read", TouchKind.READ), ("write", TouchKind.WRITE))
+        if (paths := [path for one, path in wanted if one is kind])
+    }
+    network = {"network": {"enabled": True}} if (TouchKind.NETWORK, None) in wanted else {}
+    return network | ({"fileSystem": files} if files else {})
 
 
 def _same_id(one: object, other: object) -> bool:

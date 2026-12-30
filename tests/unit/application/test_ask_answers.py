@@ -14,7 +14,12 @@ from remote_agents.domain.models import (
     SessionId,
     SessionState,
 )
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    PendingPermission,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
 
 SESSION = SessionId(UUID(int=1))
@@ -142,8 +147,9 @@ async def test_an_agent_that_cannot_be_reached_is_not_an_ask_that_is_gone() -> N
         replace(ASK, resources=("cp a\x1b[2K b",)),
         replace(ASK, resources=()),
         replace(ASK, generation=""),
+        replace(ASK, touches=(Touch(TouchKind.WRITE, "/etc/\u202egnp"),)),
     ),
-    ids=("too-long", "hidden-bytes", "nothing-shown", "no-identity"),
+    ids=("too-long", "hidden-bytes", "nothing-shown", "no-identity", "hidden-in-a-name"),
 )
 async def test_an_ask_that_cannot_be_shown_whole_is_never_answered(ask) -> None:
     agent = _Agent(ask)
