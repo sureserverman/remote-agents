@@ -122,6 +122,25 @@ Verdict: the pane's own conversation -- the title is no proof of a thread, but o
 match shows that the proof is out of date. A message may be posted only to the proven thread, while
 the title is that thread's, and while no other conversation would read the same.
 
+## `/fork`, `/side`, `/compact` and a `!` command
+
+Asked of the route itself, in the state each one leaves:
+
+| in the pane | what the route answers |
+|---|---|
+| after `/fork` | closed: the fork has the same name, and both are loaded |
+| a side conversation in use | closed: the title is the side one's |
+| `/compact` running | busy: the thread is `active` |
+| a `!` command running | busy, the same way |
+
+A fork and a side thread carry `forkedFromId`; `parentThreadId` is a sub-agent's alone. Both commands
+failed in a session whose preset the service had set (`The server did not confirm the requested fork
+permissions or directories`), Ask me and Full access alike, and the pane stayed on its conversation.
+They worked without it.
+
+Verdict: other commands of the pane -- none lets a message in beside it or into a conversation the
+pane does not show.
+
 Not measured: a real provider's turn, since the stand-in showed every case. A pane with
-`tui.terminal_title` changed (it would not match, so its messages stay pasted). `/fork`, and `/new`
+`tui.terminal_title` changed (it would not match, so its messages stay pasted). `/fork` and `/new`
 into a separate worktree. Any other Codex version.

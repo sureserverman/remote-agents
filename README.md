@@ -435,18 +435,20 @@ replacing it, and goes out after that session's next "finished" event, when the 
 again. The session screen shows its first line with a Cancel. *Not sent* names the reason —
 including, for a typed one, a half-typed draft already in the agent's input, which a later
 "finished" event would not clear. *Typed, but not confirmed* means the text went in and was not seen
-to be submitted, so it may still be sitting in the input; it is never retried. A Cancel that lands
-while a waiting message is already being typed cannot stop it, and the bot says so. A message is
-never typed into a dialog, and `Enter` is never pressed on one. A message starting with `!` is
-refused, because Claude, Codex, Pi and Antigravity would run it as a shell command. A `/` command is
-sent only where the project can tell what `Enter` would run. In Claude, Codex, Grok and Antigravity
-the menu has to offer exactly that command, or arguments after the command have to have closed it.
-Pi opens no menu for a pasted command, so there none may be drawn. OpenCode gets no `/` command. For
-Codex the arguments start on the command's own line, because Codex would run a bare first line and
-drop the rest. One that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
-the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses
-a busy send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode,
-Grok, Pi and Antigravity each have one once their hooks are installed.
+to be submitted, so it may still be sitting in the input; it is never retried. One that went through
+a server reads *Handed to …, but not confirmed*: it may have arrived, so look at the session before
+you send it again. A Cancel that lands while a waiting message is already being typed cannot stop
+it, and the bot says so. A message is never typed into a dialog, and `Enter` is never pressed on
+one. A message starting with `!` is refused, because Claude, Codex, Pi and Antigravity would run it
+as a shell command. A `/` command is sent only where the project can tell what `Enter` would run. In
+Claude, Codex, Grok and Antigravity the menu has to offer exactly that command, or arguments after
+the command have to have closed it. Pi opens no menu for a pasted command, so there none may be
+drawn. OpenCode gets no `/` command. For Codex the arguments start on the command's own line,
+because Codex would run a bare first line and drop the rest. One that opens a panel, such as Codex's
+`/status`, runs and reads as *not confirmed*; the panel stays open until you press `Esc` in the
+session. An agent with no "finished" event refuses a busy send rather than queueing it, because
+nothing would ever deliver it; Claude, Codex, OpenCode, Grok, Pi and Antigravity each have one once
+their hooks are installed.
 
 **Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
 screen in the bot and in the console, above the stops, while a turn is known to be running. It acts

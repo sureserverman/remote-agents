@@ -698,8 +698,9 @@ And every message to a Codex session in each of these (DEC-216):
   names Codex and says it is typed into its pane again. Another daemon is asked anew.
 
 A `codex` you started by hand in the same folder is never sent anything. OpenAI does not promise this
-way in to a second program, so run `tests/live/test_codex_message_route.py` after a Codex update. There
-is no switch for it: to have every Codex message typed again, go back to a version
+way in to a second program, so check it after a Codex update, on Linux only and without spending quota:
+`REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_codex_message_route.py`
+There is no switch for it: to have every Codex message typed again, go back to a version
 [below 0.108.0](#rollback-and-local-recovery).
 
 What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md) and
