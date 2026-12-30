@@ -29,9 +29,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 sys.path.insert(0, str(ROOT / "scripts"))
-from _layout import find_in, source_dirs  # noqa: E402
+from _layout import find_in, manifest_root, plugin_dir, source_dirs  # noqa: E402
+
+MARKETPLACE = Path(manifest_root(str(ROOT))) / ".claude-plugin" / "marketplace.json"
 
 # Only the leading claim is checked; a plugin may legitimately omit it.
 NUMBER_WORDS = {
@@ -64,7 +65,7 @@ def main() -> int:
         # The manifest is read from the plugin's sources, never the generated
         # copy. A missing one is drift, not a reason to skip the entry: a
         # skipped entry is a check that passes having compared nothing.
-        found = find_in(source_dirs(str(ROOT), str(source)), ".claude-plugin/plugin.json")
+        found = find_in(source_dirs(str(ROOT), plugin_dir(str(ROOT), str(source))), ".claude-plugin/plugin.json")
         if found is None:
             problems.append(f"{name}: no .claude-plugin/plugin.json in the sources of {source}")
             continue

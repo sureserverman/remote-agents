@@ -17,8 +17,10 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 REPO = next(d for d in Path(__file__).resolve().parents if (d / "build" / "build.py").is_file())
+TOP = REPO.parent  # the git root: Pi reads the package.json there
 URL = "github.com/sureserverman/staged-planning"
 FAILS = []
+SHIPPED = ("package.json", f"{REPO.name}/packages", f"{REPO.name}/CHANGELOG.md")
 
 
 def check(name, ok, detail=""):
@@ -28,10 +30,10 @@ def check(name, ok, detail=""):
 
 
 def manifest():
-    top = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+    top = json.loads((TOP / "package.json").read_text(encoding="utf-8"))
     built = json.loads((REPO / "packages/pi/package.json").read_text(encoding="utf-8"))
     version = (REPO / "VERSION").read_text(encoding="utf-8").strip()
-    want = {k: ["./packages/pi/" + p.removeprefix("./") for p in v] for k, v in built["pi"].items()}
+    want = {k: [f"./{REPO.name}/packages/pi/" + p.removeprefix("./") for p in v] for k, v in built["pi"].items()}
     check("the top package.json names every resource of the built package", top.get("pi") == want, top.get("pi"))
     check("the top package.json carries VERSION", top.get("version") == version, top.get("version"))
     readme = (REPO / "README.md").read_text(encoding="utf-8")
@@ -46,12 +48,12 @@ def live(root):
     agent = home / ".pi" / "agent"
     agent.mkdir(parents=True)
     src.mkdir()
-    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "-co", "--exclude-standard"],
+    listed = subprocess.run(["git", "-C", str(TOP), "ls-files", "-z", "-co", "--exclude-standard", "--", *SHIPPED],
                             capture_output=True, text=True, check=True).stdout.split("\0")
     for rel in filter(None, listed):
-        if (REPO / rel).is_file() and rel.split("/")[0] in ("package.json", "packages", "CHANGELOG.md"):
+        if (TOP / rel).is_file():
             (src / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO / rel, src / rel)
+            shutil.copy2(TOP / rel, src / rel)
     (home / ".gitconfig").write_text(f'[url "file://{src}"]\n  insteadOf = https://{URL}\n', encoding="utf-8")
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "TERM": "dumb",
            "TMPDIR": str(root), "PI_CODING_AGENT_DIR": str(agent),

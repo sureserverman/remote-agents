@@ -295,7 +295,7 @@ probe_codex() {
   copy_login "$HOME/.codex/auth.json" "$CH/auth.json" \
     || { VERDICTS+=("codex: $1 — no readable ~/.codex/auth.json"); return; }
   if [ "$BUILT" = 1 ]; then
-    CODEX_HOME="$CH" codex plugin marketplace add "$REPO" >/dev/null 2>&1
+    CODEX_HOME="$CH" codex plugin marketplace add "$(git -C "$REPO" rev-parse --show-toplevel)" >/dev/null 2>&1
     CODEX_HOME="$CH" codex plugin add planning@staged-planning >/dev/null 2>&1 \
       || { VERDICTS+=("codex: $1 — codex plugin add planning@staged-planning failed"); return; }
     local root

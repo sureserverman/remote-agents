@@ -18,7 +18,7 @@ Steps, in order, configured by hosts/<host>/host.yaml (schema: host_schema.py):
      not collide with a core file — a host version of a core file is an
      override, not an addition)
   6. stamp the repo's VERSION into each built .<name>-plugin/plugin.json, and,
-     for claude, into the root marketplace entry naming the output (plus the
+     for claude, into the marketplace entry naming the output (plus the
      marketplace's metadata version). A host-only file named <name>.tmpl is
      written as <name>, with each {{VERSION}} in it replaced by VERSION.
 
@@ -64,7 +64,8 @@ host.yaml `out`, or else the root's build.json entry
 VERSION and the marketplace file are looked for in the root. Without `--root`,
 the plugin folder this script is in is the root and OUTPUTS stands in for
 build.json. That root's outputs are relative to itself, named with `--root` or
-not, wherever the folder sits in its repo.
+not, wherever the folder sits in its repo; its marketplace files are at the top
+of that repo, where a host reads them.
 
 Usage:
   python3 build/build.py --host claude                       write plugins/claude/planning
@@ -97,6 +98,8 @@ OUTPUTS = {"claude": "plugins/claude/planning"}
 # paths are relative to (another root's git toplevel, or this plugin's own folder),
 # and the outputs. `--root` rebinds all three.
 ROOT, TOP, outputs = REPO_ROOT, REPO_ROOT, OUTPUTS
+# The folder the marketplace files are in: this plugin's git toplevel, or another root itself.
+MARKET = REPO_ROOT
 # Local byproducts the test suite writes into the sources. Ignored, and never
 # part of a package, so they are the one ignored population that is not an error.
 BYPRODUCTS = ("__pycache__",)
@@ -139,15 +142,20 @@ def top_rel(rel):
     return os.path.normpath(os.path.join(os.path.relpath(ROOT, TOP), rel))
 
 
-def load_root(root):
-    """Point the build at another core/ + hosts/ root."""
-    global ROOT, TOP
-    ROOT = os.path.realpath(root)
-    r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--show-toplevel"],
+def git_top(folder):
+    r = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
     if r.returncode != 0:
-        raise BuildError(f"{root} is not inside a git work tree")
-    TOP = ROOT if ROOT == os.path.realpath(REPO_ROOT) else os.path.realpath(r.stdout.strip())
+        raise BuildError(f"{folder} is not inside a git work tree")
+    return os.path.realpath(r.stdout.strip())
+
+
+def load_root(root):
+    """Point the build at another core/ + hosts/ root."""
+    global ROOT, TOP, MARKET
+    ROOT = os.path.realpath(root)
+    top = git_top(ROOT)
+    TOP, MARKET = (ROOT, top) if ROOT == os.path.realpath(REPO_ROOT) else (top, ROOT)
 
 
 def build_json_outputs():
@@ -547,7 +555,8 @@ def marketplace_targets(doc, host):
     out = []
     if isinstance(doc.get("metadata"), dict):
         out.append((doc["metadata"], "metadata"))
-    want = os.path.relpath(os.path.join(TOP, outputs[host]), ROOT)
+    want = os.path.relpath(os.path.realpath(os.path.join(TOP, outputs[host])),
+                           os.path.realpath(MARKET))
     for entry in doc.get("plugins") or []:
         if isinstance(entry, dict) and entry_source(entry) == want:
             out.append((entry, f"entry {entry.get('name', '?')!r}"))
@@ -567,11 +576,11 @@ def entry_source(entry):
     return str(src).removeprefix("./").rstrip("/")
 
 
-def entry_problems(src_root, host):
+def entry_problems(market_root, host):
     """For a host whose marketplace carries no versions: each way it fails to name the output."""
     if host not in ENTRY_MARKETPLACES:
         return []
-    path = os.path.join(src_root, ENTRY_MARKETPLACES[host])
+    path = os.path.join(market_root, ENTRY_MARKETPLACES[host])
     if not os.path.exists(path):
         return []
     with open(path, encoding="utf-8") as fh:
@@ -583,11 +592,11 @@ def entry_problems(src_root, host):
     return []
 
 
-def marketplace_drift(src_root, host, version):
+def marketplace_drift(market_root, host, version):
     """Each marketplace version VERSION owns that disagrees with it."""
     if host not in MARKETPLACES:
         return []
-    path = os.path.join(src_root, MARKETPLACES[host])
+    path = os.path.join(market_root, MARKETPLACES[host])
     if version is None or not os.path.exists(path):
         return []
     with open(path, encoding="utf-8") as fh:
@@ -601,7 +610,7 @@ def stamped_marketplace(host, version):
     Computed before the output is touched, so a marketplace refusal leaves it in place."""
     if host not in MARKETPLACES:
         return None
-    path = os.path.join(ROOT, MARKETPLACES[host])
+    path = os.path.join(MARKET, MARKETPLACES[host])
     if version is None or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as fh:
@@ -660,17 +669,25 @@ def diff(expected_dir, actual_dir, skip=(), skip_paths=()):
     return problems
 
 
+def market_files(host):
+    return [m[host] for m in (MARKETPLACES, ENTRY_MARKETPLACES) if host in m]
+
+
 def uncommitted(host):
     paths = [top_rel("core"), top_rel(f"hosts/{host}"), outputs[host], top_rel(VERSION_FILE)]
-    paths += [top_rel(MARKETPLACES[host])] if host in MARKETPLACES else []
-    paths += [top_rel(ENTRY_MARKETPLACES[host])] if host in ENTRY_MARKETPLACES else []
+    paths += [os.path.relpath(os.path.join(MARKET, p), TOP) for p in market_files(host)]
     return git("status", "--porcelain", "--", *paths, cwd=TOP).decode().splitlines()
 
 
-def extract_head(dest, *paths):
-    """HEAD's tracked files under paths, with modes, into dest."""
+def extract_head(dest, *paths, top=None):
+    """HEAD's tracked files under paths (relative to `top`, by default TOP), with modes,
+    into dest. Paths HEAD does not hold are left out."""
+    top = top or TOP
+    paths = [p for p in paths if git("ls-tree", "HEAD", "--", p, cwd=top)]
+    if not paths:
+        return
     with tempfile.TemporaryFile() as fh:
-        subprocess.run(["git", "-C", TOP, "archive", "--format=tar", "HEAD", "--", *paths],
+        subprocess.run(["git", "-C", top, "archive", "--format=tar", "HEAD", "--", *paths],
                        check=True, stdout=fh)
         fh.seek(0)
         with tarfile.open(fileobj=fh) as tar:
@@ -684,10 +701,10 @@ def check(host, committed, lock_check=True):
         if committed:
             head = os.path.join(tmp, "head")
             wanted = [top_rel("core"), top_rel(f"hosts/{host}"), out_rel, top_rel(VERSION_FILE)]
-            wanted += [top_rel(MARKETPLACES[host])] if host in MARKETPLACES else []
-            wanted += [top_rel(ENTRY_MARKETPLACES[host])] if host in ENTRY_MARKETPLACES else []
-            existing = [p for p in wanted if git("ls-tree", "HEAD", "--", p, cwd=TOP)]
-            extract_head(head, *existing)
+            extract_head(head, *wanted)
+            # Apart from the sources: `git archive` in a folder reaches nothing above it.
+            market_root = os.path.join(tmp, "market")
+            extract_head(market_root, *market_files(host), top=MARKET)
             src_root = os.path.normpath(os.path.join(head, os.path.relpath(ROOT, TOP)))
 
             def files_under(rel):
@@ -702,7 +719,7 @@ def check(host, committed, lock_check=True):
             files_under_root = files_under
             out_root = head
         else:
-            src_root = ROOT
+            src_root, market_root = ROOT, MARKET
             files_under_root = source_files
             out_root = TOP
         version = read_version(src_root)
@@ -730,8 +747,8 @@ def check(host, committed, lock_check=True):
                           or any(rel == b or rel.startswith(b + "/")
                                  for b in LOADER_BYPRODUCTS)):
                     problems.append(f"tracked byproduct: {rel}")
-        problems += marketplace_drift(src_root, host, version) + locks \
-            + entry_problems(src_root, host)
+        problems += marketplace_drift(market_root, host, version) + locks \
+            + entry_problems(market_root, host)
     what = "HEAD's " if committed else ""
     if problems:
         print(f"build --check: {what}{out_rel} is stale ({len(problems)} difference(s)):",
@@ -773,8 +790,11 @@ def main():
     if args.relock and (args.check or args.no_lock_check):
         ap.error("--relock only rewrites the lock")
     try:
+        global MARKET
         if args.root is not None:
             load_root(args.root)
+        else:
+            MARKET = git_top(REPO_ROOT)
         load_outputs()
         if args.host not in outputs:
             ap.error(f"argument --host: invalid choice: {args.host!r} "
@@ -807,7 +827,7 @@ def main():
             write(files, ROOT, out, version, rewrites=rewrites)
             print(f"build: wrote {len(files)} files to {out}")
             return 0
-        problems = entry_problems(ROOT, args.host)
+        problems = entry_problems(MARKET, args.host)
         if problems:
             raise BuildError(problems[0])
         market = stamped_marketplace(args.host, version)

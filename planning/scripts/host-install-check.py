@@ -4,7 +4,7 @@
 Each host has its own harness under hosts/<host>/qualify/; this script picks one by
 --host. There is none for `claude`.
   - codex: qualify.py's `needs_model: false` cases install from this checkout's
-    .agents/plugins/marketplace.json, compare the host's skill and hook discovery with
+    .agents/plugins/marketplace.json (at the git root), compare the host's skill and hook discovery with
     the build's output, install the agent roles, then disable, remove and unregister. No
     model turn runs, and no hook is trusted.
   - grok: installs plugins/grok/planning with `grok plugin install <dir> --trust` into the
@@ -75,6 +75,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _layout import manifest_root  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
 QUALIFY = {h: REPO / "hosts" / h / "qualify" / "qualify.py"
            for h in ("codex", "grok", "opencode", "antigravity", "pi")}
@@ -134,7 +137,7 @@ def main(argv=None):
         codex_home = home / ".codex"
         codex_home.mkdir(parents=True)
         cmd = [sys.executable, str(QUALIFY[args.host]), "--run", "--codex-home", str(codex_home),
-               "--workdir", str(scratch / "work"), "--marketplace", str(REPO),
+               "--workdir", str(scratch / "work"), "--marketplace", manifest_root(str(REPO)),
                "--plugin-id", args.plugin_id, "--owner-codex-home", str(owner),
                "--codex", codex]
         for market, ident in zip(args.extra_marketplace, args.extra_plugin):

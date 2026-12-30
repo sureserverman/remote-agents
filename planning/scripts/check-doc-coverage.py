@@ -33,7 +33,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 ALLOWFILE = ROOT / "scripts" / "doc-coverage-allow.txt"
 
 _spec = importlib.util.spec_from_file_location(
@@ -43,6 +42,7 @@ _spec.loader.exec_module(fc)
 _spec = importlib.util.spec_from_file_location("_layout", ROOT / "scripts" / "_layout.py")
 layout = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(layout)
+MARKETPLACE = Path(layout.manifest_root(str(ROOT))) / ".claude-plugin" / "marketplace.json"
 
 # A README carrying real usage prose runs well past this per component. The floor
 # only catches the degenerate case — a stub that lists names and stops — because
@@ -60,7 +60,7 @@ def plugins():
     data = json.loads(MARKETPLACE.read_text())
     out = []
     for entry in data.get("plugins", []):
-        src = entry.get("source", "./" + entry["name"])
+        src = layout.plugin_dir(str(ROOT), entry.get("source", "./" + entry["name"]))
         out.append((entry["name"], [Path(d) for d in layout.source_dirs(str(ROOT), src)]))
     return sorted(out)
 

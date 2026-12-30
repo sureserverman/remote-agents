@@ -38,6 +38,8 @@ IGNORE = shutil.ignore_patterns(".git", ".claude", "evidence", "proof",
 FAILS = []
 FOLDER = "planning"
 CI_FILE = Path(".github/workflows/ci.yml")
+ROOT_FILES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json",
+              ".grok-plugin/marketplace.json", "package.json")
 BASE = None
 WORK = None
 
@@ -58,13 +60,15 @@ def git(repo, *args):
 def make_base():
     global BASE, WORK
     WORK = tempfile.TemporaryDirectory(prefix="host-parity-test-")
-    # The repo's own layout: the plugin in a folder, the workflow at the git root above it.
+    # The repo's own layout: the plugin in a folder, the workflow and the files a host
+    # reads at the git root above it.
     BASE = Path(WORK.name) / "base"
     shutil.copytree(REPO, BASE / FOLDER, ignore=IGNORE, symlinks=True)
     top = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--show-toplevel"],
                          check=True, capture_output=True, text=True).stdout.strip()
-    (BASE / CI_FILE).parent.mkdir(parents=True)
-    shutil.copy(Path(top) / CI_FILE, BASE / CI_FILE)
+    for rel in (CI_FILE, *ROOT_FILES):
+        (BASE / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(top) / rel, BASE / rel)
     git(BASE, "init", "-q", "--template=")
     git(BASE, "config", "core.hooksPath", "/dev/null")
     git(BASE, "add", "-A")

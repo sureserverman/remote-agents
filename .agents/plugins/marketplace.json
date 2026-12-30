@@ -8,7 +8,7 @@
       "name": "planning",
       "source": {
         "source": "local",
-        "path": "./plugins/codex/planning"
+        "path": "./planning/plugins/codex/planning"
       },
       "policy": {
         "installation": "AVAILABLE",

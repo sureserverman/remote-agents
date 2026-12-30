@@ -126,7 +126,7 @@ def run(root, marketplace, check):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--marketplace", type=Path, default=bed.REPO, help="the folder holding .agents/plugins/marketplace.json")
+    ap.add_argument("--marketplace", type=Path, default=bed.REPO.parent, help="the folder holding .agents/plugins/marketplace.json")
     ap.add_argument("--keep", action="store_true", help="leave the scratch folder")
     a = ap.parse_args()
     if not shutil.which("codex"):

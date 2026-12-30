@@ -99,7 +99,8 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 MANIFEST = os.path.join(".claude-plugin", "plugin.json")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _layout import CORE, find_in, is_generated, source_dirs  # noqa: E402
+import _layout  # noqa: E402
+from _layout import CORE, find_in, is_generated, manifest_root, source_dirs  # noqa: E402
 
 
 def repo_version(root):
@@ -341,7 +342,7 @@ def layered_mirror_problems(root, version):
 
 def check(root):
     problems = []
-    mp_path = os.path.join(root, MARKETPLACE)
+    mp_path = os.path.join(manifest_root(root), MARKETPLACE)
     with open(mp_path, encoding="utf-8") as fh:
         mp = json.load(fh)
 
@@ -363,7 +364,7 @@ def check(root):
     counts = {"readme": 0, "changelog": 0}
     for entry in mp.get("plugins", []):
         name = entry.get("name", "?")
-        plugin_dir = entry.get("source", "").removeprefix("./")
+        plugin_dir = _layout.plugin_dir(root, entry.get("source", ""))
         listed.add(plugin_dir)
         if _locate(root, plugin_dir, MANIFEST) is None:
             problems.append(f"{name}: MANIFEST-MISSING — marketplace names "

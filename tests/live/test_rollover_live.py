@@ -68,8 +68,8 @@ activity and planning records stay in owned fixture storage. Missing credentials
 provider support or explicit hook review remain BLOCKED. Fixture policy is
 independent of the normal profile, and no model/provider preference is selected.
 
-**The Codex case** runs the local marketplace in this repo's
-`planning/`, installed only in a short disposable CODEX_HOME. The
+**The Codex case** runs the local marketplace at this repo's
+root, installed only in a short disposable CODEX_HOME. The
 existing login is a read-only bwrap mount over an empty non-symlink placeholder.
 Only owned fixture roots are writable; HOME, transcripts, hooks, plugin cache and
 all generated configuration stay private. No normal model/provider preference or
@@ -449,8 +449,8 @@ def _codex_prerequisites(config: pytest.Config) -> Path:
     codex = _resolve_profile_executable("codex", Path.home())
     if codex is None:
         _blocked("executable_missing: codex")
-    if not (PLANNING / ".agents/plugins/marketplace.json").is_file():
-        _blocked(f"no local Codex marketplace at {PLANNING}")
+    if not (PLANNING.parent / ".agents/plugins/marketplace.json").is_file():
+        _blocked(f"no local Codex marketplace at {PLANNING.parent}")
     return codex
 
 
@@ -458,7 +458,7 @@ def _install_codex_plugin(command: tuple[str, ...], root: Path, codex_home: Path
     """Install only in the fixture, without setting hook trust or model/provider preferences."""
     checkout = PLANNING
     for args in (
-        ("plugin", "marketplace", "add", str(checkout), "--json"),
+        ("plugin", "marketplace", "add", str(checkout.parent), "--json"),
         ("plugin", "add", "planning@staged-planning", "--json"),
     ):
         result = subprocess.run(

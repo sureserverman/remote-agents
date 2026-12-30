@@ -22,8 +22,10 @@ of its files is still their plugin.
 import glob
 import os
 import re
+import subprocess
 
 PLUGIN = "planning"
+OWN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = "core"
 GENERATED = ("plugins", "packages")
 HOST_LAYERS = "hosts/*/add"
@@ -95,8 +97,30 @@ def glob_components(root, pattern):
     return sorted(hits)
 
 
+def manifest_root(root):
+    """The folder holding the marketplace files for the plugin sources at `root`.
+
+    A host reads them at the top of the git repo it is given. This plugin is a folder of
+    its repo, so its own are there, above it. Any other root holds its own.
+    """
+    if os.path.realpath(root) != os.path.realpath(OWN_ROOT):
+        return root
+    r = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True)
+    return os.path.realpath(r.stdout.strip()) if r.returncode == 0 else root
+
+
+def plugin_dir(root, marketplace_source):
+    """A marketplace entry's source, relative to `root` rather than to its manifest_root."""
+    top = manifest_root(root)
+    if top == root:
+        return _posix(marketplace_source).removeprefix("./").rstrip("/")
+    return _posix(os.path.relpath(os.path.join(top, marketplace_source), os.path.realpath(root)))
+
+
 def source_dirs(root, marketplace_source):
-    """The directories a marketplace entry's plugin is built from.
+    """The directories a marketplace entry's plugin is built from (its source as
+    `plugin_dir` gives it).
 
     An entry naming generated output (`./plugins/<host>/<plugin>`) is built from
     core/ plus that host's layer; anything else is its own source.
