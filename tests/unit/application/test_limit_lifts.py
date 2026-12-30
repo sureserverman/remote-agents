@@ -11,13 +11,18 @@ window below full" can be the figures from before the stop, redrawn.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from remote_agents.application.limit_lifts import lifted
+from remote_agents.application.limit_lifts import LimitLiftWatcher, lifted
+from remote_agents.application.limit_resume import NUDGE, RESUMED, LimitResume
 from remote_agents.ports.agent_activity import LimitHit
 from remote_agents.ports.agent_usage import AgentLimits, LimitsAbsence, UsagePart, UsageWindow
+from remote_agents.ports.limit_stop_outcomes import LIFTED, LimitStop
+from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
 
+_SESSION = "11111111-1111-4111-8111-111111111111"
 _STOP = datetime(2026, 9, 29, 10, 0, tzinfo=UTC)
 _RESET = _STOP + timedelta(hours=2)
 _NEXT = _RESET + timedelta(hours=5)
@@ -446,3 +451,119 @@ def test_a_live_reading_lifts_early_only_below_the_margin(
     hit: LimitHit, reading: AgentLimits, expected: bool
 ) -> None:
     assert lifted(hit, _STOP, reading, now=_EARLY_NOW) is expected
+
+
+# --- a stop a rollover resumes itself ------------------------------------------------------
+
+
+class _Outcomes:
+    """One undecided stop, and what the pass records of it."""
+
+    def __init__(self) -> None:
+        self.stop = LimitStop(_SESSION, _STOP, LimitHit("5h", _RESET), _STOP.isoformat())
+        self.recorded: list[str] = []
+
+    async def interrupted(self):
+        return ()
+
+    async def unresolved(self, _session_ids):
+        return () if self.recorded else (self.stop,)
+
+    async def last_resumed_at(self, _session_id):
+        return None
+
+    async def claim(self, _stop, *, decided_at):
+        return True
+
+    async def record(self, _stop, outcome, *, decided_at):
+        self.recorded.append(outcome)
+        return True
+
+
+class _Pane:
+    """The surface's two line calls and the guarded send."""
+
+    def __init__(self) -> None:
+        self.typed: list[str] = []
+        self.retired = 0
+
+    async def send(self, _session_id, text: str) -> PromptDelivery:
+        self.typed.append(text)
+        return PromptDelivery(PromptOutcome.SENT)
+
+    async def retire(self, _stop) -> bool:
+        self.retired += 1
+        return True
+
+
+def _lift_pass(outcomes: _Outcomes, pane: _Pane, resumed_elsewhere) -> LimitLiftWatcher:
+    class Sessions:
+        async def list(self, _states):
+            return [SimpleNamespace(session_id=_SESSION, profile_id="codex")]
+
+        async def events(self, _session_id):
+            return ()
+
+    async def yes(*_ignored) -> bool:
+        return True
+
+    async def no_readings():
+        return ()
+
+    return LimitLiftWatcher(
+        Sessions(),  # type: ignore[arg-type]
+        outcomes,  # type: ignore[arg-type]
+        no_readings,
+        pane.retire,
+        resume=LimitResume(send=pane.send, enabled=yes, settled=yes, amend=yes),
+        resumed_elsewhere=resumed_elsewhere,
+        now=lambda: _RESET + timedelta(minutes=2),
+    )
+
+
+async def test_a_stop_a_rollover_resumes_is_retired_and_typed_nothing() -> None:
+    """The rollover types its own message into its successor after the lift: "carry on" beside
+    it would be a second sender, and tells the successor nothing of the handoff."""
+    outcomes, pane = _Outcomes(), _Pane()
+    asked: list[LimitStop] = []
+
+    async def its_rollover(stop: LimitStop) -> bool:
+        asked.append(stop)
+        return True
+
+    watcher = _lift_pass(outcomes, pane, its_rollover)
+
+    assert await watcher.pass_once() == 1
+    assert await watcher.pass_once() == 0
+    assert pane.typed == [] and pane.retired == 1
+    assert outcomes.recorded == [LIFTED]
+    assert asked == [outcomes.stop]
+
+
+async def test_a_stop_no_rollover_resumes_is_nudged_as_before() -> None:
+    outcomes, pane = _Outcomes(), _Pane()
+
+    async def no_rollover(_stop: LimitStop) -> bool:
+        return False
+
+    assert await _lift_pass(outcomes, pane, no_rollover).pass_once() == 1
+    assert pane.typed == [NUDGE]
+    assert outcomes.recorded == [RESUMED]
+
+
+async def test_a_question_nobody_could_answer_leaves_the_stop_for_the_next_pass() -> None:
+    outcomes, pane = _Outcomes(), _Pane()
+    broken = [True]
+
+    async def unreadable_once(_stop: LimitStop) -> bool:
+        if broken:
+            broken.clear()
+            raise RuntimeError("database is locked")
+        return True
+
+    watcher = _lift_pass(outcomes, pane, unreadable_once)
+
+    assert await watcher.pass_once() == 0
+    assert pane.typed == [] and pane.retired == 0 and outcomes.recorded == []
+    assert await watcher.pass_once() == 1
+    assert outcomes.recorded == [LIFTED] and pane.typed == []

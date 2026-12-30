@@ -207,6 +207,11 @@ class LimitLiftWatcher:
     **A profile in `retire_only` is never nudged**, whatever the switch says: its agent keeps
     the owner's draft at the stop (`LimitScreen.keeps_draft`), so its lift takes the step below.
 
+    **A stop its rollover resumes is never nudged either** (`resumed_elsewhere`, DEC-109 as
+    amended): a successor stopped before it adopted is typed the rollover's own message again
+    once its limit lifts, so "carry on" would be a second sender into one pane. Its lift takes the
+    step below. A question that cannot be answered leaves the stop undecided for the next pass.
+
     **Without a nudge: retire, then record -- and only when the surface says the stop is done
     with.** Retiring a
     line that is already gone does nothing, so a crash between the two costs one repeat of a
@@ -224,9 +229,11 @@ class LimitLiftWatcher:
         *,
         resume: LimitResume | None = None,
         retire_only: frozenset[str] = frozenset(),
+        resumed_elsewhere: Callable[[LimitStop], Awaitable[bool]] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._retire_only = retire_only
+        self._resumed_elsewhere = resumed_elsewhere
         self._store = store
         self._outcomes = outcomes
         self._limits = limits
@@ -259,6 +266,12 @@ class LimitLiftWatcher:
             if not lifted(stop.hit, stop.stopped_at, reading, now=now):
                 continue
             nudged = profiles[stop.session_id] not in self._retire_only
+            try:
+                if self._resumed_elsewhere is not None and await self._resumed_elsewhere(stop):
+                    nudged = False
+            except Exception:
+                _LOG.warning("could not ask whether a rollover resumes a lifted stop; asked again")
+                continue
             if nudged and await self._nudges(stop):
                 acted += await self._nudge(stop, now=now)
             elif await self._retire_and_record(stop, now=now):
