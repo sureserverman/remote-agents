@@ -161,7 +161,7 @@ or a copy that declares no identity, is reported as a duplicate by the repositor
 status check; it can shadow skills or load the same hooks twice:
 
 ```bash
-python3 scripts/host-status.py --host <host> --expect planning@staged-planning \
+python3 planning/scripts/host-status.py --host <host> --expect planning@staged-planning \
   --forbid planning@example-market,planning@local
 ```
 
@@ -178,12 +178,12 @@ python3 scripts/host-status.py --host <host> --expect planning@staged-planning \
   in pending review; approve only the package you installed. Uninstalling one integration
   preserves unrelated settings and records.
 - **Local design fixture and connector inspection.** The repository includes a small
-  synthetic local handoff pack at `docs/workflows/fixtures/local-design-pack`. Import it
+  synthetic local handoff pack at `planning/docs/workflows/fixtures/local-design-pack`. Import it
   into a new destination without writing to the source:
 
   ```bash
   python3 <planning-plugin>/scripts/design-intake.py \
-    --source docs/workflows/fixtures/local-design-pack --dest <new-destination> --json
+    --source planning/docs/workflows/fixtures/local-design-pack --dest <new-destination> --json
   ```
 
   The import validates the pack, copies only regular files read-only and records a

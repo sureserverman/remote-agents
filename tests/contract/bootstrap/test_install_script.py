@@ -822,7 +822,9 @@ def test_the_release_version_agrees_across_all_mirrors() -> None:
     assert declared == "7.0.0"
     assert __version__ == declared
     plugin = (root / "planning" / "VERSION").read_text(encoding="utf-8").strip()
-    assert plugin == declared, f"the plugin is {plugin} and the service {declared}: one tag, one number"
+    assert plugin == declared, (
+        f"the plugin is {plugin} and the service {declared}: one tag, one number"
+    )
 
     script = (root / "scripts" / "install.sh").read_text(encoding="utf-8")
     pinned = re.search(r'REMOTE_AGENTS_VERSION:=v(\d+\.\d+\.\d+)\}"', script)

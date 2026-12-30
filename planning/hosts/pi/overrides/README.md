@@ -42,7 +42,9 @@ project's `.pi/settings.json`, add `--local` and trust the project when Pi asks 
 5. Remove: `pi remove git:github.com/sureserverman/remote-agents`, or remove the entry from `.pi/settings.json`
    for project scope.
 
-To upgrade, run the install command again with the newer tag: it replaces the old one.
+To upgrade, run the install command again with the newer tag: it replaces the old one. A package
+from before 7.0.0 came from another repo and stays beside it: `pi remove` the address `pi list`
+shows for it.
 `pi update` never moves a tag. `/planning-diagnose` reports the version actually loaded. To
 try a checkout you are working on, load it for one session with
 `pi -e <clone>/planning/packages/pi`; installing that folder instead makes every session run
@@ -195,9 +197,9 @@ instead of loading a partial toolset.
   `python3 <planning-plugin>/skills/executing-plans/scripts/run-card.py --root <repo>`
   and the unchanged supervisor handoff protocol work without a supervisor.
 - **Local design packs and connector inspection:** the shared synthetic fixture is at
-  `docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
+  `planning/docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
   destination with `python3 <planning-plugin>/scripts/design-intake.py --source
-  docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
+  planning/docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
   validates a local handoff pack read-only, refuses symlinks, missing declared assets,
   denied access and mismatched snapshots before leaving anything at the destination,
   copies files read-only in the same pack format and records `handoff-import.json`

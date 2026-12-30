@@ -163,9 +163,9 @@ as pending review/trust by Antigravity; approve it only for the package you inst
   bare boolean flags or token dips never trigger it. Manual `run-card.py` and the
   handoff-envelope scripts work without a supervisor.
 - **Local design packs and connector inspection:** the shared synthetic fixture is at
-  `docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
+  `planning/docs/workflows/fixtures/local-design-pack` in this repository. Import it into a new
   destination with `python3 <planning-plugin>/scripts/design-intake.py --source
-  docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
+  planning/docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`. The intake
   validates the pack read-only, refuses symlinks, missing declared assets, denied access
   and mismatched snapshots, copies files read-only and records snapshot metadata with
   `connector: null`. Inspect what connector the installed host exposes with

@@ -7,7 +7,7 @@ session; every block is a draft pending observation until reviewed on the host.
 ## WF-HOST-001 — Installing the plugin on a host
 
 - **Entry:** the host's documented install command, then
-  `python3 scripts/host-status.py --host <host> --expect planning@staged-planning`.
+  `python3 planning/scripts/host-status.py --host <host> --expect planning@staged-planning`.
 - **Preconditions:** a clone of this repository at the wanted commit; the host CLI is
   installed.
 - **Steps:**
@@ -17,7 +17,7 @@ session; every block is a draft pending observation until reviewed on the host.
      `--approve` only for this package. For Antigravity and Codex approve host hook or
      trust prompts only for the installed `planning` package.
   3. Confirm the loaded package and identity with the host list or status command, and
-     with `python3 scripts/host-status.py --host <host> --expect planning@staged-planning`.
+     with `python3 planning/scripts/host-status.py --host <host> --expect planning@staged-planning`.
   4. `[?]` Invoke one skill and confirm its output on the signed-in host.
 - **Outcome:** the host lists `planning@staged-planning` enabled with its skills and
   available roles; the same core skill layout is present on every host.
@@ -227,15 +227,15 @@ session; every block is a draft pending observation until reviewed on the host.
   `agy plugin enable planning`; `scripts/statusline-install.py --remove` if the status line
   was installed, then `agy plugin uninstall planning`;
   `pi remove git:github.com/sureserverman/remote-agents`), the shared local design fixture at
-  `docs/workflows/fixtures/local-design-pack`, and
-  `python3 <planning-plugin>/scripts/design-intake.py --source docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`.
+  `planning/docs/workflows/fixtures/local-design-pack`, and
+  `python3 <planning-plugin>/scripts/design-intake.py --source planning/docs/workflows/fixtures/local-design-pack --dest <new-pack> --json`.
 - **Preconditions:** an installed package; for design intake, a new destination path
   that does not exist.
 - **Steps:**
   1. Disable or remove the package with the host command, keeping the project's existing
      records and unrelated settings.
   2. Check the package is gone or disabled and that other integrations still load;
-     `python3 scripts/host-status.py --host <host> --expect planning@staged-planning --forbid <other>`.
+     `python3 planning/scripts/host-status.py --host <host> --expect planning@staged-planning --forbid <other>`.
   3. For a design handoff, import the shared fixture with
      `design-intake.py --source <pack> --dest <new-pack> --json`; the import copies
      read-only files and records snapshot hashes with `connector: null`.

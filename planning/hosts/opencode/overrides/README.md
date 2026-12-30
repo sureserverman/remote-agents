@@ -21,6 +21,7 @@ first, because adding a newer tag leaves both:
 opencode plugin remove 'github:sureserverman/remote-agents#v<old>::path:planning/packages/opencode'
 opencode plugin add 'github:sureserverman/remote-agents#v<version>::path:planning/packages/opencode'
 ```
+An entry from before 7.0.0 names another repo: remove it by the specifier `opencode.json` holds.
 
 Naming the folder of a clone instead also loads, but then every session runs whatever that
 folder holds at the time: keep that for trying a change.
