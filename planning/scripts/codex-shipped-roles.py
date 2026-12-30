@@ -2,9 +2,10 @@
 """Every Codex role template a release shipped is listed, so its installer knows its own.
 
 install-agents.py replaces a role file only when it is one this plugin shipped. The releases
-are the `planning--v*` tags, and a user's machine has none of them. So their hashes ship with
-the templates, in agents/shipped.sha256: one line per role and content, with the sha256 of
-the whole file, then of its text with the `model` line left out (the installer's digests()).
+are the `planning--v*` tags, up to 6.2.0, and this repo's `vX.Y.Z` tags from v7.0.0 on. A user's
+machine has none of them. So their hashes ship with the templates, in agents/shipped.sha256: one
+line per role and content, with the sha256 of the whole file, then of its text with the `model`
+line left out (the installer's digests()).
 
   --check   (default) exit 1 naming each template, of a release here or of the tree, that is
             not listed, with the first release that has it. It can read only the tags this
@@ -15,12 +16,14 @@ the whole file, then of its text with the `model` line left out (the installer's
 """
 import argparse
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-BUILT = "plugins/codex/planning/agents"         # where a release tag holds the templates
+BUILT = "plugins/codex/planning/agents"         # where a planning--v* tag holds the templates
+MERGED = "planning/" + BUILT                    # and where a vX.Y.Z tag does, from v7.0.0 on
 SOURCE = "hosts/codex/add/agents"
 HEAD = """# Every Codex role template a release shipped, or the tree held when this was written: the
 # sha256 of the file, then of its text without the `model` line. install-agents.py replaces only a role it finds here. Written by
@@ -39,6 +42,13 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True).stdout
 
 
+def releases(root):
+    """[(tag, its templates' folder)], oldest first. The service's own v0.x tags hold none."""
+    tags = git(root, "tag", "-l", "planning--v*", "v*", "--sort=v:refname").decode().split()
+    merged = [t for t in tags if (m := re.fullmatch(r"v(\d+)\.\d+\.\d+", t)) and int(m[1]) >= 7]
+    return [(t, BUILT) for t in tags if t.startswith("planning--v")] + [(t, MERGED) for t in merged]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", type=Path, default=HERE)
@@ -47,19 +57,26 @@ def main():
     mode.add_argument("--write", action="store_true")
     args = ap.parse_args()
     digest, listing = digests(), args.root / SOURCE / "shipped.sha256"
-    tags = git(args.root, "tag", "-l", "planning--v*", "--sort=v:refname").decode().split()
+    tags, empty = releases(args.root), []
     found = {}                                  # (file hash, text hash, name) -> first seen in
-    for tag in tags:
-        for path in git(args.root, "ls-tree", "--full-tree", "--name-only", tag, BUILT + "/").decode().splitlines():
-            if path.endswith(".toml"):
-                found.setdefault((*digest(git(args.root, "show", f"{tag}:{path}")), path.rsplit("/", 1)[1]), tag)
+    for tag, folder in tags:
+        names = git(args.root, "ls-tree", "--full-tree", "--name-only", tag, folder + "/").decode().splitlines()
+        shipped = [path for path in names if path.endswith(".toml")]
+        for path in shipped:
+            found.setdefault((*digest(git(args.root, "show", f"{tag}:{path}")), path.rsplit("/", 1)[1]), tag)
+        if folder == MERGED and not shipped:
+            empty.append(tag)
+    for tag in empty:
+        print(f"codex-shipped-roles: {tag} holds no template in {MERGED}", file=sys.stderr)
+    if empty:
+        return 1
     for path in sorted((args.root / SOURCE).glob("*.toml")):
         found.setdefault((*digest(path.read_bytes()), path.name), f"the tree's {SOURCE}")
     rows = listing.read_text().splitlines() if listing.is_file() else []
     listed = {tuple(r.split("  ")) for r in rows if r and not r.startswith("#")}
     if args.write:
         if not tags:
-            print("codex-shipped-roles: no planning--v* tag here (git fetch --tags); nothing written", file=sys.stderr)
+            print("codex-shipped-roles: no planning--v* tag here, and none from v7.0.0 on; nothing written", file=sys.stderr)
             return 2
         merged = sorted(listed | set(found), key=lambda k: (k[2], k))
         listing.write_text(HEAD + "".join("  ".join(k) + "\n" for k in merged))
@@ -69,7 +86,7 @@ def main():
     for where, name in lost:
         print(f"{listing.name}: UNLISTED {name} as {where} has it; run codex-shipped-roles.py --write")
     if not tags:
-        print("codex-shipped-roles: NOT CHECKED: the released templates (no planning--v* tag in this clone)")
+        print("codex-shipped-roles: NOT CHECKED: the released templates (no planning--v* tag in this clone, and none from v7.0.0 on)")
     print(f"codex-shipped-roles: {len(found) - len(lost)} of {len(found)} template(s) listed, {len(tags)} release(s) read")
     return 1 if lost else 0
 

@@ -278,6 +278,23 @@ contract's own check reads the definition back with. It names the *definition*: 
 deliberately narrower than what removal sweeps, because the two log files exist on account of the
 plist rather than being part of it.
 
+### Cutting a release
+
+One tag, `vX.Y.Z`, releases the service and the planning plugin in `planning/` together. Both carry
+that number; `test_the_release_version_agrees_across_all_mirrors` fails when they differ.
+
+1. Set the number in every mirror that test and `planning/scripts/check-version-mirrors.py` read,
+   write its entry in `planning/CHANGELOG.md`, and rebuild the six host packages.
+2. On the commit to be tagged, run both suites and the parity sweep: `uv run --locked pytest -q -n 3
+   --timeout=300 tests`, `bash planning/scripts/run-tests.sh` and
+   `python3 planning/scripts/check-host-parity.py --committed`.
+3. Run `ci.yml` by hand on the branch. Its macOS leg otherwise runs only on tags.
+4. Tag the commit on `main`, then push that tag by name: `git push origin vX.Y.Z`, never `--tags`.
+
+The 42 `planning--v*` tags are the plugin's releases up to 6.2.0, from when it had a repo of its own.
+No new one is made. That repo's plain tags, `v1` to `v6`, are never fetched or pushed here:
+`remote-agents upgrade` would offer them as versions of the service.
+
 ## Health checks
 
 `doctor` is the read-only report, and it is the same report onboarding ends with — one function
