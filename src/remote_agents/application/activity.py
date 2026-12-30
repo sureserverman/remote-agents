@@ -407,6 +407,9 @@ def observe_codex_action_required(
     )
 
 
+#: How long after a wait was told by another source its title may still be undrawn.
+_TITLE_DRAWN_SECONDS = 10.0
+
 #: How old a report is before its pane is looked at: the hook runs beside the drawing of the card.
 _CARD_DRAWN_SECONDS = 2.0
 
@@ -548,10 +551,21 @@ class CodexApprovalWatcher:
         self._action_required: dict[str, bool] = {}
         self._title_observed: set[str] = set()
         self._reported_needs_answer_session_ids: frozenset[str] = frozenset()
+        #: When another source told of a wait whose title may not be drawn yet.
+        self._told_by_another: dict[str, datetime] = {}
 
     def mark_needs_answer_reported(self, session_ids: Collection[str]) -> None:
         """Let this pass prefer a same-pass provider permission over the title edge."""
         self._reported_needs_answer_session_ids = frozenset(session_ids)
+
+    def mark_wait_told(self, session_ids: Collection[str]) -> None:
+        """Take the title these sessions show, or are about to show, as one already told of.
+
+        For a wait heard as it begins: the pane draws its title a moment later, and by the next
+        pass that would read as a new wait. The next one is told once the title was seen clear."""
+        for key in session_ids:
+            self._action_required[key] = True
+            self._told_by_another[key] = self._now()
 
     def waiting(self) -> frozenset[str]:
         """The sessions whose question still stood at the last look, or could not be looked at."""
@@ -579,6 +593,11 @@ class CodexApprovalWatcher:
         self._title_observed.intersection_update(live)
         self._told = {key: value for key, value in self._told.items() if key in live}
         self._asked.intersection_update(live)
+        self._told_by_another = {
+            key: at
+            for key, at in self._told_by_another.items()
+            if key in live and (self._now() - at).total_seconds() < _TITLE_DRAWN_SECONDS
+        }
         if self._noted is not None:
             # What an agent was about to run is nobody's business once its session is over.
             await asyncio.to_thread(self._noted.sweep, live)
@@ -612,7 +631,7 @@ class CodexApprovalWatcher:
                 now=self._now(),
                 pattern=self._watched_profiles[str(record.profile_id)],
             )
-            self._action_required[key] = action_required
+            self._action_required[key] = action_required or key in self._told_by_another
             self._title_observed.add(key)
             card_on = None if self._noted is None else self._noted.cards.get(str(record.profile_id))
             if card_on is not None:

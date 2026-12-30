@@ -724,7 +724,8 @@ def test_a_codex_stop_is_spooled_under_auto_review(tmp_path: Path) -> None:
 
     _run(_stream(payload), directory, provider="codex")
 
-    assert _record(directory)["event"] == "Stop"
+    (path,) = _records(directory)
+    assert _read(path)["event"] == "Stop"
 
 
 # --- Claude `PermissionRequest` (DEC-098, DEC-051) --------------------------------------------

@@ -59,7 +59,12 @@ _FEED_LIMIT = FEED_LIMIT
 #: One line of owner-facing words per observation kind. Local to this surface on purpose:
 #: the bot's sentences live in its own adapter and carry chat conventions (grouping,
 #: standing messages) a glanceable feed line has no use for.
-ASK_WORDS = {AskClass.SHELL: "about a shell command", AskClass.EDIT: "about editing a file"}
+ASK_WORDS = {
+    AskClass.SHELL: "about a shell command",
+    AskClass.EDIT: "about editing a file",
+    AskClass.ACCESS: "about wider permissions",
+    AskClass.QUESTION: "to a question",
+}
 """**This surface's** words for an ask class, and deliberately its own copy (DEC-043).
 
 The bot has a map of the same shape in its own adapter, and the two agreeing today is not a

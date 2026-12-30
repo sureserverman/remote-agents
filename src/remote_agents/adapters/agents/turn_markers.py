@@ -717,7 +717,8 @@ class _FileClaims:
 
 
 class FileFinishedTurns(_FileClaims):
-    """Which turns have already ended, for Grok's `promptId`; under `finished/`."""
+    """Which turns have already ended, for Grok's `promptId` and Codex's `turn_id`; under
+    `finished/`."""
 
     def __init__(self, activity_directory: Path) -> None:
         super().__init__(activity_directory / FINISHED_DIRECTORY)

@@ -539,7 +539,16 @@ def spool_agent_event(
                 pass
         try:
             observed = _observed(document, session_id, now(), found, exact=exact)
-            if observed is not None:
+            told = (
+                observed is not None
+                and edge is TurnEdge.ENDS
+                and found is not None
+                and found.watched_turn_field is not None
+                and _the_watch_told(
+                    activity_directory, session_id, document.get(found.watched_turn_field)
+                )
+            )
+            if observed is not None and not told:
                 _write_privately(observed, activity_directory)
         finally:
             answer = None if wait is None else wait()
@@ -614,6 +623,20 @@ def _first_end_of_parent_turn(
         return FileFinishedTurns(activity_directory).first(session_id, turn)
     except Exception:
         return False
+
+
+def _the_watch_told(activity_directory: Path, session_id: str, turn: object) -> bool:
+    """Whether the service heard this turn end from the agent's server, and told of it.
+
+    Taking the turn also keeps the watch from telling it after this record. The second name is
+    this hook's own, so its next end of the same turn is not taken for the watch's. Any failure
+    answers no: the record is written, as it was before there was a watch.
+    """
+    if not isinstance(turn, str) or not turn:
+        return False
+    turns = FileFinishedTurns(activity_directory)
+    first = turns.first(session_id, turn)
+    return turns.first(session_id, f"hook:{turn}") and not first
 
 
 def _observed_event(

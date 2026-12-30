@@ -92,6 +92,7 @@ from remote_agents.application.backend import (
     DRAIN_TIMEOUT_SECONDS,
     Backend,
 )
+from remote_agents.application.codex_watch import CodexWatchPass
 from remote_agents.application.commands import ResumeCommand
 from remote_agents.application.host_remote_control import HostRemoteControlService
 from remote_agents.application.interrupted_resume import (
@@ -357,6 +358,10 @@ class ServiceComposition:
     of its own, so the activity pass drains it now instead of at the next 30 s interval (BL-185).
     The fast check itself types nothing for such a session, because its screen alone cannot say
     a streaming answer is still running."""
+
+    codex_watch: CodexWatchPass | None = None
+    """Hears turns and waits from the server of an agent that declares a `thread_watch`, or None
+    where nothing wires it: then its hooks and its pane's title are the only sources."""
 
     activity_wakes: set[str] = field(default_factory=set, repr=False, compare=False)
     """Spool file names whose wake was already set, so one unread file wakes the pass once
@@ -1718,6 +1723,9 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
     # Before the drain, so a session that ended since the last pass names nobody from here on.
     await _publish_hook_roster(composition)
     activities: list[AgentActivity] = []
+    watch = composition.codex_watch
+    # Before the drain: the hook's report of a request is on disk before the request is heard.
+    heard = () if watch is None else watch.take()
     if composition.activity_directory is not None:
         try:
             activities.extend(
@@ -1727,6 +1735,8 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             _LOG.exception("draining the activity spool failed")
     if composition.self_answered_asks is not None:
         activities = await composition.self_answered_asks.dropped(activities)
+    if watch is not None:
+        activities = watch.told_once(heard, activities)
     asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
@@ -1741,7 +1751,11 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             composition.approval_watcher.mark_needs_answer_reported(
                 reported_needs_answer_session_ids
             )
+            if watch is not None:
+                composition.approval_watcher.mark_wait_told(watch.asked(heard))
             asks = await composition.approval_watcher.poll()
+            if watch is not None:
+                asks = tuple(await watch.unexplained(asks))
         except Exception:
             _LOG.exception("the approval watch failed")
     try:

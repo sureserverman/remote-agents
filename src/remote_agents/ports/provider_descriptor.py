@@ -568,6 +568,15 @@ class HookLicence:
     holds the session, so a turn marker the screen read ended early costs no completion.
     """
 
+    watched_turn_field: str | None = None
+    """The payload field naming a turn, for an agent whose server tells of its turns too
+    (`ProviderDescriptor.thread_watch`). Codex's alone (`turn_id`, the server's own turn id).
+
+    An end takes its turn in the same store the watch does. The record is not written when the
+    watch told of that turn first. A turn that ends twice is still told twice, and so is an end
+    that names no turn. The id reaches no record.
+    """
+
     once_per_event_field: str | None = None
     """The payload field naming an event, when the provider may deliver one event several times.
 
