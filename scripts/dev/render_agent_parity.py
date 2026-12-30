@@ -20,6 +20,7 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.application.session_views import PASTED
 from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers, NoForms
 from remote_agents.ports.message_route import MessageRouteContext
 from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
@@ -99,8 +100,19 @@ def _notices(agent: ProviderDescriptor) -> str | None:
 
 def _answers(agent: ProviderDescriptor) -> str | None:
     if agent.ask_answers is not None:
-        return "yes"
+        return f"yes, for {_way(agent).asks}"
     return "yes" if agent.runtime is not None and agent.runtime.control is not None else None
+
+
+def _questions(agent: ProviderDescriptor) -> str | None:
+    if agent.ask_answers is not None:
+        return None if isinstance(_way(agent), NoForms) else "yes"
+    return "yes" if agent.runtime is not None and agent.runtime.control is not None else None
+
+
+def _way(agent: ProviderDescriptor) -> AskAnswers:
+    """Its way to answer, built over nothing: only what it declares is read."""
+    return agent.ask_answers(AskAnswerContext(Path(), _unread, None, _unread))
 
 
 def _context(agent: ProviderDescriptor) -> str | None:
@@ -203,6 +215,11 @@ ROWS = (
         _notices,
     ),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),
+    Row(
+        "Answer a question of its own, with its options",
+        ("runtime", "ask_answers"),
+        _questions,
+    ),
     Row("Answer its folder-trust question", ("trust_dialog",), _has("trust_dialog")),
     Row("See how full its context is", ("usage", "context_screen"), _context),
     Row("See its account's limits", ("usage", "limits_source"), _limits),
@@ -318,6 +335,14 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Answer its permission question from the bot", ("pi",)): (
         "DEC-193",
         "Pi asks for no permission.",
+    ),
+    ("Answer a question of its own, with its options", ("claude", "cursor-agent", "agy")): (
+        "DEC-192",
+        "Its hook or its card takes Allow or Deny and no option. Pick one in the pane.",
+    ),
+    ("Answer a question of its own, with its options", ("pi",)): (
+        "DEC-217",
+        "This project's extension only reports and delivers messages.",
     ),
     ("See its account's limits", ("pi",)): (
         "DEC-193",

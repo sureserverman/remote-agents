@@ -52,6 +52,8 @@ def ask_answers(context: AskAnswerContext) -> ClaudeAskAnswers:
 class ClaudeAskAnswers(NoForms):
     """`AskAnswers` for Claude: the waiting hook's ask, while the pane still shows a question."""
 
+    asks = "any tool"
+
     activity_directory: Path
     pane: AskPane
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep

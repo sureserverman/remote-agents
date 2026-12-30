@@ -1309,6 +1309,10 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Codex:** a session on its daemon. One started with its own permission flag has no buttons. The
   ask is read and answered in the conversation the pane itself said it shows. After `/new` or
   `/resume` there are no buttons until the pane, empty and idle, has been asked again (DEC-207).
+  A file edit shows its files and line counts, not the new text: open the session to read it. Wider
+  permissions last until the turn ends. A question of Codex's own is named on the notice; open the
+  session and press **Answer question**. The session's page on the console has the same answers
+  (DEC-220).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long
@@ -1342,7 +1346,7 @@ and takes its place:
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
 - "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
   unanswered; answer it in its pane.
-- "Nothing was sent: that request is no longer waiting."
+- "Nothing was sent: that request is no longer waiting. It was answered in the pane, or it ended."
 - "The agent cannot be reached, so nothing was sent." The buttons stay, so you can try again.
   Antigravity's card is also told so when it is not whole on the pane, or when a helper agent or
   another `agy` ran a command while it waited: then answer in the pane.
@@ -1353,9 +1357,11 @@ and takes its place:
   line. For Antigravity also: its card does not show for certain which command it is. There are no
   buttons.
 
-A file edit in Codex, Grok or Antigravity, a Codex request for network access or wider permissions,
-any Grok or Antigravity card that is not for a command, a question with choices, a plan, and anything asked by a helper
-agent that Antigravity started have no buttons either, and the notice does not say why. A Claude
+A file edit in Grok or Antigravity, any other card of theirs that is not for a command, a question with
+choices in Claude, Grok or Antigravity, a plan, a Codex request that this version does not know, and
+anything asked by a helper agent that Antigravity started have no buttons either, and the notice does
+not say why. A Codex edit of more than 20 files shows 20, says how many more there are, and is
+answered in the pane. A Claude
 helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
 a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
 (DEC-192). For a file edit

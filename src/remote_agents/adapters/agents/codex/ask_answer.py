@@ -114,6 +114,7 @@ class CodexAskAnswers:
         self._daemon = daemon
         self._present_conversation = present_conversation
 
+    asks = "a command, a file edit or wider permissions"
     served = True
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:

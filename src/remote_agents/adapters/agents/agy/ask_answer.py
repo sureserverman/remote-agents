@@ -131,6 +131,8 @@ def digits(answers: Sequence[str]) -> dict[str, str] | None:
 class AgyAskAnswers(NoForms):
     """`AskAnswers` for Antigravity: the command card on its pane, and the call its hook noted."""
 
+    asks = "a command"
+
     notes: AskNotes
     pane: AskPane
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep

@@ -199,7 +199,7 @@ async def test_a_press_with_nothing_pending_says_so_and_answers_nothing() -> Non
 
     assert sessions.answers == []
     said = unescape(chat.messages[anchor].text)
-    assert "that request is no longer waiting" in said and "Refresh the session" in said
+    assert "that request is no longer waiting" in said
 
 
 def _form() -> PendingForm:

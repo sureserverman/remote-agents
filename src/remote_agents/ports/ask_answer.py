@@ -43,6 +43,8 @@ class AskDelivery(StrEnum):
 class AskAnswers(Protocol):
     """One agent's asks, read and answered without its pane being typed into."""
 
+    asks: str
+    """What its requests may be for, in the words of the parity page."""
     served: bool
     """The ask lives at a server or a daemon, which tells every client of it, so the console
     answers it too. One that lives in its pane alone is answered there on the console."""

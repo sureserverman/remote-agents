@@ -692,8 +692,10 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # row's availability and what its press came to (DEC-219).
     # 42 -> 43 the same day: `session_form.takes_answer`, whether an answer gives every field of a
     # form a value it takes, asked by the one answering rule for every agent.
-    assert len(names) == 43, (
-        f"the shared use-case modules now define {len(names)} public names, not 43. Adding one "
+    # 43 -> 44 the same day: `session_form.not_the_one_shown`, what both surfaces say to an answer
+    # for a question that changed or is over (DEC-220).
+    assert len(names) == 44, (
+        f"the shared use-case modules now define {len(names)} public names, not 44. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )

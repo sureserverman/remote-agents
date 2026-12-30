@@ -28,6 +28,7 @@ Verdict, what it approves can be shown: yes. The request names no file, but `thr
   too, as the pane's does.
 - `thread/turns/list`, `thread/items/list` and `thread/read` do not hold it. This is what the record
   of 2026-12-23 saw; it did not look at what `thread/resume` sends.
+- A new file (`add`) writes over one that is there. The request does not say so.
 - Its decisions are `accept`, `acceptForSession`, `decline` and `cancel`. `acceptForSession` lasts
   and `cancel` ends the turn.
 - The `PermissionRequest` hook runs, with `apply_patch` as its tool.
@@ -70,7 +71,8 @@ Verdict, what it asks can be shown: yes. It holds each question, its options and
 - The reply is `{"answers": {"colour": {"answers": ["Blue"]}}}`, by question id, with the option's label.
 - For words of the owner's own the pane sends two: `["None of the above", "user_note: my words"]`. The
   model gets what is sent as it is.
-- A reply that leaves a question out is taken, and the model sees it missing.
+- A reply that leaves a question out is taken, and the model sees it missing. One with no answer at
+  all (`{"answers": {}}`) closes the pane's question too, and the turn goes on.
 - Codex refuses a question with no options before anyone is asked. It passes on `isSecret`.
 - As Codex comes, only Plan mode offers the tool to the model (`default_mode_request_user_input` is off).
 - No hook runs. Only the pane's title says `Action Required`.

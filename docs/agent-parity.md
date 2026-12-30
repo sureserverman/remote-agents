@@ -22,7 +22,8 @@ reasons are below the table.
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
 | Interrupt a running turn together with its subagents | **no** (DEC-203) | **no** (DEC-203) | yes, with Interrupt all (drops queued messages) | **no** (DEC-203) | **no** (DEC-203) | **no** (DEC-203) |
 | Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
-| Answer its permission question from the bot | yes | yes | yes | yes | **no** (DEC-193) | yes |
+| Answer its permission question from the bot | yes, for any tool | yes, for a command, a file edit or wider permissions | yes | yes, for a command | **no** (DEC-193) | yes, for a command |
+| Answer a question of its own, with its options | **no** (DEC-192) | yes | yes | **no** (DEC-192) | **no** (DEC-217) | **no** (DEC-192) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, off its screen | yes, off its screen |
 | See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
@@ -52,6 +53,8 @@ reasons are below the table.
 - **Compact it without a command** (Pi): This project's extension only reports and delivers messages. Send `/compact` instead. DEC-217.
 - **Interrupt a running turn together with its subagents** (Claude, Codex, Grok, Pi, Antigravity): Only OpenCode declares a control that can end a session with its subagents; the others have no family to interrupt. DEC-203.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
+- **Answer a question of its own, with its options** (Claude, Grok, Antigravity): Its hook or its card takes Allow or Deny and no option. Pick one in the pane. DEC-192.
+- **Answer a question of its own, with its options** (Pi): This project's extension only reports and delivers messages. DEC-217.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
 - **See its account's limits** (Pi): Pi publishes none. It runs on whichever provider you log in to. DEC-193.
 - **A provider's key it stores can fill that provider's own limits row** (Claude, Codex, Grok, Antigravity): Only the keys OpenCode and Pi store are read. Each agent's own plan has a row whatever it stores. DEC-200.

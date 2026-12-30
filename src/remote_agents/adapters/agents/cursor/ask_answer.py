@@ -189,6 +189,8 @@ def _answers(rows: list[str]) -> tuple[tuple[str, str], ...] | None:
 class GrokAskAnswers(NoForms):
     """`AskAnswers` for Grok Build: the card on its pane, while its last word was that it asks."""
 
+    asks = "a command"
+
     pane: AskPane
     newest: NewestReport
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
