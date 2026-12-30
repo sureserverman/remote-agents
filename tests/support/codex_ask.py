@@ -65,6 +65,38 @@ GRANT_ASK = {
         },
     },
 }
+QUESTIONS = [
+    {
+        "id": "colour",
+        "header": "Colour",
+        "question": "Which colour?",
+        "isOther": True,
+        "isSecret": False,
+        "options": [
+            {"label": "Red (Recommended)", "description": "Warm"},
+            {"label": "Blue", "description": "Cold"},
+        ],
+    },
+    {
+        "id": "size",
+        "header": "Size",
+        "question": "Which size?",
+        "isOther": False,
+        "isSecret": False,
+        "options": [{"label": "Small", "description": ""}, {"label": "Large", "description": ""}],
+    },
+]
+QUESTION_ASK = {
+    "method": "item/tool/requestUserInput",
+    "id": 7,
+    "params": {**_IDS, "questions": QUESTIONS, "isBlocking": False, "autoResolutionMs": None},
+}
+WAITING_FOR_WORDS = {"type": "active", "activeFlags": ["waitingOnUserInput"]}
+
+
+def questions(**first) -> dict:
+    """The two questions, with fields of the first one changed."""
+    return asking(QUESTION_ASK, questions=[QUESTIONS[0] | first, QUESTIONS[1]])
 
 
 def asking(ask: dict = ASK, **changed) -> dict:

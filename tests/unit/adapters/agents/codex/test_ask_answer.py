@@ -11,17 +11,27 @@ from codex_ask import (
     EDIT_ASK,
     FOLDER,
     GRANT_ASK,
+    QUESTION_ASK,
+    QUESTIONS,
+    WAITING_FOR_WORDS,
     AskingDaemon,
     asking,
     codex_answers,
     editing,
+    questions,
 )
 from codex_daemon import THREAD, _client
 
 from remote_agents.adapters.agents.codex import ask_answer
 from remote_agents.adapters.agents.codex.ask_answer import CodexAskAnswers
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.agent_control import PermissionAnswer, Touch, TouchKind
+from remote_agents.ports.agent_control import (
+    FormField,
+    FormOption,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
 from remote_agents.ports.ask_answer import AskDelivery, AskUnreadable
 
 SESSION = SessionId.new()
@@ -454,3 +464,128 @@ async def test_a_mark_that_cannot_be_trusted_offers_nothing() -> None:
         codex = CodexAskAnswers(client, present)
         assert await codex.pending_permission(SESSION) is None
         assert daemon.connections == 0
+
+
+# --- a question of Codex's own -------------------------------------------------------------
+
+
+def _wondering(*asks, **how) -> AskingDaemon:
+    return AskingDaemon(*(asks or (QUESTION_ASK,)), thread=WAITING_FOR_WORDS, **how)
+
+
+async def test_its_own_questions_read_as_one_form() -> None:
+    async with _wondering() as daemon:
+        codex = codex_answers(daemon)
+        form = await codex.pending_form(SESSION)
+        assert form == await codex.pending_form(SESSION) and daemon.replies == []
+        assert form.fields == (
+            FormField(
+                "colour",
+                "string",
+                "Colour",
+                "Which colour?",
+                (
+                    FormOption("Red (Recommended)", "Red (Recommended)", "Warm"),
+                    FormOption("Blue", "Blue", "Cold"),
+                ),
+                custom=True,
+            ),
+            FormField(
+                "size",
+                "string",
+                "Size",
+                "Which size?",
+                (FormOption("Small", "Small"), FormOption("Large", "Large")),
+            ),
+        )
+        assert form.generation and form.payload_digest
+        assert await codex.pending_permission(SESSION) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "sent"),
+    (
+        ({"colour": "Blue", "size": "Large"}, {"colour": ["Blue"], "size": ["Large"]}),
+        (
+            {"colour": "green, please", "size": "Small"},
+            {"colour": ["None of the above", "user_note: green, please"], "size": ["Small"]},
+        ),
+        (None, {}),
+    ),
+    ids=("chosen", "typed", "dismissed"),
+)
+async def test_an_answer_goes_once_and_as_the_pane_gives_it(answer, sent) -> None:
+    async with _wondering() as daemon:
+        codex = codex_answers(daemon)
+        form = await codex.pending_form(SESSION)
+        said = await codex.answer_form(SESSION, form.form_id, answer, expected=form)
+        assert said is AskDelivery.TAKEN
+        given = {key: {"answers": words} for key, words in sent.items()}
+        assert daemon.replies == [{"id": 7, "result": {"answers": given}}]
+
+
+ANSWER = {"colour": "Blue", "size": "Large"}
+
+
+@pytest.mark.parametrize("first", (False, True), ids=("after the resume", "before its reply"))
+async def test_a_question_the_pane_closed_is_never_reported_answered(first) -> None:
+    async with _wondering(first=first) as daemon:
+        codex = codex_answers(daemon)
+        form = await codex.pending_form(SESSION)
+        over = {"threadId": THREAD, "requestId": QUESTION_ASK["id"]}
+        daemon.closed = ({"method": "serverRequest/resolved", "params": over},)
+        said = await codex.answer_form(SESSION, form.form_id, ANSWER, expected=form)
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+        daemon.closed, daemon.waits_until = (), daemon.reads + 1
+        said = await codex.answer_form(SESSION, form.form_id, ANSWER, expected=form)
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+async def test_an_answer_to_a_form_nobody_confirmed_is_not_called_taken() -> None:
+    async with _wondering(resolves=False) as daemon:
+        codex = codex_answers(daemon)
+        form = await codex.pending_form(SESSION)
+        said = await codex.answer_form(SESSION, form.form_id, ANSWER, expected=form)
+        assert said is AskDelivery.UNCONFIRMED and len(daemon.replies) == 1
+
+
+async def test_another_question_than_the_one_shown_gets_no_reply() -> None:
+    async with _wondering() as daemon:
+        codex = codex_answers(daemon)
+        form = await codex.pending_form(SESSION)
+        daemon.asks = [questions(question="Delete which colour?"), QUESTION_ASK]
+        said = await codex.answer_form(SESSION, form.form_id, ANSWER, expected=form)
+        assert said is AskDelivery.NOT_SENT and daemon.replies == []
+
+
+UNDRAWABLE = {
+    "a secret": questions(isSecret=True),
+    "no options": questions(options=[]),
+    "an option without words": questions(options=[{"label": "", "description": "x"}]),
+    "two options alike": questions(options=[QUESTIONS[0]["options"][0]] * 2),
+    "an option with a new field": questions(
+        options=[QUESTIONS[0]["options"][0] | {"preview": "x"}]
+    ),
+    "a new field": questions(multiple=True),
+    "hidden letters": questions(question="Keep\u202eit?"),
+    "too long to show": questions(question="why " * 300),
+    "the same id twice": questions(id="size"),
+    "nothing asked": asking(QUESTION_ASK, questions=[]),
+    "a request with a new field": asking(QUESTION_ASK, somethingNew=True),
+}
+
+
+@pytest.mark.parametrize("asked", UNDRAWABLE.values(), ids=UNDRAWABLE)
+async def test_a_question_that_cannot_be_drawn_is_left_to_the_pane(asked) -> None:
+    async with _wondering(asked) as daemon:
+        assert await codex_answers(daemon).pending_form(SESSION) is None
+        assert daemon.replies == []
+
+
+async def test_a_question_is_read_on_the_proven_thread_alone() -> None:
+    async with _wondering() as daemon:
+        assert await codex_answers(daemon, thread=None).pending_form(SESSION) is None
+        assert daemon.connections == 0
+    with pytest.raises(AskUnreadable):
+        await codex_answers(daemon).pending_form(SESSION)

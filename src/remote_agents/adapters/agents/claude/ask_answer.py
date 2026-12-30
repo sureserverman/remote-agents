@@ -21,6 +21,7 @@ from remote_agents.ports.ask_answer import (
     AskDelivery,
     AskPane,
     AskUnreadable,
+    NoForms,
 )
 from remote_agents.ports.ask_spool import (
     ASKS_DIRECTORY,
@@ -48,7 +49,7 @@ def ask_answers(context: AskAnswerContext) -> ClaudeAskAnswers:
 
 
 @dataclass(frozen=True, slots=True)
-class ClaudeAskAnswers:
+class ClaudeAskAnswers(NoForms):
     """`AskAnswers` for Claude: the waiting hook's ask, while the pane still shows a question."""
 
     activity_directory: Path
