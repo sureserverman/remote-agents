@@ -163,6 +163,7 @@ qualification remains an independent final gate.
      A hold with a reset ends early only when the limit-lift pass decided the session's stop.
      One with no reset ends when newer activity replaces the stop, and after 5 hours at most:
      nothing says when such a limit lifts, so the rollover goes on and the agent's answer tells.
+     A step holds once for such a stop, and again only after its message was typed again.
      A session stopped while it writes its handoff or note is not typed the request again: the
      limit resume's "carry on" restarts it. With "resume after a limit" off, or for an agent
      whose limit stops are not read, the owner does, or the request ends unanswered.

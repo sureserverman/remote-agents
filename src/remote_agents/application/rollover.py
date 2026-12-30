@@ -1851,8 +1851,8 @@ class RolloverPass:
         the message was typed again: that is a new hold. Never acted on.
 
         A stop that names no reset holds until it is no longer the session's undecided news, and
-        for `UNDATED_PATIENCE` at most. Nothing decides such a stop at a lift, so one from before
-        the last hold's end is that hold's own limit and holds nothing more, and a reset already
+        for `UNDATED_PATIENCE` at most. Nothing decides such a stop at a lift, so after a hold of
+        this state one holds again only when it came after a second typing, and a reset already
         named is kept."""
         if self._limit_reset is None:
             return False
@@ -1872,7 +1872,9 @@ class RolloverPass:
         if isinstance(until, UndatedStop):
             if ahead:
                 return True
-            if hold is not None and until.stopped_at <= hold.over_at:
+            if hold is not None and (
+                hold.outcome_at is None or until.stopped_at <= hold.outcome_at
+            ):
                 return False
         elif until is None or until <= self._now():
             if not ahead:

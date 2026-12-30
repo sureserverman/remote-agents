@@ -760,6 +760,33 @@ async def test_a_predecessor_s_undated_stop_that_nobody_decides_ends_its_request
     assert row.failure_code == code
 
 
+async def test_a_second_undated_stop_does_not_hold_a_request_again(rig: Rig) -> None:
+    """Told to carry on after the hold ran out, the session met a limit again. A second hold was
+    taken for the first, already noted, and had no end: the request never failed and its slot was
+    never freed."""
+    patience, code = _answer_wait(rig)
+    await _asked_and_stopped(rig, UndatedStop(rig.clock))
+    over = rig.clock + UNDATED_PATIENCE
+    rig.limits[rig.predecessor] = UndatedStop(over + MINUTE)
+
+    assert (await rig.run_at(over + 2 * MINUTE)).state is S.REQUESTED
+    row = await rig.run_at(over + patience + MINUTE)
+    assert row.failure_code == code
+
+
+async def test_a_second_undated_stop_does_not_keep_the_owed_typing_back(rig: Rig) -> None:
+    """The same second stop, met while a busy successor kept the message from being typed."""
+    await _stopped_with_no_reset(rig)
+    over = rig.clock + UNDATED_PATIENCE
+    rig.looks[rig.successor] = "busy"
+    await rig.run_at(over + LIFT_GRACE)
+    rig.limits[rig.successor] = UndatedStop(rig.clock + MINUTE)
+    rig.looks.clear()
+
+    await rig.run_at(rig.clock + 2 * MINUTE)
+    assert len(rig.typed()) == 2
+
+
 @pytest.mark.parametrize("rig", [NOTE], indirect=True, ids=["note"])
 async def test_a_press_found_days_after_an_undated_stop_is_not_typed(rig: Rig) -> None:
     """The service was down and the stop is gone: the hold did not last until this look."""
