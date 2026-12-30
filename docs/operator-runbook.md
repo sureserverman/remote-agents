@@ -3651,12 +3651,12 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.111.0 leaves Codex's file edits, wider permissions and questions to its pane
-again.** Nothing has to be undone first, and nothing has to be run after an upgrade to it.
-
 **Rolling back below 0.112.0 leaves Codex's turns and questions to its hooks and its pane's title, and
 Pi's context to its footer.** Nothing has to be undone first. For Pi, run `remote-agents
 install-agent-hooks --provider pi` with the older version afterwards.
+
+**Rolling back below 0.111.0 leaves Codex's file edits, wider permissions and questions to its pane
+again.** Nothing has to be undone first, and nothing has to be run after an upgrade to it.
 
 **Rolling back below 0.110.0 takes Compact away, and a message to a working agent waits for the end of
 its turn again.** Nothing has to be undone first. For Pi, run `remote-agents install-agent-hooks
