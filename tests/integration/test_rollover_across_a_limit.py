@@ -25,7 +25,10 @@ from remote_agents.application.limit_lifts import LIFT_GRACE
 from remote_agents.application.permission_apply import Readiness
 from remote_agents.application.rollover import (
     ADOPTION_PATIENCE,
+    NOT_IDLE_PATIENCE,
     NOTE_FIRST_MESSAGE,
+    NOTE_PATIENCE,
+    REQUEST_PATIENCE,
     RolloverPass,
 )
 from remote_agents.application.rollover_book import RolloverBook
@@ -41,7 +44,7 @@ from remote_agents.domain.models import (
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
 from remote_agents.ports.limit_stop_outcomes import UndatedStop
-from remote_agents.ports.rollover_store import NOTE_FIRST_TYPED, Rollover
+from remote_agents.ports.rollover_store import LIMIT_HOLD, NOTE_FIRST_TYPED, Rollover
 from remote_agents.ports.terminal import (
     PaneLook,
     PromptDelivery,
@@ -640,3 +643,112 @@ async def test_a_reset_learned_later_ends_the_hold_though_the_stop_stays_undecid
     assert len(rig.typed()) == 2
     row = await rig.run_at(reset + LIFT_GRACE + ADOPTION_PATIENCE)
     assert row.failure_code == "adoption-timeout", "the old stop is no new limit"
+
+
+# --- the predecessor's own limit, while it is asked to hand over -----------------------------
+
+
+def _answer_wait(rig: Rig) -> tuple[timedelta, str]:
+    """How long the predecessor has to hand over, and the code its silence ends in."""
+    if rig.kind is WORKFLOW:
+        return REQUEST_PATIENCE, "request-unanswered"
+    return NOTE_PATIENCE, "note-unwritten"
+
+
+async def _asked_and_stopped(rig: Rig, until: object) -> None:
+    """Asked for its handoff or note, the predecessor meets its limit while it writes."""
+    await rig.asked()
+    await rig.run()
+    rig.limits[rig.predecessor] = until
+    await rig.run_at(rig.clock + MINUTE)
+
+
+async def test_a_predecessor_stopped_while_it_writes_keeps_its_request_until_after_the_lift(
+    rig: Rig,
+) -> None:
+    patience, code = _answer_wait(rig)
+    reset = rig.clock + 3 * patience
+    await _asked_and_stopped(rig, reset)
+    asked = list(rig.sends)
+
+    row = await rig.run_at(rig.clock + 2 * patience)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    assert "rollover waits for the limit reset at" in await rig.row_note()
+
+    row = await rig.run_at(reset + patience - MINUTE)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    assert "limit" not in await rig.row_note()
+    assert rig.sends == asked, "nothing is typed again: the limit resume restarts it"
+
+    row = await rig.run_at(reset + patience + MINUTE)
+    assert row.failure_code == code
+
+
+async def test_a_handover_written_after_the_lift_goes_on_to_a_successor(rig: Rig) -> None:
+    patience, _ = _answer_wait(rig)
+    reset = rig.clock + 3 * patience
+    await _asked_and_stopped(rig, reset)
+    await rig.run_at(reset + MINUTE)
+    rig.answers_request()
+
+    await rig.run(passes=4)
+    assert rig.row().state is S.ADOPTING, rig.row()
+    assert len(rig.typed()) == 1
+
+
+async def test_a_predecessor_s_undated_stop_holds_its_request_until_it_is_decided(
+    rig: Rig,
+) -> None:
+    patience, code = _answer_wait(rig)
+    await _asked_and_stopped(rig, UndatedStop(rig.clock))
+    decided = rig.clock + 5 * patience
+    assert (await rig.run_at(decided - MINUTE)).state is S.REQUESTED
+    assert "rollover waits for the usage limit" in await rig.row_note()
+
+    rig.limits.clear()
+    assert (await rig.run_at(decided)).state is S.REQUESTED
+    assert (await rig.run_at(decided + patience - MINUTE)).state is S.REQUESTED
+    assert (await rig.run_at(decided + patience + MINUTE)).failure_code == code
+
+
+async def test_an_early_lift_starts_the_predecessor_s_wait_then(rig: Rig) -> None:
+    patience, code = _answer_wait(rig)
+    await _asked_and_stopped(rig, rig.clock + 5 * patience)
+    rig.clock += 2 * patience
+    rig.lifts_early(rig.predecessor)
+    lifted = rig.clock
+
+    assert (await rig.run()).state is S.REQUESTED
+    assert "limit" not in await rig.row_note()
+    assert (await rig.run_at(lifted + patience + MINUTE)).failure_code == code
+
+
+@pytest.mark.parametrize("rig", [NOTE], indirect=True, ids=["note"])
+async def test_a_press_on_a_stopped_session_is_typed_once_it_is_idle_after_the_lift(
+    rig: Rig,
+) -> None:
+    """The limit's own dialog kept the pane from taking the note request: the press goes stale
+    ten minutes after the lift, not ten minutes after itself."""
+    reset = rig.clock + timedelta(hours=3)
+    rig.limits[rig.predecessor] = reset
+    rig.looks[rig.predecessor] = "dialog"
+    await rig.asked()
+    await rig.run()
+    row = await rig.run_at(rig.clock + 2 * NOT_IDLE_PATIENCE)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    assert rig.sends == []
+
+    rig.looks.clear()
+    await rig.run_at(reset + MINUTE)
+    ((asked, _text),) = rig.sends
+    assert asked == rig.predecessor
+
+
+@pytest.mark.parametrize("rig", [WORKFLOW], indirect=True, ids=["workflow"])
+async def test_a_limit_is_not_read_as_a_wait_for_the_checkout_s_request(rig: Rig) -> None:
+    """The request could not be written yet, and the only wait noted is the limit's."""
+    asked = await rig.asked()
+    await rig.store.note(asked.id, LIMIT_HOLD + rig.clock.isoformat(), at=rig.clock)
+    rig.clock += MINUTE
+
+    assert "another" not in await rig.row_note()

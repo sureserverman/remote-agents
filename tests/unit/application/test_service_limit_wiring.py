@@ -21,7 +21,7 @@ from remote_agents.adapters.sqlite.database import (
 from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
-from remote_agents.application.limit_resume import RESUMED
+from remote_agents.application.limit_resume import RESUMED, NotResumed, not_resumed
 from remote_agents.composition import service, tui
 from remote_agents.config import AppConfig
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
@@ -159,7 +159,8 @@ async def test_an_unreadable_store_is_no_answer(composed: Composed) -> None:
 
 
 async def test_the_rollover_pass_reads_the_lift_pass_s_own_verdict(composed: Composed) -> None:
-    """A hold ends ahead of its reset on the outcome the lift pass wrote, and on no other."""
+    """A hold ends ahead of its reset on what the lift pass decided: `lifted` for a successor,
+    whose message is the rollover's, and a nudge or its refusal for a predecessor."""
     lifted_at = composed.rollover_pass._limit_lifted_at  # noqa: SLF001
     assert lifted_at is not None
     stops, session = SQLiteLimitStopStore(composed.connection), str(SUCCESSOR)
@@ -169,9 +170,10 @@ async def test_the_rollover_pass_reads_the_lift_pass_s_own_verdict(composed: Com
         return LimitStop(session, at, LimitHit("5h", RESET), at.isoformat())
 
     assert await lifted_at(session) is None
-    await stops.record(stop(0), RESUMED, decided_at=RESET)
-    assert await lifted_at(session) is None
-    await stops.record(stop(1), LIFTED, decided_at=NOW + timedelta(hours=1))
-    await stops.record(stop(2), LIFTED, decided_at=NOW + timedelta(hours=2))
-    assert await lifted_at(session) == NOW + timedelta(hours=2)
+    await stops.claim(stop(0), decided_at=NOW)
+    assert await lifted_at(session) is None, "an intent is no decision"
+    for hours, outcome in enumerate((RESUMED, LIFTED, not_resumed(NotResumed.DIALOG)), start=1):
+        decided = NOW + timedelta(hours=hours)
+        await stops.record(stop(hours), outcome, decided_at=decided)
+        assert await lifted_at(session) == decided
     assert await lifted_at(str(SessionId.new())) is None

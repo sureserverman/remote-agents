@@ -52,6 +52,7 @@ from remote_agents.ports.agent_usage import (
 from remote_agents.ports.git_checkout import GitSummary
 from remote_agents.ports.limit_account import AccountLimits, Count, KeyFileFault, Money, RowLayout
 from remote_agents.ports.rollover_store import (
+    LIMIT_HOLD_UNDATED,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
@@ -457,9 +458,17 @@ async def rollover_marks(
             holds[key] = _NOTE_READING_NOTE
         elif state is RolloverState.REQUESTED and latest is not None:
             details = [event.detail or "" for event in history(latest.id)]
-            if any(d.startswith("waiting:") for d in details) and REQUEST_WRITTEN not in details:
+            waits = [d for d in details if d.startswith("waiting:")]
+            if (
+                any(not d.startswith(LIMIT_HOLD_UNDATED) for d in waits)
+                and REQUEST_WRITTEN not in details
+            ):
                 waiting.add(str(record.session_id))
-        if state in {RolloverState.HANDOFF_READY, RolloverState.ADOPTING} and latest is not None:
+        if latest is not None and state in {
+            RolloverState.REQUESTED,
+            RolloverState.HANDOFF_READY,
+            RolloverState.ADOPTING,
+        }:
             hold = limit_hold(history(latest.id))
             if hold is not None and hold.open_at(now or datetime.now(UTC)):
                 # Held on a spent usage limit (R7): said with the instant it lifts, if known.

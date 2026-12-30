@@ -1069,7 +1069,11 @@ class RolloverPass:
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
-        if self._now() - rollover.requested_at > REQUEST_PATIENCE:
+        if (
+            not await self._limit_held(rollover, rollover.predecessor_session_id)
+            and self._now() - await self._waited_from(rollover, rollover.requested_at)
+            > REQUEST_PATIENCE
+        ):
             # Given up, which frees the checkout's slot; `_finish` withdraws the request.
             await self._fail(
                 rollover, seen, REQUEST_UNANSWERED, f"no ready within {_span(REQUEST_PATIENCE)}"
@@ -1155,7 +1159,10 @@ class RolloverPass:
             return
         reading = self._notes.read(recorded or root, rollover.id)
         idle = await self._looks_idle(rollover)
-        if self._now() - asked_at < NOTE_PATIENCE:
+        if (
+            await self._limit_held(rollover, rollover.predecessor_session_id)
+            or self._now() - await self._waited_from(rollover, asked_at) < NOTE_PATIENCE
+        ):
             if reading is NoteReading.WRITTEN and idle:
                 await self._store.advance(
                     rollover.id,
@@ -1217,7 +1224,11 @@ class RolloverPass:
     ) -> None:
         assert self._notes is not None  # checked by the caller
         idle = await self._looks_idle(rollover)
-        if self._now() - rollover.requested_at >= NOT_IDLE_PATIENCE:
+        if (
+            not await self._limit_held(rollover, rollover.predecessor_session_id)
+            and self._now() - await self._waited_from(rollover, rollover.requested_at)
+            >= NOT_IDLE_PATIENCE
+        ):
             # The press is the consent for a request typed soon after it. One older than its
             # patience -- the service down or wedged meanwhile -- is never typed, even onto an
             # idle pane: the owner may have moved on, as a stale `ready` is never acted on.
@@ -1827,7 +1838,7 @@ class RolloverPass:
         return names if isinstance(names, str) and names.strip() else None
 
     async def _limit_held(self, rollover: Rollover, session_id: SessionId | None) -> bool:
-        """Hold while the profile's usage limit is spent -- or, given the successor, while it
+        """Hold while the profile's usage limit is spent -- or, given a session, while its own
         is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
         rollover timed out behind it). Noted once per reset instant and state, and again after
         the message was typed again: that is a new hold. Never acted on.
@@ -1898,14 +1909,13 @@ class RolloverPass:
             return False
         return lifted_at is not None and lifted_at >= hold.noted_at
 
-    async def _waited_from(self, rollover: Rollover) -> datetime:
-        """Where this state's patience starts: its last move, or the end of the latest limit hold
-        and what was typed after it, whichever is later -- time spent behind a spent limit is not
-        a wait."""
+    async def _waited_from(self, rollover: Rollover, asked_at: datetime | None = None) -> datetime:
+        """Where this state's patience starts: `asked_at`, else its last move, or the end of the
+        latest limit hold and what was typed after it, whichever is later -- time spent behind a
+        spent limit is not a wait."""
         hold = limit_hold(await self._store.events(rollover.id))
-        if hold is None:
-            return rollover.updated_at
-        return max(rollover.updated_at, hold.over_at or self._now())
+        since = asked_at or rollover.updated_at
+        return since if hold is None else max(since, hold.over_at or self._now())
 
     async def _owes_typing(self, rollover: Rollover) -> bool:
         """Whether a hold of this state has had no second typing yet, tried or done."""

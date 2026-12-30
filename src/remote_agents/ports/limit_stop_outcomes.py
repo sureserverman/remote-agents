@@ -86,7 +86,9 @@ class LimitStopOutcomes(Protocol):
         ...
 
     async def last_lifted_at(self, session_id: str) -> datetime | None:
-        """When a stop of this session was last recorded `LIFTED`, or `None` if none was."""
+        """When a stop of this session was last decided, or `None` if none was. Whatever became of
+        it -- retired, nudged or not nudged -- it is decided only once it lifted; an intent
+        (`NUDGING`) is no decision."""
         ...
 
     async def prune(self, before: datetime) -> int:
