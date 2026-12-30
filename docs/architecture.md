@@ -311,6 +311,9 @@ action on managed panes, and is built so the bot never decides anything about a 
   `adapters/agents/pi/message_route.py` leaves a file in the session's inbox
   (`ports/message_inbox.py`), which this project's extension inside Pi takes and gives to Pi
   (DEC-217), while the extension there is this release's.
+- Compact is no message. `SessionService.compact` asks the agent's own `SessionCompact`
+  (`ports/session_compact.py`, declared as `ProviderDescriptor.compact` by OpenCode and Codex) once,
+  under the session's lock (DEC-219). It aims with the same looks as those two routes.
 - `TerminalPort.send_prompt` is the paste, and `adapters/tmux/composer.py` is its judge.
   Each vertical declares a `ComposerScreen` (idle composer, busy and dialog marks, optional
   command menu); a vertical that declares none is never offered the button. The gateway pastes,
