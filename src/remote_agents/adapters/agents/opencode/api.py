@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from remote_agents.ports.agent_server import AgentServerAddress
 
@@ -43,6 +43,9 @@ QUIET_SECONDS = 0.3
 #: a turn of its own.
 INTERRUPT_AGAIN_SECONDS = 1.0
 
+#: How many sessions one search by title may answer.
+SEARCH_LIMIT = 100
+
 
 @dataclass
 class OpenCodeApi:
@@ -53,11 +56,18 @@ class OpenCodeApi:
     call: Call | None = None
 
     async def _request(
-        self, method: str, path: str, body: Mapping[str, object] | None = None
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None = None,
+        *,
+        max_bytes: int = 1024 * 1024,
     ) -> tuple[int, object]:
         if self.call is not None:
             return await self.call(method, path, body)
-        return await asyncio.to_thread(request_sync, self.address, method, path, body, self.timeout)
+        return await asyncio.to_thread(
+            request_sync, self.address, method, path, body, self.timeout, max_bytes=max_bytes
+        )
 
     async def active(self, conversation: str) -> tuple[int, str | None, bool]:
         """This conversation's entry in the active-work map: (status, kind, well formed).
@@ -150,6 +160,34 @@ class OpenCodeApi:
         """The status of `GET /api/session/{id}`: 200 when this server holds that session."""
         status, _ = await self._request("GET", f"/api/session/{conversation}")
         return status
+
+    async def session(self, conversation: str) -> tuple[int, Mapping[str, Any]]:
+        """What the server holds of a session, as (status, row); an empty row when unreadable."""
+        status, document = await self._request("GET", f"/api/session/{conversation}")
+        data = document.get("data") if isinstance(document, Mapping) else None
+        return status, data if isinstance(data, Mapping) else {}
+
+    async def named(self, kind: str, folder: str) -> list[Mapping[str, Any]]:
+        """The `model` or `provider` rows of a folder, whose names the pane draws. Without the
+        folder the answer lacks what the project's own configuration adds (2.6.7)."""
+        path = f"/api/{kind}?{quote('location[directory]')}={quote(folder, safe='')}"
+        status, document = await self._request("GET", path, max_bytes=_MAX_MODEL_BYTES)
+        data = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(data, list):
+            return []
+        return [row for row in data if isinstance(row, Mapping)]
+
+    async def titled(self, text: str) -> list[tuple[str, str | None]] | None:
+        """The sessions whose title holds `text`, as (id, title), at most `SEARCH_LIMIT` of them.
+        None when the answer could not be read whole."""
+        path = f"/api/session?limit={SEARCH_LIMIT}&search={quote(text, safe='')}"
+        status, document = await self._request("GET", path)
+        data = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(data, list):
+            return None
+        if not all(isinstance(row, Mapping) and isinstance(row.get("id"), str) for row in data):
+            return None
+        return [(row["id"], row.get("title")) for row in data]
 
     async def permission_rules(self, conversation: str) -> tuple[int, list[object] | None]:
         """This session's own permission rules, as (status, rules); None when it has none.
@@ -300,6 +338,25 @@ class OpenCodeApi:
             {"id": _message_id(token), "text": text, "delivery": delivery},
         )
         return status == 200 and isinstance(document, Mapping) and "data" in document
+
+    async def prompt(self, conversation: str, text: str, *, token: str) -> bool:
+        """Post one message, and say whether the answer proves this server took it (measured on
+        2.6.7: 200 with the item under this id, in this session).
+
+        A used id is answered with the message it was first given to, and the new text never runs.
+        """
+        identity = _message_id(token)
+        status, document = await self._request(
+            "POST",
+            f"/api/session/{conversation}/prompt",
+            {"id": identity, "text": text, "delivery": "queue"},
+        )
+        item = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(item, Mapping):
+            return False
+        payload = item.get("payload")
+        held = payload.get("text", text) if isinstance(payload, Mapping) else text
+        return (item.get("id"), item.get("sessionID"), held) == (identity, conversation, text)
 
     async def inbox(self, conversation: str) -> list[dict[str, Any]] | None:
         """The session's inbox, or None when the server could not answer.

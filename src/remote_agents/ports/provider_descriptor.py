@@ -51,6 +51,7 @@ from remote_agents.ports.limit_account import KeySource, RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.live_permissions import LivePermissionsFactory
 from remote_agents.ports.loaded_threads import LoadedThreads
+from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
@@ -1067,6 +1068,10 @@ class ProviderDescriptor:
     words from `domain.profiles`, and an after-launch agent says so here for its own settings
     pass. A provider that offers none declares None, never an empty default.
     """
+
+    message_route: Callable[[MessageRouteContext], MessageRoute] | None = None
+    """Builds this agent's own way in for a message, or None for an agent whose messages are typed
+    into its pane. Asked by the one chooser, `application.message_delivery`, and by no sender."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

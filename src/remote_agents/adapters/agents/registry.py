@@ -166,6 +166,7 @@ from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
 from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
     HookIdentity,
@@ -686,6 +687,20 @@ def ask_answers(
         descriptor.profile_id: descriptor.ask_answers(context)
         for descriptor in built
         if descriptor.ask_answers is not None
+    }
+
+
+def message_routes(
+    context: MessageRouteContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, MessageRoute]:
+    """Each declaring profile's own way in for a message. A profile whose messages are typed into
+    its pane is not here."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.message_route(context)
+        for descriptor in built
+        if descriptor.message_route is not None
     }
 
 

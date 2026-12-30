@@ -232,6 +232,8 @@ async def test_each_outcome_is_said_in_its_own_words(result, words) -> None:
     anchor = await _send(chat, _boundary(_Relay(result)), "hello")
 
     assert words in chat.messages[anchor].text, chat.messages[anchor].text
+    # An agent with a route of its own is not typed to.
+    assert "typed" not in chat.messages[anchor].text
 
 
 @pytest.mark.asyncio
@@ -362,6 +364,24 @@ async def test_an_unconfirmed_reply_never_opens_with_sent() -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_unconfirmed_message_no_one_typed_is_not_said_to_be_in_the_input() -> None:
+    """Handed over by the agent's own route: the owner would find an empty input and send it
+    again, and the agent may hold the first one."""
+    result = RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    boundary = _boundary(_Relay(result))
+    boundary.attach_bot(chat.bot)
+
+    anchor = await _send(chat, boundary, "hello")
+    reply = chat.messages[anchor].text
+    await boundary.announce_relayed(str(_SESSION), result)
+
+    for text in (reply, chat.bot_messages[-1].text):
+        assert "not confirmed" in text and "check the session" in text.lower()
+        assert "input" not in text and "yped" not in text
+
+
+@pytest.mark.asyncio
 async def test_cancelling_a_message_already_being_typed_says_it_may_still_arrive() -> None:
     relay = _Relay()
     relay.waiting = QueuedPrompt(
@@ -402,7 +422,7 @@ async def test_a_delivery_that_overtook_a_cancel_says_so() -> None:
 
     await boundary.announce_relayed(str(_SESSION), RelayResult(RelayOutcome.SENT, overtaken=True))
 
-    assert "already being typed in when you cancelled" in chat.bot_messages[-1].text
+    assert "already being sent when you cancelled" in chat.bot_messages[-1].text
 
 
 @pytest.mark.parametrize("reason", list(PromptReason))
@@ -444,7 +464,7 @@ async def test_a_relay_notice_held_by_the_flood_hold_is_sent_once_the_hold_clear
     await boundary.flush_relay_notices()
 
     assert len(chat.bot_messages) == before + 1
-    assert "already being typed in" in chat.bot_messages[-1].text
+    assert "already being sent" in chat.bot_messages[-1].text
     await boundary.flush_relay_notices()
     assert len(chat.bot_messages) == before + 1, "a held notice was sent twice"
 

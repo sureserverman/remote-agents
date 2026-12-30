@@ -283,7 +283,7 @@ Two consequences a reader should carry: the module is **clock-free but not side-
 caller's container), and encapsulation cannot enforce the split, so the guard is a test that
 sweeps for the *write into the container* rather than for the type of what is written.
 
-## DEC-099 — the one path that types an owner's text into a pane
+## DEC-099 and DEC-215 — the one path a message takes to an agent
 
 The Telegram adapter drives lifecycle actions, one message relay and the owner's answer to a
 permission request (`application/ask_answers.py`); it takes no keystrokes, paths,
@@ -296,7 +296,16 @@ action on managed panes, and is built so the bot never decides anything about a 
 - `application/prompt_relay.py` decides send, queue or refuse. It names no provider: which
   agents can queue is read off the descriptors that install a "finished" hook
   (`registry.profiles_with_finished_events`).
-- `TerminalPort.send_prompt` is the only way in, and `adapters/tmux/composer.py` is its judge.
+- `application/message_delivery.py` (`MessageDelivery`) is the only way to an agent, for the relay
+  and for every message the service sends itself. It asks the agent's own route
+  (`ports/message_route.py`, declared as `ProviderDescriptor.message_route`) whether it is ready,
+  and pastes otherwise. A `/` message is always pasted. A routed send whose answer proves nothing
+  is unconfirmed and never pasted after it. `tests/architecture/test_one_message_door.py` keeps
+  every other module off the paste.
+- OpenCode declares the one route there is: `adapters/agents/opencode/message_route.py` posts to
+  the server the session runs on, while the pane shows that conversation under the agent and model
+  the server holds.
+- `TerminalPort.send_prompt` is the paste, and `adapters/tmux/composer.py` is its judge.
   Each vertical declares a `ComposerScreen` (idle composer, busy and dialog marks, optional
   command menu); a vertical that declares none is never offered the button. The gateway pastes,
   captures again, and presses `Enter` only on a draft with no dialog. Every key sender to a pane
@@ -323,7 +332,8 @@ A schedule is a project, an agent profile, a message and a *when*, and the servi
   the rule `TmuxTerminal.send_prompt` asks before it pastes (DEC-043).
 - `application/schedules.py` (`SchedulePass`) fires what is due: missed, limit-stopped and
   still-working runs are passed over, the rest launched through `SessionService.launch` under
-  the key `sched:<id>:<time>` (DEC-005), recorded, then typed into through `send_prompt`.
+  the key `sched:<id>:<time>` (DEC-005), recorded, then sent its message through
+  `MessageDelivery`.
   `application/prompt_delivery.py` reads the send's answer; `limit_resume` reads it too.
 - `composition/service.py` runs the pass every 30 s in the bot's service only;
   `adapters/telegram/schedule_notifications.py` says what each run came to, one message each.
@@ -351,7 +361,7 @@ OpenCode's plain sentence and Grok Build's `/planning:...` command.
   request, cancel and read rollovers through.
 - `application/rollover.py` (`RolloverPass`) walks each rollover one step a pass, persisting
   each state before the action it licenses: it launches through `SessionService.launch` under
-  `rollover:<handoff_id>`, types the successor's adopt template through `send_prompt`, and stops through
+  `rollover:<handoff_id>`, sends the successor's adopt template through `MessageDelivery`, and stops through
   `SessionService.graceful_stop` -- only behind `may_stop_predecessor`, never by force.
   `TmuxTerminal.pane_idle` is the idle look it launches and stops against.
 - `composition/service.py` builds the pass (`build_rollover_pass`) and runs it every 30 s in
@@ -418,8 +428,8 @@ session once, in its own conversation, and nudges the ones that were mid-turn.
   and it is RUNNING or is FAILED with a conversation mark (`may_be_interrupted`, DEC-135).
 - `application/interrupted_resume.py`: `plan_resumes` is the pure decision over a
   `RestartSnapshot` taken before the first reconcile. `InterruptedResumePass` resumes through
-  `SessionService.resume` under `restart:<session>`, then types `limit_resume.NUDGE` through
-  `send_prompt` into the sessions that had a turn marker.
+  `SessionService.resume` under `restart:<session>`, then sends `limit_resume.NUDGE` through
+  `MessageDelivery` to the sessions that had a turn marker.
 - `adapters/sqlite/interrupted_resumes.py` stores every decision before the first launch
   (migration 20, `ports/interrupted_resumes.py`), so a restart never acts twice (DEC-114).
 - `composition/service.py` (`build_restart_resume`, `_resume_after_restart`) takes the snapshot,

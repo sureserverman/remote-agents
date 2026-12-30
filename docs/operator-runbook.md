@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.106.2"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.107.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.106.2 bash
+  | REMOTE_AGENTS_VERSION=v0.107.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -673,6 +673,20 @@ A running session's screen offers **✉️ Send message** when its agent declare
 project can read (DEC-099). Tap it, send the message, and the bot answers on the same
 screen. Send Cancel or Back instead to leave the step without sending.
 
+The `messages` line on a running session's page says which way a message would go when the page was
+drawn (DEC-215); draw the page again after a change in the pane. An
+OpenCode 2 session takes it *through its server*: a draft in its input does not refuse the message
+and stays where it is. Every other session has it *typed into its pane*, by the rules below. So has
+an OpenCode session in each of these cases:
+
+- its server does not answer;
+- its conversation has no title yet, or one that another conversation shares;
+- its pane shows another conversation, or an agent, model or variant picked there but not used yet;
+- its pane approves by itself (`Build auto`), or is too narrow to draw the whole line under the input;
+- two of its models are drawn with the same name.
+
+What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md).
+
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
   `Enter` is pressed only once the text shows in the composer and no dialog is on screen. The
@@ -711,10 +725,12 @@ screen. Send Cancel or Back instead to leave the step without sending.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
-  retried, because a double submit is worse than an unconfirmed one.
+  retried, because a double submit is worse than an unconfirmed one. For a message that went
+  through a server the reply is *Handed to …, but not confirmed*: it may have arrived, so look at
+  the session before sending it again.
 - **Cancel.** A queued reply carries **Cancel queued message**, and so does the session screen,
   under the waiting message's first line (`queued` fact). A stop or an end clears it too. There
-  is no expiry. A Cancel that lands while the message is already being typed cannot stop it: the
+  is no expiry. A Cancel that lands while the message is already being sent cannot stop it: the
   reply says it may still arrive, and the delivery notice says it overtook the cancel. A claim
   older than two minutes is one a crashed retry left behind, not one being typed, so a Cancel
   then answers *Queued message cancelled.*
@@ -3265,7 +3281,7 @@ uv run --locked remote-agents tui
    **It also changes when a Claude limit stop lifts** (since 0.61.0, DEC-118). The usage API is
    asked live, so a reading taken more than a minute after the stop that shows the stop's own
    window below 95% lifts it ahead of its published reset: the limit line is retired, and with
-   `resume_after_limit` on, "carry on" is typed into the session. On the status-line source a
+   `resume_after_limit` on, "carry on" is sent to the session. On the status-line source a
    Claude stop still waits for its reset or a new period. Cursor's usage API lifts early by the
    same 95% rule.
    Cursor's usage is opt-in the same way and off by default: `cursor_limits_source` under

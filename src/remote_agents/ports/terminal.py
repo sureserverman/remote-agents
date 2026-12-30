@@ -236,6 +236,9 @@ class PromptReason(StrEnum):
     (`ComposerScreen.running_turn`, declared by an agent whose turn can outlive its pane).
     Codex 0.170.0 spins its title while it boots and draws its MCP start, but not this line
     (BL-137, `docs/acceptance-2026-11-surviving-codex-turn.md`)."""
+    TURN_RUNNING = "turn_running"
+    """A turn is running, by the word of the agent's own route (`ports.message_route`). Never a
+    boot, which `BUSY` can be."""
     COMPOSING = "composing"
     """The composer already holds text; a paste would be joined to it."""
     DIALOG = "dialog"
@@ -256,6 +259,9 @@ class PromptReason(StrEnum):
     """Another sender was typing into this pane and did not finish in time."""
     TMUX_ERROR = "tmux_error"
     """tmux failed partway through; whether anything landed is unknown."""
+    NOT_CONFIRMED = "not_confirmed"
+    """Handed to the agent by its own route (`ports.message_route`), and no answer proved that it
+    took the message. Only ever UNCONFIRMED."""
     MODE_CHANGING = "mode_changing"
     """The pane's permission mode is being changed, and the way there can pass a mode that asks
     nothing (`ports.mode_changes`). Ends with the change, not with a turn."""

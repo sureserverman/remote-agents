@@ -1488,6 +1488,8 @@ NOT_AUTOMATIC_WORK = {
     "thread_binding.py": "the binding line, which the apply itself waits on",
     "thread_rebinding.py": "the same line, asked again; the apply waits on its answer",
     "prompt_delivery.py": "reads what a send came to, and sends nothing",
+    "message_delivery.py": "carries what each of these hands it, once that one let it go",
+    "backend.py": "holds that chooser as a field, and sends nothing",
 }
 
 
@@ -1497,7 +1499,9 @@ def _modules_that_can_type() -> set[str]:
 
     import remote_agents.application as application
 
-    typing = re.compile(r"\b(PromptDelivery|send_prompt|send_binding_line)\b")
+    typing = re.compile(
+        r"\b(PromptDelivery|MessageDelivery|message_delivery|send_prompt|send_binding_line)\b"
+    )
     return {
         path.name
         for path in Path(application.__file__).parent.rglob("*.py")

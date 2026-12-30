@@ -164,6 +164,7 @@ def backend_for(
     git_summary: Callable[[SessionId], Awaitable[object | None]] | None = _UNSET,  # type: ignore[assignment]
     shared_server: Callable[[object], bool | None] | None = _UNSET,  # type: ignore[assignment]
     pane_reconnect: object | None = _UNSET,
+    message_delivery: object | None = _UNSET,
     host_pairing: object | None = _UNSET,
     host_remote_controls: object = _UNSET,
     limit_accounts: object = _UNSET,
@@ -210,6 +211,7 @@ def backend_for(
         "activity_feed": activity_feed,
         "usage": usage,
         "pane_reconnect": pane_reconnect,
+        "message_delivery": message_delivery,
         "host_pairing": host_pairing,
         "host_remote_controls": host_remote_controls,
         "limit_accounts": limit_accounts,

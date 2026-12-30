@@ -1997,6 +1997,30 @@ def server_line(shared: bool | None) -> str | None:
     return "shared service" if shared else "private server, not reachable from a paired phone"
 
 
+PASTED = "typed into its pane"
+"""How a message reaches an agent by no way of its own."""
+
+
+class _MessageWays(Protocol):
+    """All a page asks of the chooser: nothing here can send."""
+
+    async def route_words(self, session_id: SessionId) -> str | None: ...
+
+
+async def message_line(ways: _MessageWays | None, record: SessionRecord) -> str | None:
+    """How the next message would reach this session's agent, the same words on both surfaces.
+
+    The agent's route says its own (`MessageRoute.words`). None for a session that runs no agent,
+    and on a host that sends no messages. Total: a failed read costs only the line."""
+    if ways is None or record.state is not SessionState.RUNNING:
+        return None
+    try:
+        return await ways.route_words(record.session_id) or PASTED
+    except Exception:
+        _LOG.debug("the way a message goes could not be read", exc_info=True)
+        return None
+
+
 def git_line(summary: GitSummary, shared: bool) -> str:
     """The detail's git fact, the same on both surfaces (DEC-091), e.g.
     `ra/3f2a1b2c · 6 files +182 −74 · 2 ahead · dirty`; prefixed `checkout:` for a shared folder,

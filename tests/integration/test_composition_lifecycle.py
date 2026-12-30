@@ -2296,6 +2296,49 @@ def test_the_engine_builds_the_store_the_locks_and_the_relay_once(
     assert len(made) == 1, f"{name} was built {len(made)} times"
 
 
+async def test_every_sender_hands_its_message_to_the_backend_s_one_chooser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's relay and the four unattended passes. Red if one is wired the paste, or a
+    chooser of its own: with no routes in it, that one would paste for ever."""
+    from remote_agents.adapters.tmux.runtime import TmuxTerminal
+    from remote_agents.application.message_delivery import MessageDelivery
+    from remote_agents.composition import service
+    from remote_agents.domain.models import SessionId
+    from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
+
+    taken: list[tuple[MessageDelivery, str]] = []
+
+    async def record(self, session_id, text):
+        taken.append((self, text))
+        return PromptDelivery(PromptOutcome.SENT)
+
+    async def not_idle(self, session_id):
+        return False
+
+    config, connection, paths, ui, _secrets = _compose_inputs(tmp_path, monkeypatch)
+    monkeypatch.setattr(MessageDelivery, "send", record)
+    monkeypatch.setattr(TmuxTerminal, "pane_idle", not_idle)
+    try:
+        composition = service.compose_service(
+            config, connection, paths, ui_connection=ui, channels=()
+        )
+        senders = {
+            "relay": composition.prompt_relay._send,
+            "schedule": composition.schedule_pass._send,
+            "rollover": composition.rollover_pass._send,
+            "limit lift": composition.limit_lift_watcher._resume._send,
+            "restart": composition.restart_resume.resume._send,
+        }
+        for name, send in senders.items():
+            assert (await send(SessionId.new(), name)).outcome is PromptOutcome.SENT
+    finally:
+        connection.close()
+
+    assert [text for _chooser, text in taken] == list(senders)
+    assert all(chooser is composition.backend.message_delivery for chooser, _text in taken)
+
+
 def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     composed_home, tmp_path, monkeypatch
 ) -> None:
@@ -2351,11 +2394,11 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Sixteen: fifteen typed before this and `model_defaults`, which both surfaces draw their
-    # Model and effort rows from. `host_remote_controls` is a mapping now that several may
-    # declare one.
+    # Seventeen: fifteen typed before this, `model_defaults`, which both surfaces draw their
+    # Model and effort rows from, and `message_delivery`, which every sender calls.
+    # `host_remote_controls` is a mapping now that several may declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 16
+    assert named == 17
     assert checked == {"serve": named, "console": named}
 
 

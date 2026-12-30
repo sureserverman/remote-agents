@@ -24,6 +24,7 @@ from remote_agents.adapters.agents.registry import (
     codex_daemon_guard,
     hooks_missing,
     launch_permissions,
+    message_routes,
     profile_composers,
     profile_controls,
     profiles_bound_by_thread,
@@ -74,6 +75,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     SharedServiceUse,
 )
+from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.application.model_defaults import ModelDefaultSettings, model_default
 from remote_agents.application.pane_reconnect import PaneReconnect
 from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
@@ -121,6 +123,7 @@ from remote_agents.ports.ask_answer import AskAnswerContext
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.live_permissions import LivePermissionsContext
+from remote_agents.ports.message_route import MessageRouteContext
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.terminal import SessionFolderLookup
@@ -958,6 +961,20 @@ def compose_backend(
             ),
         ),
         pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
+        message_delivery=MessageDelivery(
+            runtime.terminal,
+            message_routes(
+                MessageRouteContext(
+                    paths.activity_directory,
+                    present_conversation,
+                    getattr(runtime, "servers", {}),
+                    lambda session_id: runtime.terminal.pane_title(session_id),
+                    lambda session_id: runtime.terminal.capture(session_id),
+                ),
+                descriptors,
+            ),
+            mode_changing=FileModeChanges(paths.mode_change_directory).held,
+        ),
         host_pairing=host_pairing,
         host_remote_controls=_host_remote_controls(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard

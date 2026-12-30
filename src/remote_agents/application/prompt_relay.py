@@ -32,6 +32,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
+from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.ports.agent_control import TurnRunning, guarded_send
 from remote_agents.ports.message_relay import RelayOutcome, RelayResult
@@ -46,6 +47,7 @@ WAITABLE: frozenset[PromptReason] = frozenset(
     {
         PromptReason.BUSY,
         PromptReason.BUSY_ON_SCREEN,
+        PromptReason.TURN_RUNNING,
         PromptReason.DIALOG,
         PromptReason.MODE_CHANGING,
     }
@@ -68,8 +70,11 @@ class PromptRelay:
         stuck: Callable[[SessionId], Awaitable[bool]] | None = None,
         turn_running: TurnRunning | None = None,
         busy_outside_a_turn: Callable[[ProfileId], bool] | None = None,
+        delivery: MessageDelivery | None = None,
     ) -> None:
         self._terminal = terminal
+        # With none given, a chooser with no routes: every message is pasted.
+        self._delivery = MessageDelivery(terminal) if delivery is None else delivery
         self._queue = queue
         self._sessions = sessions
         self._queues_for = queues_for
@@ -140,11 +145,11 @@ class PromptRelay:
             # like a busy screen, and typed on the turn's "finished". A screen that does not
             # read idle keeps its own refusal -- a dialog, a gone pane -- below.
             guarded = guarded_send(
-                self._terminal.send_prompt, self._turn_running, self._terminal.pane_idle
+                self._delivery.send, self._turn_running, self._terminal.pane_idle
             )
             delivery = await guarded(session_id, text)
         else:
-            delivery = await self._terminal.send_prompt(session_id, text)
+            delivery = await self._delivery.send(session_id, text)
         if (
             delivery.outcome is PromptOutcome.REFUSED
             and delivery.reason is PromptReason.DIALOG

@@ -21,6 +21,7 @@ from remote_agents.adapters.sqlite.database import open_database, open_ui_databa
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.application.prompt_relay import PromptRelay
 from remote_agents.domain.models import (
     ProfileId,
@@ -31,7 +32,13 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.message_relay import RelayOutcome
-from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
+from remote_agents.ports.message_route import RouteState
+from remote_agents.ports.terminal import (
+    PromptDelivery,
+    PromptOutcome,
+    PromptReason,
+    TerminalObservation,
+)
 
 _QUEUES = frozenset({"claude"})
 """The profiles this test's composition says have a drained "finished" event."""
@@ -586,3 +593,60 @@ def test_a_turn_on_record_or_an_agent_busy_only_in_its_turns_queues(
     world.arm(PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY_ON_SCREEN))
 
     assert asyncio.run(relay.submit(session_id, "hello")).outcome is RelayOutcome.QUEUED
+
+
+class _Route:
+    words = "through its server"
+
+    def __init__(self, *answers: PromptDelivery) -> None:
+        self.answers, self.sent = list(answers), []
+
+    async def ready(self, session_id: SessionId) -> RouteState:
+        return RouteState.ready()
+
+    async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        self.sent.append((text, token))
+        return self.answers.pop(0)
+
+
+def _routed(world: World, session: SessionId, route: _Route) -> PromptRelay:
+    async def live(session_id: SessionId) -> TerminalObservation:
+        assert session_id == session
+        return TerminalObservation(session_id, True, False, profile_id=ProfileId("claude"))
+
+    world.terminal.inspect = live
+    return PromptRelay(
+        world.terminal,
+        world.queue,
+        world.sessions,
+        queues_for=lambda profile: True,
+        delivery=MessageDelivery(world.terminal, {ProfileId("claude"): route}),
+    )
+
+
+def test_a_message_held_by_a_route_goes_by_it_once_the_turn_ends(world) -> None:
+    session = world.session()
+    route = _Route(_BUSY, _SENT)
+    relay = _routed(world, session, route)
+
+    held = asyncio.run(relay.submit(session, "hello"))
+    sent = asyncio.run(relay.retry(session))
+
+    assert held.outcome is RelayOutcome.QUEUED
+    assert sent.outcome is RelayOutcome.SENT and not sent.overtaken
+    assert [text for text, _token in route.sent] == ["hello", "hello"]
+    assert route.sent[0][1] != route.sent[1][1], "a used token would answer with the first message"
+    assert relay.pending(session) is None and asyncio.run(relay.retry(session)) is None
+    assert world.terminal.prompts == []
+
+
+def test_a_held_message_a_route_cannot_confirm_is_neither_kept_nor_typed(world) -> None:
+    session = world.session()
+    lost = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    relay = _routed(world, session, _Route(_BUSY, lost))
+    asyncio.run(relay.submit(session, "hello"))
+
+    result = asyncio.run(relay.retry(session))
+
+    assert (result.outcome, result.reason) == (RelayOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert relay.pending(session) is None and world.terminal.prompts == []

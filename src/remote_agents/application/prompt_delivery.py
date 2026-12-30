@@ -37,6 +37,7 @@ _WAITS = frozenset(
     {
         PromptReason.BUSY,
         PromptReason.BUSY_ON_SCREEN,
+        PromptReason.TURN_RUNNING,
         PromptReason.KEYS_BUSY,
         PromptReason.TMUX_ERROR,
         PromptReason.MODE_CHANGING,

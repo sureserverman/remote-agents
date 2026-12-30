@@ -8,6 +8,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.opencode.key_store import OpenCodeKeyStore
 from remote_agents.adapters.agents.opencode.limits_source import LIMITS_SOURCE
+from remote_agents.adapters.agents.opencode.message_route import message_route
 from remote_agents.adapters.agents.opencode.permissions import (
     OpenCodeLivePermissions,
     OpenCodeSessionRules,
@@ -178,6 +179,7 @@ def descriptor(
         usage=_usage(limits_switch, home),
         hooks="opencode",
         runtime=_runtime(),
+        message_route=message_route,
         activity=HOOK_LICENCE,
         limits_source=LIMITS_SOURCE,
         key_store=OpenCodeKeyStore(home if home is not None else Path.home()),

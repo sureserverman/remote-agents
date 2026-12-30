@@ -17,8 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.application.session_views import PASTED
 from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.profiles import PermissionPreset
+from remote_agents.ports.message_route import MessageRouteContext
 from remote_agents.ports.prompt_rules import takes_commands
 from remote_agents.ports.provider_descriptor import InterruptKey, ProviderDescriptor
 
@@ -134,6 +136,18 @@ def _turns(agent: ProviderDescriptor) -> str:
     return "in its pane" if agent.runtime is None else "on its server"
 
 
+def _message(agent: ProviderDescriptor) -> str | None:
+    if agent.message_route is None:
+        return f"yes, {PASTED}" if agent.composer else None
+    # A route built over nothing: only its words are read.
+    nothing = MessageRouteContext(Path(), _unread, {}, _unread, _unread)
+    return f"yes, {agent.message_route(nothing).words}"
+
+
+async def _unread(_session_id: object) -> None:
+    raise AssertionError("the page asks no session")
+
+
 def _has(field: str, words: str = "yes") -> Callable[[ProviderDescriptor], str | None]:
     return lambda agent: words if getattr(agent, field) else None
 
@@ -166,7 +180,7 @@ ROWS = (
         _live_mode,
     ),
     Row("Set its model and effort", ("model_defaults",), _model_defaults),
-    Row("Send it a message", ("composer",), _has("composer")),
+    Row("Send it a message", ("composer", "message_route"), _message),
     Row("Send it a `/` command", ("composer",), _commands),
     Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
     Row(
