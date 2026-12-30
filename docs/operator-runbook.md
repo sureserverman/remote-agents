@@ -2237,7 +2237,8 @@ at most ten seconds.
 > your messages. Until it is re-run, `doctor` calls it `stale`. A Pi session that was already running
 > has its messages typed, as before, until you start it again. 0.110.0 changes the extension once more,
 > so that a message can go into a running turn: run the line after that upgrade too. So does 0.112.0,
-whose extension also says how full the context is. Until it is re-run, that is read off Pi's footer.
+> whose extension also says how full the context is. After each of them, start every Pi session that was
+> already running again: until then its messages are typed, and its context is read off Pi's footer.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3653,7 +3654,8 @@ the keys named below first.
 
 **Rolling back below 0.112.0 leaves Codex's turns and questions to its hooks and its pane's title, and
 Pi's context to its footer.** Nothing has to be undone first. For Pi, run `remote-agents
-install-agent-hooks --provider pi` with the older version afterwards.
+install-agent-hooks --provider pi` with the older version afterwards, and start every running Pi session
+again: until then its messages are typed.
 
 **Rolling back below 0.111.0 leaves Codex's file edits, wider permissions and questions to its pane
 again.** Nothing has to be undone first, and nothing has to be run after an upgrade to it.
