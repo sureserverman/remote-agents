@@ -1,7 +1,7 @@
 """One notice per edge, whichever source told it: the hooks, the server, or the pane's title.
 
-The hook's side runs through the real spool and the real drain, the title through the real watcher,
-and the pass through what a `ThreadWatch` tells. Only the server and the pane are stand-ins.
+The hook's side runs through the real spool, the title through the real watcher, and the pass is
+the service's own (`_watch_activity_once`). Only the server and the pane are stand-ins.
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import FileFinishedTurns, FileTurnMarkers
-from remote_agents.application.activity import CodexApprovalWatcher, drain_activity
+from remote_agents.application.activity import CodexApprovalWatcher
 from remote_agents.application.codex_watch import CodexWatchPass
+from remote_agents.composition import service
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.agent_activity import (
     ActivityConfidence,
@@ -48,10 +49,13 @@ class _Watch:
         self.tell = None
         self.sessions: list[str] = []
         self.left = 0
+        self.fails: Exception | None = None
 
     async def listen(self, session_id, tell) -> None:
         self.sessions.append(str(session_id))
         self.tell = tell
+        if self.fails is not None:
+            raise self.fails
         try:
             await asyncio.Event().wait()
         finally:
@@ -124,13 +128,22 @@ class _Rig:
     async def look(self, after: float = 0.0) -> list[AgentActivity]:
         """One pass of the service, `after` seconds later."""
         self.now += timedelta(seconds=after)
-        heard = self.watching.take()
-        activities = self.watching.told_once(heard, drain_activity(self.directory))
-        self.titles.mark_needs_answer_reported(
-            [each.session_id for each in activities if each.kind is ActivityKind.NEEDS_ANSWER]
+        told: list[AgentActivity] = []
+
+        async def deliver(activities) -> None:
+            told.extend(activities)
+
+        await service._watch_activity_once(
+            service.ServiceComposition(
+                SimpleNamespace(deliver=deliver),
+                SimpleNamespace(),
+                SimpleNamespace(),
+                self.titles,
+                self.directory,
+                codex_watch=self.watching,
+            )
         )
-        self.titles.mark_wait_told(self.watching.asked(heard))
-        return activities + await self.watching.unexplained(await self.titles.poll())
+        return told
 
 
 @pytest.fixture
@@ -389,12 +402,37 @@ async def test_close_leaves_no_listener(rig) -> None:
     assert len(asyncio.all_tasks()) == len(before) - 1
 
 
+async def test_a_command_asked_while_the_spool_is_read_is_told_once(rig, monkeypatch) -> None:
+    """Its report came too late for this look, so the request waits for the next one with it."""
+    loop, drain, asked = asyncio.get_running_loop(), service.drain_activity, []
+
+    def drained(directory: Path):
+        found = tuple(drain(directory))
+        if not asked:
+            asked.append(True)
+            rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"})
+            asyncio.run_coroutine_threadsafe(rig.waits(WaitKind.COMMAND), loop).result(5)
+        return found
+
+    monkeypatch.setattr(service, "drain_activity", drained)
+
+    told = await rig.look() + await rig.look(after=5)
+
+    assert _kinds(told) == [ActivityKind.NEEDS_ANSWER]
+    assert told[0].detail is not None, "the hook's, with the command"
+
+
 async def test_a_listener_that_failed_is_begun_again(rig, caplog) -> None:
-    rig.watching._listening[SessionId(_SESSION)].cancel()
-    await asyncio.sleep(0)
+    await rig.watching.close()
+    rig.watch.fails = RuntimeError("the listener")
+    await rig.start()
+    rig.watch.fails = None
     await rig.start()
 
-    assert rig.watch.sessions == [_SESSION] * 2
+    assert rig.watch.sessions == [_SESSION] * 3
+    assert "listening to a session failed" in caplog.text
+    await rig.ended()
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
 
 
 async def test_a_profile_without_a_watch_is_never_listened_to(tmp_path: Path) -> None:
