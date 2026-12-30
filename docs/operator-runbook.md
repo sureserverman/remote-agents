@@ -681,7 +681,8 @@ stays where it is. The line then ends in *also while it works*: a message to a w
 into its running turn. Every other session has it *typed into its pane*, by the rules below. For
 Claude, two other ways in were looked at and are not used: its local socket
 (`docs/acceptance-claude-message-socket.md`) and a channel of our own
-(`docs/acceptance-claude-channel.md`). A `/` message is always typed. So is every message to an OpenCode session in each of these cases:
+(`docs/acceptance-claude-channel.md`). So was Grok's shared leader, which is not used either
+(`docs/acceptance-grok-leader.md`). A `/` message is always typed. So is every message to an OpenCode session in each of these cases:
 
 - its server does not answer;
 - its conversation has no title yet, or one that another conversation shares;
