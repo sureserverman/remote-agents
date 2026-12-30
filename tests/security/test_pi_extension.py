@@ -67,7 +67,7 @@ _UNLICENSED_NAMES = (
     "sendMessage",
     "expandPromptTemplates",
     "setModel",
-    "compact",
+    ".compact",
     "exec(",
 )
 
@@ -140,6 +140,18 @@ def test_the_check_above_sees_a_field_added_to_a_report(tmp_path: Path) -> None:
     assert SECRET in json.dumps(reports)
 
 
+def test_the_figure_it_leaves_is_two_numbers_and_nothing_else(tmp_path: Path) -> None:
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(mode=0o700)
+    said = {"tokens": 1280, "contextWindow": 128_000, "percent": 1.0, "model": SECRET}
+    steps = [{"usage": said}, *_full_of_secrets(tmp_path), {"look": True}]
+
+    (left,) = run_extension(tmp_path, steps, inbox=inbox).looks
+
+    assert json.loads(left["context"]) == {"tokens": 1280, "window": 128_000}
+    assert SECRET not in json.dumps(left)
+
+
 def test_no_handler_answers_pi(tmp_path: Path) -> None:
     ran = run_extension(tmp_path, _full_of_secrets(tmp_path))
 
@@ -157,12 +169,19 @@ def test_it_listens_to_no_event_whose_handler_decides_something() -> None:
         "agent_start",
         "agent_end",
         "agent_settled",
+        "turn_end",
+        "session_compact",
+        "session_tree",
+        "model_select",
     }
     assert not [event for event in _ANSWERED_EVENTS if f'"{event}"' in CODE]
 
 
-def test_it_asks_pi_for_two_things_and_reads_five() -> None:
-    """It may listen, and hand over a message of the service's. Nothing else of Pi's is used."""
+def test_it_asks_pi_for_two_things_and_reads_six() -> None:
+    """It may listen, and hand over a message of the service's. Nothing else of Pi's is used.
+
+    What it reads is what Pi says of itself: of the context, two numbers.
+    """
     assert set(re.findall(r"\bpi\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {"on", "sendUserMessage"}
     assert re.findall(r"pi\.sendUserMessage\((.*)\);", CODE) == [
         'text, { deliverAs: "steer" }',
@@ -170,6 +189,7 @@ def test_it_asks_pi_for_two_things_and_reads_five() -> None:
     ]
     assert CODE.count("sendUserMessage") == 2 and CODE.count("deliverAs") == 1
     assert set(re.findall(r"\bctx\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {
+        "getContextUsage",
         "hasPendingMessages",
         "isIdle",
         "mode",

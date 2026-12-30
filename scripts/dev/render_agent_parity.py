@@ -94,8 +94,13 @@ def _commands(agent: ProviderDescriptor) -> str | None:
 def _notices(agent: ProviderDescriptor) -> str | None:
     if agent.hooks is None or agent.activity is None:
         return None
-    titled = agent.action_required_title is not None
-    return "yes, from its hooks and its pane's title" if titled else "yes, from its hooks"
+    heard = ["its hooks"]
+    if agent.thread_watch is not None:
+        heard.append("its daemon")
+    if agent.action_required_title is not None:
+        heard.append("its pane's title")
+    *first, last = heard
+    return f"yes, from {', '.join(first)} and {last}" if first else f"yes, from {last}"
 
 
 def _answers(agent: ProviderDescriptor) -> str | None:
@@ -115,7 +120,13 @@ def _way(agent: ProviderDescriptor) -> AskAnswers:
     return agent.ask_answers(AskAnswerContext(Path(), _unread, None, _unread))
 
 
+#: Whose usage reader is told the context by the agent itself, with the screen as the fallback.
+_REPORT_THEIR_CONTEXT = ("pi",)
+
+
 def _context(agent: ProviderDescriptor) -> str | None:
+    if str(agent.profile_id) in _REPORT_THEIR_CONTEXT:
+        return "yes, reported by this project's extension, or off its screen"
     if agent.context_screen is not None:
         return "yes, off its screen"
     return "yes, from its own files" if agent.usage is not None else None
@@ -211,7 +222,7 @@ ROWS = (
     ),
     Row(
         "Told when it finishes or asks",
-        ("hooks", "activity", "action_required_title"),
+        ("hooks", "activity", "action_required_title", "thread_watch"),
         _notices,
     ),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),

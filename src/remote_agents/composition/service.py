@@ -45,6 +45,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_with_finished_events,
     program_table,
     provider_descriptors,
+    thread_watches,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
 from remote_agents.adapters.agents.thread_binding import (
@@ -52,6 +53,7 @@ from remote_agents.adapters.agents.thread_binding import (
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
+    FileFinishedTurns,
     FileStartedMarks,
     FileTurnMarkers,
 )
@@ -92,6 +94,7 @@ from remote_agents.application.backend import (
     DRAIN_TIMEOUT_SECONDS,
     Backend,
 )
+from remote_agents.application.codex_watch import CodexWatchPass, Heard
 from remote_agents.application.commands import ResumeCommand
 from remote_agents.application.host_remote_control import HostRemoteControlService
 from remote_agents.application.interrupted_resume import (
@@ -150,6 +153,7 @@ from remote_agents.application.worktrees import main_checkout
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
     build_conversation_resolution,
+    build_routed_conversation,
     compose_backend,
     generation_binder,
     worktree_parts,
@@ -201,6 +205,7 @@ from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.state_events import StoreChanged
 from remote_agents.ports.terminal import PromptDelivery
 from remote_agents.ports.thread_binding import PendingBinding
+from remote_agents.ports.thread_watch import ThreadWatchContext
 from remote_agents.ports.tmux_server import SOCKET_NAME
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
 from remote_agents.ports.worktree_store import Worktree, WorktreeStore
@@ -231,6 +236,8 @@ _PRUNE_FIRST_DELAY_SECONDS = 60.0
 _ROLLOVER_POLL_SECONDS = 30.0
 #: A fresh pane's composer comes up in seconds, and the handoff template waits on what this finds.
 _THREAD_BINDING_POLL_SECONDS = 3.0
+#: How soon a new session is listened to on its agent's server, and an ended one left.
+_THREAD_WATCH_POLL_SECONDS = 5.0
 #: The same beat as the binding it follows, and the spacing the pass keeps between its two tries.
 _PERMISSION_APPLY_POLL_SECONDS = RETRY_SECONDS
 #: When the screen check first runs, and how often after. Two minutes leaves the start's own
@@ -357,6 +364,10 @@ class ServiceComposition:
     of its own, so the activity pass drains it now instead of at the next 30 s interval (BL-185).
     The fast check itself types nothing for such a session, because its screen alone cannot say
     a streaming answer is still running."""
+
+    codex_watch: CodexWatchPass | None = None
+    """Hears turns and waits from the server of an agent that declares a `thread_watch`, or None
+    where nothing wires it: then its hooks and its pane's title are the only sources."""
 
     activity_wakes: set[str] = field(default_factory=set, repr=False, compare=False)
     """Spool file names whose wake was already set, so one unread file wakes the pass once
@@ -742,6 +753,12 @@ async def _serve_with_reconciliation(
                 _bind_threads_periodically(composition, _THREAD_BINDING_POLL_SECONDS)
             )
         )
+    if composition.codex_watch is not None:
+        periodic.append(
+            asyncio.create_task(
+                _listen_to_threads_periodically(composition, _THREAD_WATCH_POLL_SECONDS)
+            )
+        )
     if composition.permission_apply is not None:
         periodic.append(
             asyncio.create_task(
@@ -1036,6 +1053,20 @@ async def _contain_opencode_periodically(composition: ServiceComposition, interv
         except Exception:
             _LOG.exception("the OpenCode containment pass failed; it will be retried")
         await asyncio.sleep(interval)
+
+
+async def _listen_to_threads_periodically(composition: ServiceComposition, interval: float) -> None:
+    """Keep one listener for each session its agent's server tells of, and none once it ends."""
+    watch = composition.codex_watch
+    try:
+        while True:
+            try:
+                await watch.run_once()
+            except Exception:
+                _LOG.exception("looking for sessions to listen to failed; it will be retried")
+            await asyncio.sleep(interval)
+    finally:
+        await watch.close()
 
 
 async def _bind_threads_periodically(composition: ServiceComposition, interval: float) -> None:
@@ -1718,6 +1749,14 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
     # Before the drain, so a session that ended since the last pass names nobody from here on.
     await _publish_hook_roster(composition)
     activities: list[AgentActivity] = []
+    watch = composition.codex_watch
+    heard: Heard = ()
+    if watch is not None:
+        # Before the drain: the hook's report of a request is on disk before the request is heard.
+        try:
+            heard = watch.take()
+        except Exception:
+            _LOG.exception("reading what a session's server told failed")
     if composition.activity_directory is not None:
         try:
             activities.extend(
@@ -1727,6 +1766,11 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             _LOG.exception("draining the activity spool failed")
     if composition.self_answered_asks is not None:
         activities = await composition.self_answered_asks.dropped(activities)
+    if watch is not None:
+        try:
+            activities = watch.told_once(heard, activities)
+        except Exception:
+            _LOG.exception("telling what a session's server told failed")
     asks: tuple[AgentActivity, ...] = ()
     if composition.approval_watcher is not None:
         try:
@@ -1741,9 +1785,16 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             composition.approval_watcher.mark_needs_answer_reported(
                 reported_needs_answer_session_ids
             )
+            if watch is not None:
+                composition.approval_watcher.mark_wait_told(watch.asked(heard))
             asks = await composition.approval_watcher.poll()
         except Exception:
             _LOG.exception("the approval watch failed")
+    if watch is not None:
+        try:
+            asks = tuple(await watch.unexplained(asks))
+        except Exception:
+            _LOG.exception("could not tell a title's wait from one its server names; it is told")
     try:
         waiting = (
             () if composition.approval_watcher is None else composition.approval_watcher.waiting()
@@ -2207,6 +2258,7 @@ def compose_service(
         cursor_home=paths.home,
         opencode_home=paths.home,
         pi_home=paths.home,
+        activity_directory=paths.activity_directory,
         agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to
@@ -2406,6 +2458,7 @@ def compose_service(
             zone=host_zone,
         )
     )
+    activity_wake = asyncio.Event()
     return ServiceComposition(
         channels,
         terminal,
@@ -2443,6 +2496,18 @@ def compose_service(
         prompt_relay=relay,
         drain=locks.drain,
         turn_markers=turn_markers,
+        activity_wake=activity_wake,
+        codex_watch=CodexWatchPass(
+            store,
+            thread_watches(
+                ThreadWatchContext(
+                    build_routed_conversation(store, paths.activity_directory, connection)
+                ),
+                descriptors,
+            ),
+            FileFinishedTurns(paths.activity_directory).first,
+            activity_wake.set,
+        ),
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),
         self_answered_asks=SelfAnsweredAsks(

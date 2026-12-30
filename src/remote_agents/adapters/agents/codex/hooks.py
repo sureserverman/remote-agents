@@ -243,6 +243,9 @@ HOOK_LICENCE = HookLicence(
     # carries the environment of whichever pane started it, so the variable names the wrong
     # session -- measured 2026-10-13 on codex-cli 0.162.1 (DEC-126).
     identity=HookIdentity.PAYLOAD_THREAD,
+    # The daemon's own id of the turn, in every payload (0.180.0,
+    # `docs/acceptance-codex-thread-watch.md`).
+    watched_turn_field="turn_id",
     # Set per thread in each tool shell measured; the shell's session variable is the daemon
     # starter's, like a hook's -- measured 2026-10-16 on codex-cli 0.162.1 (DEC-128).
     thread_variable="CODEX_THREAD_ID",

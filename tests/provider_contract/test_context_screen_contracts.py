@@ -1,7 +1,7 @@
 """A `context_screen` reads its own agent's figures, and answers nothing for any other screen.
 
 Driven through `drive_or_skip`. An agent that keeps its figures in files of its own declares None
-and is never captured for them.
+and is never captured for them. Pi declares it as the fallback of what its extension reports.
 """
 
 from __future__ import annotations

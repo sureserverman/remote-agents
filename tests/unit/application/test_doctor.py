@@ -742,6 +742,44 @@ def test_every_limits_switch_line_is_reported_under_its_key_and_never_moves_heal
     assert "fourth_limits_source" not in report["components"]
 
 
+def test_doctor_says_how_an_agent_s_turns_and_waits_are_heard_and_never_moves_health() -> None:
+    report = _healthy_production(heard_from_daemon={"heard": True, "not": False})
+
+    assert report["turns_and_waits"] == {
+        "heard": "heard from its daemon, beside its hooks and its pane's title",
+        "not": "by its hooks and its pane's title: no daemon that runs tells of them",
+    }
+    assert report["healthy"] is True
+    assert "turns_and_waits" not in _healthy_production()
+
+
+@pytest.mark.parametrize(
+    ("answer", "heard"),
+    [(True, True), (False, False), (None, False), (RuntimeError("a private word"), False)],
+)
+def test_the_daemon_is_asked_whether_it_tells_a_listener(monkeypatch, answer, heard) -> None:
+    """Every agent that declares a watch has a line, and no other."""
+    from dataclasses import replace
+
+    from remote_agents import bootstrap
+    from remote_agents.adapters.agents import registry
+
+    async def tells() -> bool | None:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    built = tuple(
+        found
+        if found.daemon is None
+        else replace(found, daemon=replace(found.daemon, tells_a_listener=tells))
+        for found in registry.provider_descriptors()
+    )
+    monkeypatch.setattr(registry, "provider_descriptors", lambda **_: built)
+
+    assert bootstrap._heard_from_daemon() == {"codex": heard}
+
+
 def test_an_agent_whose_messages_are_typed_again_is_named_and_never_moves_health() -> None:
     report = _healthy_production(typed_again=("example",))
 

@@ -10,7 +10,9 @@ required before these become canonical.
 - **Entry:** The "needs your input" notice → `Allow` or `Deny`. The session's page on the bot has the
   same answers (`Allow once`, `Deny`), and `Always allow` for OpenCode only. For Codex and OpenCode the
   session's page on the console has them too (DEC-220). A question of Codex's or OpenCode's own is named on
-  the notice and answered on the session's page: `Answer question`.
+  the notice and answered on the session's page: `Answer question`. A wait of a Codex session on its
+  daemon may be told by the daemon, with its kind, though Codex has not yet been allowed to run this
+  project's hooks (DEC-222).
 - **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
   it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
   says so; one that cannot be read adds nothing to the notice. Claude, Grok and Antigravity need their

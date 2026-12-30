@@ -21,11 +21,11 @@ reasons are below the table.
 | Compact it without a command | **no** (DEC-219) | yes | yes | **no** (DEC-219) | **no** (DEC-217) | **no** (DEC-219) |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
 | Interrupt a running turn together with its subagents | **no** (DEC-203) | **no** (DEC-203) | yes, with Interrupt all (drops queued messages) | **no** (DEC-203) | **no** (DEC-203) | **no** (DEC-203) |
-| Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
+| Told when it finishes or asks | yes, from its hooks | yes, from its hooks, its daemon and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
 | Answer its permission question from the bot | yes, for any tool | yes, for a command, a file edit or wider permissions | yes | yes, for a command | **no** (DEC-193) | yes, for a command |
 | Answer a question of its own, with its options | **no** (DEC-192) | yes | yes | **no** (DEC-192) | **no** (DEC-217) | **no** (DEC-192) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
-| See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, off its screen | yes, off its screen |
+| See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, reported by this project's extension, or off its screen | yes, off its screen |
 | See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
 | A provider's key it stores can fill that provider's own limits row | **no** (DEC-200) | **no** (DEC-200) | yes | **no** (DEC-200) | yes | **no** (DEC-200) |
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |

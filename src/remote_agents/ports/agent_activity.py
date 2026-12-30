@@ -179,6 +179,12 @@ class AskClass(Enum):
     the fact both surfaces word for themselves.
     """
 
+    ACCESS = "access"
+    """An ask for wider permissions than the agent has. Codex's, heard from its server."""
+
+    QUESTION = "question"
+    """A question of the agent's own. Codex's, heard from its server."""
+
     UNKNOWN = "unknown"
 
 
@@ -188,8 +194,11 @@ _ASK_CLASSES: dict[str, AskClass] = {
     "shell": AskClass.SHELL,  # OpenCode 2 permission.asked action
     "apply_patch": AskClass.EDIT,
     "Edit": AskClass.EDIT,
+    # This project's own, for two requests of Codex's server (`application.codex_watch`).
+    "access": AskClass.ACCESS,
+    "question": AskClass.QUESTION,
 }
-"""The measured tokens, and only the measured tokens.
+"""The measured tokens, and only the measured tokens. The last two are no provider's.
 
 Exact-match, case included: `BASH` is not `Bash`. Matching an unseen casing would be guessing at
 a provider's conventions on a value space both measurements say is unverified, and the honest

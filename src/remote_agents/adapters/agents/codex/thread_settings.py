@@ -354,14 +354,20 @@ class CodexThreadPermissions:
             return results
 
     @contextlib.asynccontextmanager
-    async def connected(self, thread_id: str | None) -> AsyncIterator[DaemonLine]:
+    async def connected(
+        self, thread_id: str | None, *, stays: bool = False, unheard: tuple[str, ...] = ()
+    ) -> AsyncIterator[DaemonLine]:
         """One initialized connection, probed, used and closed under one deadline.
 
-        Whatever goes wrong on it, in the caller's own block included, is this port's one error."""
+        One that `stays` is only opened under it. The daemon sends no notification named in
+        `unheard`. Whatever goes wrong on it, in the caller's own block included, is this port's
+        one error."""
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as deadline:
                 socket_path = await self._socket_path()
-                async with self._open(socket_path, thread_id) as line:
+                async with self._open(socket_path, thread_id, unheard) as line:
+                    if stays:
+                        deadline.reschedule(None)
                     yield line
         except TimeoutError:
             raise ThreadPermissionsError("timed out") from None
@@ -372,6 +378,20 @@ class CodexThreadPermissions:
             # parser, say -- is still this port's one error, never an exception the caller does
             # not handle. Cancellation is not an Exception and still propagates.
             raise ThreadPermissionsError("unexpected reply from the Codex daemon") from None
+
+    async def offers(self, method: str) -> bool | None:
+        """Whether the running daemon has a method, or None when it does not say. It is called
+        with nothing in it, so only for a method that needs something to act on."""
+        try:
+            async with self.connected(None) as line:
+                try:
+                    await line.call(method, {})
+                except ThreadPermissionsError as refused:
+                    return not refused.not_offered
+                return True
+        except ThreadPermissionsError:
+            pass  # no daemon, or none that answered
+        return None
 
     async def _socket_path(self) -> Path:
         try:
@@ -409,7 +429,9 @@ class CodexThreadPermissions:
         return Path(path)
 
     @contextlib.asynccontextmanager
-    async def _open(self, socket_path: Path, thread_id: str | None) -> AsyncIterator[DaemonLine]:
+    async def _open(
+        self, socket_path: Path, thread_id: str | None, unheard: tuple[str, ...] = ()
+    ) -> AsyncIterator[DaemonLine]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
         except OSError:
@@ -417,10 +439,10 @@ class CodexThreadPermissions:
         try:
             await _handshake(reader, writer)
             line = DaemonLine(reader, writer, thread_id)
-            await line.call(
-                "initialize",
-                {"clientInfo": dict(_CLIENT_INFO), "capabilities": {"experimentalApi": True}},
-            )
+            able: dict[str, object] = {"experimentalApi": True}
+            if unheard:
+                able["optOutNotificationMethods"] = list(unheard)
+            await line.call("initialize", {"clientInfo": dict(_CLIENT_INFO), "capabilities": able})
             await _send(writer, {"method": "initialized"})
             yield line
         except _Unexpected:

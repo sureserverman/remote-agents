@@ -181,6 +181,8 @@ _KIND_EMOJI: dict[ActivityKind, str] = {
 _ASK_WORDS: dict[AskClass, str] = {
     AskClass.SHELL: "about a shell command",
     AskClass.EDIT: "about editing a file",
+    AskClass.ACCESS: "about wider permissions",
+    AskClass.QUESTION: "to a question",
 }
 """**The bot's** words for an ask class -- not the application's, and not the feed's (DEC-043).
 

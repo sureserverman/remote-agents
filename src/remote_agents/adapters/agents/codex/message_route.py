@@ -183,15 +183,7 @@ async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
 
     It is asked for a turn of no conversation, which starts nothing: a daemon that has the method
     refuses what is missing from the request, and one that does not refuses its name."""
-    try:
-        async with daemon.connected(None) as line:
-            try:
-                await line.call(_START, {})
-            except ThreadPermissionsError as refused:
-                return not refused.not_offered
-    except ThreadPermissionsError:
-        pass  # no daemon, or none that answered
-    return None
+    return await daemon.offers(_START)
 
 
 def _message(thread: str, text: str, token: str) -> dict[str, object]:

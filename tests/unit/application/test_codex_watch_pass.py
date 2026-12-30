@@ -1,0 +1,450 @@
+"""One notice per edge, whichever source told it: the hooks, the server, or the pane's title.
+
+The hook's side runs through the real spool, the title through the real watcher, and the pass is
+the service's own (`_watch_activity_once`). Only the server and the pane are stand-ins.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from remote_agents.adapters.agents.activity_spool import spool_agent_event
+from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
+from remote_agents.adapters.agents.hook_licences import hook_licence
+from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.agents.turn_markers import FileFinishedTurns, FileTurnMarkers
+from remote_agents.application.activity import CodexApprovalWatcher
+from remote_agents.application.codex_watch import CodexWatchPass
+from remote_agents.composition import service
+from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.ports.agent_activity import (
+    ActivityConfidence,
+    ActivityKind,
+    AgentActivity,
+    AskClass,
+    ask_class,
+)
+from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
+from remote_agents.ports.thread_watch import Lost, TurnEnded, TurnStarted, Waiting, WaitKind
+
+_SESSION = "01234567-89ab-cdef-0123-456789abcdef"
+_THREAD = "019a0000-0000-7000-8000-000000000001"
+_AT = datetime(2026, 12, 30, 12, tzinfo=UTC)
+_WAITS = "[ ! ] Action Required | atlas"
+_CLEAR = "atlas"
+
+
+class _Watch:
+    """A `ThreadWatch` that tells what the test says, and knows whether it still listens."""
+
+    def __init__(self) -> None:
+        self.tell = None
+        self.sessions: list[str] = []
+        self.left = 0
+        self.fails: Exception | None = None
+
+    async def listen(self, session_id, tell) -> None:
+        self.sessions.append(str(session_id))
+        self.tell = tell
+        if self.fails is not None:
+            raise self.fails
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.left += 1
+
+
+class _Rig:
+    """One session, its hooks, its server and its title, and the service's pass over the three."""
+
+    def __init__(self, directory: Path, profile: str = "codex") -> None:
+        self.directory = directory
+        self.now = _AT
+        self.title = _CLEAR
+        self.records = [
+            SimpleNamespace(session_id=SessionId(_SESSION), profile_id=ProfileId(profile))
+        ]
+        self.watch = _Watch()
+        self.wakes = 0
+        self.meanwhile: Callable[[], object] | None = None
+        store = SimpleNamespace(list=self._running)
+        self.watching = CodexWatchPass(
+            store,
+            {ProfileId("codex"): self.watch},
+            FileFinishedTurns(directory).first,
+            self._wake,
+            sleep=self._sleep,
+        )
+        self.titles = CodexApprovalWatcher(
+            store,
+            self._title,
+            watched_profiles={"codex": ACTION_REQUIRED_TITLE},
+            now=lambda: self.now,
+        )
+
+    async def _running(self, _states):
+        return tuple(self.records)
+
+    async def _title(self, _session) -> str:
+        return self.title
+
+    async def _sleep(self, _seconds: float) -> None:
+        if self.meanwhile is not None:
+            await self.meanwhile()
+            self.meanwhile = None
+
+    def _wake(self) -> None:
+        self.wakes += 1
+
+    async def start(self) -> None:
+        await self.watching.run_once()
+        await asyncio.sleep(0)
+
+    def hook(self, event: str, **fields: object) -> None:
+        payload = {"hook_event_name": event, "session_id": _THREAD, "cwd": "/w", **fields}
+        spool_agent_event(
+            io.BytesIO(json.dumps(payload).encode()),
+            activity_directory=self.directory,
+            licence=lambda: hook_licence("codex"),
+            hook_name="codex",
+            environment={SESSION_ID_VARIABLE: _SESSION},
+            now=lambda: self.now,
+        )
+
+    async def ended(self, turn: str = "t1", answered: bool = True) -> None:
+        await self.watch.tell(TurnEnded(_THREAD, turn, self.now, answered))
+
+    async def waits(self, kind: WaitKind, turn: str = "t1", stood: bool = False) -> None:
+        await self.watch.tell(Waiting(_THREAD, turn, self.now, kind, stood))
+
+    async def look(self, after: float = 0.0) -> list[AgentActivity]:
+        """One pass of the service, `after` seconds later."""
+        self.now += timedelta(seconds=after)
+        told: list[AgentActivity] = []
+
+        async def deliver(activities) -> None:
+            told.extend(activities)
+
+        await service._watch_activity_once(
+            service.ServiceComposition(
+                SimpleNamespace(deliver=deliver),
+                SimpleNamespace(),
+                SimpleNamespace(),
+                self.titles,
+                self.directory,
+                codex_watch=self.watching,
+            )
+        )
+        return told
+
+
+@pytest.fixture
+async def rig(tmp_path: Path):
+    directory = tmp_path / "activity"
+    directory.mkdir(mode=0o700)
+    rig = _Rig(directory)
+    await rig.start()
+    await rig.look()  # the title is seen clear once, as a running service has
+    yield rig
+    await rig.watching.close()
+
+
+def _kinds(activities) -> list[ActivityKind]:
+    return [each.kind for each in activities]
+
+
+# --- a finished turn -------------------------------------------------------------------------
+
+
+async def test_a_turn_no_hook_reports_is_told_as_a_hook_would_tell_it(rig) -> None:
+    await rig.ended()
+
+    (told,) = await rig.look()
+
+    assert (told.session_id, told.kind) == (_SESSION, ActivityKind.COMPLETED)
+    assert told.confidence is ActivityConfidence.REPORTED
+    assert (told.detail, told.ask, told.paused) == (None, None, False)
+    assert told.exact is True, "the conversation is the one the pane has proven"
+    assert told.observed_at == _AT
+    assert rig.wakes == 1, "it is told now, and not at the next look"
+
+
+async def test_a_turn_the_hook_told_is_not_told_again(rig) -> None:
+    rig.hook("Stop", turn_id="t1", last_assistant_message="done")
+    await rig.ended()
+
+    (told,) = await rig.look()
+
+    assert told.detail == "done", "the hook's has the agent's own words"
+    assert await rig.look(30) == []
+
+
+async def test_a_hook_that_comes_second_is_dropped(rig) -> None:
+    await rig.ended()
+    rig.hook("Stop", turn_id="t1", last_assistant_message="done")
+
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
+    assert await rig.look(30) == []
+
+
+async def test_a_turn_that_only_a_hook_saw_is_told(rig) -> None:
+    await rig.ended("t1")
+    rig.hook("Stop", turn_id="t2", last_assistant_message="done")
+
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED] * 2
+
+
+@pytest.mark.parametrize("turn", [{}, {"turn_id": None}, {"turn_id": 7}, {"turn_id": ""}])
+async def test_a_hook_that_names_no_turn_is_told_as_before(rig, turn) -> None:
+    rig.hook("Stop", last_assistant_message="done", **turn)
+    rig.hook("Stop", last_assistant_message="done", **turn)
+
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED] * 2
+
+
+async def test_a_turn_that_a_stop_hook_sent_on_is_told_each_time_it_stops(rig) -> None:
+    """Another `Stop` hook may make Codex go on inside one turn. Each stop was told before."""
+    rig.hook("Stop", turn_id="t1", last_assistant_message="first")
+    rig.now += timedelta(seconds=1)
+    rig.hook("Stop", turn_id="t1", last_assistant_message="second")
+    await rig.ended()
+
+    assert [each.detail for each in await rig.look()] == ["first", "second"]
+
+
+async def test_a_dropped_hook_still_ends_its_turns_marker(rig) -> None:
+    rig.hook("UserPromptSubmit", turn_id="t1")
+    await rig.ended()
+    markers = FileTurnMarkers(rig.directory)
+    assert markers.sessions() == (_SESSION,), "the server's word ends no marker (DEC-104)"
+
+    rig.hook("Stop", turn_id="t1")
+
+    assert markers.sessions() == ()
+
+
+async def test_a_turn_too_long_for_the_hook_to_record_is_told_by_the_server(rig) -> None:
+    rig.hook("Stop", turn_id="t1", last_assistant_message="x" * 40_000)
+    await rig.ended()
+
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
+
+
+async def test_what_is_no_finished_answer_tells_nothing(rig) -> None:
+    await rig.watch.tell(TurnStarted(_THREAD, "t1", rig.now))
+    await rig.ended("t1", answered=False)
+    await rig.watch.tell(Lost(_THREAD, rig.now))
+
+    assert await rig.look() == []
+    assert rig.wakes == 0
+
+
+async def test_a_lost_connection_ends_no_turn(rig) -> None:
+    rig.hook("UserPromptSubmit", turn_id="t1")
+
+    await rig.watch.tell(Lost(_THREAD, rig.now))
+
+    assert await rig.look() == []
+    assert FileTurnMarkers(rig.directory).sessions() == (_SESSION,)
+    rig.hook("Stop", turn_id="t1", last_assistant_message="done")
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
+
+
+# --- a wait ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "named"),
+    [
+        (WaitKind.COMMAND, AskClass.SHELL),
+        (WaitKind.EDIT, AskClass.EDIT),
+        (WaitKind.ACCESS, AskClass.ACCESS),
+        (WaitKind.QUESTION, AskClass.QUESTION),
+    ],
+)
+async def test_a_wait_is_told_once_with_its_kind(rig, kind, named) -> None:
+    """The pane draws its title a moment after the request, so the next looks find it."""
+    await rig.waits(kind)
+
+    (told,) = await rig.look()
+
+    assert (told.kind, ask_class(told.ask)) == (ActivityKind.NEEDS_ANSWER, named)
+    assert (told.confidence, told.detail) == (ActivityConfidence.REPORTED, None)
+    rig.title = _WAITS
+    assert await rig.look(1) == []
+    assert await rig.look(30) == []
+
+
+def test_every_kind_of_wait_has_a_class_a_surface_can_word() -> None:
+    from remote_agents.application.codex_watch import _ASKS
+
+    assert set(_ASKS) == set(WaitKind)
+    assert AskClass.UNKNOWN not in {ask_class(token) for token in _ASKS.values()}
+
+
+@pytest.mark.parametrize("kind", [WaitKind.COMMAND, WaitKind.EDIT])
+async def test_a_wait_the_hook_reported_is_told_with_the_hooks_words(rig, kind) -> None:
+    rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, turn_id="t1")
+    await rig.waits(kind)
+
+    (told,) = await rig.look()
+
+    assert told.detail == "$ ls"
+    rig.title = _WAITS
+    assert await rig.look(1) == []
+
+
+async def test_a_report_read_a_look_earlier_is_still_the_same_wait(rig) -> None:
+    rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, turn_id="t1")
+    assert len(await rig.look()) == 1
+
+    rig.now += timedelta(seconds=2)
+    await rig.waits(WaitKind.COMMAND)
+    rig.title = _WAITS
+
+    assert await rig.look() == []
+
+
+async def test_one_report_stands_for_one_wait(rig) -> None:
+    rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, turn_id="t1")
+    await rig.waits(WaitKind.COMMAND)
+    await rig.waits(WaitKind.COMMAND)
+
+    assert [each.detail for each in await rig.look()] == ["$ ls", None]
+
+
+async def test_an_old_report_is_not_the_wait_of_now(rig) -> None:
+    rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, turn_id="t1")
+    assert len(await rig.look()) == 1
+
+    rig.now += timedelta(minutes=10)
+    await rig.waits(WaitKind.COMMAND)
+
+    assert len(await rig.look()) == 1
+
+
+@pytest.mark.parametrize("kind", [WaitKind.ACCESS, WaitKind.QUESTION])
+async def test_a_report_never_hides_a_wait_that_has_no_hook(rig, kind) -> None:
+    rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, turn_id="t1")
+    await rig.waits(kind)
+
+    assert len(await rig.look()) == 2
+
+
+async def test_a_wait_that_stood_before_the_watch_is_left_to_the_title(rig) -> None:
+    await rig.waits(WaitKind.COMMAND, stood=True)
+    assert await rig.look() == []
+
+    rig.title = _WAITS
+    (told,) = await rig.look(30)
+
+    assert told.confidence is ActivityConfidence.INFERRED
+
+
+async def test_a_wait_heard_while_the_title_is_read_is_told_once(rig) -> None:
+    """The title is up, and the request reaches this pass only after what was heard was taken."""
+    rig.title = _WAITS
+    rig.meanwhile = lambda: rig.waits(WaitKind.QUESTION)
+
+    assert await rig.look() == []
+    (told,) = await rig.look()
+    assert ask_class(told.ask) is AskClass.QUESTION
+    assert await rig.look(30) == []
+
+
+async def test_a_wait_the_server_does_not_name_is_told_by_the_title(rig) -> None:
+    rig.title = _WAITS
+
+    (told,) = await rig.look()
+
+    assert told.confidence is ActivityConfidence.INFERRED
+
+
+async def test_the_title_tells_the_next_wait_once_it_was_seen_clear(rig) -> None:
+    await rig.waits(WaitKind.QUESTION)
+    assert len(await rig.look()) == 1
+    rig.title = _WAITS
+    assert await rig.look(30) == []
+    rig.title = _CLEAR
+    assert await rig.look(30) == []
+
+    rig.title = _WAITS
+
+    assert len(await rig.look(30)) == 1
+
+
+# --- who is listened to ----------------------------------------------------------------------
+
+
+async def test_a_session_is_listened_to_once_and_left_when_it_ends(rig) -> None:
+    await rig.start()
+    assert rig.watch.sessions == [_SESSION]
+
+    rig.records = []
+    await rig.watching.run_once()
+
+    assert rig.watch.left == 1
+
+
+async def test_close_leaves_no_listener(rig) -> None:
+    before = asyncio.all_tasks()
+    await rig.watching.close()
+
+    assert rig.watch.left == 1
+    assert len(asyncio.all_tasks()) == len(before) - 1
+
+
+async def test_a_command_asked_while_the_spool_is_read_is_told_once(rig, monkeypatch) -> None:
+    """Its report came too late for this look, so the request waits for the next one with it."""
+    loop, drain, asked = asyncio.get_running_loop(), service.drain_activity, []
+
+    def drained(directory: Path):
+        found = tuple(drain(directory))
+        if not asked:
+            asked.append(True)
+            rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"})
+            asyncio.run_coroutine_threadsafe(rig.waits(WaitKind.COMMAND), loop).result(5)
+        return found
+
+    monkeypatch.setattr(service, "drain_activity", drained)
+
+    told = await rig.look() + await rig.look(after=5)
+
+    assert _kinds(told) == [ActivityKind.NEEDS_ANSWER]
+    assert told[0].detail is not None, "the hook's, with the command"
+
+
+async def test_a_listener_that_failed_is_begun_again(rig, caplog) -> None:
+    await rig.watching.close()
+    rig.watch.fails = RuntimeError("the listener")
+    await rig.start()
+    rig.watch.fails = None
+    await rig.start()
+
+    assert rig.watch.sessions == [_SESSION] * 3
+    assert "listening to a session failed" in caplog.text
+    await rig.ended()
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
+
+
+async def test_a_profile_without_a_watch_is_never_listened_to(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, profile="claude")
+    await rig.start()
+
+    assert rig.watch.sessions == []
+
+
+def test_an_agent_that_is_watched_names_its_turns_in_its_hook() -> None:
+    """Or each of its turns would be told twice."""
+    watched = [each for each in provider_descriptors() if each.thread_watch is not None]
+
+    assert watched
+    assert all(each.activity.watched_turn_field for each in watched)

@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.111.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.112.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.111.0 bash
+  | REMOTE_AGENTS_VERSION=v0.112.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -2236,7 +2236,9 @@ at most ten seconds.
 > **Upgrading to 0.109.0 or later: run the `pi` line again if you use Pi.** The extension now hands Pi
 > your messages. Until it is re-run, `doctor` calls it `stale`. A Pi session that was already running
 > has its messages typed, as before, until you start it again. 0.110.0 changes the extension once more,
-> so that a message can go into a running turn: run the line after that upgrade too.
+> so that a message can go into a running turn: run the line after that upgrade too. So does 0.112.0,
+> whose extension also says how full the context is. After each of them, start every Pi session that was
+> already running again: until then its messages are typed, and its context is read off Pi's footer.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -2606,6 +2608,24 @@ unavailable, the marker is cleared rather than left standing — nothing is emit
 be read, and the next readable active title re-arms one generic inferred notice rather than risking
 a new local approval being missed. It may therefore repeat an otherwise unchanged prompt after a
 title-read outage, without revealing what approval is needed.
+
+**Codex's daemon tells both too, since 0.112.0** (DEC-222). The service listens to each managed Codex
+session that runs on Codex's shared daemon, and answers nothing there. So a finished turn and a question
+are told though Codex has not been allowed to run our hooks yet (*Hooks need review*), and a request for
+wider permissions or a question of Codex's own says which of the two it is. A notice that only the
+daemon told carries none of Codex's words. Whatever told it, it arrives once. The hooks and the title
+go on as before, and are all there is while the daemon does not answer, for a session started with flags
+of its own, and until the pane has shown which conversation it runs. `remote-agents doctor` says how it
+stands on this computer, in its `turns_and_waits` line for Codex:
+
+- *heard from its daemon, beside its hooks and its pane's title*;
+- *by its hooks and its pane's title: no daemon that runs tells of them*: no daemon runs, or this
+  version of Codex no longer has the method.
+
+OpenAI does not promise this to a second program. After a Codex update, check it without spending quota:
+`REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_codex_thread_watch.py`
+What was measured is in [acceptance-codex-thread-watch](acceptance-codex-thread-watch.md). There is no
+switch for it: a version below 0.112.0 does not listen.
 
 An interruption is not a completion: nothing queued for the session is typed into it, because
 only a `completed` releases a waiting message, and it carries no closing sentence of its own.
@@ -3631,6 +3651,11 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.112.0 leaves Codex's turns and questions to its hooks and its pane's title, and
+Pi's context to its footer.** Nothing has to be undone first. For Pi, run `remote-agents
+install-agent-hooks --provider pi` with the older version afterwards, and start every running Pi session
+again: until then its messages are typed.
 
 **Rolling back below 0.111.0 leaves Codex's file edits, wider permissions and questions to its pane
 again.** Nothing has to be undone first, and nothing has to be run after an upgrade to it.

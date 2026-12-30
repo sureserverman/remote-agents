@@ -171,6 +171,8 @@ class _Service:
     workspace: Path
     codex: Path
     activity: Path
+    store: Any
+    connection: Any
     pastes: list[str] = field(default_factory=list)
 
 
@@ -184,9 +186,12 @@ async def _until(what: str, check: Callable[[], Awaitable[Any]], seconds: float 
 
 
 @contextlib.asynccontextmanager
-async def _served(model: _Model, more_config: str = "") -> AsyncIterator[_Service]:
+async def _served(
+    model: _Model, more_config: str = "", *, hooks: bool = True
+) -> AsyncIterator[_Service]:
     """The service's own composition over a private Codex, with one session up, its conversation
-    proven and its preset applied. The passes run once a second, as `serve` runs them."""
+    proven and its preset applied. The passes run once a second, as `serve` runs them. Without
+    `hooks` this project's are not installed, as while Codex waits for the owner's review."""
     from codex_home import retire_codex_home, short_codex_home
     from native_isolation import confined_command, sharing_daemon
     from owned_sockets import owned_socket
@@ -289,12 +294,13 @@ hide_rate_limit_model_nudge = true
 {more_config}""",
             encoding="utf-8",
         )
-        install_agent_hooks(
-            codex_home / "hooks.json",
-            executable=Path(sys.executable),
-            activity_directory=paths.activity_directory,
-            provider="codex",
-        )
+        if hooks:
+            install_agent_hooks(
+                codex_home / "hooks.json",
+                executable=Path(sys.executable),
+                activity_directory=paths.activity_directory,
+                provider="codex",
+            )
         config = load_config(config_path)
         projects = ProjectCatalogueProvider(config.registry_path)
         projects.refresh()
@@ -392,6 +398,8 @@ hide_rate_limit_model_nudge = true
             workspace=workspace,
             codex=wrapper,
             activity=paths.activity_directory,
+            store=store,
+            connection=connection,
         )
         paste = terminal.send_prompt
 

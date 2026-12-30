@@ -19,6 +19,7 @@ from remote_agents.adapters.agents.codex.sessions import (
     CodexSessionCatalogue,
 )
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, daemon_pid
+from remote_agents.adapters.agents.codex.thread_watch import RESUME, CodexThreadWatch
 from remote_agents.adapters.agents.codex.turn_interrupt import CodexTurnInterrupt
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import ModelDefaults, ModelDefaultWay, PermissionPreset
@@ -128,12 +129,17 @@ def descriptor() -> ProviderDescriptor:
             context.present_conversation,
             context.pane_title,
         ),
+        # Heard for as long as the session runs. Its questions to the daemon are few and short.
+        thread_watch=lambda context: CodexThreadWatch(
+            CodexThreadPermissions(timeout=5.0), context.present_conversation
+        ),
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(
             pid=daemon_pid,
             stop_hint="stop Codex's app-server daemon (`codex app-server daemon stop`)",
             takes_messages=lambda: takes_messages(daemon),
+            tells_a_listener=lambda: daemon.offers(RESUME),
         ),
         # Observed in the managed Codex TUI while a native local approval is open (BL-034,
         # DEC-063): Codex animates the bracket (`[ ! ]` and `[ . ]` alternate), so one

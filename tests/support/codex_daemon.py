@@ -71,6 +71,8 @@ class FakeDaemon:
         self.opcodes: list[int] = []
         self.unmasked = False
         self.connections = 0
+        self.lines: list[asyncio.StreamWriter] = []
+        """The connections that stand, the newest last."""
         self.closed = asyncio.Event()
         self.folder = Path(tempfile.mkdtemp(prefix="ra-ws-", dir="/tmp"))
         self.path = self.folder / "s.sock"
@@ -99,6 +101,7 @@ class FakeDaemon:
                 b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n"
             )
             await writer.drain()
+            self.lines.append(writer)
             while True:
                 opcode, data, masked = await _read_frame(reader)
                 self.unmasked |= not masked
@@ -122,6 +125,8 @@ class FakeDaemon:
             pass
         finally:
             self.closed.set()
+            if writer in self.lines:
+                self.lines.remove(writer)
             with contextlib.suppress(Exception):
                 writer.close()
 
@@ -249,3 +254,44 @@ class ThreadsDaemon(FakeDaemon):
         else:
             return _cooperative(message)
         return ({"id": message["id"], "result": result},)
+
+
+class ListenedDaemon(FakeDaemon):
+    """A daemon with one loaded thread, which a client resumes and then hears from through `say`.
+    As measured on 0.180.0 (`docs/acceptance-codex-thread-watch.md`)."""
+
+    def __init__(self, thread: str = THREAD) -> None:
+        super().__init__(self._answered)
+        self.thread = thread
+        self.state: dict[str, object] = {"type": "idle"}
+        self.turns: list[dict] = []
+        self.asks: list[dict] = []
+        """The requests that stand: sent to each client that resumes the thread."""
+
+    @property
+    def resumed(self) -> list[str]:
+        return [
+            m["params"]["threadId"] for m in self.received if m.get("method") == "thread/resume"
+        ]
+
+    async def say(self, *messages: dict) -> None:
+        (line,) = self.lines
+        for message in messages:
+            line.write(_frame(json.dumps(message).encode()))
+        await line.drain()
+
+    async def hang_up(self) -> None:
+        for line in tuple(self.lines):
+            line.close()
+
+    def _answered(self, message):
+        method = message.get("method")
+        if method == "thread/read":
+            return ({"id": message["id"], "result": {"thread": {"status": self.state}}},)
+        if method == "thread/resume":
+            answer = {"id": message["id"], "result": {"thread": {"status": self.state}}}
+            return (answer, *self.asks)
+        if method == "thread/turns/list":
+            data = self.turns[: message["params"]["limit"]]
+            return ({"id": message["id"], "result": {"data": data, "nextCursor": None}},)
+        return _cooperative(message)

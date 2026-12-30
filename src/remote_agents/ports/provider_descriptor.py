@@ -57,6 +57,7 @@ from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
 from remote_agents.ports.thread_permissions import ThreadPermissions
+from remote_agents.ports.thread_watch import ThreadWatch, ThreadWatchContext
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
 
@@ -567,6 +568,15 @@ class HookLicence:
     holds the session, so a turn marker the screen read ended early costs no completion.
     """
 
+    watched_turn_field: str | None = None
+    """The payload field naming a turn, for an agent whose server tells of its turns too
+    (`ProviderDescriptor.thread_watch`). Codex's alone (`turn_id`, the server's own turn id).
+
+    An end takes its turn in the same store the watch does. The record is not written when the
+    watch told of that turn first. A turn that ends twice is still told twice, and so is an end
+    that names no turn. The id reaches no record.
+    """
+
     once_per_event_field: str | None = None
     """The payload field naming an event, when the provider may deliver one event several times.
 
@@ -704,6 +714,10 @@ class AgentDaemon:
     takes_messages: Callable[[], Awaitable[bool | None]] | None = None
     """Whether the running daemon still takes a message by the agent's `message_route`, or None
     when it does not say. Starts nothing. Asked by `doctor`, which runs apart from the service."""
+
+    tells_a_listener: Callable[[], Awaitable[bool | None]] | None = None
+    """Whether the running daemon tells a second client of a session, for the agent's
+    `thread_watch`, or None when it does not say. As `takes_messages`: it starts nothing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -960,8 +974,10 @@ class ProviderDescriptor:
 
     context_screen: Callable[[str], ContextWindow | None] | None = None
     """Reads a session's context off one capture of its pane, or None for an agent whose `usage`
-    reader finds the figures in its own files. The function answers None for a screen that does
-    not draw them. A verified pane only (DEC-177); the reading is inferred (DEC-107)."""
+    reader finds the figures in its own files. That reader is asked first, and the pane only when
+    it has none: an agent may report its figures now and then. The function answers None for a
+    screen that does not draw them. A verified pane only (DEC-177); the reading is inferred
+    (DEC-107)."""
 
     runtime: ProviderRuntime | None = None
     """The server, ask control and host pairing this provider declares, or None for none."""
@@ -998,6 +1014,10 @@ class ProviderDescriptor:
     ask_answers: Callable[[AskAnswerContext], AskAnswers] | None = None
     """Reads and answers this agent's permission asks from outside its pane, or None for an agent
     whose `runtime` control does and for one that declares no way."""
+
+    thread_watch: Callable[[ThreadWatchContext], ThreadWatch] | None = None
+    """Hears from the agent's shared server when a session's turns start and end and when it waits,
+    or None for an agent whose server does not tell a second client. It answers nothing."""
 
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None

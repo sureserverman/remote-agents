@@ -94,9 +94,11 @@ async def test_a_turn_is_told_as_started_and_finished_and_new_moves_the_conversa
         assert marks.latest(str(session_id)) == first.provider_conversation_id.value
         await drill.screen(session_id, lambda shown: ANSWER in shown)
         assert await drill.terminal.screen_context(session_id) == ContextWindow(1_280, 128_000)
+        assert drill.reported_context(session_id) == ContextWindow(1_280, 128_000)
 
         await drill.terminal.send_prompt(session_id, "/new")
         await drill.screen(session_id, lambda shown: ANSWER not in shown)
+        assert drill.reported_context(session_id) == ContextWindow(0, 128_000)
         await drill.terminal.send_prompt(session_id, "hello again")
         assert (await _told(drill)).kind is ActivityKind.COMPLETED
 
@@ -123,6 +125,32 @@ async def test_interrupt_ends_the_turn_and_pi_says_it_was_interrupted(tmp_path: 
         assert await drill.terminal.running_turn(session_id) is None
         assert (await drill.terminal.send_prompt(session_id, "go on")).outcome is PromptOutcome.SENT
         assert (await _told(drill)).kind is ActivityKind.COMPLETED
+
+
+async def test_the_context_is_known_where_the_footer_is_cut_off_and_not_after_a_compaction(
+    tmp_path: Path,
+) -> None:
+    async with pi_drill(tmp_path) as drill:
+        drill.keep_little_when_compacting()
+        drill.report()
+        session_id = await _open(drill)
+        for text in ("one " * 400, "two " * 400):
+            await drill.terminal.send_prompt(session_id, text)
+            assert (await _told(drill)).kind is ActivityKind.COMPLETED
+        await _turn_over(drill, session_id)
+        await drill.resize(session_id, 20)
+        for _ in range(100):
+            if await drill.terminal.screen_context(session_id) is None:
+                break
+            await asyncio.sleep(0.05)
+        assert await drill.terminal.screen_context(session_id) is None, "the footer is cut off"
+        assert drill.reported_context(session_id) == ContextWindow(1_280, 128_000)
+
+        await drill.resize(session_id, 100)
+        await drill.screen(session_id, lambda shown: "/128k" in shown)
+        await drill.terminal.send_prompt(session_id, "/compact")
+        await drill.screen(session_id, lambda shown: "?/128k" in shown)
+        assert drill.reported_context(session_id) is None
 
 
 async def test_interrupt_sends_nothing_while_a_list_is_open_under_the_box(tmp_path: Path) -> None:

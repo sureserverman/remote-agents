@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from pi_extension import Run, run_extension, saved
+from pi_extension import SECRET, Run, run_extension, saved
 from process_state import reaped
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES
@@ -34,14 +34,18 @@ def test_it_begins_with_the_line_that_says_whose_it_is() -> None:
     assert extension_source(["python"]).startswith(EXTENSION_MARKER)
 
 
-def test_it_listens_to_six_events_and_no_other(tmp_path: Path) -> None:
+def test_it_listens_to_ten_events_and_no_other(tmp_path: Path) -> None:
     assert run_extension(tmp_path, []).subscribed == [
         "agent_end",
         "agent_settled",
         "agent_start",
         "message_start",
+        "model_select",
+        "session_compact",
         "session_shutdown",
         "session_start",
+        "session_tree",
+        "turn_end",
     ]
 
 
@@ -431,6 +435,77 @@ def test_the_mark_of_a_pi_that_is_gone_is_replaced(tmp_path: Path) -> None:
     ran = _with_inbox(tmp_path, STARTED, LOOK)
 
     assert json.loads(ran.looks[0]["ready"])["version"] == EXTENSION_VERSION
+
+
+def _uses(tokens: object, window: object = 128_000) -> dict:
+    """What Pi 1.12.0 answers of its context from here on, with more than may be written."""
+    said = {"tokens": tokens, "contextWindow": window, "percent": 1.0, "model": SECRET}
+    return {"usage": said}
+
+
+def _happens(name: str) -> dict:
+    return STARTED | {"event": {"type": name}}
+
+
+SEEN = {"look": True}
+
+
+def test_how_full_the_conversation_is_stands_beside_the_mark(tmp_path: Path) -> None:
+    ran = _with_inbox(
+        tmp_path, _uses(0), STARTED, SEEN, _uses(1280), *_turn("agent_end_stop"), SEEN
+    )
+
+    first, settled = ran.looks
+    assert first.keys() == settled.keys() == {"ready", "context"}
+    assert json.loads(first["context"]) == {"tokens": 0, "window": 128_000}
+    assert json.loads(settled["context"]) == {"tokens": 1280, "window": 128_000}
+    assert set(ran.returned) == {"nothing"}
+
+
+@pytest.mark.parametrize("event", ["turn_end", "session_compact", "session_tree", "model_select"])
+def test_it_follows_what_changes_the_figure_with_no_turn_ending(tmp_path: Path, event: str) -> None:
+    """A long turn's steps, `/compact`, `/tree` and `/model`: Pi's footer moves at each."""
+    ran = _with_inbox(tmp_path, _uses(1280), STARTED, _uses(700, 64_000), _happens(event), SEEN)
+
+    assert json.loads(ran.looks[0]["context"]) == {"tokens": 700, "window": 64_000}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"usage": None},
+        {"usage": "throws"},
+        _uses(None),
+        _uses("1280"),
+        _uses(12.5),
+        _uses(1280, SECRET),
+    ],
+    ids=["no model", "an error", "just compacted", "words", "a fraction", "no window"],
+)
+def test_a_figure_pi_does_not_state_leaves_none_behind(tmp_path: Path, answer: dict) -> None:
+    ran = _with_inbox(
+        tmp_path, _uses(1280), STARTED, SEEN, answer, _happens("session_compact"), SEEN
+    )
+
+    assert ran.looks[0].keys() == {"ready", "context"}
+    assert ran.looks[1].keys() == {"ready"}
+    assert ran.returned == ["nothing"] * 2
+
+
+def test_the_figure_goes_with_the_session(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, _uses(1280), STARTED, _shutdown(), SEEN)
+
+    assert ran.looks == [{}]
+
+
+def test_a_second_pi_in_the_pane_leaves_the_figure_to_the_first(tmp_path: Path) -> None:
+    (tmp_path / "inbox").mkdir(mode=0o700)
+    first = json.dumps({"pid": os.getpid(), "version": EXTENSION_VERSION})
+    (tmp_path / "inbox" / "ready").write_text(first, encoding="utf-8")
+
+    ran = _with_inbox(tmp_path, _uses(1280), STARTED, *_turn("agent_end_stop"), SEEN)
+
+    assert ran.looks[0].keys() == {"ready"}
 
 
 def test_without_an_inbox_it_still_reports(tmp_path: Path) -> None:
