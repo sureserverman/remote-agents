@@ -329,6 +329,15 @@ async def test_a_turn_that_asks_something_is_not_steered(daemon, pane, flag) -> 
     assert daemon.steered == []
 
 
+async def test_a_pane_that_draws_a_question_is_not_steered(working, pane) -> None:
+    """A sub-agent's: the pane asks it, and the thread itself waits on nothing."""
+    pane.title = "[ . ] Action Required | Fix the tabs | project"
+    assert await _route(working, pane).steer(SESSION, "hello", token=TOKEN) == _refused(
+        PromptReason.DIALOG
+    )
+    assert working.steered == []
+
+
 @pytest.mark.parametrize(
     ("turn", "reason"),
     [

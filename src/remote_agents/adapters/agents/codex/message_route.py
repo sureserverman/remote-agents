@@ -171,7 +171,9 @@ class CodexMessageRoute:
             return other, None
         if own["status"]["type"] != "active":
             return None, None
-        return None, PromptReason.DIALOG if own["status"].get("activeFlags") else PromptReason.BUSY
+        # A sub-agent's question is drawn in this pane, and only the title may say so.
+        asking = own["status"].get("activeFlags") or ACTION_REQUIRED_TITLE.match(title)
+        return None, PromptReason.DIALOG if asking else PromptReason.BUSY
 
 
 async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
