@@ -70,7 +70,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-OC-001 through WF-OC-006" in index
     assert "WF-CONT-001 through WF-CONT-008" in index
     assert "WF-PROJ-001 through WF-PROJ-004" in index
-    assert "WF-CTRL-001 through WF-CTRL-004" in index
+    assert "WF-CTRL-001 through WF-CTRL-005" in index
     assert "WF-ASK-001 through WF-ASK-003" in index
     assert "WF-AGY-001 through WF-AGY-002" in index
     assert "WF-GROK-001 through WF-GROK-002" in index
@@ -91,7 +91,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
         "WF-LIM-003",
     ]
     assert _workflow_ids(_WORKFLOWS / "agent-controls.md") == [
-        f"WF-CTRL-{number:03d}" for number in range(1, 5)
+        f"WF-CTRL-{number:03d}" for number in range(1, 6)
     ]
     assert _workflow_ids(_WORKFLOWS / "ask-answers.md") == [
         f"WF-ASK-{number:03d}" for number in range(1, 4)

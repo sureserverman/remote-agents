@@ -293,7 +293,9 @@ action on managed panes, and is built so the bot never decides anything about a 
 - `adapters/telegram/service.py` asks `ports/message_relay.py` (`MessageRelay`). The port is
   named for *messages* because `tests/architecture/check_telegram_actions.py` forbids the
   word the rest of the code uses anywhere in the adapter package.
-- `application/prompt_relay.py` decides send, queue or refuse. It names no provider: which
+- `application/prompt_relay.py` decides send, steer, queue or refuse. A message for a working agent
+  goes into the running turn where the agent's route `steers` (DEC-218), through
+  `MessageDelivery.steer`, which only the relay calls. It names no provider: which
   agents can queue is read off the descriptors that install a "finished" hook
   (`registry.profiles_with_finished_events`).
 - `application/message_delivery.py` (`MessageDelivery`) is the only way to an agent, for the relay

@@ -677,7 +677,8 @@ The `messages` line on a running session's page says which way a message would g
 drawn (DEC-215); draw the page again after a change in the pane. An
 OpenCode 2 session takes it *through its server*, a Codex session *through its daemon* and a Pi
 session *through this project's extension*: a draft in the input does not refuse the message and
-stays where it is. Every other session has it *typed into its pane*, by the rules below. A `/`
+stays where it is. The line then ends in *also while it works*: a message to a working session goes
+into its running turn. Every other session has it *typed into its pane*, by the rules below. A `/`
 message is always typed. So is every message to an OpenCode session in each of these cases:
 
 - its server does not answer;
@@ -727,7 +728,17 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
   `Enter` is pressed only once the text shows in the composer and no dialog is on screen. The
   reply is *Sent*.
-- **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
+- **Working — sent into the running turn.** On OpenCode, Codex and Pi, when the `messages` line ends
+  in *also while it works* (DEC-218). The reply is *Sent into the running turn of …*. OpenCode and Pi
+  read it after the tool or the answer that runs. Codex cuts the answer it is writing and starts it
+  again with the message. If you interrupt that turn first, Codex drops the message and says nothing,
+  OpenCode reads it with your next message, and Pi puts it back into its input. A turn that ended in
+  that moment gets it as a new message, once. After an update of one of the three, check it without
+  spending quota: `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_steer.py`.
+  What was measured is in [acceptance-steer](acceptance-steer.md).
+- **Busy — queued.** Asking a question, or working where the message cannot go into the turn: Claude,
+  Grok, Antigravity, a `/` command, or a session whose messages are typed. The message waits in
+  `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
   goes out after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
   `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
@@ -781,8 +792,8 @@ DEC-099. A command that opens a panel (Codex's `/status`) runs and is reported a
 because the input is no longer on the screen; until someone presses `Esc` in the pane, later
 messages wait or are refused.
 
-To drill it: send one message to an idle session and one to a busy one, and watch the busy one
-arrive after its turn ends. The automated drill is
+To drill it: send one message to an idle session and one to a busy Claude session, and watch the busy
+one arrive after its turn ends. The automated drill is
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest tests/live/test_prompt_relay.py -q -ra`, on a
 scratch tmux server. It spends a few short agent turns, so a plain run skips it.
 

@@ -428,10 +428,11 @@ names the file and not the change. The cases are in the
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer the
 project can read — Claude, Codex, OpenCode, Grok, Pi and Antigravity. Type the message when it asks,
-and the bot answers with one of four outcomes. OpenCode and Codex take it through their own server,
+and the bot answers with one of five outcomes. OpenCode and Codex take it through their own server,
 and Pi through this project's extension, where they can; elsewhere it is typed. *Sent* means the
-agent was idle and took it. *Queued* means
-the agent was working or asking a question: the message waits, one per session with a newer one
+agent was idle and took it. *Sent into the running turn* means OpenCode, Codex or Pi was working and
+took it at once; it may be lost if you interrupt that turn first. *Queued* means
+the agent was asking a question, or was working and could not take it: the message waits, one per session with a newer one
 replacing it, and goes out after that session's next "finished" event, when the pane is checked
 again. The session screen shows its first line with a Cancel. *Not sent* names the reason —
 including, for a typed one, a half-typed draft already in the agent's input, which a later

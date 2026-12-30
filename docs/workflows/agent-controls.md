@@ -1,8 +1,9 @@
 # Agent controls
 
-Contracts for four controls: an agent's permissions at launch, which Pi does not have; an agent's
-default model and effort, which every agent has; Interrupt, which every agent has; and a `/`
-command, which OpenCode does not take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
+Contracts for five controls: an agent's permissions at launch, which Pi does not have; an agent's
+default model and effort, which every agent has; Interrupt, which every agent has; a `/`
+command, which OpenCode does not take; and a message into a running turn, which OpenCode, Codex and
+Pi take. What each agent has and lacks is in [the parity page](../agent-parity.md). Human review is
 still required before these become canonical.
 
 ## WF-CTRL-001 — Choose an agent's permissions
@@ -239,3 +240,39 @@ still required before these become canonical.
   `tests/unit/application/test_model_defaults.py`, `tests/unit/test_config.py`,
   `tests/integration/test_launch_model_arguments.py`,
   `tests/live/test_model_default_launch.py` and `docs/acceptance-model-defaults.md`.
+
+## WF-CTRL-005 — Send a message into a running turn
+
+- **Entry:** A message the owner sends with **Send message** in the bot, to a session whose agent is
+  working. The console sends no messages: there the owner types into the agent's own pane.
+- **Preconditions:** The session is RUNNING and its agent's route declares `steers` (OpenCode, Codex,
+  Pi) and is ready. The text does not start with `/` or `!`.
+- **Steps:**
+  1. The message is sent as any other. The agent's screen, its server or its turn marker says that a
+     turn runs, and nothing is sent.
+  2. The relay asks `MessageDelivery.steer`, which hands the text to the agent's route for the turn
+     that runs. Codex gets that turn's id with it, so a later turn cannot take it.
+  3. The reply reads *Sent into the running turn of …*, and says that the message may be lost if that
+     turn is interrupted before the agent reads it.
+  4. If the turn ended in that moment, nothing was taken. The message is sent once more as a new one,
+     and the reply is that send's.
+- **Postconditions:** The agent has the message once, in the turn that ran or as a new one. Nothing
+  waits for the session, and an older message that waited is dropped (newest wins).
+- **Side effects:** Codex cuts an answer it is writing and starts it again with the message. OpenCode
+  and Pi read the message after the tool or the answer that runs.
+- **Refusals:** The message is held for the turn's end, and the reply names the reason:
+  - the agent has no way to take it: Claude, Grok, Antigravity, or a session whose route is closed;
+  - the agent waits for an answer: the text would be read beside it;
+  - the message is a `/` command;
+  - the session's permission mode is being changed.
+- **Invariants:**
+  - A message is never both sent into a turn and held.
+  - One whose fate is unknown is reported as not confirmed and is not sent again.
+  - Only the owner's new message goes into a running turn. A schedule, a nudge, a rollover's first
+    line and a message that was already held wait for an idle session.
+- **See also:** [WF-OC-003](opencode-control.md); DEC-099, DEC-104, DEC-203, DEC-207, DEC-208,
+  DEC-215, DEC-216, DEC-217, DEC-218; `docs/acceptance-steer.md`.
+- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 2):
+  `tests/unit/application/test_prompt_relay.py`, `tests/frontend_contract/test_steer_surfaces.py`,
+  and on the real OpenCode 2.6.7, Codex 0.180.0 and Pi 1.12.0 with a stand-in model,
+  `tests/live/test_steer.py`.
