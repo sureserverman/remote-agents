@@ -3,9 +3,13 @@
 The owner's rulings, in order:
 - **Typed now if the agent is idle.** The terminal decides that, from a fresh capture, and types
   only into an empty idle composer (`TerminalPort.send_prompt`).
-- **Queued if the agent is working or asking a question -- one message per session, the newest
-  replacing an older one** -- and delivered after that session's next "finished" event, when the
-  idle check runs again. Only those two are queued, because only they end in a "finished" event:
+- **Sent into the running turn if the agent is working and has a way to take it**
+  (`MessageDelivery.steer`), and then not queued. A turn that ends in that moment took nothing, so
+  the message is sent once more as a new one. Only a message the owner has just sent is steered: a
+  waiting one was written for an earlier turn, and an automatic one waits for an idle session.
+- **Queued if it is working without that way, or asking a question -- one message per session, the
+  newest replacing an older one** -- and delivered after that session's next "finished" event, when
+  the idle check runs again. Only those two are queued, because only they end in a "finished" event:
   a composer holding text, a screen not recognised, or another sender holding the keys can sit
   on an idle agent indefinitely, and a message queued behind one would fire hours later, out of
   context, on whatever turn next finished. Those are refused with their reason.
@@ -55,6 +59,12 @@ WAITABLE: frozenset[PromptReason] = frozenset(
 """The refusals a later event resolves -- the only ones worth queueing for: "finished", or for
 `MODE_CHANGING` the end of the change, which the service tries the waiting message on."""
 
+_WORKING: frozenset[PromptReason] = frozenset(
+    {PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN, PromptReason.TURN_RUNNING}
+)
+"""The refusals that a message for the running turn may answer. A question is none: the text would
+be read beside its answer."""
+
 
 class PromptRelay:
     """Send, queue or refuse an owner's message; deliver the waiting one on "finished"."""
@@ -89,6 +99,18 @@ class PromptRelay:
             self._queue.clear(str(session_id))
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
         delivery = await self._send(session_id, text)
+        if delivery.outcome is PromptOutcome.REFUSED and delivery.reason in _WORKING:
+            steered = await self._delivery.steer(session_id, text)
+            if steered.outcome is PromptOutcome.SENT:
+                self._queue.clear(str(session_id))
+                return RelayResult(RelayOutcome.STEERED)
+            if steered.reason is PromptReason.NO_TURN:
+                delivery = await self._send(session_id, text)
+            elif steered.outcome is PromptOutcome.UNCONFIRMED or steered.reason in (
+                PromptReason.DIALOG,
+                PromptReason.MODE_CHANGING,
+            ):
+                delivery = await self._unless_stuck(session_id, steered)
         if delivery.outcome is PromptOutcome.REFUSED:
             if delivery.reason is PromptReason.MODE_CHANGING or (
                 delivery.reason in WAITABLE and self._will_finish(session_id, record.profile_id)
@@ -150,6 +172,11 @@ class PromptRelay:
             delivery = await guarded(session_id, text)
         else:
             delivery = await self._delivery.send(session_id, text)
+        return await self._unless_stuck(session_id, delivery)
+
+    async def _unless_stuck(
+        self, session_id: SessionId, delivery: PromptDelivery
+    ) -> PromptDelivery:
         if (
             delivery.outcome is PromptOutcome.REFUSED
             and delivery.reason is PromptReason.DIALOG

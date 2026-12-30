@@ -26,6 +26,8 @@ class RelayOutcome(StrEnum):
     """What became of a message the owner sent to a session."""
 
     SENT = "sent"
+    STEERED = "steered"
+    """Sent into the turn that was running."""
     QUEUED = "queued"
     """Waiting for the session's next "finished" event; `reason` says why it could not go now."""
     REFUSED = "refused"

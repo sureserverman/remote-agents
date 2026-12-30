@@ -9,6 +9,7 @@ than queues; that is read off what the composition declares, never off a provide
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,8 +22,9 @@ from remote_agents.adapters.sqlite.database import open_database, open_ui_databa
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.application import prompt_relay
 from remote_agents.application.message_delivery import MessageDelivery
-from remote_agents.application.prompt_relay import PromptRelay
+from remote_agents.application.prompt_relay import WAITABLE, PromptRelay
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -31,7 +33,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.message_relay import RelayOutcome
+from remote_agents.ports.message_relay import RelayOutcome, RelayResult
 from remote_agents.ports.message_route import RouteState
 from remote_agents.ports.terminal import (
     PromptDelivery,
@@ -598,8 +600,9 @@ def test_a_turn_on_record_or_an_agent_busy_only_in_its_turns_queues(
 class _Route:
     words = "through its server"
 
-    def __init__(self, *answers: PromptDelivery) -> None:
+    def __init__(self, *answers: PromptDelivery, steered: PromptDelivery | None = None) -> None:
         self.answers, self.sent = list(answers), []
+        self.steers, self.steer_answer, self.steered = steered is not None, steered, []
 
     async def ready(self, session_id: SessionId) -> RouteState:
         return RouteState.ready()
@@ -607,6 +610,10 @@ class _Route:
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
         self.sent.append((text, token))
         return self.answers.pop(0)
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        self.steered.append((text, token))
+        return self.steer_answer
 
 
 def _routed(world: World, session: SessionId, route: _Route) -> PromptRelay:
@@ -650,3 +657,165 @@ def test_a_held_message_a_route_cannot_confirm_is_neither_kept_nor_typed(world) 
 
     assert (result.outcome, result.reason) == (RelayOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
     assert relay.pending(session) is None and world.terminal.prompts == []
+
+
+# --- a message for the turn that runs -----------------------------------------------------------
+
+
+def _refused(reason: PromptReason) -> PromptDelivery:
+    return PromptDelivery(PromptOutcome.REFUSED, reason)
+
+
+_WORKING = (PromptReason.BUSY, PromptReason.BUSY_ON_SCREEN, PromptReason.TURN_RUNNING)
+_LOST = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+
+
+@pytest.mark.parametrize("reason", _WORKING)
+def test_a_message_to_a_working_agent_goes_into_its_turn(world, reason) -> None:
+    session = world.session()
+    route = _Route(_refused(reason), steered=_SENT)
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.STEERED)
+    assert [text for text, _token in route.steered] == ["hello"]
+    assert relay.pending(session) is None, "it would be delivered a second time"
+    assert asyncio.run(relay.retry(session)) is None and world.terminal.prompts == []
+
+
+@pytest.mark.parametrize("reason", sorted(set(PromptReason) - set(_WORKING)))
+def test_no_other_refusal_is_steered(world, reason) -> None:
+    session = world.session()
+    route = _Route(_refused(reason), steered=_SENT)
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert route.steered == []
+    held = reason in WAITABLE
+    assert result.outcome is (RelayOutcome.QUEUED if held else RelayOutcome.REFUSED)
+    assert (relay.pending(session) is not None) is held
+
+
+@pytest.mark.parametrize("reason", sorted(set(PromptReason) - {PromptReason.NO_TURN}))
+def test_a_message_the_turn_refused_is_held(world, reason) -> None:
+    session = world.session()
+    route = _Route(_BUSY, steered=_refused(reason))
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result.outcome is RelayOutcome.QUEUED
+    assert relay.pending(session).text == "hello"
+    # A question that opened meanwhile, or a permission change, is what the owner now waits for.
+    newer = {PromptReason.DIALOG, PromptReason.MODE_CHANGING}
+    assert result.reason is (reason if reason in newer else PromptReason.TURN_RUNNING)
+    assert len(route.steered) == len(route.sent) == 1
+
+
+def test_an_agent_that_takes_none_while_it_works_holds_the_message(world) -> None:
+    session = world.session()
+    relay = _routed(world, session, _Route(_BUSY))
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.QUEUED, PromptReason.TURN_RUNNING)
+
+
+def test_a_question_nothing_is_behind_is_not_waited_for_after_a_steer(world) -> None:
+    session = world.session()
+    relay = _routed(world, session, _Route(_BUSY, steered=_refused(PromptReason.DIALOG)))
+    relay._stuck = world._stuck
+    world.stuck.add(session)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.REFUSED, PromptReason.STUCK_PANE)
+    assert relay.pending(session) is None
+
+
+def test_a_message_that_meets_the_end_of_the_turn_is_sent_as_a_new_one_once(world) -> None:
+    session = world.session()
+    route = _Route(_BUSY, _SENT, steered=_refused(PromptReason.NO_TURN))
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.SENT)
+    assert [text for text, _token in route.sent] == ["hello", "hello"]
+    assert len(route.steered) == 1 and relay.pending(session) is None
+
+
+def test_a_message_that_meets_the_next_turn_too_is_held(world) -> None:
+    """One more try and no loop: the agent may go from turn to turn."""
+    session = world.session()
+    route = _Route(_BUSY, _BUSY, steered=_refused(PromptReason.NO_TURN))
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.QUEUED, PromptReason.TURN_RUNNING)
+    assert len(route.steered) == 1 and len(route.sent) == 2
+    assert relay.pending(session) is not None
+
+
+def test_a_steer_nobody_confirmed_is_neither_held_nor_sent_again(world) -> None:
+    session = world.session()
+    route = _Route(_BUSY, steered=_LOST)
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.submit(session, "hello"))
+
+    assert result == RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert len(route.steered) == len(route.sent) == 1
+    assert relay.pending(session) is None and asyncio.run(relay.retry(session)) is None
+
+
+@pytest.mark.parametrize("steered", [_SENT, _LOST])
+def test_a_steered_message_clears_the_held_one(world, steered) -> None:
+    """Newest wins, as for one that was sent."""
+    session = world.session()
+    world.queue.queue(str(session), "an older one")
+    relay = _routed(world, session, _Route(_BUSY, steered=steered))
+
+    asyncio.run(relay.submit(session, "a newer one"))
+
+    assert relay.pending(session) is None
+
+
+def test_a_held_message_is_never_steered(world) -> None:
+    """A "finished" event tries it, and what runs by then is another turn."""
+    session = world.session()
+    world.queue.queue(str(session), "held")
+    route = _Route(_BUSY, steered=_SENT)
+    relay = _routed(world, session, route)
+
+    result = asyncio.run(relay.retry(session))
+
+    assert result == RelayResult(RelayOutcome.QUEUED, PromptReason.TURN_RUNNING)
+    assert route.steered == [] and relay.pending(session).text == "held"
+
+
+def test_a_command_to_a_working_agent_is_held(world) -> None:
+    session = world.session()
+    route = _Route(steered=_SENT)
+    relay = _routed(world, session, route)
+    world.arm(_BUSY)
+
+    result = asyncio.run(relay.submit(session, "/compact"))
+
+    assert result == RelayResult(RelayOutcome.QUEUED, PromptReason.BUSY)
+    assert route.steered == route.sent == []
+
+
+def test_the_relay_alone_steers() -> None:
+    """A schedule, a nudge and a rollover's first line wait for an idle session."""
+    source = Path(prompt_relay.__file__).parents[1]
+    callers = {
+        path.relative_to(source).as_posix()
+        for part in ("application", "composition", "adapters/telegram", "adapters/tui")
+        for path in (source / part).rglob("*.py")
+        if re.search(r"\.steer\b", path.read_text(encoding="utf-8"))
+    }
+    assert callers == {"application/message_delivery.py", "application/prompt_relay.py"}
