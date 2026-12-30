@@ -1,6 +1,6 @@
 """The console's answer to a pending OpenCode permission request (WF-OC-001).
 
-The bot shows the same request with Allow once / Always allow / Reject, and the console's rows
+The bot shows the same request with Allow once / Always allow / Deny, and the console's rows
 are the same decision through the same use case (DEC-043): the whole command, the persistent
 grant only when it can be shown, an answer bound to the request that was drawn, and nothing
 sent when the request changed in between.
@@ -119,7 +119,7 @@ async def test_a_pending_request_shows_the_whole_command_and_three_answers() -> 
 
     assert "Permission request: $ git push [origin] main" in rows, "shown whole, not as markup"
     assert "Always allow would permit: git push *" in rows
-    for label in ("Allow once", "Always allow", "Reject"):
+    for label in ("Allow once", "Always allow", "Deny"):
         assert label in rows
     fact = keys[rows.index("Permission request: $ git push [origin] main")]
     assert fact not in {"ask.once", "ask.always", "ask.reject"}, "the request is a fact row"

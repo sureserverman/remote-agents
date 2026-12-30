@@ -113,6 +113,8 @@ class Touch:
     moved_to: str | None = None
     outside: bool = False
     """`path` or `moved_to` is not in the session's folder."""
+    replaces: bool = False
+    """A new or moved file takes the place of one that is there."""
     added: int = 0
     removed: int = 0
     """Lines of the edit."""

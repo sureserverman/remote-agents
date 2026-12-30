@@ -940,7 +940,7 @@ section is the operator summary.
   keystrokes to restore it.
 - **Request review.** On a verified running OpenCode 2 session, a permission request shows the
   complete escaped command and any persistent grant pattern before **Allow once**, **Always
-  allow** and **Reject**; an oversized or unfaithful rendering offers only the pane. A form
+  allow** and **Deny**; an oversized or unfaithful rendering offers only the pane. A form
   shows every field with its options, descriptions and custom entry, paging and reviewing before
   **Submit**, with **Back** and **Dismiss**. Multi-select and unobserved field types stay
   pane-only. Every press or typed answer re-reads the message, running state, server generation
@@ -2086,7 +2086,7 @@ class and the command (`resources[0]`), a form ask carries its question, and tra
 stays out. A failed execution ends its marker and announces nothing (terminal failure remains
 unclaimed), and no limit kind is reported. A `session.model.selected` that names another model is
 a line in the console's Feed, `new model`, with the names of both, and is sent to nobody. **The session screen answers both asks** through that
-server: complete command and grant pattern with Allow once / Always allow / Reject, or every
+server: complete command and grant pattern with Allow once / Always allow / Deny, or every
 form field with paging, option descriptions, custom entry, Review, Submit and Dismiss; unknown
 field types and multi-select stay pane-only. Every press or typed answer re-reads the exact
 request and full displayed payload, so a stale or changed request refuses by name and never

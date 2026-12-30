@@ -133,7 +133,7 @@ async def test_the_session_page_offers_the_same_ask(profile) -> None:
     detail = await phone.boundary.sessions._detail_reply(str(phone.sessions.record.session_id))
     labels = {unpadded(button.text) for row in detail.keyboard for button in row}
 
-    assert {"Allow once", "Always allow", "Reject"} <= labels
+    assert {"Allow once", "Always allow", "Deny"} <= labels
     assert "rm -rf build" in html.unescape(detail.text)
 
 

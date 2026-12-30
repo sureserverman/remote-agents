@@ -680,7 +680,7 @@ with tempfile.TemporaryFile() as stream:
         )
         assert reject_ask is not None
         assert reject_ask.resources and reject_ask.resources[0] == "touch rejected-sentinel"
-        press = await telegram_review(reject_ask, "Reject")
+        press = await telegram_review(reject_ask, "Deny")
         assert "Answered:" in await press()
         assert decisions[-1] == (reject_ask.request_id, PermissionAnswer.REJECT)
         reject_events = await _events(

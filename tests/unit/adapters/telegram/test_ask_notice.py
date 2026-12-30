@@ -455,12 +455,12 @@ async def test_an_answer_settled_during_a_redraw_is_still_drawn() -> None:
     chat.view.gate = asyncio.Event()
     drawing = asyncio.create_task(chat.look())
     await asyncio.sleep(0.01)
-    chat.notifier.ask_told(str(SESSION), NEXT, "Answered: Reject.", True)
+    chat.notifier.ask_told(str(SESSION), NEXT, "Answered: Deny.", True)
     chat.view.gate.set()
     await drawing
     await chat.look()
 
-    assert "Answered: Reject." in chat.text and chat.answers() == []
+    assert "Answered: Deny." in chat.text and chat.answers() == []
 
 
 async def test_an_answer_that_fails_is_said_to_be_unconfirmed() -> None:

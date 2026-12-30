@@ -235,7 +235,7 @@ async def test_a_file_edit_is_shown_as_its_files_and_answered_for_this_one_edit(
                 added=1,
                 removed=1,
             ),
-            Touch(TouchKind.ADD, "/etc/hosts", outside=True, added=1),
+            Touch(TouchKind.ADD, "/etc/hosts", outside=True, replaces=True, added=1),
         )
         assert said is AskDelivery.TAKEN
         assert daemon.replies == [{"id": 0, "result": {"decision": decision}}]
@@ -589,3 +589,39 @@ async def test_a_question_is_read_on_the_proven_thread_alone() -> None:
         assert daemon.connections == 0
     with pytest.raises(AskUnreadable):
         await codex_answers(daemon).pending_form(SESSION)
+
+
+async def test_a_new_or_moved_file_says_when_it_replaces_one(tmp_path) -> None:
+    (tmp_path / "there").write_text("kept?")
+    (tmp_path / "from").write_text("moved")
+    added = {"path": str(tmp_path / "there"), "kind": {"type": "add"}, "diff": "x\n"}
+    fresh = added | {"path": str(tmp_path / "fresh")}
+    moved = {
+        "path": str(tmp_path / "from"),
+        "kind": {"type": "update", "move_path": str(tmp_path / "there")},
+        "diff": "",
+    }
+    async with AskingDaemon(editing(added, fresh, moved), EDIT_ASK, folder=str(tmp_path)) as daemon:
+        pending = await codex_answers(daemon).pending_permission(SESSION)
+        assert pending is not None
+        assert [touch.replaces for touch in pending.touches] == [True, False, True]
+
+
+async def test_a_link_that_leads_to_a_name_of_two_lines_is_left_to_the_pane(tmp_path) -> None:
+    (tmp_path / "link").symlink_to(tmp_path / "a\nb")
+    change = {"path": str(tmp_path / "link"), "kind": {"type": "add"}, "diff": "x\n"}
+    async with AskingDaemon(editing(change), EDIT_ASK, folder=str(tmp_path)) as daemon:
+        assert await codex_answers(daemon).pending_permission(SESSION) is None
+
+
+async def test_a_way_through_a_link_and_up_again_is_followed_as_the_disk_does(tmp_path) -> None:
+    project, other = tmp_path / "project", tmp_path / "other" / "deep"
+    project.mkdir()
+    other.mkdir(parents=True)
+    (project / "link").symlink_to(other)
+    change = {"path": f"{project}/link/../x", "kind": {"type": "delete"}, "diff": "x\n"}
+    async with AskingDaemon(editing(change), EDIT_ASK, folder=str(project)) as daemon:
+        pending = await codex_answers(daemon).pending_permission(SESSION)
+        assert pending is not None
+        assert pending.touches[0].outside
+        assert pending.touches[0].path == str(tmp_path / "other" / "x")

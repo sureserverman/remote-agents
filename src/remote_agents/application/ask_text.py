@@ -9,9 +9,15 @@ rule lives in one place and a surface cannot quietly restate it.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from unicodedata import bidirectional
 
-from remote_agents.ports.agent_control import PermissionAnswer
+from remote_agents.ports.agent_control import (
+    PendingPermission,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
 from remote_agents.ports.ask_spool import HELPER_WAIT_SECONDS
 from remote_agents.ports.terminal_text import encodable_text
 
@@ -30,7 +36,7 @@ HELPER_IN_THE_PANE = "The wait is over. The question is in the pane."
 PERMISSION_LABELS = {
     PermissionAnswer.ONCE: "Allow once",
     PermissionAnswer.ALWAYS: "Always allow",
-    PermissionAnswer.REJECT: "Reject",
+    PermissionAnswer.REJECT: "Deny",
 }
 PERMISSION_TOO_LONG = "Cannot be shown whole here. Open the pane to answer it."
 #: Characters Python calls printable that a screen draws as nothing, or as a blank.
@@ -63,6 +69,72 @@ PERMISSION_CHANGED = (
 )
 PERMISSION_GRANT_UNSHOWN = "Review the persistent grant in the pane."
 PERMISSION_UNCONFIRMED = "The decision was not confirmed. Check the pane before acting again."
+
+#: How many files or folders of one request are named. More are counted, and answered in the pane.
+MOST_TOUCHES = 20
+
+_TOUCH_WORDS = {
+    TouchKind.ADD: "New file",
+    TouchKind.CHANGE: "Change",
+    TouchKind.DELETE: "Delete",
+    TouchKind.MOVE: "Move",
+    TouchKind.READ: "Read",
+    TouchKind.WRITE: "Write",
+    TouchKind.NETWORK: "Use the network",
+}
+_ACCESS = frozenset({TouchKind.READ, TouchKind.WRITE, TouchKind.NETWORK})
+_ACCESS_LASTS = "A folder means everything in it. Allowed until this turn ends."
+
+
+@dataclass(frozen=True, slots=True)
+class AskWords:
+    """What a request asks, as plain text: a surface escapes it as its own markup needs."""
+
+    text: str
+    whole: bool = True
+    """Everything it asks is in `text`. Only then may it be answered here."""
+
+
+def ask_words(ask: PendingPermission) -> AskWords | None:
+    """The words of a request on both surfaces, or None when a part of it cannot be shown."""
+    if not ask.touches:
+        text = whole_request(ask.resources, ASK_TEXT_LIMIT)
+        return None if text is None else AskWords(text)
+    # What is outside the project comes among the named ones, however many there are.
+    more = max(0, len(ask.touches) - MOST_TOUCHES)
+    named = ask.touches
+    if more:
+        named = tuple(sorted(named, key=lambda touch: not touch.outside)[:MOST_TOUCHES])
+    lines = [*ask.resources]
+    for touch in named:
+        words = _touch_lines(touch)
+        if words is None:
+            return None
+        lines += words
+    if more:
+        lines.append(f"and {more} more")
+    if any(touch.kind in _ACCESS for touch in ask.touches):
+        lines.append(_ACCESS_LASTS)
+    text = whole_request(tuple(lines), ASK_TEXT_LIMIT)
+    return None if text is None else AskWords(text, whole=not more)
+
+
+def _touch_lines(touch: Touch) -> tuple[str, ...] | None:
+    """What becomes of one thing, before its name: a name cannot pass for the words around it."""
+    names = [name for name in (touch.path, touch.moved_to) if name is not None]
+    if any(whole_request((name,), ASK_TEXT_LIMIT) is None or "\n" in name for name in names):
+        return None
+    words = _TOUCH_WORDS[touch.kind]
+    if touch.replaces:
+        words += ", replaces the one there"
+    if touch.kind not in _ACCESS:
+        words += f" (+{touch.added} -{touch.removed})"
+    if touch.outside:
+        words = f"OUTSIDE THE PROJECT - {words}"
+    if touch.path is None:
+        return (words,)
+    moved = () if touch.moved_to is None else (f"    to: {touch.moved_to}",)
+    return (f"{words}: {touch.path}", *moved)
 
 
 def whole_request(texts: tuple[str, ...], limit: int) -> str | None:

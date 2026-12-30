@@ -435,6 +435,10 @@ def _change(change: object, folder: str | None) -> Touch | None:
     goal = None if target is None else _place(target, folder)
     if place is None or (target is not None and goal is None):
         return None
+    # An edit writes over what is there without asking about it again.
+    replaces = (kind == "add" and os.path.lexists(change["path"])) or (
+        target is not None and os.path.lexists(target)
+    )
     if kind == "update":
         lines = diff.split("\n")
         added = sum(line.startswith("+") for line in lines)
@@ -444,12 +448,13 @@ def _change(change: object, folder: str | None) -> Touch | None:
             place[0],
             moved_to=None if goal is None else goal[0],
             outside=place[1] or (goal is not None and goal[1]),
+            replaces=replaces,
             added=added,
             removed=removed,
         )
     count = diff.count("\n") + (diff != "" and not diff.endswith("\n"))
     if kind == "add":
-        return Touch(TouchKind.ADD, place[0], outside=place[1], added=count)
+        return Touch(TouchKind.ADD, place[0], outside=place[1], replaces=replaces, added=count)
     return Touch(TouchKind.DELETE, place[0], outside=place[1], removed=count)
 
 
@@ -464,8 +469,12 @@ def _place(path: object, folder: str | None, *, follow: bool = True) -> tuple[st
     if follow:
         end = os.path.realpath(path)
     else:
-        above, name = os.path.split(os.path.normpath(path))
+        above, name = os.path.split(path.rstrip("/"))
+        if name in ("", ".", ".."):
+            return None
         end = os.path.join(os.path.realpath(above), name)
+    if not end.isprintable():
+        return None
     if os.path.commonpath((root, end)) != root:
         return end, True
     return (os.path.relpath(end, root) if end != root else end), False

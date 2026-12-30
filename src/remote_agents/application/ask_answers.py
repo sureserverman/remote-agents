@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
 
-from remote_agents.application.ask_text import ASK_TEXT_LIMIT, whole_request
+from remote_agents.application.ask_text import ASK_TEXT_LIMIT, ask_words, whole_request
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.application.session_form import takes_answer
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
@@ -56,9 +56,8 @@ class AskReading:
 
 def shown_whole(ask: PendingPermission) -> str | None:
     """The ask's own text when a surface can show all of it, else None: then it is not answered."""
-    if ask.touches:
-        return None  # no words for them yet
-    return whole_request(ask.resources, ASK_TEXT_LIMIT)
+    words = ask_words(ask)
+    return words.text if words is not None and words.whole else None
 
 
 def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None) -> bool:

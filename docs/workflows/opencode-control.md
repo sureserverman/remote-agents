@@ -36,7 +36,7 @@ failure alert remains unclaimed.
      type, title, description, options (value, label and description) and custom/multiple flags
      in wire order.
   2. Permission requests show the complete escaped command and any persistent grant pattern
-     before the decision buttons: Allow once, Always allow and Reject. Multiple resources and
+     before the decision buttons: Allow once, Always allow and Deny. Multiple resources and
      line breaks are shown faithfully; a request that cannot be shown completely (oversized or
      unsafe to render) gets no approval buttons and points to the pane. A one-use approval never
      authorises a wider rule the owner was not shown.
