@@ -254,13 +254,14 @@ still required before these become canonical.
      that runs. Codex gets that turn's id with it, so a later turn cannot take it.
   3. The reply reads *Sent into the running turn of …*, and says that the message may be lost if that
      turn is interrupted before the agent reads it.
-  4. If the turn ended in that moment, nothing was taken. The message is sent once more as a new one,
-     and the reply is that send's.
+  4. If the turn ended in that moment, Codex and Pi take nothing. The message is sent once more as a
+     new one, and the reply is that send's. OpenCode starts a turn with it by itself.
 - **Postconditions:** The agent has the message once, in the turn that ran or as a new one. Nothing
-  waits for the session, and an older message that waited is dropped (newest wins).
+  waits for the session. An older message that waited is dropped (newest wins), and the reply says so.
 - **Side effects:** Codex cuts an answer it is writing and starts it again with the message. OpenCode
   and Pi read the message after the tool or the answer that runs.
-- **Refusals:** The message is held for the turn's end, and the reply names the reason:
+- **Refusals:** The message is held, and the reply names the reason. It goes out when the turn ends,
+  or when the change of the permission mode does:
   - the agent has no way to take it: Claude, Grok, Antigravity, or a session whose route is closed;
   - the agent waits for an answer: the text would be read beside it;
   - the message is a `/` command;

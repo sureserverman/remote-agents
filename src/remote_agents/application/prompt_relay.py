@@ -102,8 +102,8 @@ class PromptRelay:
         if delivery.outcome is PromptOutcome.REFUSED and delivery.reason in _WORKING:
             steered = await self._delivery.steer(session_id, text)
             if steered.outcome is PromptOutcome.SENT:
-                self._queue.clear(str(session_id))
-                return RelayResult(RelayOutcome.STEERED)
+                replaced = self._queue.cancel(str(session_id))
+                return RelayResult(RelayOutcome.STEERED, replaced=replaced)
             if steered.reason is PromptReason.NO_TURN:
                 delivery = await self._send(session_id, text)
             elif steered.outcome is PromptOutcome.UNCONFIRMED or steered.reason in (
@@ -119,9 +119,10 @@ class PromptRelay:
                 return RelayResult(RelayOutcome.QUEUED, delivery.reason, replaced=replaced)
             return RelayResult(RelayOutcome.REFUSED, delivery.reason)
         # Sent, or pasted and unconfirmed: either way this newer message went to the pane, so
-        # an older one still waiting must not fire after it (newest wins).
-        self._queue.clear(str(session_id))
-        return _result(delivery)
+        # an older one still waiting must not fire after it (newest wins). The owner was told that
+        # one would be sent, so the result says that it will not.
+        replaced = self._queue.cancel(str(session_id))
+        return replace(_result(delivery), replaced=replaced)
 
     def _will_finish(self, session_id: SessionId, profile_id: ProfileId) -> bool:
         """Whether a "finished" event is coming, for a message to go out on."""

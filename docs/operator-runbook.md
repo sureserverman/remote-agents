@@ -733,7 +733,8 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   read it after the tool or the answer that runs. Codex cuts the answer it is writing and starts it
   again with the message. If you interrupt that turn first, Codex drops the message and says nothing,
   OpenCode reads it with your next message, and Pi puts it back into its input. A turn that ended in
-  that moment gets it as a new message, once. After an update of one of the three, check it without
+  that moment gets it as a new message, once. A message that was still waiting is dropped, and the
+  reply says so. After an update of one of the three, check it without
   spending quota: `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_steer.py`.
   What was measured is in [acceptance-steer](acceptance-steer.md).
 - **Busy — queued.** Asking a question, or working where the message cannot go into the turn: Claude,

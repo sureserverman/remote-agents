@@ -779,9 +779,20 @@ def test_a_steered_message_clears_the_held_one(world, steered) -> None:
     world.queue.queue(str(session), "an older one")
     relay = _routed(world, session, _Route(_BUSY, steered=steered))
 
-    asyncio.run(relay.submit(session, "a newer one"))
+    result = asyncio.run(relay.submit(session, "a newer one"))
 
     assert relay.pending(session) is None
+    assert result.replaced, "the owner was told that the older one would be sent"
+    assert not asyncio.run(_routed(world, session, _Route(_SENT)).submit(session, "next")).replaced
+
+
+def test_a_message_that_is_sent_says_that_it_replaced_the_held_one(world) -> None:
+    session = world.session()
+    world.queue.queue(str(session), "an older one")
+
+    result = asyncio.run(_routed(world, session, _Route(_SENT)).submit(session, "a newer one"))
+
+    assert result == RelayResult(RelayOutcome.SENT, replaced=True)
 
 
 def test_a_held_message_is_never_steered(world) -> None:

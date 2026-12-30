@@ -239,6 +239,18 @@ async def test_an_unconfirmed_one_may_have_arrived_and_is_not_offered_again(
     assert TEXT not in shown and "queued" not in shown, surface
 
 
+@pytest.mark.parametrize("steered", [_SENT, _LOST], ids=["steered", "unconfirmed"])
+async def test_the_owner_is_told_that_the_message_that_waited_is_gone(tmp_path, steered) -> None:
+    host = _Host(tmp_path, _Route(PromptReason.BUSY, steered))
+    held, _buttons = await host.says("/compact")
+    assert held.startswith("Queued")
+
+    reply, _buttons = await host.says(TEXT)
+
+    assert reply.count("It replaced the message that was waiting.") == 1
+    assert "/compact" not in await _telegram(host)
+
+
 @pytest.mark.parametrize(
     ("refusal", "steered", "text", "why"),
     [

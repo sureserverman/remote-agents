@@ -1373,8 +1373,6 @@ class SessionScreens(ScreenActions):
             text = steered_sentence(name)
         elif result.outcome is RelayOutcome.QUEUED:
             text = f"Queued — {why}. It will be sent when {name} next finishes."
-            if result.replaced:
-                text += " It replaced the message that was waiting."
             buttons = (
                 (
                     Button(
@@ -1399,6 +1397,8 @@ class SessionScreens(ScreenActions):
             )
         else:
             text = f"Not sent — {why}."
+        if result.replaced:
+            text += " It replaced the message that was waiting."
         return self._message(
             text,
             buttons,
