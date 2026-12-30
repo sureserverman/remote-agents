@@ -678,8 +678,9 @@ drawn (DEC-215); draw the page again after a change in the pane. An
 OpenCode 2 session takes it *through its server*, a Codex session *through its daemon* and a Pi
 session *through this project's extension*: a draft in the input does not refuse the message and
 stays where it is. The line then ends in *also while it works*: a message to a working session goes
-into its running turn. Every other session has it *typed into its pane*, by the rules below. A `/`
-message is always typed. So is every message to an OpenCode session in each of these cases:
+into its running turn. Every other session has it *typed into its pane*, by the rules below. For
+Claude, another way in was measured and is not used: its local socket
+(`docs/acceptance-claude-message-socket.md`). A `/` message is always typed. So is every message to an OpenCode session in each of these cases:
 
 - its server does not answer;
 - its conversation has no title yet, or one that another conversation shares;
