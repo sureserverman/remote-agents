@@ -110,12 +110,11 @@ def ask_words(ask: PendingPermission) -> AskWords | None:
     named = [_touch_lines(touch) for touch in ask.touches]
     if None in named:
         return None
-    if len(named) > MOST_TOUCHES:
-        # What is outside the project comes among the named ones, however many there are.
-        named.sort(key=lambda lines: not lines[0].startswith(_OUTSIDE))
     lasts = (_ACCESS_LASTS,) if any(touch.kind in _ACCESS for touch in ask.touches) else ()
     for count in range(min(len(named), MOST_TOUCHES), 0, -1):
         more = len(named) - count
+        if more:  # what is outside the project comes among the named ones
+            named.sort(key=lambda lines: not lines[0].startswith(_OUTSIDE))
         counted = (f"and {more} more",) if more else ()
         lines = (*ask.resources, *(line for one in named[:count] for line in one), *counted, *lasts)
         text = whole_request(lines, ASK_TEXT_LIMIT)

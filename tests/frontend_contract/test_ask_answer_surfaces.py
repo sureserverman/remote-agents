@@ -242,6 +242,19 @@ async def test_a_console_answer_to_an_agent_that_cannot_be_reached_says_so(profi
     assert "cannot be reached" in said and "no longer waiting" not in said
 
 
+async def test_the_console_does_not_wait_twice_on_an_agent_that_did_not_answer() -> None:
+    sessions = AskSessions("codex", AskingAgent())
+    sessions.agent.reachable = False
+    asked = []
+
+    async def pending_form(session_id):
+        asked.append(session_id)
+
+    sessions.pending_form = pending_form
+    async with console(sessions):
+        assert asked == []
+
+
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)
 async def test_a_question_with_the_longest_options_can_still_be_opened(profile) -> None:
     sessions = AskSessions(profile, AskingAgent())

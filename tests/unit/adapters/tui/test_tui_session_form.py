@@ -191,8 +191,43 @@ async def test_a_long_question_is_drawn_whole() -> None:
     app = _app(sessions)
     async with app.run_test(size=(60, 40)) as pilot:
         await _open(app, pilot)
-        assert " ".join(asked.split()) in drawn(app, "#hint")
+        shown = drawn(app, "#choices").translate(dict.fromkeys(map(ord, "▊▎")))
+        assert " ".join(asked.split()) in " ".join(shown.split())
         assert " ".join(first.title.split()) in drawn(app)
+
+
+async def test_enter_pressed_again_and_again_answers_nothing() -> None:
+    """The cursor rests on the question and then on the answers, never on what sends them."""
+    sessions = _Sessions(form=_two_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        for _ in range(8):
+            await pilot.press("enter")
+            await pilot.pause()
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        assert "submit" in _keys(app)
+        for _ in range(8):
+            await pilot.press("enter")
+            await pilot.pause()
+    assert sessions.answers == [] and sessions.cancelled == []
+
+
+async def test_the_longest_question_can_be_read_to_its_end_on_a_small_screen() -> None:
+    form = _two_fields()
+    asked = "Explain it all. " * 49 + "And the last words."
+    first = replace(form.fields[0], description=asked)
+    app = _app(_Sessions(form=replace(form, fields=(first, *form.fields[1:]))))
+    async with app.run_test(size=(50, 20)) as pilot:
+        await _open(app, pilot)
+        rows = app.screen.query_one("#choices", OptionList)
+        assert rows.options[0].id == "question" and str(rows.options[0].prompt) == asked
+        assert rows.highlighted == 0 and rows.scroll_offset.y == 0
+        # Every line of it can be scrolled to: the list holds more than it shows.
+        assert rows.virtual_size.height > rows.size.height
 
 
 @pytest.mark.parametrize("size", [(80, 24), (50, 20), (100, 16)])

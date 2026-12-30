@@ -164,3 +164,11 @@ def test_an_edit_of_long_names_shows_as_many_as_fit_and_counts_the_rest() -> Non
     assert words is not None and not words.whole and len(words.text) <= 1500
     lines = words.text.splitlines()
     assert len(lines) > 5 and lines[-1] == f"and {15 - len(lines) + 1} more"
+
+
+def test_a_file_outside_the_project_is_never_among_the_ones_only_counted() -> None:
+    files = [Touch(TouchKind.CHANGE, f"{'deep/' * 25}{n}.py") for n in range(15)]
+    outside = Touch(TouchKind.CHANGE, "/elsewhere/last.py", outside=True)
+    words = ask_words(_ask(*files, outside))
+    assert words is not None and not words.whole
+    assert "OUTSIDE THE PROJECT" in words.text

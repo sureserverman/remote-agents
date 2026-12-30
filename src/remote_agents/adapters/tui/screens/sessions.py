@@ -2119,9 +2119,12 @@ class SessionDetailScreen(ChoiceScreen):
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
-        permission = (await self._waiting_permission(record)).pending
-        # One ask at a time, as the bot reads them: a pending permission is the question.
-        form = None if permission is not None else await self._pending_form(record)
+        reading = await self._waiting_permission(record)
+        permission = reading.pending
+        # One ask at a time, as the bot reads them: a pending permission is the question. An agent
+        # that did not answer is not waited for twice.
+        asked = permission is None and reading.readable
+        form = await self._pending_form(record) if asked else None
         self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)

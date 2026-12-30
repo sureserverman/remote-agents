@@ -1360,8 +1360,8 @@ and takes its place:
 A file edit in Grok or Antigravity, any other card of theirs that is not for a command, a question with
 choices in Claude, Grok or Antigravity, a plan, a Codex request that this version does not know, and
 anything asked by a helper agent that Antigravity started have no buttons either, and the notice does
-not say why. A Codex edit of more than 20 files shows 20, says how many more there are, and is
-answered in the pane. A Claude
+not say why. A Codex edit of more than 20 files, or with very long names, shows as many as fit,
+says how many more there are, and is answered in the pane. A Claude
 helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
 a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
 (DEC-192). For a file edit

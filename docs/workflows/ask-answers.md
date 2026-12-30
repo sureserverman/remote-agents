@@ -77,7 +77,8 @@ required before these become canonical.
   - For Codex the ask is read and answered only in the conversation the pane has proven. The ask of a
     Codex started by hand in the same folder is never answered (DEC-207).
   - The console opens a request with the cursor on the request, at its top, where `Enter` does
-    nothing: Allow once is below what it allows.
+    nothing: Allow once is below what it allows. A question opens the same way, and the review of its
+    answers opens on the first answer, not on `Submit answers`.
   - An option whose meaning does not fit the bot's message is not offered there, and the page says to
     choose it in the pane.
   - A Codex file edit of more than 20 files, or whose names do not fit, shows as many as it can and

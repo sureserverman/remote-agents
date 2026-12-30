@@ -19,6 +19,7 @@ which of several the owner meant.
 
 from __future__ import annotations
 
+from textual.content import Content
 from textual.widgets import Input
 
 from remote_agents.adapters.tui.model import _BACK
@@ -129,14 +130,17 @@ class SessionFormScreen(ChoiceScreen):
         self._index = max(0, min(self._index, len(form.fields) - 1))
         field = form.fields[self._index]
         self.set_status(self._question_line(form, self._index))
-        self.set_hint(field.description or "")
         self._reset_entry(
             f"Your answer for {field.title or field.key}"
             if field.custom
             else "This field takes no typed answer"
         )
         chosen = self._answers.get(field.key)
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[str, str | Content]] = []
+        if field.description:
+            # A row and not the hint: the list scrolls, so a question of any length is there whole
+            # above its answers. The cursor rests on it, where Enter does nothing (DEC-007).
+            entries.append(("question", Content(field.description)))
         for position, option in enumerate(field.options):
             mark = "✓ " if chosen == option.value else ""
             words = option.label
@@ -174,7 +178,6 @@ class SessionFormScreen(ChoiceScreen):
             await self._render_field()
             return
         self.set_status("Review your answers, then submit them together.")
-        self.set_hint("")
         entries = [
             (f"answer.{index}", self._answer_line(field)) for index, field in enumerate(form.fields)
         ]
@@ -184,7 +187,7 @@ class SessionFormScreen(ChoiceScreen):
         self.show_choices(
             tuple(entries),
             trailing=((_BACK, "Back to session"),),
-            highlight=len(form.fields),
+            highlight=0,  # on the answers, not on what sends them
         )
 
     def _reset_entry(self, placeholder: str) -> None:
@@ -270,9 +273,9 @@ class SessionFormScreen(ChoiceScreen):
     async def _begin_typing(self) -> None:
         """Hand the keyboard to the entry for *this* field, and nothing else can come out of it.
 
-        The rows stay drawn: the question is in the status line, the provider's explanation in
-        the hint, and the placeholder names the field the answer is for. `_typing` records which
-        field that was, and a field change clears both the record and the box.
+        The rows stay drawn: the field is in the status line, its question in the first row, and
+        the placeholder names the field the answer is for. `_typing` records which field that was,
+        and a field change clears both the record and the box.
         """
         form = await self._current()
         if form is None:
