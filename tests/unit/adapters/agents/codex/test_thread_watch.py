@@ -71,6 +71,7 @@ class Heard:
         self.events: list[object] = []
         self.present: str | None | Exception = THREAD
         self.pauses: list[float] = []
+        self.refuses: tuple[type, ...] = ()
         client, self.runner = _client(daemon.path, timeout=2.0)
         self.watch = CodexThreadWatch(client, self._present, now=lambda: AT, sleep=self._sleep)
 
@@ -85,6 +86,8 @@ class Heard:
         await asyncio.sleep(0.005)
 
     async def tell(self, event: object) -> None:
+        if isinstance(event, self.refuses):
+            raise OSError("the disk is full")
         self.events.append(event)
 
     async def until(self, check, what: str = "it is told") -> None:
@@ -312,3 +315,75 @@ async def test_a_listener_outlives_the_deadline_of_a_question() -> None:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+async def _missed(daemon: ListenedDaemon, heard: Heard) -> None:
+    """A turn is heard to start, and ends while the connection is away."""
+    await heard.until(lambda: daemon.resumed)
+    await daemon.say(started())
+    await heard.until(lambda: heard.events)
+    daemon.turns = [{"id": TURN, "status": "completed", "items": [{"type": "agentMessage"}]}]
+
+
+async def test_an_end_that_is_both_listed_and_heard_is_told_once() -> None:
+    """The turn ends between the two questions a listener begins with."""
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await _missed(daemon, heard)
+        daemon.asks = [ended()]
+        await daemon.hang_up()
+        await heard.until(lambda: len(daemon.resumed) == 2 and daemon.lines)
+        await daemon.say(started("after"))
+        await heard.until(lambda: TurnStarted(THREAD, "after", AT) in heard.events)
+        assert heard.events[1:-1] == [
+            Lost(THREAD, AT),
+            TurnEnded(THREAD, TURN, AT, answered=True),
+        ]
+
+
+async def test_a_missed_end_leaves_the_next_turns_question_one_that_stood() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await _missed(daemon, heard)
+        daemon.turns.insert(0, {"id": "after", "status": "inProgress"})
+        daemon.state, daemon.asks = WAITS, [request(COMMAND, turn="after")]
+        await daemon.hang_up()
+        await heard.until(lambda: any(isinstance(each, Waiting) for each in heard.events))
+        assert heard.events[-1] == Waiting(THREAD, "after", AT, WaitKind.COMMAND, stood=True)
+
+
+async def test_an_event_nobody_could_take_is_logged_and_the_next_is_told(caplog) -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        heard.refuses = (TurnStarted, Lost)
+        await heard.until(lambda: daemon.resumed)
+        await daemon.say(started(), ended())
+        await heard.until(lambda: heard.events)
+        assert daemon.connections == 1, "it is not the daemon that failed"
+        await daemon.hang_up()
+        await heard.until(lambda: len(daemon.resumed) == 2 and daemon.lines)
+        await daemon.say(ended("after"))
+        await heard.until(lambda: len(heard.events) == 2)
+        assert [each.turn for each in heard.events] == [TURN, "after"]
+        assert len([each for each in caplog.records if each.exc_info]) == 2
+
+
+async def test_turns_that_cannot_be_listed_do_not_keep_the_next_ones_unheard() -> None:
+    """A message over the client's bound ends the connection each time it is asked for."""
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await _missed(daemon, heard)
+        daemon.turns = [{"id": TURN, "status": "inProgress", "items": ["x" * (2 << 20)]}]
+        daemon.state = ACTIVE
+        await daemon.hang_up()
+        await heard.until(lambda: len(daemon.resumed) == 3 and daemon.lines)
+        await daemon.say(ended())
+        await heard.until(lambda: any(isinstance(each, TurnEnded) for each in heard.events))
+
+
+async def test_a_connection_that_stood_long_is_opened_again_at_once(monkeypatch) -> None:
+    monkeypatch.setattr(thread_watch, "_STEADY_SECONDS", 0.0)
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        for _ in range(3):
+            await heard.until(lambda: daemon.lines and len(daemon.resumed) > len(heard.pauses))
+            count = len(heard.pauses)
+            await asyncio.sleep(0.02)
+            await daemon.hang_up()
+            await heard.until(lambda count=count: len(heard.pauses) > count)
+        assert heard.pauses[:3] == [1.0, 1.0, 1.0]

@@ -94,8 +94,13 @@ def _commands(agent: ProviderDescriptor) -> str | None:
 def _notices(agent: ProviderDescriptor) -> str | None:
     if agent.hooks is None or agent.activity is None:
         return None
-    titled = agent.action_required_title is not None
-    return "yes, from its hooks and its pane's title" if titled else "yes, from its hooks"
+    heard = ["its hooks"]
+    if agent.thread_watch is not None:
+        heard.append("its daemon")
+    if agent.action_required_title is not None:
+        heard.append("its pane's title")
+    *first, last = heard
+    return f"yes, from {', '.join(first)} and {last}" if first else f"yes, from {last}"
 
 
 def _answers(agent: ProviderDescriptor) -> str | None:
@@ -217,7 +222,7 @@ ROWS = (
     ),
     Row(
         "Told when it finishes or asks",
-        ("hooks", "activity", "action_required_title"),
+        ("hooks", "activity", "action_required_title", "thread_watch"),
         _notices,
     ),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),

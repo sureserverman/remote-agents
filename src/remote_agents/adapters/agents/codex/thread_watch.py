@@ -17,6 +17,7 @@ request and at a turn's end, is dropped here.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,12 +29,15 @@ from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.thread_watch import (
     Lost,
     TellEvent,
+    ThreadEvent,
     TurnEnded,
     TurnStarted,
     Waiting,
     WaitKind,
 )
 from remote_agents.ports.turn_interrupt import PresentConversation
+
+_LOG = logging.getLogger(__name__)
 
 #: The requests that wait for the owner. An MCP server's own question is left to the pane's title:
 #: it was not measured.
@@ -100,6 +104,12 @@ class _Thread:
     """The turn that was heard to start and not to end."""
     stood: bool = False
     """Whether it still waits on what it waited on when this connection began."""
+    ended: str | None = None
+    """The turn whose end was told last. One that ends while a listener begins is listed as over
+    and then heard to end."""
+    unlisted: bool = False
+    """Whether its turns could not be listed the last time. They are left out the next time, or a
+    list too large to take would keep every later turn unheard."""
 
 
 class CodexThreadWatch:
@@ -120,6 +130,15 @@ class CodexThreadWatch:
         self._sleep = sleep
 
     async def listen(self, session_id: SessionId, tell: TellEvent) -> None:
+        async def told(event: ThreadEvent) -> None:
+            try:
+                await tell(event)
+            except Exception:  # its own failure, and never one of the daemon's
+                _LOG.exception("what a Codex session did could not be told")
+
+        await self._listen(session_id, told)
+
+    async def _listen(self, session_id: SessionId, tell: TellEvent) -> None:
         clock = asyncio.get_running_loop().time
         known: _Thread | None = None
         pause = _FIRST_PAUSE_SECONDS
@@ -165,16 +184,19 @@ class CodexThreadWatch:
         status, thread.stood = _status(
             await line.call("thread/resume", {**about, "excludeTurns": True})
         )
-        if thread.running is None and status != "active":
+        if thread.unlisted or (thread.running is None and status != "active"):
+            thread.running, thread.unlisted = None, False
             return True
+        thread.unlisted = True
         listed = await line.call(
             "thread/turns/list", {**about, "limit": _TURNS_BACK, "itemsView": "summary"}
         )
+        thread.unlisted = False
         turns = listed.get("data") if isinstance(listed, dict) else None
         turns = [each for each in turns if isinstance(each, dict)] if turns else []
         for turn in turns:
             if turn.get("id") == thread.running and turn.get("status") != "inProgress":
-                await self._ended(thread, turn, tell)
+                await _tell_end(thread, turn, tell, self._now())
         now = turns[0] if turns and turns[0].get("status") == "inProgress" else {}
         thread.running = now["id"] if isinstance(now.get("id"), str) else None
         return True
@@ -210,7 +232,9 @@ class CodexThreadWatch:
             thread.running = turn["id"]
             await tell(TurnStarted(thread.identity, turn["id"], self._now()))
         elif method == "turn/completed" and isinstance(turn, dict):
-            await self._ended(thread, turn, tell)
+            if turn.get("id") != thread.ended:
+                thread.running, thread.stood = None, False
+                await _tell_end(thread, turn, tell, self._now())
         elif method == "thread/status/changed":
             status, waits = _status({"thread": params})
             thread.stood = thread.stood and waits
@@ -220,16 +244,19 @@ class CodexThreadWatch:
             kind = _ASKS[str(method)]
             await tell(Waiting(thread.identity, params["turnId"], self._now(), kind, thread.stood))
 
-    async def _ended(self, thread: _Thread, turn: Mapping[str, object], tell: TellEvent) -> None:
-        if not isinstance(turn.get("id"), str):
-            return
-        thread.running, thread.stood = None, False
-        items = turn.get("items")
-        spoke = isinstance(items, list) and any(
-            isinstance(item, dict) and item.get("type") == "agentMessage" for item in items
-        )
-        answered = spoke and turn.get("status") == "completed"
-        await tell(TurnEnded(thread.identity, str(turn["id"]), self._now(), answered))
+
+async def _tell_end(
+    thread: _Thread, turn: Mapping[str, object], tell: TellEvent, at: datetime
+) -> None:
+    if not isinstance(turn.get("id"), str):
+        return
+    thread.ended = str(turn["id"])
+    items = turn.get("items")
+    spoke = isinstance(items, list) and any(
+        isinstance(item, dict) and item.get("type") == "agentMessage" for item in items
+    )
+    answered = spoke and turn.get("status") == "completed"
+    await tell(TurnEnded(thread.identity, thread.ended, at, answered))
 
 
 def _status(result: object) -> tuple[str | None, bool]:
