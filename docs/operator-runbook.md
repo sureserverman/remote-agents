@@ -675,9 +675,10 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 The `messages` line on a running session's page says which way a message would go when the page was
 drawn (DEC-215); draw the page again after a change in the pane. An
-OpenCode 2 session takes it *through its server*: a draft in its input does not refuse the message
-and stays where it is. Every other session has it *typed into its pane*, by the rules below. So has
-an OpenCode session in each of these cases:
+OpenCode 2 session takes it *through its server* and a Codex session *through its daemon*: a draft in
+the input does not refuse the message and stays where it is. Every other session has it *typed into
+its pane*, by the rules below. A `/` message is always typed. So is every message to an OpenCode
+session in each of these cases:
 
 - its server does not answer;
 - its conversation has no title yet, or one that another conversation shares;
@@ -685,7 +686,24 @@ an OpenCode session in each of these cases:
 - its pane approves by itself (`Build auto`), or is too narrow to draw the whole line under the input;
 - two of its models are drawn with the same name.
 
-What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md).
+And every message to a Codex session in each of these (DEC-216):
+
+- its daemon does not answer;
+- its pane has not yet shown which conversation it runs, or the session was started by a version
+  before 0.70.0's permission presets, with flags of its own;
+- its pane shows another conversation, after `/new` or `/resume`, until the service has learned of it;
+- another open conversation would have the same title: the same name, or none yet in the same folder;
+- `tui.terminal_title` is changed in Codex's configuration, so the title cannot be compared;
+- its daemon no longer has the method. `remote-agents doctor` then prints a `messages` line that
+  names Codex and says it is typed into its pane again. Another daemon is asked anew.
+
+A `codex` you started by hand in the same folder is never sent anything. OpenAI does not promise this
+way in to a second program, so run `tests/live/test_codex_message_route.py` after a Codex update. There
+is no switch for it: to have every Codex message typed again, go back to a version
+[below 0.108.0](#rollback-and-local-recovery).
+
+What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md) and
+[acceptance-codex-message-route](acceptance-codex-message-route.md).
 
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
@@ -693,7 +711,7 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   reply is *Sent*.
 - **Busy — queued.** Working, or asking a question: the message waits in `ui.sqlite3`. Only
   these two are queued, because only they end in a "finished" event. There is one per session; a newer message replaces it, and the reply says so. It
-  is typed after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
+  goes out after that session's next "finished" event (Claude and Codex `Stop`, OpenCode's
   `session.execution.succeeded` on v2 or `session.idle` on v1, Grok's and Antigravity's `Stop`, Pi's
   `agent_settled`), and the
   pane is checked again first. Still busy means it keeps waiting. A message queued behind a turn
@@ -3548,6 +3566,9 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 0.108.0 has every Codex message typed into its pane again**, and below 0.107.0 every
+OpenCode message too. Nothing has to be undone first.
 
 **Rolling back below 0.103.0: delete the `[models]` and `[efforts]` tables from `config.toml` first**, if it
 has either. 0.103.0 writes them on the first press on a model or effort row; an older version refuses the
