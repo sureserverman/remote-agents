@@ -11,13 +11,18 @@ lifted limit, a rollover successor's first line, a schedule's first prompt -- an
   arrived, so it is UNCONFIRMED: a double submit is worse than a lost message.
 - **A `/` message is always pasted.** Only the pane reads it as a command. A `!` message is
   refused, as the paste refuses it.
+
+`MessageDelivery.steer` is for the owner's relay alone: it puts a message into the turn that runs,
+by a route that can, and never pastes. An unattended sender waits for an idle session instead.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from typing import Protocol
 from uuid import uuid4
 
 from remote_agents.domain.models import ProfileId, SessionId
@@ -34,6 +39,18 @@ SEND_BOUND = 15.0
 inside `CLAIM_ABANDONED_AFTER`."""
 TURN_BOUND = READY_BOUND + SEND_BOUND
 """Seconds a second sender waits for the one before it: as long as a route can take to answer."""
+
+_CANNOT_STEER = PromptDelivery(PromptOutcome.REFUSED, PromptReason.CANNOT_STEER)
+_KEYS_BUSY = PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
+_MODE_CHANGING = PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
+
+
+class _Send(Protocol):
+    """`MessageRoute.send` or `.steer`."""
+
+    def __call__(
+        self, session_id: SessionId, text: str, *, token: str
+    ) -> Awaitable[PromptDelivery]: ...
 
 
 class MessageDelivery:
@@ -68,26 +85,63 @@ class MessageDelivery:
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
         cleaned = prompt_text(text)
+        async with self._turn_of(session_id) as mine:
+            if not mine:
+                return _KEYS_BUSY
+            if cleaned.startswith("/") or not await self._is_ready(route, session_id):
+                return await self._terminal.send_prompt(session_id, text)
+            if self._mode_is_changing(session_id):
+                return _MODE_CHANGING
+            try:
+                return await self._send_by(route.send, session_id, cleaned)
+            except RouteUnusable as closed:
+                _LOG.info("the message to %s is typed: its route closed (%s)", session_id, closed)
+                return await self._terminal.send_prompt(session_id, text)
+
+    async def steer(self, session_id: SessionId, text: str) -> PromptDelivery:
+        """Put one message into the turn that runs, once, by the agent's route or not at all.
+
+        `CANNOT_STEER` for every way there is none. `NO_TURN` when the turn is over: the message
+        can then be sent as a new one."""
+        refusal = text_refusal(text)
+        if refusal is not None:
+            return PromptDelivery(PromptOutcome.REFUSED, refusal)
+        cleaned = prompt_text(text)
+        route = await self._route_of(session_id) if self._routes else None
+        if route is None or not route.steers or cleaned.startswith("/"):
+            return _CANNOT_STEER
+        async with self._turn_of(session_id) as mine:
+            if not mine:
+                return _KEYS_BUSY
+            closed = await self._closed(route, session_id)
+            if closed is None and self._mode_is_changing(session_id):
+                return _MODE_CHANGING
+            if closed is None:
+                try:
+                    return await self._send_by(route.steer, session_id, cleaned)
+                except RouteUnusable as reason:
+                    closed = str(reason)
+            _LOG.info("the message to %s is not steered: its route is %s", session_id, closed)
+            return _CANNOT_STEER
+
+    @contextlib.asynccontextmanager
+    async def _turn_of(self, session_id: SessionId) -> AsyncIterator[bool]:
+        """One message at a time, as the pane's key lock has it for the paste. Two senders at once
+        would both find the session idle, and the second message would land in the turn the first
+        one starts. False when the one before took too long."""
         turn = self._turns.setdefault(session_id, asyncio.Lock())
         try:
             await asyncio.wait_for(turn.acquire(), self._turn_bound)
         except TimeoutError:
-            return PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
+            yield False
+            return
         try:
-            # One message at a time, as the pane's key lock has it for the paste. Two senders at
-            # once would both find the session idle, and the second message would land in the turn
-            # the first one starts.
-            if cleaned.startswith("/") or not await self._is_ready(route, session_id):
-                return await self._terminal.send_prompt(session_id, text)
-            if self._mode_changing is not None and self._mode_changing(session_id):
-                return PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
-            try:
-                return await self._send_by(route, session_id, cleaned)
-            except RouteUnusable as closed:
-                _LOG.info("the message to %s is typed: its route closed (%s)", session_id, closed)
-                return await self._terminal.send_prompt(session_id, text)
+            yield True
         finally:
             turn.release()
+
+    def _mode_is_changing(self, session_id: SessionId) -> bool:
+        return self._mode_changing is not None and self._mode_changing(session_id)
 
     async def route_words(self, session_id: SessionId) -> str | None:
         """How the agent's own route carries a message, in the route's words; None when it is not
@@ -123,12 +177,10 @@ class MessageDelivery:
             return "unreadable"
         return state.reason
 
-    async def _send_by(
-        self, route: MessageRoute, session_id: SessionId, text: str
-    ) -> PromptDelivery:
+    async def _send_by(self, ask: _Send, session_id: SessionId, text: str) -> PromptDelivery:
         try:
             delivery = await asyncio.wait_for(
-                route.send(session_id, text, token=uuid4().hex), self._send_bound
+                ask(session_id, text, token=uuid4().hex), self._send_bound
             )
         except RouteUnusable:
             raise

@@ -53,6 +53,7 @@ class CodexMessageRoute:
     pane has proven, or none (as `CodexTurnInterrupt`)."""
 
     words = "through its daemon"
+    steers = False
 
     def __init__(
         self,

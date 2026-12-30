@@ -55,6 +55,7 @@ class OpenCodeMessageRoute:
     """One host's OpenCode sessions, each addressed through the server it already runs on."""
 
     words = "through its server"
+    steers = False
 
     def __init__(
         self,

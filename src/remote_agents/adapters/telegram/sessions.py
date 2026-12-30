@@ -284,6 +284,8 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.KEYS_BUSY: "something else was typing into the session",
     PromptReason.TMUX_ERROR: "tmux failed partway through",
     PromptReason.NOT_CONFIRMED: "the agent didn't confirm that it took the message",
+    PromptReason.NO_TURN: "the agent isn't working",
+    PromptReason.CANNOT_STEER: "this agent can't take a message while it works",
     PromptReason.MODE_CHANGING: "its permissions are being changed",
 }
 """Why a relayed message did not simply go, in the owner's words (DEC-099). Every reason has

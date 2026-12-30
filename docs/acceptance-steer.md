@@ -11,7 +11,7 @@ provider was used.
 |---|---|---|
 | OpenCode | `POST /api/session/{id}/prompt` with `delivery: "steer"` | 200 and the created item |
 | Codex | `turn/steer` with `{threadId, expectedTurnId, input}` | `{"turnId": …}`, the running turn's |
-| Pi | `pi.sendUserMessage(text, {deliverAs: "steer"})` | nothing; an `input` event during the call |
+| Pi | `pi.sendUserMessage(text, {deliverAs: "steer"})` | nothing |
 
 ## A turn is running
 
@@ -53,11 +53,15 @@ Verdict: Pi, the turn just ended -- the message starts a turn of its own, once, 
 - **OpenCode**: the 200 with our id, as for any message.
 - **Codex**: the reply with the turn's id. It comes within 1 ms.
 - **Pi**: the call returns nothing. `message_start` tells of the text only when the model gets it,
-  which can be minutes later. But Pi tells of `input` at once, inside the call, with
-  `source: "extension"` and `streamingBehavior: "steer"`. During a `/compact` it refuses instead
-  (`Cannot submit a prompt while compaction is in progress`), and there is no `input` event.
+  which can be minutes later. But `ctx.hasPendingMessages()` is true from the next moment on (read
+  after 0, 20 and 200 ms) until the model gets it. After a call that Pi refused it stays false.
 
-Verdict: proof on Pi -- the `input` event during the call. Without it nothing was submitted.
+`ctx.signal` is there only while a turn runs. It is undefined when Pi is idle, during a `/compact`
+and during a compaction Pi starts by itself, while `isIdle()` is false in both compactions.
+A steer into the second kind was taken all the same, and ran after it.
+
+Verdict: proof on Pi -- a message that waits (`hasPendingMessages`), or the `message_start` with its
+text. A second message sent while a first still waits looks the same, and Pi took it.
 
 ## The agent waits for an answer
 

@@ -45,6 +45,7 @@ class PiMessageRoute:
     """`MessageRoute` for Pi, over the sessions' inboxes."""
 
     words = "through this project's extension"
+    steers = False
 
     def __init__(
         self,

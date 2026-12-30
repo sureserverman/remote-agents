@@ -47,6 +47,9 @@ class Rig(Protocol):
     def unusable(self) -> None: ...
     def ask(self) -> None: ...
     def work(self) -> None: ...
+    def finish(self) -> None:
+        """The turn that `work` began is over."""
+
     def answer(self, how: str) -> None:
         """How the next message is answered: `taken`, `other` (an answer that names no such
         message) or `lost` (no answer)."""
@@ -192,7 +195,7 @@ class _CodexRig:
             each.message_route for each in provider_descriptors() if str(each.profile_id) == "codex"
         )
         self._route = declared(MessageRouteContext(tmp_path, present, {}, pane_title, pane_screen))
-        self.route, self.words = self, self._route.words
+        self.route, self.words, self.steers = self, self._route.words, self._route.steers
 
     async def ready(self, session_id: SessionId) -> RouteState:
         async with self._daemon():
@@ -257,7 +260,7 @@ class _PiRig:
         )
         self._route = declared(MessageRouteContext(tmp_path, nothing, {}, nothing, nothing))
         self._route._wait = self._route._grace = 0.2
-        self.route, self.words = self, self._route.words
+        self.route, self.words, self.steers = self, self._route.words, self._route.steers
 
     async def ready(self, session_id: SessionId) -> RouteState:
         return await self._route.ready(session_id)
@@ -355,6 +358,54 @@ def test_any_other_answer_is_unconfirmed_and_never_refused(rig: Rig, how: str) -
 
     assert _send(rig) == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
     assert len(rig.sent) == 1
+
+
+def _steer(rig: Rig) -> PromptDelivery:
+    if not rig.route.steers:
+        pytest.skip("this route puts nothing into a running turn")
+    return asyncio.run(rig.route.steer(rig.session, "hello\nthere", token=TOKEN))
+
+
+def test_a_steered_message_goes_into_the_turn_that_runs_once(rig: Rig) -> None:
+    rig.work()
+
+    assert _steer(rig) == PromptDelivery(PromptOutcome.SENT)
+    ((identity, text),) = rig.sent
+    assert TOKEN in identity and text == "hello\nthere"
+
+
+def test_with_no_turn_running_nothing_is_steered(rig: Rig) -> None:
+    """The relay sends it as a new message on this word, so it must mean that nothing left."""
+    assert _steer(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN)
+    rig.work()
+    rig.finish()
+    assert _steer(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.NO_TURN)
+    assert rig.sent == []
+
+
+def test_a_turn_that_waits_on_a_question_is_not_steered(rig: Rig) -> None:
+    if rig.asks:
+        rig.ask()
+        assert _steer(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+    assert rig.sent == []
+
+
+@pytest.mark.parametrize("how", ["other", "lost"])
+def test_any_other_answer_to_a_steer_is_unconfirmed(rig: Rig, how: str) -> None:
+    rig.work()
+    rig.answer(how)
+
+    assert _steer(rig) == PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
+    assert len(rig.sent) == 1
+
+
+def test_a_route_that_closed_steers_nothing(rig: Rig) -> None:
+    rig.work()
+    rig.unusable()
+
+    with pytest.raises(RouteUnusable):
+        _steer(rig)
+    assert rig.sent == []
 
 
 def test_the_message_is_known_by_the_caller_s_token(rig: Rig) -> None:
