@@ -82,7 +82,7 @@ def qualify(host):
 
 def host_env(home):
     """The environment of every host call: the scratch HOME, and nothing of the caller's but
-    PATH and the locale."""
+    PATH and the locale. The folder above that HOME is the run's own."""
     keep = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL") if k in os.environ}
     tmp = Path(home).parent / "tmp"
     tmp.mkdir(exist_ok=True)
@@ -141,7 +141,8 @@ def package_version(folder):
 
 
 def listed(host, home):
-    """(version, skill names) of the planning plugin, as the host reports them."""
+    """(version, skill names) of the planning plugin, as the host reports them. `home` is a
+    scratch HOME: on Grok this ends every process that runs under it."""
     home = Path(home)
     if host == "claude":
         rows = loads(run(["claude", "plugin", "list", "--json"], home), "claude plugin list")
@@ -194,7 +195,10 @@ def listed(host, home):
     _, records = pi.rpc("pi", home, home / ".pi" / "agent", home,
                         [{"id": "c1", "type": "get_commands"}])
     names = pi.command_names(records) or []
-    clone = home / ".pi/agent/git/github.com" / SLUG
+    packages = loads((home / ".pi/agent/settings.json").read_text(encoding="utf-8"),
+                     "settings.json")["packages"]
+    source = one([p for p in packages if p.startswith("git:")], "settings.json")
+    clone = home / ".pi/agent/git" / source.removeprefix("git:").rsplit("@", 1)[0]
     return package_version(clone), {n.removeprefix("skill:") for n in names
                                     if n.startswith("skill:")}
 

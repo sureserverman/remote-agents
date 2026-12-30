@@ -101,6 +101,13 @@ later releases are unverified. For one project, add `--local --approve`; project
 packages load only after trust. Skills are invoked as `/skill:<name>`, and `/planning-diagnose` reports the
 loaded version and helper reachability.
 
+### Moving from the old address
+
+Before 7.0.0 the plugin had a repo of its own, `sureserverman/staged-planning`. From a clone
+of this repo, `bash planning/scripts/switch-install-address.sh` shows what each host has;
+`--to new` adds the commands that move it, and `--to new --apply` runs them. `--to old`
+goes back.
+
 ## Use
 
 Start with `/planning:brainstorming` or just ask for a plan ("plan this", "break this
