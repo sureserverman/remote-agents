@@ -7,10 +7,12 @@ folder is `.pi/agent` under a throwaway home. The tmux server is private and is 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,7 @@ from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
 from remote_agents.domain.conversations import ProviderConversationId, ResolvedConversation
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import closed_profiles
+from remote_agents.ports.agent_usage import ContextWindow, UsageQuery
 
 PI = ProfileId("pi")
 PROJECT = ProjectId("stand-in")
@@ -48,11 +51,13 @@ class Drill:
         self.project.mkdir()
         self._executable = executable
         self._definition = next(p for p in closed_profiles() if p.profile_id == PI)
-        (self._pi,) = [d for d in provider_descriptors(pi_home=self.home) if d.profile_id == PI]
         self.spool = root / "activity"
+        built = provider_descriptors(pi_home=self.home, activity_directory=self.spool)
+        (self._pi,) = [d for d in built if d.profile_id == PI]
         self.markers = FileTurnMarkers(self.spool)
+        self.socket = owned_socket("pi")
         self.gateway = TmuxGateway(
-            owned_socket("pi"), AsyncTmuxRunner(), intent_directory=root / "intents"
+            self.socket, AsyncTmuxRunner(), intent_directory=root / "intents"
         )
         self.terminal = TmuxTerminal(
             self.gateway,
@@ -90,6 +95,11 @@ class Drill:
         found = [await listed.resolve_conversation(row.reference) for row in page.conversations]
         return [conversation for conversation in found if conversation is not None]
 
+    def reported_context(self, session_id: SessionId) -> ContextWindow | None:
+        """How full the conversation is as Pi's extension left it, and not as the pane shows it."""
+        query = UsageQuery(PI, self.project, datetime.now(UTC), session_id=str(session_id))
+        return self._pi.usage.read(query).context  # type: ignore[union-attr]
+
     async def screen(self, session_id: SessionId, shows: Callable[[str], bool]) -> str:
         """The pane once it is idle and `shows` it, within twenty seconds."""
         shown = ""
@@ -108,6 +118,18 @@ class Drill:
             path, provider="pi", activity_directory=self.spool, executable=executable
         )
         assert installed.changed and path.is_relative_to(self.home)
+
+    async def resize(self, session_id: SessionId, columns: int) -> None:
+        window = f"=ra-{session_id}:"
+        await AsyncTmuxRunner().run(
+            "tmux", "-L", self.socket, "resize-window", "-t", window, "-x", str(columns)
+        )
+
+    def keep_little_when_compacting(self) -> None:
+        """Let a conversation of a few turns be compacted: Pi keeps the last 20k tokens."""
+        path = self.home / ".pi" / "agent" / "settings.json"
+        settings = json.loads(path.read_text()) | {"compaction": {"keepRecentTokens": 1}}
+        path.write_text(json.dumps(settings))
 
     def ask_about_trust(self) -> None:
         (self.project / ".pi").mkdir()

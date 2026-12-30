@@ -115,7 +115,13 @@ def _way(agent: ProviderDescriptor) -> AskAnswers:
     return agent.ask_answers(AskAnswerContext(Path(), _unread, None, _unread))
 
 
+#: Whose usage reader is told the context by the agent itself, with the screen as the fallback.
+_REPORT_THEIR_CONTEXT = ("pi",)
+
+
 def _context(agent: ProviderDescriptor) -> str | None:
+    if str(agent.profile_id) in _REPORT_THEIR_CONTEXT:
+        return "yes, reported by this project's extension, or off its screen"
     if agent.context_screen is not None:
         return "yes, off its screen"
     return "yes, from its own files" if agent.usage is not None else None

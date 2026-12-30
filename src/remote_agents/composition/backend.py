@@ -342,10 +342,11 @@ def _usage_reader(
     disk during a render. The store lookup ahead of it is already `async` and stays on the
     loop, because that is how every other caller drives it and it is a single indexed row.
 
-    A profile `on_screen` draws its context and files none: a running session of it costs one
-    look at its pane per read. A look that finds no figures leaves the last ones standing with
-    the time they were seen, in this process only and only for the conversation they were seen
-    in: a new one starts on a screen that draws none, and the last one's are not its.
+    A profile `on_screen` draws its context, and its agent may report it too. A read of a running
+    session whose agent reported none costs one look at its pane. A look that finds no figures
+    leaves the last ones standing with the time they were seen, in this process only and only for
+    the conversation they were seen in: a new one starts on a screen that draws none, and the last
+    one's are not its.
     """
     seen: dict[SessionId, tuple[str | None, ContextWindow]] = {}
 
@@ -370,10 +371,15 @@ def _usage_reader(
         record = await store.get(session_id)
         if record is None:
             return None
-        if str(record.profile_id) in on_screen:
-            if record.state is SessionState.RUNNING:
-                return await drawn(session_id)
-            seen.pop(session_id, None)
+        draws = str(record.profile_id) in on_screen and record.state is SessionState.RUNNING
+        usage = await filed(record)
+        if draws and (usage is None or usage.context is None):
+            return await drawn(session_id)
+        # What was seen before the agent reported is older, and does not come back after it.
+        seen.pop(session_id, None)
+        return usage
+
+    async def filed(record: SessionRecord) -> AgentUsage | None:
         try:
             workspace = await folder_for(record.session_id, record.project_id)
         except KeyError:
@@ -694,6 +700,7 @@ def compose_backend(
         cursor_home=paths.home,
         opencode_home=paths.home,
         pi_home=paths.home,
+        activity_directory=paths.activity_directory,
         agy_home=paths.home,
         agy_remote_control_lock=paths.agy_remote_control_lock_path,
     )

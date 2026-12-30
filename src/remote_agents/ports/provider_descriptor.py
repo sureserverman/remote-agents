@@ -960,8 +960,10 @@ class ProviderDescriptor:
 
     context_screen: Callable[[str], ContextWindow | None] | None = None
     """Reads a session's context off one capture of its pane, or None for an agent whose `usage`
-    reader finds the figures in its own files. The function answers None for a screen that does
-    not draw them. A verified pane only (DEC-177); the reading is inferred (DEC-107)."""
+    reader finds the figures in its own files. That reader is asked first, and the pane only when
+    it has none: an agent may report its figures now and then. The function answers None for a
+    screen that does not draw them. A verified pane only (DEC-177); the reading is inferred
+    (DEC-107)."""
 
     runtime: ProviderRuntime | None = None
     """The server, ask control and host pairing this provider declares, or None for none."""

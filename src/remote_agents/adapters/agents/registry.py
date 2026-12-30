@@ -47,7 +47,7 @@ none of these formats is documented and all of them are free to change:
 | codex         | rollout `token_count.info`          | app server; rollout as fallback |
 | opencode      | `opencode.db` `message.data.tokens` | none written down               |
 | cursor-agent  | the pane's header, `grok_context`    | nothing; opt-in, Cursor's API   |
-| pi            | the last row it draws               | none                            |
+| pi            | its extension, or else its footer   | none                            |
 | agy           | the `ctx` mark under its input box  | nothing; opt-in, `agy usage`    |
 
 **Claude's limits are the one number that is not the session's own.** Claude Code receives
@@ -386,6 +386,7 @@ def provider_descriptors(
     cursor_home: Path | None = None,
     opencode_home: Path | None = None,
     pi_home: Path | None = None,
+    activity_directory: Path | None = None,
     agy_home: Path | None = None,
     agy_remote_control_lock: Path | None = None,
 ) -> tuple[ProviderDescriptor, ...]:
@@ -394,8 +395,9 @@ def provider_descriptors(
     The keyword arguments thread the host's facts through to each builder: the one
     owner-configurable capability (DEC-061 — the ceiling reaches the reader only when the
     owner stated it), where the status-line hop records the plan's windows and each managed
-    session's own context figure, and the home each provider's credential file lives under --
-    all of which only the composition root knows (DEC-046).
+    session's own context figure, where Pi's extension leaves its sessions' figures, and the
+    home each provider's credential file lives under -- all of which only the composition root
+    knows (DEC-046).
 
     `limits_switch_for` builds each limits switch from the spec its vertical declares
     (ARCH-10, BL-164): composition hands one factory over its config file, and the registry
@@ -421,7 +423,7 @@ def provider_descriptors(
             home=opencode_home,
         ),
         cursor.descriptor(limits_switch=switch(cursor.LIMITS_SOURCE), home=cursor_home),
-        pi.descriptor(home=pi_home),
+        pi.descriptor(home=pi_home, activity_directory=activity_directory),
         agy.descriptor(
             limits_switch=switch(agy.LIMITS_SOURCE),
             home=agy_home,
@@ -846,7 +848,8 @@ def profile_limit_screens(
 def profiles_read_off_the_screen(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> frozenset[str]:
-    """The curated profiles whose context is read off their pane (`context_screen`)."""
+    """The curated profiles whose context is read off their pane (`context_screen`), those whose
+    `usage` reader is asked first among them."""
     composers = profile_composers(descriptors)
     return frozenset(name for name, d in composers.items() if d.context_screen is not None)
 

@@ -9,6 +9,7 @@ from remote_agents.adapters.agents.pi.context import footer_context
 from remote_agents.adapters.agents.pi.hooks import HOOK_LICENCE
 from remote_agents.adapters.agents.pi.key_store import PiKeyStore
 from remote_agents.adapters.agents.pi.message_route import INBOX_DIRECTORY, PiMessageRoute
+from remote_agents.adapters.agents.pi.reported_context import ReportedContext
 from remote_agents.adapters.agents.pi.screens import (
     PI_COMPOSER,
     PI_INTERRUPT,
@@ -27,14 +28,19 @@ from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 _AGENT_FOLDER = Path(".pi") / "agent"
 
 
-def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
+def descriptor(
+    *, home: Path | None = None, activity_directory: Path | None = None
+) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
     Its screens, keys and files were measured on Pi 0.85.1 (`docs/acceptance-pi-screens.md`,
-    `docs/acceptance-pi-events.md`).
+    `docs/acceptance-pi-events.md`). Without `activity_directory` a session's context is read off
+    its footer alone.
     """
     user_home = home or Path.home()
     agent_folder = user_home / _AGENT_FOLDER
+
+    reported = None if activity_directory is None else ReportedContext(activity_directory)
 
     def sessions(
         project_paths: Mapping[ProjectId, Path],
@@ -60,7 +66,7 @@ def descriptor(*, home: Path | None = None) -> ProviderDescriptor:
             ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
         ),
         sessions=sessions,
-        usage=PiUsageReader(),
+        usage=PiUsageReader(reported),
         context_screen=footer_context,
         turn_interrupt=PI_INTERRUPT,
         hooks="pi",

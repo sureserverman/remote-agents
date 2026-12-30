@@ -2207,6 +2207,7 @@ def compose_service(
         cursor_home=paths.home,
         opencode_home=paths.home,
         pi_home=paths.home,
+        activity_directory=paths.activity_directory,
         agy_home=paths.home,
     )
     # One git boundary and one set of worktree rows for this process (DEC-046), handed to

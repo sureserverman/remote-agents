@@ -256,7 +256,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "ask_answers": (UNSUPPORTED, "Pi asks for no permission"),
         "turn_interrupt": (SUPPORTED, "one `Escape`, measured 2026-12-23 on 0.85.1"),
         "sessions": (SUPPORTED, "Pi's own session files, 0.85.1, 2026-12-23"),
-        "usage": (SUPPORTED, "a constant 'not reported': Pi publishes no account limit"),
+        "usage": (SUPPORTED, "the context its extension reports, 1.12.0; Pi publishes no limit"),
         "hooks": (SUPPORTED, "one generated extension; 0.85.1, 2026-12-23"),
         "remote_control": (UNSUPPORTED, "no remote control of its own; the registry declares None"),
         "activity": (SUPPORTED, "its own turn events; 0.85.1, 2026-12-23"),
