@@ -8,7 +8,8 @@ names the loss in its note, because a host that drops a feature has to say what 
 lost (a silent gap reads as support).
 
 The matrix is written to <the root's git toplevel>/docs/host-matrix.md, or to --out.
-Without --root, the root is this repo.
+Without --root, the root is the plugin folder this script is in, and its matrix is
+written to that folder's docs/, wherever the folder sits in its repo.
 
   --write                 render the matrix
   --check --hosts a,b     exit 1 when a listed host has no host.yaml, lacks an id,
@@ -148,7 +149,8 @@ def toplevel(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=REPO, help="the core/ + hosts/ root (default: this repo)")
-    ap.add_argument("--out", help="the matrix file (default: <toplevel>/docs/host-matrix.md)")
+    ap.add_argument("--out", help="the matrix file (default: <toplevel>/docs/host-matrix.md, "
+                    "or this plugin's docs/ for its own root)")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
@@ -162,6 +164,8 @@ def main():
     try:
         root = os.path.realpath(args.root)
         top = toplevel(root)
+        if root == os.path.realpath(REPO):
+            top = root  # this plugin's own matrix sits in its folder, wherever that is
         out = os.path.abspath(args.out) if args.out else os.path.join(top, MATRIX)
         features = load_features(root)
         hosts = load_hosts(root)

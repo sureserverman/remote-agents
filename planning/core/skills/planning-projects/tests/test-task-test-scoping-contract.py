@@ -56,16 +56,13 @@ Read-only. Exit 0 when every promise holds, 1 otherwise.
 """
 
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# The sweep is tree-wide: the git checkout this test sits in (its plugin root when the
-# plugin is installed outside one).
-_top = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--show-toplevel"],
-                      capture_output=True, text=True)
-REPO = Path(_top.stdout.strip()) if _top.returncode == 0 else HERE.parents[2]
+# The sweep covers the plugin's whole source folder, the one holding build/build.py (the
+# built plugin's own root when it is installed without its sources).
+REPO = next((p for p in HERE.parents if (p / "build" / "build.py").is_file()), HERE.parents[2])
 TIERS = HERE.parent / "references" / "test-scope-tiers.md"
 CHECKLIST = HERE.parent / "references" / "authoring-checklist.md"
 

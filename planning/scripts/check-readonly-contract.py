@@ -161,10 +161,10 @@ def markdown_files():
     TRACKED files only, when the root is a git repo. A local, gitignored artifact is not
     part of the shipped contract: an untracked local report that says "(read-only)"
     about something else entirely — a finding nobody can act on, in a file that is not in
-    the tree this validator describes. Falls back to a plain walk when there is no git
-    directory, which is how the fixture roots in the test suite are read.
+    the tree this validator describes. Falls back to a plain walk when neither the root nor
+    a folder above it is a git checkout, which is how the test suite's fixtures are read.
     """
-    if (ROOT / ".git").exists():
+    if any((folder / ".git").exists() for folder in (ROOT, *ROOT.parents)):
         try:
             out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "*.md"],
                                  capture_output=True, text=True, check=True)

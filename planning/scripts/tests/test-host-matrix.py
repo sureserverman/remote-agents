@@ -92,6 +92,22 @@ def written_to_the_roots_toplevel(repo):
     expect(run(repo, "--check", "--hosts", "claude"), 0)
 
 
+def the_plugins_own_matrix_sits_in_its_folder(repo):
+    # The script's own folder, below its repo's toplevel, as `planning/` is.
+    root = os.path.join(repo, ROOT)
+    for rel in ("scripts/host-matrix.py", "build/host_schema.py"):
+        os.makedirs(os.path.join(root, os.path.dirname(rel)), exist_ok=True)
+        shutil.copy(os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), rel),
+                    os.path.join(root, rel))
+    for args in (["--root", root], []):
+        r = subprocess.run([sys.executable, os.path.join(root, "scripts/host-matrix.py"),
+                            *args, "--write"], cwd=repo, capture_output=True, text=True)
+        expect(r, 0, "wrote docs/host-matrix.md")
+        assert os.path.isfile(os.path.join(root, "docs/host-matrix.md")), "not in the folder"
+        assert not os.path.exists(os.path.join(repo, "docs")), "written at the toplevel"
+        shutil.rmtree(os.path.join(root, "docs"))
+
+
 def out_overrides_the_destination(repo):
     dest = os.path.join(os.path.dirname(repo), "m.md")
     expect(run(repo, "--write", "--out", dest), 0)

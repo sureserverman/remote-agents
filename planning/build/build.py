@@ -62,7 +62,9 @@ to the cwd). A host's output, relative to the root's git toplevel, is its
 host.yaml `out`, or else the root's build.json entry
 ({"outputs": {"<host>": "<path>"}}); when both name one they must agree.
 VERSION and the marketplace file are looked for in the root. Without `--root`,
-this repo is the root and OUTPUTS stands in for build.json.
+the plugin folder this script is in is the root and OUTPUTS stands in for
+build.json. That root's outputs are relative to itself, named with `--root` or
+not, wherever the folder sits in its repo.
 
 Usage:
   python3 build/build.py --host claude                       write plugins/claude/planning
@@ -91,8 +93,9 @@ import host_schema  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUTS = {"claude": "plugins/claude/planning"}
-# What this run builds: the root holding core/ and hosts/, the git toplevel the
-# output paths are relative to, and the outputs. `--root` rebinds all three.
+# What this run builds: the root holding core/ and hosts/, the folder the output
+# paths are relative to (another root's git toplevel, or this plugin's own folder),
+# and the outputs. `--root` rebinds all three.
 ROOT, TOP, outputs = REPO_ROOT, REPO_ROOT, OUTPUTS
 # Local byproducts the test suite writes into the sources. Ignored, and never
 # part of a package, so they are the one ignored population that is not an error.
@@ -132,7 +135,7 @@ def git(*args, cwd=None):
 
 
 def top_rel(rel):
-    """A root-relative path, made relative to the root's git toplevel."""
+    """A root-relative path, made relative to TOP."""
     return os.path.normpath(os.path.join(os.path.relpath(ROOT, TOP), rel))
 
 
@@ -144,12 +147,12 @@ def load_root(root):
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise BuildError(f"{root} is not inside a git work tree")
-    TOP = os.path.realpath(r.stdout.strip())
+    TOP = ROOT if ROOT == os.path.realpath(REPO_ROOT) else os.path.realpath(r.stdout.strip())
 
 
 def build_json_outputs():
     """The root's build.json outputs, OUTPUTS for this repo, or {} when it has none."""
-    if ROOT == REPO_ROOT:
+    if ROOT == os.path.realpath(REPO_ROOT):
         return dict(OUTPUTS), "OUTPUTS"
     path = os.path.join(ROOT, "build.json")
     if not os.path.isfile(path):

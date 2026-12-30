@@ -786,8 +786,11 @@ for i in ${PLUGIN_DIRS[@]+"${!PLUGIN_DIRS[@]}"}; do
     src="$(cd "${PLUGIN_DIRS[$i]}" && pwd -P)"
     d="$ROOT/plugin-$((i+1))"
     mkdir -p "$d" || finish "copying <plugin:$((i+1))> failed"
-    if [ "$(git -C "$src" rev-parse --show-toplevel 2>/dev/null)" = "$src" ]; then
-        dirty=""; [ -n "$(git --no-optional-locks -C "$src" status --porcelain 2>/dev/null)" ] && dirty=", working tree dirty"
+    top="$(git -C "$src" rev-parse --show-toplevel 2>/dev/null)"
+    # This plugin's own folder is a marketplace below its repo's toplevel; `git archive` run
+    # there holds that folder alone.
+    if [ -n "$top" ] && { [ "$top" = "$src" ] || [ "$src" = "$REPO_ROOT" ]; }; then
+        dirty=""; [ -n "$(git --no-optional-locks -C "$src" status --porcelain -- . 2>/dev/null)" ] && dirty=", working tree dirty"
         echo "== plugin copy <plugin:$((i+1))>: committed tree (git archive HEAD $(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null)$dirty)" >> "$LOG"
         { git -C "$src" archive --format=tar -o "$ROOT/plugin-$((i+1)).tar" HEAD \
           && tar -xf "$ROOT/plugin-$((i+1)).tar" -C "$d"; } >> "$LOG" 2>&1 \

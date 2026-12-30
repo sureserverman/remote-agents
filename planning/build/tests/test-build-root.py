@@ -222,6 +222,22 @@ def overlapping_outputs_refused(repo, script):
     assert not os.path.exists(os.path.join(repo, "out")), "an output was written anyway"
 
 
+def the_plugins_own_root_builds_under_itself(repo, script):
+    # The build script's own folder, below its repo's toplevel, as `planning/` is: its
+    # outputs are relative to that folder, named with --root or not.
+    root = os.path.join(repo, ROOT)
+    shutil.copytree(os.path.dirname(script), os.path.join(root, "build"))
+    own, out = os.path.join(root, "build", "build.py"), "plugins/claude/planning"
+    expect(build(repo, own), 0, f"to {out}")
+    assert os.path.isfile(os.path.join(root, out, "a.txt")), "not written under the root"
+    assert not os.path.exists(os.path.join(repo, "plugins")), "written at the toplevel"
+    commit(repo, "own output")
+    for args in (["--root", root], []):
+        for flags in (["--check"], ["--check", "--committed"]):
+            expect(sh(repo, sys.executable, own, *args, "--host", "claude", *flags, ok=False),
+                   0, "matches its sources")
+
+
 def case(name, fn):
     tmp = tempfile.mkdtemp(prefix="build-root-test-")
     try:
@@ -235,6 +251,8 @@ def case(name, fn):
 
 
 case("output is core/ plus the add files, under the root's toplevel", output_is_core_plus_add)
+case("the plugin's own root builds under itself, below its repo's toplevel",
+     the_plugins_own_root_builds_under_itself)
 case("an ignored source file is refused", ignored_source_refused)
 # The build deletes its output before writing it, so every output that could hold
 # something else is refused, and refusing deletes nothing.

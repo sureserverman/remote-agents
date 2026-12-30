@@ -2,7 +2,8 @@
 
 host.yaml, at <root>/hosts/<host>/host.yaml:
   host: <host>                 must be the directory's name
-  out: <path>                  the output, relative to the root's git toplevel
+  out: <path>                  the output, relative to the root's git toplevel (this plugin's
+                               own output: relative to the plugin's folder)
   exclude: [<glob>, ...]       core paths this host does not ship
   rewrites:                    applied in order to the core files a glob matches
     - {glob: <glob>, pattern: <regex>, replace: <re.sub replacement>}

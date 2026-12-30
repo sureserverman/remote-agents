@@ -14,6 +14,7 @@ states nothing", and "the block uses the words incidentally".
 Stdlib only.
 """
 import importlib.util
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -272,6 +273,22 @@ def main():
             ro.ROOT, ro.AGENT = old_root, old_agent
         check(raised, "a failing `git ls-files` raises SweepUnavailable — a sweep that "
                       "cannot run has no verdict, and a traceback is not one")
+
+    print("check-readonly-contract — a root below its repo's toplevel reads tracked files only:")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "planning"
+        (root / "core").mkdir(parents=True)
+        (root / "core" / "kept.md").write_text("kept\n")
+        subprocess.run(["git", "init", "-q", "--template=", tmp], check=True)
+        subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+        (root / "core" / "local.md").write_text("untracked\n")
+        old_root = ro.ROOT
+        ro.ROOT = root
+        try:
+            rels = [rel for _, rel in ro.markdown_files()]
+        finally:
+            ro.ROOT = old_root
+        check(rels == ["core/kept.md"], f"an untracked file is not in the population ({rels})")
 
     print("check-readonly-contract — the pinned set and the proximity bound are guarded:")
     check(len(ro.EXPECTED_SITES) >= 2 and all(
