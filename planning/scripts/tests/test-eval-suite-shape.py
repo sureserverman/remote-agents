@@ -546,7 +546,7 @@ def main():
         leaked = run_leak_check()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    tail = "" if leaked else " (leak-check NOT RUN: set LEAK_CHECK_ARGS; check-portable.py scans evals/ for shapes)"
+    tail = "" if leaked else " (leak-check NOT RUN: set LEAK_CHECK_ARGS)"
     print(f"\n{'FAILED' if FAILS else 'OK'} — {len(FAILS)} failure(s){tail}")
     return 1 if FAILS else 0
 

@@ -170,11 +170,9 @@ def main():
               f"the evidence records both identities as given ({ids})")
         toy = next(p for p in data["plugins"] if p["id"] == "toy@fixture-market")
         extra = next(p for p in data["plugins"] if p["id"] == "extra@other-market")
-        # Skill ids are joined at run time: a quoted <plugin>:<skill> literal of a plugin that
-        # is not this repo's reads as a foreign id to check-portable.
-        check(toy["skills_seen"] == [":".join(("toy", s)) for s in ("alpha", "beta")] and len(toy["hooks_seen"]) == 4,
+        check(toy["skills_seen"] == ["toy:alpha", "toy:beta"] and len(toy["hooks_seen"]) == 4,
               f"the toy plugin's two skills and four hooks are recorded ({toy['skills_seen']})")
-        check(extra["hooks_seen"] == [] and extra["skills_seen"] == [":".join(("extra", s)) for s in ("alpha", "beta")],
+        check(extra["hooks_seen"] == [] and extra["skills_seen"] == ["extra:alpha", "extra:beta"],
               "the extra plugin records its skills and no hooks")
         na = sorted(r["id"] for r in data["cases"] if r["status"] == "not-applicable")
         check(na == ["agent-install", "agent-report", "hook-rendering"],

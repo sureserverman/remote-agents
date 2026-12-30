@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find the owner's own names in a tree: a leak check whose name list is measured, not typed.
 
-check-portable.py matches shapes. It cannot know that a word is the name of one of the
+A check by shape cannot know that a word is the name of one of the
 owner's other projects. This check can, because it reads the owner's own sources at run
 time and never stores what it finds:
 
