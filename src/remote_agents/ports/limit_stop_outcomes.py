@@ -46,6 +46,13 @@ class LimitStop:
     re-serialising `stopped_at` would miss the join for any row written in another format."""
 
 
+@dataclass(frozen=True, slots=True)
+class UndatedStop:
+    """A session's undecided limit stop that names no reset: held, and nobody knows until when."""
+
+    stopped_at: datetime
+
+
 class LimitStopOutcomes(Protocol):
     async def unresolved(self, session_ids: Collection[str]) -> tuple[LimitStop, ...]:
         """Each named session whose newest observation is a limit stop with no outcome yet."""
@@ -76,6 +83,12 @@ class LimitStopOutcomes(Protocol):
 
     async def last_resumed_at(self, session_id: str) -> datetime | None:
         """When this session was last nudged (`RESUMED`), or `None` if it never was."""
+        ...
+
+    async def last_lifted_at(self, session_id: str) -> datetime | None:
+        """When a stop of this session was last decided, or `None` if none was. Whatever became of
+        it -- retired, nudged or not nudged -- it is decided only once it lifted; an intent
+        (`NUDGING`) is no decision."""
         ...
 
     async def prune(self, before: datetime) -> int:

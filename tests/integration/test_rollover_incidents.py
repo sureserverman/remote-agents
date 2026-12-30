@@ -612,6 +612,7 @@ def _pass(
     limit=None,
     templates=None,
     root: Path = ROOT,
+    sender=None,
     **extra,
 ) -> RolloverPass:
     async def sleep(seconds: float) -> None:
@@ -648,7 +649,7 @@ def _pass(
         idle=terminal.pane_idle,
         look=terminal.pane_look,
         launch=service.launch,
-        send=send,
+        send=send if sender is None else sender,
         graceful_stop=service.graceful_stop,
         notify=told,
         now=lambda: clock[0],
@@ -1629,14 +1630,14 @@ def _limited(until: dict[str, datetime | None], clock: list[datetime], *, sessio
     return limit
 
 
-async def _ready_pass(tmp_path: Path, clock: list[datetime], limit, **extra):
+async def _ready_pass(tmp_path: Path, clock: list[datetime], limit, *, envelopes=None, **extra):
     connection = open_database(tmp_path / "sessions.sqlite3")
     store = SQLiteSessionStore(connection)
     rollovers = SQLiteRolloverStore(connection)
     terminal = SwitchTerminal()
     service = SessionService(store, terminal)
     predecessor = (await service.launch(LaunchCommand(PROJECT, CLAUDE, "source"))).record
-    envelopes = Envelopes()
+    envelopes = Envelopes() if envelopes is None else envelopes
     envelopes.files.append(
         HandoffEnvelope(
             HandoffEvent.READY, HANDOFF, str(predecessor.session_id), NOW, "/abs/plan.md", None
@@ -1696,16 +1697,18 @@ async def test_R7_limit_holds_launch(tmp_path: Path) -> None:
 
 async def test_R7_limit_reply_on_successor(tmp_path: Path) -> None:
     """2026-11-22 18:32: the successor answered "You've hit your 5-hour limit" to the adopt
-    command and the rollover ended `adoption-timeout` at 19:02. It holds instead, and its
-    adoption wait starts again at the reset."""
+    command and the rollover ended `adoption-timeout` at 19:02. It holds instead, types
+    the command again after the reset, and completes on the `accepted` that follows."""
     from remote_agents.application.rollover import ADOPTION_PATIENCE
+    from remote_agents.ports.rollover_store import TYPED_AGAIN
 
     clock = [NOW]
     until: dict[str, datetime | None] = {"at": None}
     holder: dict[str, SessionId | None] = {"successor": None}
     limit = _limited(until, clock, session=lambda: holder["successor"])
+    envelopes = Envelopes()
     connection, rollovers, rollover_pass, terminal, again = await _ready_pass(
-        tmp_path, clock, limit
+        tmp_path, clock, limit, envelopes=envelopes
     )
     try:
         for _ in range(4):
@@ -1728,11 +1731,22 @@ async def test_R7_limit_reply_on_successor(tmp_path: Path) -> None:
         await rollover_pass.run_once()
         (row,) = rollovers._select("1 = 1", ())
         assert row.state is RolloverState.ADOPTING, (row.state, row.failure_code)
+        details = [event.detail for event in await rollovers.events(row.id)]
+        assert details.count(TYPED_AGAIN) == 1, details
 
-        clock[0] = until["at"] + ADOPTION_PATIENCE + timedelta(minutes=1)
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.ACCEPTED,
+                HANDOFF,
+                str(row.successor_session_id),
+                clock[0],
+                "/abs/plan.md",
+                None,
+            )
+        )
         await rollover_pass.run_once()
         (row,) = rollovers._select("1 = 1", ())
-        assert row.failure_code == "adoption-timeout"
+        assert row.state is RolloverState.COMPLETED, (row.state, row.failure_code)
     finally:
         connection.close()
 
@@ -2541,5 +2555,172 @@ async def test_R13_a_codex_successor_adopts_only_its_own_thread_turn(tmp_path: P
         (row,) = rollovers._select("1 = 1", ())
         assert row.state is RolloverState.COMPLETED, row
         assert (await store.get(predecessor.session_id)).state is SessionState.ENDED
+    finally:
+        connection.close()
+
+
+async def test_R14_a_successor_stopped_in_its_first_seconds_is_adopted_after_the_lift(
+    tmp_path: Path,
+) -> None:
+    """2026-12-29, project anon-pack: started 09:56:05, typed its adopt command at 09:56:10,
+    stopped by its limit at 09:56:19 -- ahead of the watch's first look, so the stop was never
+    recorded -- held to the reset at 14:24 and failed `adoption-timeout` at 14:54:31. The owner's
+    own "Resume" at 15:00 finished it. Replayed with the service's own watch, classifier, stop
+    store, lift pass and rollover pass over stand-in panes and one clock.
+
+    Beside it a session of no rollover stops on the same limit: it is nudged, so the silence
+    towards the successor is the rollover's doing and not a lift pass that did nothing."""
+    from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
+    from remote_agents.adapters.agents.registry import profile_reported_kinds
+    from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+    from remote_agents.adapters.sqlite.limit_stop_store import SQLiteLimitStopStore
+    from remote_agents.application.limit_lifts import LimitLiftWatcher
+    from remote_agents.application.limit_resume import NUDGE, LimitResume
+    from remote_agents.application.limit_stops import (
+        LimitScreenWatcher,
+        LimitStopClassifier,
+        limit_reset_reader,
+    )
+    from remote_agents.composition.service import resumed_by_its_rollover
+    from remote_agents.domain.models import SessionState
+    from remote_agents.ports.agent_activity import ActivityKind
+    from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
+
+    # The day is the host's own next one: the sessions' lifecycle rows carry the real time, and
+    # a stop older than one of them is not this life's.
+    day = (datetime.now(UTC) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def at(hour: int, minute: int, second: int = 0) -> datetime:
+        return day + timedelta(hours=hour, minutes=minute, seconds=second)
+
+    codex, reset = ProfileId("codex"), at(14, 24)
+    clock = [at(9, 56, 5)]
+    panes = Path(__file__).resolve().parents[1] / "fixtures" / "panes" / "codex"
+    idle_screen = (panes / "idle_0158.txt").read_text(encoding="utf-8")
+    composer = next(line for line in idle_screen.split("\n") if line.startswith("›"))
+    retry = reset.astimezone().strftime("%b %-d, %Y %-I:%M %p")
+    stopped = idle_screen.replace(
+        composer,
+        "■ You’ve hit your usage limit. Upgrade to Plus to continue using Codex"
+        f" (https://chatgpt.com/explore/plus), or try again at {retry}.\n\n{composer}",
+        1,
+    )
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        rollovers = SQLiteRolloverStore(connection)
+        recorded, stops = SQLiteActivityStore(connection), SQLiteLimitStopStore(connection)
+        terminal = IdleTerminal()
+        service = SessionService(store, terminal)
+        predecessor = (await service.launch(LaunchCommand(PROJECT, codex, "source"))).record
+        bystander = (await service.launch(LaunchCommand(PROJECT, codex, "other"))).record
+        envelopes = Envelopes()
+        envelopes.files.append(
+            HandoffEnvelope(
+                HandoffEvent.READY,
+                HANDOFF,
+                str(predecessor.session_id),
+                clock[0],
+                "/abs/plan.md",
+                None,
+            )
+        )
+        screens: dict[SessionId, str] = {}
+        typed: list[tuple[SessionId, str]] = []
+
+        async def send(session: SessionId, text: str) -> PromptDelivery:
+            typed.append((session, text))
+            if clock[0] < reset:
+                screens[session] = stopped  # the limit is the agent's only answer
+            elif HANDOFF in text:
+                envelopes.files.append(
+                    HandoffEnvelope(
+                        HandoffEvent.ACCEPTED, HANDOFF, str(session), clock[0], "/abs/plan.md", None
+                    )
+                )
+            return PromptDelivery(PromptOutcome.SENT)
+
+        async def capture(session: SessionId) -> str:
+            return screens.get(session, idle_screen)
+
+        async def limits() -> tuple[AgentLimits, ...]:
+            # The account's own reading, full from the moment the successor met it.
+            spent = bool(screens) and clock[0] < reset
+            used, ends = (100.0, reset) if spent else (4.0, reset + timedelta(hours=5))
+            return (AgentLimits(codex, (UsageWindow("5h", used, ends),), observed_at=clock[0]),)
+
+        async def yes(*_ignored) -> bool:
+            return True
+
+        watch = LimitScreenWatcher(
+            store,
+            capture,
+            {"codex": LIMIT_SCREEN},
+            reported=profile_reported_kinds(),
+            history=recorded,
+            now=lambda: clock[0],
+        )
+        classifier = LimitStopClassifier(
+            store, limits, {"codex": LIMIT_SCREEN}, now=lambda: clock[0]
+        )
+        lifts = LimitLiftWatcher(
+            store,
+            stops,
+            limits,
+            yes,
+            resume=LimitResume(send=send, enabled=yes, settled=yes, amend=yes),
+            resumed_elsewhere=resumed_by_its_rollover(rollovers, yes),
+            now=lambda: clock[0],
+        )
+        rollover_pass = _pass(
+            rollovers,
+            envelopes,
+            service,
+            terminal,
+            clock,
+            limit=limit_reset_reader(limits, stops, now=lambda: clock[0]),
+            templates={codex: adopt_templates()[codex]},
+            sender=send,
+        )
+
+        async def tick(moment: datetime):
+            """What `serve` runs every half minute."""
+            clock[0] = moment
+            for activity in await classifier.classified(await watch.poll()):
+                await recorded.append(activity)
+            await lifts.pass_once()
+            await rollover_pass.run_once()
+            (row,) = rollovers._select("1 = 1", ())
+            return row
+
+        row = await tick(at(9, 56, 5))
+        successor = row.successor_session_id
+        assert row.state is RolloverState.ADOPTING and successor is not None, row
+        screens[bystander.session_id] = idle_screen
+        ((first_to, adopt),) = typed
+        assert first_to == successor and HANDOFF in adopt
+
+        await tick(at(9, 56, 35))
+        assert await recorded.newest_kind(str(successor)) is ActivityKind.LIMIT_REACHED
+        (undecided,) = await stops.unresolved([str(successor)])
+        assert undecided.hit.resets_at == reset
+
+        screens[bystander.session_id] = stopped
+        for moment in (at(9, 57, 5), at(10, 30), at(12, 0), at(14, 23, 45)):
+            row = await tick(moment)
+            assert row.state is RolloverState.ADOPTING, (moment, row.failure_code)
+        assert len(await _hold_notes(rollovers, row)) == 1
+        assert len(typed) == 1, "nothing is typed behind the limit"
+
+        for moment in (at(14, 24, 15), at(14, 24, 45), at(14, 25, 15), at(14, 25, 45)):
+            row = await tick(moment)
+
+        assert [text for to, text in typed if to == successor] == [adopt, adopt]
+        assert [text for to, text in typed if to == bystander.session_id] == [NUDGE]
+        assert row.state is RolloverState.COMPLETED, (row.state, row.failure_code)
+        stopped_record = await store.get(predecessor.session_id)
+        assert stopped_record is not None and stopped_record.state is SessionState.ENDED
+        assert await stops.unresolved([str(successor)]) == ()
     finally:
         connection.close()

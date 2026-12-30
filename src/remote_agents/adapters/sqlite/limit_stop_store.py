@@ -157,11 +157,18 @@ class SQLiteLimitStopStore:
 
     async def last_resumed_at(self, session_id: str) -> datetime | None:
         """The newest `RESUMED` decision for the session, read back as an instant."""
+        return self._last_decided(session_id, "outcome = ?", RESUMED)
+
+    async def last_lifted_at(self, session_id: str) -> datetime | None:
+        """The newest decision for the session, whatever it was, read back as an instant."""
+        return self._last_decided(session_id, "outcome != ?", NUDGING)
+
+    def _last_decided(self, session_id: str, which: str, outcome: str) -> datetime | None:
         row = self._connection.execute(
-            """
+            f"""
             SELECT MAX(decided_at) FROM limit_stop_outcomes
-            WHERE session_id = ? AND outcome = ?
-            """,
-            (session_id, RESUMED),
+            WHERE session_id = ? AND {which}
+            """,  # noqa: S608 -- `which` is one of the two literals above
+            (session_id, outcome),
         ).fetchone()
         return None if row is None or row[0] is None else _instant(row[0])

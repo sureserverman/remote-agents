@@ -52,6 +52,7 @@ from remote_agents.ports.agent_usage import (
 from remote_agents.ports.git_checkout import GitSummary
 from remote_agents.ports.limit_account import AccountLimits, Count, KeyFileFault, Money, RowLayout
 from remote_agents.ports.rollover_store import (
+    LIMIT_HOLD_UNDATED,
     NOTE_ASKED,
     NOTE_FIRST_TYPED,
     OWNER_HOLD,
@@ -63,7 +64,7 @@ from remote_agents.ports.rollover_store import (
     RolloverEvent,
     handoff_spent,
     handoff_waits,
-    held_until,
+    limit_hold,
     retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
@@ -457,13 +458,21 @@ async def rollover_marks(
             holds[key] = _NOTE_READING_NOTE
         elif state is RolloverState.REQUESTED and latest is not None:
             details = [event.detail or "" for event in history(latest.id)]
-            if any(d.startswith("waiting:") for d in details) and REQUEST_WRITTEN not in details:
+            waits = [d for d in details if d.startswith("waiting:")]
+            if (
+                any(not d.startswith(LIMIT_HOLD_UNDATED) for d in waits)
+                and REQUEST_WRITTEN not in details
+            ):
                 waiting.add(str(record.session_id))
-        if state in {RolloverState.HANDOFF_READY, RolloverState.ADOPTING} and latest is not None:
-            reset = held_until(history(latest.id))
-            if reset is not None and reset > (now or datetime.now(UTC)):
-                # Held on a spent usage limit (R7): said with the instant it lifts.
-                holds[key] = f"rollover waits for the limit reset at {expiry_label(reset, True)}"
+        if latest is not None and state is not None and state not in TERMINAL:
+            hold = limit_hold(history(latest.id))
+            if hold is not None and hold.open_at(now or datetime.now(UTC)):
+                # Held on a spent usage limit (R7): said with the instant it lifts, if known.
+                holds[key] = (
+                    "rollover waits for the usage limit"
+                    if hold.until is None
+                    else f"rollover waits for the limit reset at {expiry_label(hold.until, True)}"
+                )
         if state is RolloverState.SUCCESSOR_STARTING and latest is not None:
             details = {event.detail for event in history(latest.id)}
             owner = sorted(d for d in details if d and d.startswith(OWNER_HOLD))

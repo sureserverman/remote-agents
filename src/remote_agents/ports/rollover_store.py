@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -34,22 +34,98 @@ LIMIT_HOLD = "waiting: usage limit resets at "
 """A rollover held on a spent usage limit (R7), followed by the reset's ISO instant."""
 
 
-def held_until(events: Sequence[RolloverEvent]) -> datetime | None:
-    """The reset the newest limit hold of the current state named, or None.
+LIMIT_HOLD_UNDATED = "waiting: usage limit"
+"""A rollover held on a limit stop that names no reset."""
 
-    `events` in history order. Only a hold noted after the state's last move counts: one
-    noted before it held a state the rollover has left. Order, never timestamps, decides,
-    since a move and a note can share an instant."""
+UNDATED_PATIENCE = timedelta(hours=5)
+"""How long a stop that names no reset holds: the shortest window an agent publishes. Nothing
+says when such a limit lifts, and the lift pass never decides one (DEC-108), so past this the
+rollover goes on as after a lift, and the agent's own answer says whether it was one."""
+
+LIMIT_OVER = "usage limit lifted early"
+"""Noted when a hold ends before the reset it named: the waits then count from this row."""
+
+TYPING_AGAIN = "typing again after the limit"
+"""Noted *before* a successor's one message is typed a second time. Found by a process that did
+not write it, with no outcome after it, whether the text landed is unknown (DEC-099)."""
+
+TYPED_AGAIN = "typed again after the limit"
+"""Noted once that second typing landed: the adoption wait counts from this row."""
+
+NOT_TYPED_AGAIN = "not typed again after the limit: "
+"""Noted when it was refused or may not have landed, followed by why: it is not tried again."""
+
+
+@dataclass(frozen=True, slots=True)
+class LimitHold:
+    """The newest usage-limit hold of a rollover's current state, read off its history."""
+
+    until: datetime | None
+    """The reset it waits for, or None when nobody knows it."""
+    noted_at: datetime
+    repeated: bool
+    """The message was typed again after an earlier hold of this state, and met a limit again."""
+    ended_at: datetime | None = None
+    """When it ended ahead of its reset; None while it stands, and when the reset ended it."""
+    typing: bool = False
+    """The second typing was begun (`TYPING_AGAIN`)."""
+    outcome: str | None = None
+    """What came of it: `TYPED_AGAIN`, or `NOT_TYPED_AGAIN` and why."""
+    outcome_at: datetime | None = None
+
+    @property
+    def ends_by(self) -> datetime:
+        """When it ends at the latest: its reset, or the end of `UNDATED_PATIENCE`."""
+        return self.until or self.noted_at + UNDATED_PATIENCE
+
+    @property
+    def over_at(self) -> datetime:
+        """Where a wait behind this hold starts to count. An end found late, by a service that was
+        down, counts from the hold's own end."""
+        return self.outcome_at or min(self.ended_at or self.ends_by, self.ends_by)
+
+    @property
+    def stands(self) -> bool:
+        """Whether nothing but its own reset can have ended it yet."""
+        return self.ended_at is None and not self.typing and self.outcome is None
+
+    def open_at(self, moment: datetime) -> bool:
+        """Whether it still holds at `moment`: it stands, and its latest end is ahead."""
+        return self.stands and self.ends_by > moment
+
+
+def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
+    """The newest limit hold noted since the state's last move, or None.
+
+    `events` in history order. A hold noted before the last move held a state the rollover has
+    left. Order, never timestamps, decides, since a move and a note can share an instant."""
+    ended_at = outcome = outcome_at = None
+    typing = False
+    found: LimitHold | None = None
     for event in reversed(events):
         if event.from_state is not event.to_state:
-            return None
+            break
         detail = event.detail or ""
-        if detail.startswith(LIMIT_HOLD):
+        if found is not None:
+            if detail == TYPED_AGAIN:
+                return replace(found, repeated=True)
+        elif detail == LIMIT_HOLD_UNDATED or detail.startswith(LIMIT_HOLD):
             try:
-                return datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                until = (
+                    None
+                    if detail == LIMIT_HOLD_UNDATED
+                    else datetime.fromisoformat(detail[len(LIMIT_HOLD) :])
+                )
             except ValueError:
                 return None
-    return None
+            found = LimitHold(until, event.created_at, False, ended_at, typing, outcome, outcome_at)
+        elif detail == LIMIT_OVER:
+            ended_at = event.created_at
+        elif detail == TYPING_AGAIN:
+            typing = True
+        elif outcome is None and (detail == TYPED_AGAIN or detail.startswith(NOT_TYPED_AGAIN)):
+            outcome, outcome_at = detail, event.created_at
+    return found
 
 
 HANDOFF_KEPT = "handoff kept for a retry"

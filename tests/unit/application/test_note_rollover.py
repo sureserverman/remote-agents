@@ -1066,11 +1066,16 @@ async def test_R7_a_note_successor_stopped_at_its_limit_waits_for_the_reset(
     await rig.run()
     assert (await rig.row()).state is RolloverState.ADOPTING
 
-    rig.clock[0] = rig.spent[rig.successor] + ADOPTION_PATIENCE - timedelta(minutes=1)
+    typed_again = rig.spent[rig.successor] + timedelta(minutes=5)
+    rig.clock[0] = typed_again
+    await rig.run()
+    assert [text for to, text in rig.sends if to == rig.successor] == [rig.sends[-1][1]] * 2
+
+    rig.clock[0] = typed_again + ADOPTION_PATIENCE - timedelta(minutes=1)
     await rig.run()
     assert (await rig.row()).state is RolloverState.ADOPTING
 
-    rig.clock[0] = rig.spent[rig.successor] + ADOPTION_PATIENCE + timedelta(minutes=1)
+    rig.clock[0] = typed_again + ADOPTION_PATIENCE
     await rig.run()
     row = await rig.row()
     assert row.state is RolloverState.FAILED and row.failure_code == "adoption-timeout"

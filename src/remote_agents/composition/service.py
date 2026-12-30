@@ -181,7 +181,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.rollover import RolloverState
+from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.agent_activity import (
     FEED_ONLY,
     ActivityConfidence,
@@ -194,13 +194,14 @@ from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout
 from remote_agents.ports.interrupted_resumes import RESUMING, InterruptedResumes
-from remote_agents.ports.limit_stop_outcomes import LimitStopOutcomes
+from remote_agents.ports.limit_stop_outcomes import LimitStop, LimitStopOutcomes, UndatedStop
 from remote_agents.ports.live_permissions import LivePermissions
 from remote_agents.ports.message_relay import MessageRelay, RelayOutcome, RelayResult
 from remote_agents.ports.mode_changes import ModeChanges
 from remote_agents.ports.model_default import SessionModelDefaultApplier
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
+from remote_agents.ports.rollover_store import limit_hold
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.state_events import StoreChanged
 from remote_agents.ports.terminal import PromptDelivery
@@ -1287,6 +1288,44 @@ def reported_by_its_rollover(rollovers) -> Callable[[SessionId], Awaitable[bool]
     return will_report
 
 
+def resumed_by_its_rollover(
+    rollovers, enabled: Callable[[], Awaitable[bool]]
+) -> Callable[[LimitStop], Awaitable[bool]]:
+    """Whether a rollover types its own message into this stopped session after the lift
+    (DEC-172 as amended), so the lift pass does not type "carry on" beside it.
+
+    Only the successor of a rollover still adopting, and only for a stop its second typing is
+    still to follow or has followed: the pass types after a limit hold it noted, once per hold. A
+    stop it never held for, or one after that typing, is nudged like any other session's; left to
+    the rollover, nothing would restart it.
+
+    And its predecessor from the moment its handoff is taken, held or not: resumed at the lift, it
+    would work the plan beside its successor. While it still writes that handoff, only the nudge
+    restarts it. With the switch off a workflow rollover is not
+    walked, so it types nothing. A store that cannot be read raises: no answer."""
+
+    async def resumes(stop: LimitStop) -> bool:
+        for rollover in await rollovers.open_rollovers():
+            its_successor = str(rollover.successor_session_id) == stop.session_id
+            its_predecessor = str(rollover.predecessor_session_id) == stop.session_id
+            if not (
+                (its_successor and rollover.state is RolloverState.ADOPTING)
+                or (its_predecessor and rollover.state is not RolloverState.REQUESTED)
+            ):
+                continue
+            if rollover.kind is not RolloverKind.NOTE and not await enabled():
+                return False
+            if its_predecessor:
+                return True
+            hold = limit_hold(await rollovers.events(rollover.id))
+            return hold is not None and (
+                hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
+            )
+        return False
+
+    return resumes
+
+
 def build_thread_binder(
     *,
     store: SessionStore,
@@ -1446,7 +1485,9 @@ def build_rollover_pass(
     folders: FolderBindings | None = None,
     refresh_projects: Callable[[], object] | None = None,
     store: SQLiteSessionStore | None = None,
-    limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]] | None = None,
+    limit_reset: Callable[[ProfileId, SessionId | None], Awaitable[datetime | UndatedStop | None]]
+    | None = None,
+    limit_lifted_at: Callable[[str], Awaitable[datetime | None]] | None = None,
     delivery: MessageDelivery | None = None,
 ) -> RolloverPass:
     """The rollover pass `serve` runs, and only `serve` (DEC-115, DEC-015/070: built here,
@@ -1537,6 +1578,7 @@ def build_rollover_pass(
         # What a not-idle verdict saw is kept on the rollover it fails (R12).
         look=terminal.pane_look,
         limit_reset=limit_reset,
+        limit_lifted_at=limit_lifted_at,
         # A successor up on a dialog only the owner may answer is held, not typed (BL-146).
         owner_dialog=terminal.owner_dialog,
         launch=sessions.launch,
@@ -2569,6 +2611,11 @@ def compose_service(
             # A stop that keeps the owner's draft is retired at its lift, never nudged. No
             # profile declares one now (BL-112).
             retire_only=profiles_keeping_a_draft(descriptors),
+            # A successor its rollover types to again after the lift gets no "carry on".
+            resumed_elsewhere=resumed_by_its_rollover(
+                SQLiteRolloverStore(connection),
+                _rollover_switch(config.path or paths.config_path),
+            ),
         ),
         schedule_pass=schedule_pass,
         # The same outcome rows the lift watcher writes, pruned daily by the service (BL-111).
@@ -2626,6 +2673,8 @@ def compose_service(
                 limit_reset=limit_reset_reader(
                     rollover_limits(descriptors, backend.account_limits), limit_stops
                 ),
+                # A hold ends ahead of its reset only on the lift pass's own verdict (DEC-118).
+                limit_lifted_at=limit_stops.last_lifted_at,
             )
         ),
         # The worktree cleanup (BL-116), here and nowhere else: `serve` alone removes folders,

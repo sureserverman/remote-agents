@@ -56,6 +56,7 @@ from remote_agents.ports.agent_activity import (
 )
 from remote_agents.ports.agent_usage import AgentLimits, UsageWindow
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.limit_stop_outcomes import UndatedStop
 from remote_agents.ports.session_store import SessionStore
 
 _LOG = logging.getLogger(__name__)
@@ -116,21 +117,23 @@ def limit_reset_reader(
     stops: _UnresolvedStops | None,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
-) -> Callable[[ProfileId, SessionId | None], Awaitable[datetime | None]]:
+) -> Callable[[ProfileId, SessionId | None], Awaitable[datetime | UndatedStop | None]]:
     """When a spent usage limit lifts, for the rollover pass to wait on (R7).
 
     The profile's own reading first, by the same rule the stop classifier uses (`_saturated`):
     a full, fresh window, still ahead. Then, given a session, its recorded limit stop that
     is still undecided -- a successor that answered its adopt command with a limit names its
-    reset there. None when neither says anything is spent.
+    reset there, and one that names none is answered as an `UndatedStop`: held, until when
+    nobody knows. None when neither says anything is spent.
 
     The classifier's rule, kept with its limits: a reading older than its staleness bound,
-    or a full window whose provider published no reset, names nothing, so a hold can end
-    before the reset when the limits poll stops refreshing. The adoption wait still counts
-    from the reset a hold noted; only an un-noted early launch can meet the limit, and the
-    successor's own stop then holds its adoption."""
+    or a full window whose provider published no reset, names nothing. So None is no proof of
+    a lift: the pass keeps an adoption's noted hold on it (`RolloverPass._limit_held`). Only a
+    launch goes on, and its successor's own stop then holds the adoption."""
 
-    async def reset(profile_id: ProfileId, session_id: SessionId | None) -> datetime | None:
+    async def reset(
+        profile_id: ProfileId, session_id: SessionId | None
+    ) -> datetime | UndatedStop | None:
         moment = now()
         if limits is not None:
             for reading in await limits():
@@ -142,7 +145,9 @@ def limit_reset_reader(
         if stops is not None and session_id is not None:
             for stop in await stops.unresolved([str(session_id)]):
                 lifts = stop.hit.resets_at  # type: ignore[attr-defined]
-                if lifts is not None and lifts > moment:
+                if lifts is None:
+                    return UndatedStop(stop.stopped_at)  # type: ignore[attr-defined]
+                if lifts > moment:
                     return lifts
         return None
 
@@ -380,8 +385,12 @@ class LimitScreenWatcher:
     **Except a stop the record has not seen.** A stop printed between a restart and the first
     pass after it was lost to the seed: on 2026-10-17 Codex stopped 24 seconds after a restart,
     the stop was never recorded, and nothing resumed it after the reset. So a stop on screen at
-    first sight is checked against the session's `history`, and reported when the session has
-    recorded news and its newest recorded stop says something else.
+    first sight is checked against the session's `history`, and reported when its newest recorded
+    stop says something else -- or when it has none, for a session with news, or with no news but
+    a conversation of its own. Only a session that resumed an older conversation can show a
+    sentence from before it, so only there does "nothing recorded" leave the stop unproven. On
+    2026-12-29 a rollover's successor stopped ten seconds after it started, ahead of its first
+    look, and the seed lost that stop too.
 
     The words, not the kind of the newest row, because the kind cannot tell the two cases
     apart: a recorded stop that was nudged, answered in a few lines and finished leaves its
@@ -389,8 +398,8 @@ class LimitScreenWatcher:
     question. Codex names its retry time in the sentence, so a later stop reads differently; a
     sentence that matches is the recorded one, and reporting it again would be a second nudge
     (DEC-099). Compared without whitespace, because the wrap the capture keeps follows the pane's
-    width, and as far as the shorter runs, because a recorded line may have been cut. No
-    readable news, or a read that fails, gives no ground to call a stop new, and the seed stands.
+    width, and as far as the shorter runs, because a recorded line may have been cut. A read
+    that fails gives no ground to call a stop new, and the seed stands.
     """
 
     def __init__(
@@ -448,7 +457,9 @@ class LimitScreenWatcher:
             count, line = _limit_lines(screen, self._watched[str(record.profile_id)])
             seen_before = key in self._showing
             if line is not None and (
-                count > self._showing[key] if seen_before else await self._unrecorded(key, line)
+                count > self._showing[key]
+                if seen_before
+                else await self._unrecorded(key, line, resumed=record.resume_source_id is not None)
             ):
                 stops.append(
                     AgentActivity(
@@ -464,12 +475,13 @@ class LimitScreenWatcher:
             self._showing[key] = count
         return tuple(stops)
 
-    async def _unrecorded(self, session_id: str, line: str) -> bool:
-        """Whether a stop on screen at first sight is one the session's record has not seen."""
+    async def _unrecorded(self, session_id: str, line: str, *, resumed: bool) -> bool:
+        """Whether a stop on screen at first sight is one the session's record has not seen.
+        `resumed`: it continues an older conversation, whose words its screen can still show."""
         if self._history is None:
             return False
         try:
-            if await self._history.newest_kind(session_id) is None:
+            if resumed and await self._history.newest_kind(session_id) is None:
                 return False
             recorded = await self._history.newest_stop_detail(session_id)
         except Exception:
