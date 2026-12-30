@@ -34,4 +34,6 @@ not used.
   before the ask to a client that was already there. A client that comes later finds them neither in
   the request nor in `thread/turns/list` nor in `thread/items/list`. An edit that cannot be shown must
   not be offered for approval.
+  **Corrected 2026-12-30:** `thread/resume` sends that client the edit's `item/started` as well, with
+  its files (`docs/acceptance-codex-questions.md`).
 - Codex 0.180.0 no longer starts with `approval_policy = "untrusted"`. This project never sets it.
