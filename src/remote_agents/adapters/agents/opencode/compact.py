@@ -3,7 +3,8 @@
 Measured on 2.6.7 (`docs/acceptance-compact.md`). `POST /api/session/{id}/compact` answers with an
 inbox item at once and compacts the conversation it names, whatever the pane shows. During a turn it
 cuts in after the next step, and beside a question it waits for the answer. So both are asked
-first, and a state that cannot be read compacts nothing. The agent and model picked in the pane
+first, of the session's subagents too, which work on while their parent is idle. A state that cannot
+be read compacts nothing. The agent and model picked in the pane
 do not matter here, unlike for a message: a summary runs no tool.
 """
 
@@ -56,7 +57,7 @@ class OpenCodeCompact:
         if self._control is None or target is None:
             return CompactResult.unavailable("no_server")
         asking = await self._control.asking(session_id)
-        working = await self._control.working(session_id)
+        working = await self._control.at_work(session_id)
         if asking or working:
             return CompactResult(CompactOutcome.BUSY)
         if asking is None or working is None:

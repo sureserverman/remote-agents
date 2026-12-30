@@ -70,6 +70,8 @@ class Rig:
             return self.reply or (200, {"data": item})
         if path == f"/api/session/{self.own}":
             return self.status, {"data": {"title": self.titles[self.own]}}
+        if path == "/api/session/ses_child":
+            return 200, {"data": {"id": "ses_child", "parentID": self.own}}
         if path.startswith("/api/session?"):
             (text,) = parse_qs(urlsplit(path).query)["search"]
             found = [(i, t) for i, t in self.titles.items() if text in t]
@@ -96,6 +98,13 @@ async def test_its_own_conversation_is_compacted_once(rig: Rig) -> None:
 
 async def test_a_running_turn_is_not_cut_into(rig: Rig) -> None:
     rig.active = (200, {"data": {rig.own: {"type": "running"}}})
+    assert await rig.asked() == BUSY
+    assert rig.posted == []
+
+
+async def test_a_subagent_that_works_on_is_not_cut_off_from_its_parent(rig: Rig) -> None:
+    """Its parent is idle meanwhile, and reads its report when it comes."""
+    rig.active = (200, {"data": {"ses_child": {"type": "running"}}})
     assert await rig.asked() == BUSY
     assert rig.posted == []
 

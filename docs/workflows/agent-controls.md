@@ -298,15 +298,16 @@ still required before these become canonical.
   answer on OpenCode. OpenCode ends with a "finished" notice, as after a turn. Codex sends none, and
   a message sent to it meanwhile is refused as busy.
 - **Refusals:** Nothing is asked of the agent, and nothing is compacted:
-  - a turn, a question, another compaction or, in Codex, a `!` command of the owner's runs;
+  - a turn, a question, another compaction, a subagent in OpenCode or a `!` command of the owner's in
+    Codex runs;
   - the pane shows another conversation, as after `/new`, or which one it shows is not known;
   - the server or the daemon does not answer;
   - the session ended after the button was drawn.
 - **Invariants:**
   - Asked once, never repeated, also when no answer came.
   - A conversation the pane does not show is never compacted.
-  - *Compacting* is said only when the agent took the request. Whether the summary then succeeds is
-    shown in the pane alone.
+  - *Compacting* is said only when the agent took the request. What came of it is shown in the pane
+    alone: right after another compaction OpenCode has nothing to compact, and says so there.
   - A turn that starts in the moment between the look and the request is not protected: Codex ends
     it, and OpenCode compacts after its next step.
 - **See also:** WF-CTRL-003 for the agents that take `/compact` as a message; DEC-169, DEC-207,

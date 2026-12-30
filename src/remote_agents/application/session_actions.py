@@ -234,9 +234,8 @@ def interrupt_all_sentence(count: int | None) -> str:
 
 
 _COMPACT_SENTENCES = {
-    CompactOutcome.STARTED: (
-        "Compacting. The session goes on from a summary of the conversation so far."
-    ),
+    # Asked and taken, no more: right after another one there is nothing left to compact.
+    CompactOutcome.STARTED: "Compacting. Its pane shows the summary, or why there is none.",
     CompactOutcome.BUSY: (
         "Nothing was compacted: the session is busy. Try again when the agent is idle."
     ),

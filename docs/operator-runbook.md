@@ -1282,7 +1282,7 @@ others, send `/compact` as a message where the agent takes one; Pi's extension d
 
 - *Compacting*: the agent took the request. The pane shows the summary, or why there is none.
 - *The session is busy*: a turn, a question or another compaction runs. In Codex a `!` command counts
-  too. Nothing was asked, because Codex would end the turn.
+  too, and in OpenCode a subagent. Nothing was asked, because Codex would end the turn.
 - *This conversation could not be reached from here*: the pane shows another conversation than the
   service knows, or the server or the daemon does not answer. The service log has the reason, after
   `was not compacted`. After `/new` or `/resume` in Codex, wait until the service has asked the pane
