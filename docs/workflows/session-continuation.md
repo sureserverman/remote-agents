@@ -155,11 +155,17 @@ qualification remains an independent final gate.
      the program the successor's pane was read to run -- none to one not read as a program
      that declares one -- only after trust and idle checks, with the explicit source-root
      locator. Grok's is Claude Code's spelling, pasted, which opens no command menu. Acceptance
-     must match the frozen ready digest and destination-owned state. While the
-     profile's usage limit is spent -- or the successor's own, when it answers the
-     adoption command with a limit stop -- the rollover holds, noted once with the
-     reset and shown on the session row; the launch and the adoption wait start
-     counting again at the reset, never `adoption-timeout` behind the limit.
+     must match the frozen ready digest and destination-owned state.
+     No wait of a rollover runs out behind a usage limit (DEC-172, DEC-223). While the
+     account's limit is spent, or the session waited on has an undecided limit stop, the
+     rollover holds, noted once with the reset ("waits for the usage limit" when nobody
+     knows it) and shown on the session row. Every wait then counts from the end of the hold,
+     which comes early only when the limit-lift pass decided the session's stop.
+     A successor that answered the adoption command with a limit has the command typed again
+     once per hold, a minute after the reset, whatever the "resume after a limit" switch says:
+     only while neither session works, never over a draft or into a dialog, and never by a
+     process that finds the typing begun by another. Its adoption wait counts from that
+     typing. Neither session gets the limit resume's "carry on" meanwhile.
      Every idle check of the predecessor reads the screen first; when it reads busy, the
      predecessor's own Stop hook decides: a `completed` it reported at or after its own
      `ready` (the envelope's own time, from the root that speaks for it) makes it idle,
@@ -211,7 +217,10 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-29 on branch `backlog-sweep` (Sub-plan 7, Tasks 1.1, 1.2 and 3.1):
+- **Last verified:** 2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
+  the second typing: `tests/integration/test_rollover_across_a_limit.py`, the replay of the
+  2026-12-29 incident in `tests/integration/test_rollover_incidents.py`, and a real tmux pane
+  with a stand-in agent in `tests/live/test_rollover_across_a_limit_live.py`. Was: 2026-12-29 on branch `backlog-sweep` (Sub-plan 7, Tasks 1.1, 1.2 and 3.1):
   Pi and Antigravity added to the rollable set; their records
   `docs/acceptance-pi-plan-rollover.md` and `docs/acceptance-agy-plan-rollover.md` both say
   `Verdict: adopts`, their adoption commands are pinned by
@@ -456,7 +465,8 @@ qualification remains an independent final gate.
      *Read `<path>` and continue the work it describes. Work in `<folder>`.* — holding the
      note's path and then the folder the note was written for (the recorded note folder, never
      the successor's own launch folder), once; `first message typed` is recorded before the
-     keys.
+     keys. A successor that answered it with a usage limit has it typed again after the lift,
+     by the rule of WF-CONT-003 step 5.
      The successor starts on the current default model and effort (WF-CTRL-004).
   5. A finished turn the successor reports at or after that record is its adoption:
      SUCCESSOR_ACCEPTED, then the graceful, idle-only stop of the old session. For an agent
@@ -471,7 +481,8 @@ qualification remains an independent final gate.
   only then), `note-unwritten` (no note within
   10 minutes of the asking), `note-refused` (something at the note's name that is not a note),
   `not-typed`, `adoption-timeout` (no finished turn within 30 minutes, not counting time a
-  spent usage limit held it). Each failure sends one
+  spent usage limit held it). The waits for the pane, the note and the finished turn all hold
+  behind a limit as in WF-CONT-003 step 5. Each failure sends one
   notice and keeps the old session running.
 - **Side effects:** One `rollovers` row and its history; the note's folder, removed at every
   terminal state and again on each later pass while the session runs (only its own names: a
@@ -483,11 +494,15 @@ qualification remains an independent final gate.
   of the folder and the rollover's id, held printable, one line, without a backtick and at
   most 512 characters — the note's words, or anything else an agent wrote, are never typed.
   Nothing is typed into a
-  pane that is not idle. Each sentence is typed at most once, across restarts. "Cancel
+  pane that is not idle. Each sentence is typed at most once, across restarts, except that
+  `NOTE_FIRST_MESSAGE` is typed again once per usage limit that held the successor. "Cancel
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
   its own exact finished turn (BL-169).
-- **Last verified:** 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):
+- **Last verified:** 2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
+  the second typing: `tests/integration/test_rollover_across_a_limit.py`, the replay of the
+  2026-12-29 incident in `tests/integration/test_rollover_incidents.py`, and a real tmux pane
+  with a stand-in agent in `tests/live/test_rollover_across_a_limit_live.py`. Was: 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):
   Pi's note rollover — its record `docs/acceptance-pi-note-rollover.md` says
   `Verdict: note is followed`, a real Pi 1.11.0 successor on a stand-in model read the note
   from its folder and its finished turn adopted the rollover

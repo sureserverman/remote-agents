@@ -1570,7 +1570,8 @@ consent for this one rollover.
    the folder's `.gitignore`, for you to look at.
 
 The service types only those two sentences. Neither holds a word the agent wrote, and each is
-typed at most once. **Cancel rollover** before the request is typed means nothing is typed.
+typed at most once, except that the fresh session's is typed again after a usage limit stopped it.
+**Cancel rollover** before the request is typed means nothing is typed.
 
 Its own failure codes (the old session is kept running in every one, and one notice says so):
 
@@ -1587,7 +1588,8 @@ Its own failure codes (the old session is kept running in every one, and one not
   directory, an empty file, over 32 KiB, another user's). Remove it and press again.
 - **`not-typed`** — the request, or the fresh session's first message, was not confirmed typed.
 - **`adoption-timeout`** — the fresh session did not finish a turn within 30 minutes, not
-  counting time its spent usage limit held the rollover. It is left
+  counting time its spent usage limit held the rollover. After a limit its first message is
+  typed again, once, and the 30 minutes count from then. It is left
   open: look at its pane, and stop whichever session you do not want.
 
 ### Failure codes and what to do next
@@ -1598,7 +1600,8 @@ Each is recorded on the rollover as `FAILED: <code>`. None of them touches the o
 plan reads a request only at a gate. So press **Rollover now**, then tell the old session to
 carry on with its plan. At its next gate it hands off again, and the pending rollover picks up
 that new handoff. Until then the row reads *rollover pending · waiting for workflow boundary*,
-for up to 24 hours from when you asked; after that the request is given up as
+for up to 24 hours from when you asked, not counting time a usage limit stopped the old session;
+after that the request is given up as
 `request-unanswered`. At the plan's last gate a request does not hand off, because the plan
 closes out instead, so cancel the pending rollover then.
 
@@ -1650,7 +1653,11 @@ closes out instead, so cancel the pending rollover then.
   again. A successor you trusted that then shows a second question (a permission or MCP
   prompt) ends here at once rather than waiting again.
 - **`adoption-timeout`** — no `accepted` within 30 minutes, not counting time a spent usage
-  limit held the rollover (the session row then says it waits for the limit reset). The
+  limit held the rollover (the session row then says it waits for the limit reset, or for the
+  usage limit when no reset is known). A minute after the limit lifts the command is typed again,
+  once, with "resume after a limit" on or off, and the 30 minutes count from then. When it could
+  not be, the message says *not typed again after the limit* and why: the successor held your
+  draft or a dialog, it or the old session was busy, or the service restarted while typing. The
   successor is left open. Its
   envelopes are cleared, so look at its pane: if it says it adopted the handoff and is working
   the plan, it took the work over late -- stop the old session yourself; otherwise stop the
