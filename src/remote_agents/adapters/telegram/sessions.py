@@ -239,6 +239,7 @@ _ASK_BINDINGS_MAX = 256
 
 #: How many options one page of a form field shows.
 _FORM_OPTIONS_PER_PAGE = 8
+_OPTIONS_LEFT_OUT = "Some options do not fit here. Answer in the pane to choose one of them."
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
 #: both, so a press and its outcome cannot disagree.
@@ -1654,6 +1655,7 @@ class SessionScreens(ScreenActions):
         pages = max(1, (len(field.options) + _FORM_OPTIONS_PER_PAGE - 1) // _FORM_OPTIONS_PER_PAGE)
         page = max(0, min(progress.page, pages - 1))
         start = page * _FORM_OPTIONS_PER_PAGE
+        left_out = False
         for position in range(start, min(start + _FORM_OPTIONS_PER_PAGE, len(field.options))):
             option = field.options[position]
             mark = "• " if chosen == option.value else ""
@@ -1663,11 +1665,14 @@ class SessionScreens(ScreenActions):
                 # to the choice the owner is about to make, and a line separated from its
                 # button is one the owner can pair with the wrong one.
                 words = f"{words} — {option.description}"
-                # And whole in the message, where it has the room: a phone cuts a long button.
+                # And whole in the message: a phone cuts a long button. One with no room there
+                # is not offered, since only what is shown whole is answered.
                 meant = f"<b>{escape(option.label)}</b>: {escape(option.description)}"
-                body = "\n".join((*lines, meant))
-                if bounded_text(body) == body:
-                    lines.append(meant)
+                body = "\n".join((*lines, meant, _OPTIONS_LEFT_OUT))
+                if bounded_text(body) != body:
+                    left_out = True
+                    continue
+                lines.append(meant)
             rows.append(
                 (
                     Button(
@@ -1676,6 +1681,8 @@ class SessionScreens(ScreenActions):
                     ),
                 )
             )
+        if left_out:
+            lines.append(_OPTIONS_LEFT_OUT)
         if pages > 1:
             pager: list[Button] = []
             if page > 0:

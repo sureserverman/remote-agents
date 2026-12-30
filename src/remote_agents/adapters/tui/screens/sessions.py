@@ -2185,8 +2185,12 @@ class SessionDetailScreen(ChoiceScreen):
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
-        facts = sum(1 for key, _ in entries if key in FACT_ENTRIES)
-        self.show_choices(entries, highlight=facts if resting else None)
+        rest = sum(1 for key, _ in entries if key in FACT_ENTRIES)
+        if permission is not None:
+            # On the request, not on its Allow: the page opens at the request's top, and a first
+            # Enter approves nothing (DEC-007).
+            rest = [key for key, _ in entries].index(PERMISSION_ENTRY)
+        self.show_choices(entries, highlight=rest if resting else None)
 
     async def _context_facts(self, record: SessionRecord) -> tuple[str | None, str | None]:
         """What this detail says of the context, from one read: that the figure was read off the

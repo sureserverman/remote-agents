@@ -304,4 +304,6 @@ async def console(sessions: AskSessions):
             await pilot.pause()
             return " ".join(announcements(app))
 
-        yield SimpleNamespace(rows=rows, choose=choose, app=app)
+        yield SimpleNamespace(
+            rows=rows, choose=choose, app=app, settle=pilot.pause, press=pilot.press
+        )

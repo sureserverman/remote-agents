@@ -35,6 +35,7 @@ from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
+from remote_agents.adapters.tui.screens.sessions import PERMISSION_ENTRY
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.ports.agent_control import FormOption, PermissionAnswer, Touch, TouchKind
@@ -250,6 +251,10 @@ async def test_a_question_with_the_longest_options_can_still_be_opened(profile) 
     phone = AskPhone(sessions)
     page = await phone.boundary.sessions._form_open(str(sessions.record.session_id))
     assert "?" * 800 in page.text
+    presses = [b.text for row in page.keyboard for b in row if b.text.startswith(tuple("01234567"))]
+    shown = [n for n in range(8) if f"<b>{f'{n}' * 200}</b>: {'&amp;' * 200}" in page.text]
+    assert 0 < len(shown) < 8 and len(presses) == len(shown)
+    assert "do not fit here" in page.text
 
 
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)
@@ -261,6 +266,24 @@ async def test_dismissing_a_question_that_is_over_says_so(profile) -> None:
     sessions.agent.form = None
     said = await pages._form_dismiss(next(iter(pages.form_progress)))
     assert "no longer waiting" in said.text and sessions.agent.told == []
+
+
+@pytest.mark.parametrize("count", (1, 19))
+async def test_the_console_opens_a_request_at_its_top_and_a_first_enter_answers_nothing(
+    count,
+) -> None:
+    """On 80x24 a long edit's page rested on Allow with the file outside the project unseen."""
+    outside = Touch(TouchKind.ADD, "/elsewhere/a.txt", outside=True)
+    inside = (Touch(TouchKind.ADD, f"new-{n}.txt") for n in range(count - 1))
+    sessions = AskSessions("codex", AskingAgent())
+    sessions.agent.pending = replace(EDIT, touches=(outside, *inside))
+    async with console(sessions) as page:
+        rows = page.app.screen.query_one("#choices")
+        assert rows.highlighted_option.id == PERMISSION_ENTRY
+        assert rows.scroll_offset.y == 0
+        await page.press("enter")
+        await page.settle()
+        assert sessions.agent.told == [] and "ask.once" in page.rows()
 
 
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)
