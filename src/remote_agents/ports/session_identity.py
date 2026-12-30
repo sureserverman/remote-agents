@@ -43,6 +43,11 @@ the value with `shlex` and runs it with no shell. The interpreter runs isolated,
 the folder the writer runs it from cannot answer either.
 """
 
+MESSAGE_INBOX_VARIABLE = "REMOTE_AGENTS_MESSAGE_INBOX"
+"""The session's own folder for messages, in the pane of an agent whose vertical declares one
+(`ProviderDescriptor.message_inbox`). `adapters/tmux` makes the folder and names it; the code this
+project put in the agent takes the messages out of it."""
+
 HANDOFF_ROOT_VARIABLE = "PLANNING_HANDOFF_ROOT"
 """The root a handoff writer reports, set in the environment of the command above, never a pane's.
 

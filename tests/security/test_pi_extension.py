@@ -60,7 +60,10 @@ _UNLICENSED_NAMES = (
     "usage",
     "modelRegistry",
     "sendMessage",
-    "sendUserMessage",
+    "deliverAs",
+    "expandPromptTemplates",
+    "setModel",
+    "compact",
     "exec(",
 )
 
@@ -143,8 +146,27 @@ def test_it_listens_to_no_event_whose_handler_decides_something() -> None:
     named = set(re.findall(r'^  on\("(\w+)"', CODE, re.MULTILINE))
 
     assert CODE.count("pi.on(") == 1, "a handler is given to Pi past the wrapper"
-    assert named == {"session_start", "agent_start", "agent_end", "agent_settled"}
+    assert named == {
+        "session_start",
+        "session_shutdown",
+        "message_start",
+        "agent_start",
+        "agent_end",
+        "agent_settled",
+    }
     assert not [event for event in _ANSWERED_EVENTS if f'"{event}"' in CODE]
+
+
+def test_it_asks_pi_for_two_things_and_reads_four() -> None:
+    """It may listen, and hand over a message of the service's. Nothing else of Pi's is used."""
+    assert set(re.findall(r"\bpi\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {"on", "sendUserMessage"}
+    assert CODE.count("pi.sendUserMessage(") == CODE.count("pi.sendUserMessage(text)") == 1
+    assert set(re.findall(r"\bctx\s*(?:\?\.|\.|\[)\s*(\w*)", CODE)) == {
+        "isIdle",
+        "mode",
+        "sessionManager",
+        "signal",
+    }
 
 
 def test_its_code_names_nothing_it_may_not_read() -> None:
@@ -154,7 +176,12 @@ def test_its_code_names_nothing_it_may_not_read() -> None:
 
 def test_the_session_is_read_from_the_environment_and_never_written_into_the_file() -> None:
     assert 'const SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID";' in CODE
-    assert CODE.count("process.env") == CODE.count("process.env[SESSION_VARIABLE]") == 1
+    assert 'const INBOX_VARIABLE = "REMOTE_AGENTS_MESSAGE_INBOX";' in CODE
+    named = re.findall(r"process\.env(.{0,20})", CODE)
+    assert sorted(each.partition("]")[0] for each in named) == [
+        "[INBOX_VARIABLE",
+        "[SESSION_VARIABLE",
+    ]
 
 
 def test_the_command_is_run_as_words_and_through_no_shell() -> None:
