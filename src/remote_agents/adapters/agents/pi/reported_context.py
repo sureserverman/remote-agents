@@ -33,7 +33,7 @@ class ReportedContext:
     def read(self, session_id: SessionId) -> tuple[ContextWindow, datetime] | None:
         """The figure and when it was written, or None when there is none to believe.
 
-        However old it is: the extension replaces or removes it whenever Pi's own answer changes.
+        However old it is: through the first step of a turn Pi itself still states the last count.
         """
         left = self._left(session_id)
         if left is None:

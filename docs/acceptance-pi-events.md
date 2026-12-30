@@ -83,13 +83,15 @@ handler, and what it says is the figure in the footer:
 | When | `tokens` | `contextWindow` |
 |---|---|---|
 | `session_start` of a new conversation | 0 | the model's window |
+| `agent_start` and the first `turn_start` | the count of the last answer, still | the same |
 | `turn_end`, `agent_end` and `agent_settled` | the count of the last answer | the same |
 | `model_select`, after `/model` | the same count | the new model's window |
 | `session_compact`, after `/compact` | **null**, and the footer draws `?` | the same |
 | The end of the next turn | the new count | the same |
 
 `/compact` and `/model` fire no turn event, so a figure kept from the last turn would be wrong after
-either. A `/compact` that failed fired `session_compact_failed` and moved nothing. Not run: `/tree`,
+either. Only in a new conversation does the first message count before its answer: 0, then an
+estimate of 1354. A `/compact` that failed fired `session_compact_failed` and moved nothing. Not run: a `!` command, whose output may count at once and fires none of these; `/tree`,
 whose `session_tree` is Pi's documented event, and a Pi with no model, for which its source answers
 `undefined`.
 
