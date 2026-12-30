@@ -127,10 +127,14 @@ def interrupted(host, root, home):
     version, skills = pub.listed(host, home)
     out.append((f"{host}: a move that fails half way puts the old address back",
                 rc == 1 and OLD in now and version == "6.2.0" and skills, (rc, text, now)))
-    # Nothing left at all, as after a crash: naming the host installs it.
-    pub.run({"claude": ["claude", "plugin", "marketplace", "remove", "staged-planning"],
-             "codex": ["codex", "plugin", "remove", pub.ID],
-             "grok": ["grok", "plugin", "uninstall", "planning"]}[host], home)
+    # Putting it back fails as well: the command it prints is for this HOME and this release.
+    any_install = {"grok": "install planning@"}.get(host, "marketplace add")
+    stub.write_text(stub.read_text().replace(fails, any_install))
+    tag = "v" + (SCRIPTS.parent / "VERSION").read_text(encoding="utf-8").strip()
+    rc, text = switch(home, "--host", host, "--to", "new", "--ref", tag, "--apply", path=broken)
+    out.append((f"{host}: when that fails too, the command to finish names the home and the tag",
+                rc == 1 and f"--host {host} --to new --home {home} --ref {tag} --apply" in text,
+                (rc, text)))
     rc, text = switch(home, "--to", "new", "--apply", "--host", host)
     now = "".join(config_text(host, home).values())
     out.append((f"{host}: naming a host that lost the plugin installs it",

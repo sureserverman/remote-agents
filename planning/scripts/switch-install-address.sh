@@ -45,7 +45,7 @@ while [ "$#" -gt 0 ]; do
         --home) HOME_DIR="$2"; shift 2 ;;
         --ref) REF="$2"; shift 2 ;;
         --apply) APPLY=1; shift ;;
-        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
         *) usage "unknown argument: $1" ;;
     esac
 done
@@ -71,6 +71,7 @@ aim() {
     SLUG="sureserverman/$GROK_MARKET"
 }
 aim "${TO:-new}"
+REF_GIVEN="$REF"
 if [ -z "$REF" ]; then
     if [ "$TO" = old ]; then REF=v6.2.0; else REF="v$(cat "$HERE/../VERSION")"; fi
 fi
@@ -344,7 +345,11 @@ put_back() {
             aim "$TO"
             [ "$n" = 0 ] && return ;;
     esac
-    echo "  the host is not as it was. To finish by hand: bash $0 --host $host --to $TO --apply"
+    echo "  the host is not as it was. To finish by hand:"
+    printf '    bash %q --host %s --to %s' "$0" "$host" "$TO"
+    [ -z "$HOME_DIR" ] || printf ' --home %q' "$HOME_DIR"
+    [ -z "$REF_GIVEN" ] || printf ' --ref %q' "$REF"
+    echo " --apply"
     echo "  its config from before is beside it, as <name>.before-$TO-<time>"
 }
 
