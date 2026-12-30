@@ -30,6 +30,7 @@ const [module, steps, seen, inbox] = process.argv.slice(2);
 const load = (n) => import(`${module}?load=${n}`);
 let handlers = {};
 let idle = true, refuses = false, turn = false, pending = false, atOnce = false;
+let usage = undefined;
 const sent = [], looks = [];
 const say = async (event, ctx) => {
   for (const handler of handlers[event.type] ?? []) {
@@ -75,6 +76,7 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
   if (step.refuses !== undefined) refuses = step.refuses;
   if (step.turn !== undefined) [turn, idle] = [step.turn, !step.turn];
   if (step.atOnce !== undefined) atOnce = step.atOnce;
+  if ("usage" in step) usage = step.usage ?? undefined;
   if (step.put) put(step.put);
   if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.look) looks.push(look());
@@ -87,6 +89,7 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
     getSystemPrompt: () => "SENTINEL-must-not-leave",
     isIdle: () => idle,
     hasPendingMessages: () => pending,
+    getContextUsage: () => { if (usage === "throws") throw new Error(); return usage; },
     get signal() {
       if (context.aborted !== undefined) return { aborted: context.aborted };
       return turn ? { aborted: turn === "aborted" } : undefined;

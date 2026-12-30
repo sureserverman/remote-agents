@@ -9,6 +9,8 @@ changed by hand.
 It also hands Pi the messages the service leaves in the session's inbox, and `PiMessageRoute` is
 the other end of that. What Pi does with one is measured in `docs/acceptance-pi-message-route.md`,
 and with one for the turn that runs in `docs/acceptance-steer.md`.
+
+And it leaves beside them how full Pi says the conversation is, which `reported_context.py` reads.
 """
 
 from __future__ import annotations
@@ -28,6 +30,9 @@ EXTENSION_MARKER = "// remote-agents activity extension for Pi -- GENERATED FILE
 #: How long one report may take before its command is ended. It takes 110 to 139 ms.
 _WAIT_MILLISECONDS = 5000
 
+CONTEXT_FILE = "context"
+"""In the session's inbox: the tokens in use and the model's window, as Pi counts both."""
+
 MESSAGE_BYTES = 65536
 """The longest message handed over. Telegram's own longest is a quarter of it at most."""
 MESSAGE_SECONDS = 10
@@ -40,8 +45,9 @@ _SOURCE = """, do not edit.
 //
 // It tells remote-agents when a turn of a session it started begins and ends, how it ended, the
 // last words of the answer, and Pi's own id for the conversation. It hands Pi each message that
-// remote-agents leaves in the session's inbox, as the owner's own. It sends nothing else, it
-// answers Pi nothing, and nothing that goes wrong here reaches Pi.
+// remote-agents leaves in the session's inbox, as the owner's own, and leaves there how full the
+// conversation is, as two numbers. It sends nothing else, it answers Pi nothing, and nothing that
+// goes wrong here reaches Pi.
 
 import { spawn } from "node:child_process";
 import {
@@ -203,6 +209,19 @@ export default function (pi) {
     } catch (error) {}
   }
 
+  // Pi states no figure after a compaction, until its next answer: then none is left here.
+  function measure(event, ctx) {
+    if (!inbox) return;
+    const path = `${inbox}/@CONTEXT@`;
+    let said = null;
+    try {
+      said = ctx.getContextUsage();
+    } catch (error) {}
+    const figure = { tokens: said?.tokens, window: said?.contextWindow };
+    if (Object.values(figure).every(Number.isInteger)) put(path, JSON.stringify(figure));
+    else rmSync(path, { force: true });
+  }
+
   // Every handler returns nothing: a value returned to Pi is an answer. One in `print` mode
   // belongs to a Pi that a command inside the session started, with the session's own variable.
   const on = (name, handler) => {
@@ -228,13 +247,20 @@ export default function (pi) {
     put(`${inbox}/ready`, JSON.stringify({ pid: process.pid, version: VERSION }));
     looking = setInterval(() => look(ctx), LOOK_MILLISECONDS);
     looking.unref();
+    measure(event, ctx);
   });
   on("session_shutdown", () => {
     if (!looking) return;
     clearInterval(looking);
     looking = null;
     rmSync(`${inbox}/ready`, { force: true });
+    rmSync(`${inbox}/@CONTEXT@`, { force: true });
   });
+  // Each step of a turn, and what changes the figure between turns.
+  on("turn_end", measure);
+  on("session_compact", measure);
+  on("session_tree", measure);
+  on("model_select", measure);
   on("message_start", (event) => {
     if (event.message.role !== "user" || wordsOf(event.message) !== handed?.text) return;
     told();
@@ -254,6 +280,7 @@ export default function (pi) {
       ...ended,
     });
     ended = null;
+    measure(event, ctx);
   });
 }
 """
@@ -262,6 +289,7 @@ export default function (pi) {
 def _with_the_protocol(source: str) -> str:
     return (
         source.replace("@INBOX@", MESSAGE_INBOX_VARIABLE)
+        .replace("@CONTEXT@", CONTEXT_FILE)
         .replace("@BYTES@", str(MESSAGE_BYTES))
         .replace("@AGE@", str(MESSAGE_SECONDS * 1000))
     )
