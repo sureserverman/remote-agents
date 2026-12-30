@@ -40,6 +40,9 @@ inside `CLAIM_ABANDONED_AFTER`."""
 TURN_BOUND = READY_BOUND + SEND_BOUND
 """Seconds a second sender waits for the one before it: as long as a route can take to answer."""
 
+ALSO_MID_TURN = ", also while it works"
+"""Said after a route's own words when it can put a message into the turn that runs."""
+
 _CANNOT_STEER = PromptDelivery(PromptOutcome.REFUSED, PromptReason.CANNOT_STEER)
 _KEYS_BUSY = PromptDelivery(PromptOutcome.REFUSED, PromptReason.KEYS_BUSY)
 _MODE_CHANGING = PromptDelivery(PromptOutcome.REFUSED, PromptReason.MODE_CHANGING)
@@ -149,7 +152,7 @@ class MessageDelivery:
         route = await self._route_of(session_id)
         if route is None or await self._closed(route, session_id) is not None:
             return None
-        return route.words
+        return f"{route.words}{ALSO_MID_TURN}" if route.steers else route.words
 
     async def _route_of(self, session_id: SessionId) -> MessageRoute | None:
         """The route of the agent in this session's live pane, or None.

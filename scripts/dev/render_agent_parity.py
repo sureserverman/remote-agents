@@ -144,6 +144,13 @@ def _message(agent: ProviderDescriptor) -> str | None:
     return f"yes, {agent.message_route(nothing).words}"
 
 
+def _mid_turn(agent: ProviderDescriptor) -> str | None:
+    if agent.message_route is None:
+        return None
+    nothing = MessageRouteContext(Path(), _unread, {}, _unread, _unread)
+    return "yes" if agent.message_route(nothing).steers else None
+
+
 async def _unread(_session_id: object) -> None:
     raise AssertionError("the page asks no session")
 
@@ -181,6 +188,7 @@ ROWS = (
     ),
     Row("Set its model and effort", ("model_defaults",), _model_defaults),
     Row("Send it a message", ("composer", "message_route"), _message),
+    Row("Send a message into a running turn", ("message_route",), _mid_turn),
     Row("Send it a `/` command", ("composer",), _commands),
     Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
     Row(
@@ -257,6 +265,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-174",
         "Its `/config` and `/permissions` pages save a change to its own settings, which this "
         "project never writes (DEC-196); change it in the pane.",
+    ),
+    ("Send a message into a running turn", ("claude", "cursor-agent", "agy")): (
+        "DEC-218",
+        "It has no way in but its pane, so the message waits for the end of the turn.",
     ),
     ("Send it a `/` command", ("opencode",)): (
         "DEC-176",

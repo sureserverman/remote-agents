@@ -129,6 +129,7 @@ from remote_agents.application.session_views import (
     session_lines,
     session_row_parts,
     state_emoji,
+    steered_sentence,
     usage_lines,
     waiting_sessions,
     with_token,
@@ -1368,6 +1369,8 @@ class SessionScreens(ScreenActions):
         buttons: tuple[tuple[Button, ...], ...] = ()
         if result.outcome is RelayOutcome.SENT:
             text = f"Sent to {name}."
+        elif result.outcome is RelayOutcome.STEERED:
+            text = steered_sentence(name)
         elif result.outcome is RelayOutcome.QUEUED:
             text = f"Queued — {why}. It will be sent when {name} next finishes."
             if result.replaced:

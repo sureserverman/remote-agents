@@ -2021,6 +2021,17 @@ async def message_line(ways: _MessageWays | None, record: SessionRecord) -> str 
         return None
 
 
+def steered_sentence(session: str) -> str:
+    """What the owner is told of a message that went into the running turn of `session`.
+
+    An agent may drop it without a word when that turn is interrupted before it reads the message
+    (`docs/acceptance-steer.md`), and nothing here would hear of it."""
+    return (
+        f"Sent into the running turn of {session}. If that turn is interrupted before the agent "
+        "reads it, the message may be lost."
+    )
+
+
 def git_line(summary: GitSummary, shared: bool) -> str:
     """The detail's git fact, the same on both surfaces (DEC-091), e.g.
     `ra/3f2a1b2c · 6 files +182 −74 · 2 ahead · dirty`; prefixed `checkout:` for a shared folder,
