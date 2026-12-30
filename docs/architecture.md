@@ -302,9 +302,10 @@ action on managed panes, and is built so the bot never decides anything about a 
   and pastes otherwise. A `/` message is always pasted. A routed send whose answer proves nothing
   is unconfirmed and never pasted after it. `tests/architecture/test_one_message_door.py` keeps
   every other module off the paste.
-- OpenCode declares the one route there is: `adapters/agents/opencode/message_route.py` posts to
-  the server the session runs on, while the pane shows that conversation under the agent and model
-  the server holds.
+- Two agents declare a route. `adapters/agents/opencode/message_route.py` posts to the server the
+  session runs on, while the pane shows that conversation under the agent and model the server
+  holds. `adapters/agents/codex/message_route.py` starts a turn on Codex's daemon (DEC-216), in the
+  conversation the pane has proven (DEC-207), while the pane's title still reads as that one.
 - `TerminalPort.send_prompt` is the paste, and `adapters/tmux/composer.py` is its judge.
   Each vertical declares a `ComposerScreen` (idle composer, busy and dialog marks, optional
   command menu); a vertical that declares none is never offered the button. The gateway pastes,

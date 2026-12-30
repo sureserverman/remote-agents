@@ -44,6 +44,10 @@ def remote_control_line(status: HostRemoteControlStatus | None) -> str:
     return word if status is None or not status.reason else f"{word} ({status.reason})"
 
 
+TYPED_AGAIN = "typed into its pane again: the version that runs no longer takes them another way"
+"""Of an agent whose messages had a way of their own (`ports.message_route`) that has gone."""
+
+
 def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: int | None) -> str:
     """One agent's hooks in a sentence that ends with what the reader can do.
 
@@ -180,6 +184,7 @@ def production_doctor(
     opencode_plugin: str | None = None,
     screen_checks: Mapping[str, str] | None = None,
     remote_control: Mapping[str, str] | None = None,
+    typed_again: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -256,6 +261,9 @@ def production_doctor(
     # Each agent's Remote Control for this whole computer. Never aggregated: off is a choice.
     if remote_control is not None:
         report["remote_control"] = dict(remote_control)
+    # The agents whose own way in for a message has gone. Never a verdict: messages still arrive.
+    if typed_again:
+        report["messages"] = dict.fromkeys(typed_again, TYPED_AGAIN)
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:

@@ -1053,6 +1053,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         schedule_zone=schedule_zone_line(),
         screen_checks=_screen_check_lines(paths),
         remote_control=_remote_control_lines(paths),
+        typed_again=_typed_again(),
     )
 
 
@@ -1118,6 +1119,30 @@ def _remote_control_lines(paths: ProductionPaths) -> dict[str, str]:
     }
     read_now = asyncio.run(read_all(list(declared.values())))
     return dict(zip(declared, map(remote_control_line, read_now), strict=True))
+
+
+_TAKES_MESSAGES_TIMEOUT_SECONDS = 15.0
+
+
+def _typed_again() -> tuple[str, ...]:
+    """The agents whose running daemon no longer takes a message by the route they declare. One
+    that does not say is left out."""
+    from remote_agents.adapters.agents.registry import provider_descriptors
+
+    async def gone(asked: Callable[[], Awaitable[bool | None]]) -> bool:
+        try:
+            return await asyncio.wait_for(asked(), _TAKES_MESSAGES_TIMEOUT_SECONDS) is False
+        except Exception as error:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+            _LOG.warning("could not ask how messages travel: %s", type(error).__name__)
+            return False
+
+    return tuple(
+        str(descriptor.profile_id)
+        for descriptor in provider_descriptors()
+        if descriptor.daemon is not None
+        and descriptor.daemon.takes_messages is not None
+        and asyncio.run(gone(descriptor.daemon.takes_messages))
+    )
 
 
 def _screen_check_lines(paths: ProductionPaths) -> dict[str, str] | None:

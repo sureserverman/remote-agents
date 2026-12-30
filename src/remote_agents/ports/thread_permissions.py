@@ -21,12 +21,14 @@ class ThreadPermissionsError(Exception):
 
     `not_loaded` says the server does not have the thread, which a pane that is still starting,
     or one reloading after the server restarted, fixes by itself: the caller may wait.
+    `not_offered` says this server does not have the call at all, which only another one can fix.
     """
 
-    def __init__(self, reason: str, *, not_loaded: bool = False) -> None:
+    def __init__(self, reason: str, *, not_loaded: bool = False, not_offered: bool = False) -> None:
         super().__init__(reason)
         self.reason = reason
         self.not_loaded = not_loaded
+        self.not_offered = not_offered
 
 
 class ThreadPermissions(Protocol):

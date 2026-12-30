@@ -41,6 +41,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.rollover import RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
 from remote_agents.ports.rollover_store import OWNER_HOLD, Rollover, RolloverEvent
@@ -52,6 +53,8 @@ from remote_agents.ports.terminal import (
     PromptReason,
     TerminalObservation,
 )
+
+from .routed_sessions import RoutedSessions
 
 NOW = datetime(2026, 10, 5, 9, 0, tzinfo=UTC)
 HANDOFF = "h-0123456789abcdef0123"
@@ -483,6 +486,29 @@ async def test_opencode_adopt_template_passes_guarded_send(tmp_path: Path) -> No
     assert pre_paste_refusal(text, opencode_descriptor().composer) is None
 
 
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_routed_first_line_waits_for_the_binding_and_the_preset(
+    rig: Rig, refused: bool
+) -> None:
+    """DEC-139: the successor adopts nothing until it runs under its preset."""
+    rig.sessions[rig.predecessor] = _record(rig.predecessor, profile=CODEX)
+    routed = RoutedSessions(CODEX, lambda: tuple(rig.sessions.values()), rig.sleep)
+    routed.server.failures = ["timed out"] * 2 if refused else []
+    rig._pass = _templated_pass(
+        rig, {CODEX: TEMPLATES[CODEX]}, send=routed.delivery.send, ready=routed.ready
+    )
+    rig.ready()
+    line = TEMPLATES[CODEX].format(handoff_id=HANDOFF)
+
+    await rig.run(passes=2)
+
+    assert (await rig.rollover()).state is (
+        RolloverState.FAILED if refused else RolloverState.ADOPTING
+    )
+    assert routed.received == ([] if refused else [(line, True, PermissionPreset.ASK)])
+    assert routed.pasted == [] and rig.stops == []
+
+
 async def test_rollover_leaves_a_profile_with_no_adopt_template_alone(tmp_path: Path) -> None:
     rig = Rig(SQLiteRolloverStore(open_database(tmp_path / "sessions.sqlite3")))
     # Cursor declares no adopt template; OpenCode does since staged-planning ported the writer.
@@ -495,7 +521,7 @@ async def test_rollover_leaves_a_profile_with_no_adopt_template_alone(tmp_path: 
     assert rig.launches == [] and rig.sends == []
 
 
-def _templated_pass(rig: Rig, templates) -> RolloverPass:
+def _templated_pass(rig: Rig, templates, **parts) -> RolloverPass:
     return RolloverPass(
         rig.store,
         rig.envelopes,
@@ -505,11 +531,11 @@ def _templated_pass(rig: Rig, templates) -> RolloverPass:
         enabled=rig.enabled,
         idle=rig.idle,
         launch=rig.launch,
-        send=rig.send,
         graceful_stop=rig.graceful_stop,
         notify=rig.told,
         now=lambda: rig.clock[0],
         sleep=rig.sleep,
+        **({"send": rig.send} | parts),
     )
 
 

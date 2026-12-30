@@ -740,6 +740,7 @@ class _Paths:
 def _no_agent_program_for_doctor(monkeypatch) -> None:
     """`doctor` reads each Remote Control from the agent's real program; none runs here."""
     monkeypatch.setattr("remote_agents.bootstrap._remote_control_lines", lambda _paths: {})
+    monkeypatch.setattr("remote_agents.bootstrap._typed_again", tuple)
 
 
 class _DoctorPaths:

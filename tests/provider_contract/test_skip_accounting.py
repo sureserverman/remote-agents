@@ -136,7 +136,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # Task 1.1), declared unsupported for all six until the change that wires each.
     # 76 -> 75 the same day: OpenCode declared its route (Task 2.2), so its skip became a driven
     # contract test.
-    assert expected_skips() == 75, (
+    # 75 -> 74 on 2026-12-30: Codex declared its route (Sub-plan 2 Task 2.1), so its skip became a
+    # driven contract test.
+    assert expected_skips() == 74, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

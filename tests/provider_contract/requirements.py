@@ -125,7 +125,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "after launch: thread/settings/update, measured 2026-12-28",
         ),
-        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "message_route": (SUPPORTED, "a turn started on its daemon, measured 2026-12-30"),
     },
     "opencode": {
         "runtime": (

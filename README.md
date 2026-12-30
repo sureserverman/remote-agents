@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.107.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.108.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -426,27 +426,29 @@ question with choices, a plan, and what a helper agent of Claude's or Antigravit
 names the file and not the change. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
-**Send message** (DEC-099) sits on a running session's screen when its agent has a composer
-the project can read — Claude, Codex, OpenCode, Grok, Pi and Antigravity. Type the message when it asks,
-and the bot answers with one of four outcomes. *Sent* means the agent was idle, the text showed
-in its input, and `Enter` cleared it. *Queued* means the agent was working or asking a question:
-the message waits, one per session with a newer one replacing it, and is typed in after that
-session's next "finished" event, when the pane is checked again. The session screen shows its
-first line with a Cancel. *Not sent* names the reason — including a half-typed draft already in
-the agent's input, which a later "finished" event would not clear. *Typed, but not confirmed*
-means the text went in and was not seen to be submitted, so it may still be sitting in the input;
-it is never retried. A Cancel that lands while a waiting message is already being typed cannot
-stop it, and the bot says so. A message is never typed into
-a dialog, and `Enter` is never pressed on one. A message starting with `!` is refused, because
-Claude, Codex, Pi and Antigravity would run it as a shell command. A `/` command is sent only where the project
-can tell what `Enter` would run. In Claude, Codex, Grok and Antigravity the menu has to offer exactly that
-command, or arguments after the command have to have closed it. Pi opens no menu for a pasted
-command, so there none may be drawn. OpenCode gets no `/` command. For Codex the arguments
-start on the command's own line, because Codex would run a bare first line and drop the rest. One
-that opens a panel, such as Codex's `/status`, runs and reads as *not confirmed*;
-the panel stays open until you press `Esc` in the session. An agent with no "finished" event refuses a busy
-send rather than queueing it, because nothing would ever deliver it; Claude, Codex, OpenCode, Grok,
-Pi and Antigravity each have one once their hooks are installed.
+**Send message** (DEC-099) sits on a running session's screen when its agent has a composer the
+project can read — Claude, Codex, OpenCode, Grok, Pi and Antigravity. Type the message when it asks,
+and the bot answers with one of four outcomes. OpenCode and Codex take it through their own server
+where they can; elsewhere it is typed. *Sent* means the agent was idle and took it. *Queued* means
+the agent was working or asking a question: the message waits, one per session with a newer one
+replacing it, and goes out after that session's next "finished" event, when the pane is checked
+again. The session screen shows its first line with a Cancel. *Not sent* names the reason —
+including, for a typed one, a half-typed draft already in the agent's input, which a later
+"finished" event would not clear. *Typed, but not confirmed* means the text went in and was not seen
+to be submitted, so it may still be sitting in the input; it is never retried. One that went through
+a server reads *Handed to …, but not confirmed*: it may have arrived, so look at the session before
+you send it again. A Cancel that lands while a waiting message is already being typed cannot stop
+it, and the bot says so. A message is never typed into a dialog, and `Enter` is never pressed on
+one. A message starting with `!` is refused, because Claude, Codex, Pi and Antigravity would run it
+as a shell command. A `/` command is sent only where the project can tell what `Enter` would run. In
+Claude, Codex, Grok and Antigravity the menu has to offer exactly that command, or arguments after
+the command have to have closed it. Pi opens no menu for a pasted command, so there none may be
+drawn. OpenCode gets no `/` command. For Codex the arguments start on the command's own line,
+because Codex would run a bare first line and drop the rest. One that opens a panel, such as Codex's
+`/status`, runs and reads as *not confirmed*; the panel stays open until you press `Esc` in the
+session. An agent with no "finished" event refuses a busy send rather than queueing it, because
+nothing would ever deliver it; Claude, Codex, OpenCode, Grok, Pi and Antigravity each have one once
+their hooks are installed.
 
 **Interrupt ends the running turn and keeps the session.** Every agent has it, on the session's
 screen in the bot and in the console, above the stops, while a turn is known to be running. It acts
