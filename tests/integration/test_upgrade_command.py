@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -165,6 +166,35 @@ def test_the_release_check_is_bounded_and_never_raises(monkeypatch: pytest.Monke
     assert state["latest"] is None
     assert state["newer_available"] is False
     assert state["reason"] == "release_list_unavailable"
+
+
+def _remote_carrying(path: Path, *tags: str) -> str:
+    """A real git repository with these tags, to be asked by the real `git ls-remote`."""
+    settings = ("user.name=t", "user.email=t@example.invalid", "core.hooksPath=/dev/null")
+    git = ("git", "-C", str(path), *(part for one in settings for part in ("-c", one)))
+    subprocess.run(("git", "init", "-q", str(path)), check=True)
+    subprocess.run((*git, "commit", "-q", "--allow-empty", "-m", "first"), check=True)
+    for tag in tags:
+        subprocess.run((*git, "tag", "-a", "-m", tag, tag), check=True)
+    return str(path)
+
+
+def test_a_tag_of_the_planning_plugin_is_never_offered_as_a_release(tmp_path: Path) -> None:
+    """The plugin's old tags share this remote; none may be read as a service release."""
+    remote = _remote_carrying(tmp_path, "v0.111.0", "planning--v6.2.0", "planning/v6.3.0")
+
+    tags = onboarding._remote_release_tags(remote, timeout=15)
+
+    assert "planning/v6.3.0" in tags
+    assert onboarding.newest_release(tags) == "v0.111.0"
+
+
+def test_the_first_joint_release_is_offered_over_the_last_separate_one(tmp_path: Path) -> None:
+    remote = _remote_carrying(tmp_path, "v0.111.0", "planning--v6.2.0", "v7.0.0")
+
+    tags = onboarding._remote_release_tags(remote, timeout=15)
+
+    assert onboarding.newest_release(tags) == "v7.0.0"
 
 
 def test_an_upgrade_says_the_daemon_is_restarted_and_not_that_it_picks_up_the_new_code(

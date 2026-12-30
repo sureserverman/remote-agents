@@ -25,7 +25,7 @@ plans/
 # test fixtures are committed data, not local plan scratch
 !**/tests/fixtures/**/plans/
 build/
-# the plugin's build script and host descriptions are its source
+# the plugin's build script is source, not build output
 !planning/build/
 
 # Images pasted into a Codex session

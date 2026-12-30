@@ -897,7 +897,8 @@ def _remote_release_tags(repository: str, timeout: int = _RELEASE_CHECK_TIMEOUT)
     no vendor-specific endpoint, and it works against any mirror an operator points
     `REMOTE_AGENTS_REPOSITORY` at. The `^{}` peeled refs annotated tags produce are left in --
     `newest_release` drops everything it cannot parse, so filtering twice would be two places to
-    keep in step.
+    keep in step. A tag's whole name is kept: cut at its last `/`, `planning/v6.3.0` would read as
+    a release of this project.
     """
     if shutil.which("git") is None:
         return ()
@@ -917,7 +918,9 @@ def _remote_release_tags(repository: str, timeout: int = _RELEASE_CHECK_TIMEOUT)
     if completed.returncode != 0:
         return ()
     return tuple(
-        line.rsplit("/", 1)[-1] for line in completed.stdout.splitlines() if "refs/tags/" in line
+        line.split("refs/tags/", 1)[1]
+        for line in completed.stdout.splitlines()
+        if "refs/tags/" in line
     )
 
 
