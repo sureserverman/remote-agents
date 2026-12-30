@@ -14,7 +14,7 @@ import asyncio
 import contextlib
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -257,7 +257,7 @@ class _PiRig:
         del monkeypatch
         self.session = SessionId.new()
         self.sent: list[tuple[str, str]] = []
-        self._how = "taken"
+        self._how, self._working = "taken", False
         ((_profile, inboxes),) = message_inboxes(tmp_path).items()
         folder = inboxes.make(self.session)
         assert folder is not None
@@ -279,21 +279,30 @@ class _PiRig:
         return await self._route.ready(session_id)
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._beside_the_extension(self._route.send(session_id, text, token=token))
+
+    async def steer(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        return await self._beside_the_extension(self._route.steer(session_id, text, token=token))
+
+    async def _beside_the_extension(self, asked: Awaitable[PromptDelivery]) -> PromptDelivery:
         extension = asyncio.create_task(self._extension())
         try:
-            return await self._route.send(session_id, text, token=token)
+            return await asked
         finally:
             extension.cancel()
 
     async def _extension(self) -> None:
-        while not (waiting := list(self._folder.glob("*.msg"))):
+        while not (waiting := [*self._folder.glob("*.msg"), *self._folder.glob("*.steer")]):
             await asyncio.sleep(0.005)
         (message,) = waiting
         text = message.read_text(encoding="utf-8")
         message.unlink()
-        if self._how != "busy":
+        refusal = {(".msg", True): "busy", (".steer", False): "idle"}.get(
+            (message.suffix, self._working)
+        )
+        if refusal is None:
             self.sent.append((message.stem, text))
-        word = {"taken": "sent", "busy": "busy", "other": "another word"}.get(self._how)
+        word = refusal or {"taken": "sent", "other": "another word"}.get(self._how)
         if word is not None:
             message.with_suffix(".done").write_text(word, encoding="utf-8")
 
@@ -304,7 +313,10 @@ class _PiRig:
         raise AssertionError("it asks nothing")
 
     def work(self) -> None:
-        self._how = "busy"
+        self._working = True
+
+    def finish(self) -> None:
+        self._working = False
 
     def answer(self, how: str) -> None:
         self._how = how

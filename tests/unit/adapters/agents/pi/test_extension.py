@@ -319,6 +319,53 @@ def test_a_second_message_waits_for_the_first(tmp_path: Path) -> None:
     assert ran.looks[0][f"{other}.done"] == "busy"
 
 
+def _steer(text: str = "hello\nthere", *, token: str = TOKEN) -> dict:
+    return {"put": {"name": f"{token}.steer", "text": text}}
+
+
+AS_A_STEER = {"deliverAs": "steer"}
+
+
+def test_a_message_for_the_running_turn_is_handed_over_as_one(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, {"turn": True}, _steer(), LOOK, LOOK)
+
+    assert ran.sent == [["hello\nthere", AS_A_STEER]]
+    assert ran.looks[0].keys() == {"ready", f"{TOKEN}.done"}, "the text is still on the disk"
+    assert ran.looks[0][f"{TOKEN}.done"] == "sent", "it waits in Pi, which may be for minutes"
+    assert set(ran.returned) == {"nothing"}
+
+
+def test_one_the_turn_takes_at_once_is_sent_too(tmp_path: Path) -> None:
+    """It never waits, so only Pi's word of it tells."""
+    ran = _with_inbox(tmp_path, STARTED, {"turn": True, "atOnce": True}, _steer(), LOOK)
+
+    assert ran.looks[0][f"{TOKEN}.done"] == "sent"
+
+
+def test_an_idle_pi_is_not_given_a_message_for_a_turn(tmp_path: Path) -> None:
+    """Pi would start a turn with it, which nobody asked for here."""
+    ran = _with_inbox(tmp_path, STARTED, _steer(), LOOK)
+
+    assert ran.sent == []
+    assert ran.looks[0][f"{TOKEN}.done"] == "idle"
+
+
+@pytest.mark.parametrize("state", [{"idle": False}, {"turn": "aborted"}])
+def test_work_that_is_no_running_turn_takes_none(tmp_path: Path, state: dict) -> None:
+    """A compaction, which refuses it, and a turn that is being interrupted."""
+    ran = _with_inbox(tmp_path, STARTED, state, _steer(), LOOK)
+
+    assert ran.sent == []
+    assert ran.looks[0][f"{TOKEN}.done"] == "busy"
+
+
+def test_a_message_for_the_turn_that_pi_did_not_take_is_not_called_sent(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, {"turn": True, "refuses": True}, _steer(), LOOK)
+
+    assert ran.sent == [["hello\nthere", AS_A_STEER]]
+    assert ran.looks[0].keys() == {"ready"}
+
+
 @pytest.mark.parametrize(
     "how",
     [

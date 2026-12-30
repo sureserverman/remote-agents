@@ -7,7 +7,8 @@ reports through `HOOK_LICENCE` again: this file lies in the owner's folder, wher
 changed by hand.
 
 It also hands Pi the messages the service leaves in the session's inbox, and `PiMessageRoute` is
-the other end of that. What Pi does with one is measured in `docs/acceptance-pi-message-route.md`.
+the other end of that. What Pi does with one is measured in `docs/acceptance-pi-message-route.md`,
+and with one for the turn that runs in `docs/acceptance-steer.md`.
 """
 
 from __future__ import annotations
@@ -161,10 +162,10 @@ export default function (pi) {
   // Pi's call returns nothing, and Pi tells nobody that it refused. So a message is "sent" only
   // once Pi tells of it (`message_start`), and one is given at a time. One it never tells of gets
   // no answer, which the service reads as not confirmed.
-  function deliver(token, ctx) {
+  function deliver(token, kind, ctx) {
     const taken = `${inbox}/${token}.taken`;
     try {
-      renameSync(`${inbox}/${token}.msg`, taken);
+      renameSync(`${inbox}/${token}.${kind}`, taken);
     } catch (error) {
       return; // the service took it back
     }
@@ -174,17 +175,30 @@ export default function (pi) {
     } catch (error) {}
     rmSync(taken, { force: true, recursive: true });
     if (text === null) return answer(token, "failed");
+    const steer = kind === "steer";
     const waits = handed && Date.now() - handed.since < MESSAGE_MILLISECONDS;
-    if (waits || !ctx.isIdle()) return answer(token, "busy");
-    handed = { token, text, since: Date.now() };
-    pi.sendUserMessage(text);
+    if (waits) return answer(token, "busy");
+    // An idle Pi would start a turn with it. One at work with no signal compacts, and refuses it.
+    if (steer && ctx.isIdle()) return answer(token, "idle");
+    if (steer ? ctx.signal?.aborted !== false : !ctx.isIdle()) return answer(token, "busy");
+    handed = { token, text, steer, since: Date.now() };
+    if (steer) pi.sendUserMessage(text, { deliverAs: "steer" });
+    else pi.sendUserMessage(text);
+  }
+
+  function told() {
+    const { token } = handed;
+    handed = null;
+    answer(token, "sent");
   }
 
   function look(ctx) {
     try {
+      // The turn reads a steered message at its next step, which may be minutes away.
+      if (handed?.steer && ctx.hasPendingMessages()) told();
       for (const name of readdirSync(inbox)) {
-        const token = name.match(/^([0-9a-f]{32})\\.msg$/)?.[1];
-        if (token) deliver(token, ctx);
+        const [, token, kind] = name.match(/^([0-9a-f]{32})\\.(msg|steer)$/) ?? [];
+        if (token) deliver(token, kind, ctx);
       }
     } catch (error) {}
   }
@@ -223,9 +237,7 @@ export default function (pi) {
   });
   on("message_start", (event) => {
     if (event.message.role !== "user" || wordsOf(event.message) !== handed?.text) return;
-    const { token } = handed;
-    handed = null;
-    answer(token, "sent");
+    told();
   });
   on("agent_start", (event, ctx, session) => {
     send({ hook_event_name: "agent_start", session_id: session });
