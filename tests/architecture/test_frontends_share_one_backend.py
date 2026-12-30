@@ -688,12 +688,15 @@ def test_the_shared_use_case_set_is_read_from_its_modules() -> None:
     # (DEC-203); both surfaces ask the same question and say the same thing.
     # (The count was 38 here while that comment already said 39; 40 is the measured count
     # after the two Interrupt all names landed.)
-    assert len(names) == 40, (
-        f"the shared use-case modules now define {len(names)} public names, not 40. Adding one "
+    # 40 -> 42 on 2026-12-30: `session_actions.compact_offered` and `compact_sentence`, the Compact
+    # row's availability and what its press came to (DEC-219).
+    assert len(names) == 42, (
+        f"the shared use-case modules now define {len(names)} public names, not 42. Adding one "
         "is ordinary; this assertion exists so that adding one is *noticed*, because every "
         "name here is a name no adapter may define."
     )
     assert {"interrupt_all_offered", "interrupt_all_sentence"} <= names
+    assert {"compact_offered", "compact_sentence"} <= names
     assert {"resolve_stop", "dispatch_stop", "execute_stop"} <= names
     # The 19th, noticed here as intended: declining the folder-trust question is lifecycle
     # policy both surfaces ask rather than either one deciding (DEC-029), so it belongs to

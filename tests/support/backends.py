@@ -309,6 +309,11 @@ class SessionUseCaseDouble:
         del session_id
         return None
 
+    def compacts(self, profile_id: object) -> bool:
+        """No agent here can be asked to compact, so nothing is offered."""
+        del profile_id
+        return False
+
     async def waiting_ask(self, session_id: object) -> AskReading:
         """What `pending_permission` says, so a double models an ask in one place."""
         return AskReading(await self.pending_permission(session_id))

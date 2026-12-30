@@ -64,6 +64,8 @@ from remote_agents.application.relative_time import age_short
 from remote_agents.application.session_actions import (
     ACTION_LABELS,
     CLEANUP,
+    COMPACT,
+    COMPACT_LABEL,
     FORCE,
     GRACEFUL,
     INTERRUPT,
@@ -75,9 +77,13 @@ from remote_agents.application.session_actions import (
     REMOTE_CONTROL_LABELS,
     ROLLOVER,
     ROLLOVER_ACTION_LABELS,
+    CompactOutcome,
+    CompactResult,
     InterruptOutcome,
     RemoteControlDirection,
     available_actions,
+    compact_offered,
+    compact_sentence,
     explain_state,
     interrupt_all_offered,
     interrupt_all_sentence,
@@ -2389,6 +2395,10 @@ class SessionDetailScreen(ChoiceScreen):
         # `render_detail` because it needs the switch and the open rollover, which this
         # synchronous builder cannot read. Above the stops, which stay last.
         entries.extend((action, ROLLOVER_ACTION_LABELS[action]) for action in rollover)
+        if compact_offered(
+            record.state, self.services.backend.sessions.compacts(record.profile_id)
+        ):
+            entries.append((COMPACT, COMPACT_LABEL))
         if stuck:
             entries.append((RECONNECT, RECONNECT_LABEL))
         # Interrupt before Stop, and only while a turn is verified running: it keeps the pane,
@@ -2417,6 +2427,8 @@ class SessionDetailScreen(ChoiceScreen):
             await self.answer_permission(PERMISSION_KEYS[key])
         elif key == INTERRUPT:
             await self.show_interrupt()
+        elif key == COMPACT:
+            await self.compact_session()
         elif key == INTERRUPT_ALL:
             await self.show_interrupt_all()
         elif key == RECONNECT:
@@ -2735,6 +2747,28 @@ class SessionDetailScreen(ChoiceScreen):
         except Exception:
             _LOG.debug("whether the session's family works could not be read", exc_info=True)
             return None
+
+    async def compact_session(self) -> None:
+        """Ask the agent once to compact its conversation, on the press (DEC-169, DEC-219)."""
+        async with self.holding_the_guard():
+            try:
+                record = await self.tui.current_record(self.session_value)
+            except Exception as error:
+                self.tui.report_store_failure(error, self)
+                return
+            if record is None:
+                await self.refuse()
+                return
+            try:
+                result = await self.services.backend.sessions.compact(record.session_id)
+            except Exception:
+                _LOG.exception("compacting %s failed", record.session_id)
+                result = CompactResult(CompactOutcome.UNCONFIRMED)
+        if not self.showing:
+            return
+        started = result is not None and result.outcome is CompactOutcome.STARTED
+        self.announce(compact_sentence(result), severity="information" if started else "warning")
+        await self.render_detail(resting=False)
 
     async def show_interrupt_all(self) -> None:
         """End the session's turn together with its subagents, in one press (DEC-169)."""

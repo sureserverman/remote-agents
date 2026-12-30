@@ -24,6 +24,8 @@ from remote_agents.application.session_actions import (
     ROLLOVER_ACTION_LABELS,
     StopFailure,
     available_actions,
+    compact_offered,
+    compact_sentence,
     decline_trust_available,
     force_stop_failure,
     interrupt_all_offered,
@@ -35,6 +37,7 @@ from remote_agents.application.session_actions import (
 )
 from remote_agents.domain.models import OrphanProvenance, ProfileId, SessionState
 from remote_agents.domain.rollover import RolloverState
+from remote_agents.ports.session_compact import CompactOutcome, CompactResult
 
 # Enumerated reflectively so a state added to the enum later fails here until it is
 # classified, rather than silently inheriting whatever the last branch returned.
@@ -757,3 +760,27 @@ def test_the_interrupt_all_sentences_give_the_count_and_the_nothing_running_answ
     refused = interrupt_all_sentence(None)
     assert "confirm" in refused
     assert "Nothing was running" not in refused
+
+
+def test_compact_is_offered_on_a_running_session_whose_agent_declares_it() -> None:
+    for state in SessionState:
+        assert compact_offered(state, True) is (state is SessionState.RUNNING)
+        assert not compact_offered(state, False)
+
+
+def test_each_outcome_of_a_compact_has_its_own_sentence_and_says_what_was_done() -> None:
+    results = {
+        each: CompactResult(each, "why" if each is CompactOutcome.UNAVAILABLE else None)
+        for each in CompactOutcome
+    }
+    said = {each: compact_sentence(result) for each, result in results.items()}
+    said[None] = compact_sentence(None)
+    assert len(set(said.values())) == len(CompactOutcome) + 1
+
+    assert said[CompactOutcome.STARTED].startswith("Compacting")
+    for nothing in (CompactOutcome.BUSY, CompactOutcome.UNAVAILABLE, None):
+        assert "othing was compacted" in said[nothing]
+    assert "busy" in said[CompactOutcome.BUSY]
+    assert "pane" in said[CompactOutcome.UNAVAILABLE]
+    # It may be compacting, so this one may not say that nothing happened.
+    assert "othing was compacted" not in said[CompactOutcome.UNCONFIRMED]

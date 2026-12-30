@@ -80,6 +80,7 @@ from remote_agents.ports.hook_review import HookAnswer, HookReview
 from remote_agents.ports.host_remote_control import DaemonGuard
 from remote_agents.ports.permission_bindings import PermissionState
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
+from remote_agents.ports.session_compact import CompactOutcome, CompactResult, SessionCompact
 from remote_agents.ports.session_store import (
     FreshOrigin,
     LaunchClaimTaken,
@@ -345,8 +346,11 @@ class SessionService:
         interrupts: Mapping[ProfileId, TurnInterrupt] | None = None,
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
         asks: Mapping[ProfileId, AskAnswers] | None = None,
+        compacts: Mapping[ProfileId, SessionCompact] | None = None,
     ) -> None:
         self._store = store
+        # Which agents can be asked to compact from outside their pane, and how.
+        self._compacts = dict(compacts or {})
         # Ends the session's open rollover, naming the owner, before Fresh launches or finds
         # its replacement and again before it closes the original (R10,
         # `RolloverBook.cancel_for_owner`). The owner's Stop and Force stop cancel in
@@ -1868,6 +1872,33 @@ class SessionService:
             except Exception:
                 _LOG.exception("interrupting the family of %s failed", session_id)
                 return None
+
+    def compacts(self, profile_id: ProfileId) -> bool:
+        """Whether this agent can be asked to compact its conversation from outside its pane."""
+        return profile_id in self._compacts
+
+    async def compact(self, session_id: SessionId) -> CompactResult | None:
+        """Ask the session's agent once to compact its conversation, under this session's lock.
+
+        None when the session no longer runs. Whether it is idle, and which conversation its pane
+        shows, is looked at by the agent's own adapter right before it asks (DEC-219).
+        """
+        async with self._locks.for_session(session_id):
+            record = await self._store.get(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return None
+            asked = self._compacts.get(record.profile_id)
+            if asked is None:
+                return CompactResult.unavailable("not_offered")
+            try:
+                result = await asked.compact(session_id)
+            except Exception:
+                # How far it came is not known.
+                _LOG.exception("compacting %s failed", session_id)
+                return CompactResult(CompactOutcome.UNCONFIRMED)
+            if result.reason is not None:
+                _LOG.info("%s was not compacted: %s", session_id, result.reason)
+            return result
 
     async def _interrupt_without_control(
         self, record: SessionRecord, expected: datetime | None
