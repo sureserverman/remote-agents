@@ -69,6 +69,8 @@ _WHY_NOT_NUDGED = {
     "busy_on_screen": "the agent was busy",
     "turn_running": "the agent was busy",
     "turn_survived": "its turn was still running",
+    "no_turn": "its turn had ended",
+    "cannot_steer": "the message could not go into the running turn",
     "keys_busy": "someone else was typing into it",
     "not_confirmed": "the agent did not confirm that it took the message",
     "mode_changing": "its permissions were being changed",
