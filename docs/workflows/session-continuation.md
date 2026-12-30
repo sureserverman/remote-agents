@@ -159,13 +159,19 @@ qualification remains an independent final gate.
      No wait of a rollover runs out behind a usage limit (DEC-172, DEC-223). While the
      account's limit is spent, or the session waited on has an undecided limit stop, the
      rollover holds, noted once with the reset ("waits for the usage limit" when nobody
-     knows it) and shown on the session row. Every wait then counts from the end of the hold,
-     which comes early only when the limit-lift pass decided the session's stop.
+     knows it) and shown on the session row. Every wait then counts from the end of the hold.
+     A hold with a reset ends early only when the limit-lift pass decided the session's stop.
+     One with no reset ends when newer activity replaces the stop, and after 5 hours at most:
+     nothing says when such a limit lifts, so the rollover goes on and the agent's answer tells.
+     A session stopped while it writes its handoff or note is not typed the request again: the
+     limit resume's "carry on" restarts it. With "resume after a limit" off, or for an agent
+     whose limit stops are not read, the owner does, or the request ends unanswered.
      A successor that answered the adoption command with a limit has the command typed again
      once per hold, a minute after the reset, whatever the "resume after a limit" switch says:
      only while neither session works, never over a draft or into a dialog, and never by a
      process that finds the typing begun by another. Its adoption wait counts from that
-     typing. Neither session gets the limit resume's "carry on" meanwhile.
+     typing. It gets no "carry on" meanwhile, and the predecessor gets none from the moment its
+     handoff is taken.
      Every idle check of the predecessor reads the screen first; when it reads busy, the
      predecessor's own Stop hook decides: a `completed` it reported at or after its own
      `ready` (the envelope's own time, from the root that speaks for it) makes it idle,

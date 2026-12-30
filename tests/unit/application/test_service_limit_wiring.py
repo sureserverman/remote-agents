@@ -124,6 +124,24 @@ async def test_a_held_successor_s_stop_is_left_to_its_rollover(
     assert not await composed.left_to_its_rollover(session=row.predecessor_session_id)
 
 
+async def test_a_predecessor_whose_handoff_is_taken_is_never_nudged(composed: Composed) -> None:
+    """Launched at the reset itself, the successor may never have been held: the predecessor's own
+    stop lifts a minute later, and "carry on" would set it to the plan its successor has."""
+    row = await composed.rollovers.request(
+        SessionId.new(), project_id=ProjectId("anon-pack"), profile_id=ProfileId("codex"), at=NOW
+    )
+    assert row is not None
+    predecessor = row.predecessor_session_id
+    assert not await composed.left_to_its_rollover(session=predecessor), (
+        "still writing its handoff: only the nudge restarts it"
+    )
+    for state in (S.HANDOFF_READY, S.SUCCESSOR_STARTING, S.ADOPTING, S.SUCCESSOR_ACCEPTED):
+        if state is S.ADOPTING:
+            await composed.rollovers.record_successor(row.id, SUCCESSOR, at=NOW)
+        await composed.rollovers.advance(row.id, state, at=NOW)
+        assert await composed.left_to_its_rollover(session=predecessor), state
+
+
 async def test_a_stop_the_rollover_will_not_type_after_is_nudged(composed: Composed) -> None:
     """With no hold noted, or with its second message spent before this stop, the rollover types
     nothing: left to it, nothing at all would restart the successor."""

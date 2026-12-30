@@ -44,7 +44,12 @@ from remote_agents.domain.models import (
 from remote_agents.domain.rollover import RolloverKind, RolloverState
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
 from remote_agents.ports.limit_stop_outcomes import UndatedStop
-from remote_agents.ports.rollover_store import LIMIT_HOLD, NOTE_FIRST_TYPED, Rollover
+from remote_agents.ports.rollover_store import (
+    LIMIT_HOLD,
+    NOTE_FIRST_TYPED,
+    UNDATED_PATIENCE,
+    Rollover,
+)
 from remote_agents.ports.terminal import (
     PaneLook,
     PromptDelivery,
@@ -598,7 +603,7 @@ async def test_a_stop_with_no_reset_holds_past_the_wait_and_the_row_names_no_tim
     rig: Rig,
 ) -> None:
     await _stopped_with_no_reset(rig)
-    row = await rig.run_at(rig.clock + 10 * ADOPTION_PATIENCE)
+    row = await rig.run_at(rig.clock + UNDATED_PATIENCE - 2 * MINUTE)
 
     assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
     assert len(rig.typed()) == 1
@@ -608,7 +613,7 @@ async def test_a_stop_with_no_reset_holds_past_the_wait_and_the_row_names_no_tim
 
 async def test_the_message_is_typed_again_once_the_undated_stop_is_decided(rig: Rig) -> None:
     await _stopped_with_no_reset(rig)
-    decided = rig.clock + 10 * ADOPTION_PATIENCE
+    decided = rig.clock + 4 * ADOPTION_PATIENCE
     rig.limits.clear()
 
     await rig.run_at(decided)
@@ -647,6 +652,31 @@ async def test_a_reset_learned_later_ends_the_hold_though_the_stop_stays_undecid
     assert len(rig.typed()) == 2
     row = await rig.run_at(reset + LIFT_GRACE + ADOPTION_PATIENCE)
     assert row.failure_code == "adoption-timeout", "the old stop is no new limit"
+
+
+async def test_an_undated_stop_nobody_decides_is_tried_again_after_the_shortest_window(
+    rig: Rig,
+) -> None:
+    """The lift pass never decides a stop with no reset, and a stopped agent reports nothing: held
+    until then, the rollover would wait for ever and tell nobody. Typing again is the only way to
+    learn whether the limit lifted. Met again, it holds again; answered by silence, it ends."""
+    await _stopped_with_no_reset(rig)
+    noted = rig.clock
+    await rig.run_at(noted + UNDATED_PATIENCE + LIFT_GRACE)
+    assert len(rig.typed()) == 2
+    assert "usage limit" not in await rig.row_note()
+
+    rig.clock += MINUTE
+    rig.limits[rig.successor] = UndatedStop(rig.clock)
+    again = (await rig.run()) and rig.clock
+    assert (await rig.run_at(again + 2 * ADOPTION_PATIENCE)).state is S.ADOPTING
+    assert len(rig.typed()) == 2, "a second limit is a second hold"
+    typed = again + UNDATED_PATIENCE + LIFT_GRACE
+    await rig.run_at(typed)
+    assert len(rig.typed()) == 3
+
+    row = await rig.run_at(typed + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout", "and the owner is told"
 
 
 # --- the predecessor's own limit, while it is asked to hand over -----------------------------
@@ -705,7 +735,7 @@ async def test_a_predecessor_s_undated_stop_holds_its_request_until_it_is_decide
 ) -> None:
     patience, code = _answer_wait(rig)
     await _asked_and_stopped(rig, UndatedStop(rig.clock))
-    decided = rig.clock + 5 * patience
+    decided = rig.clock + UNDATED_PATIENCE / 2
     assert (await rig.run_at(decided - MINUTE)).state is S.REQUESTED
     assert "rollover waits for the usage limit" in await rig.row_note()
 
@@ -713,6 +743,37 @@ async def test_a_predecessor_s_undated_stop_holds_its_request_until_it_is_decide
     assert (await rig.run_at(decided)).state is S.REQUESTED
     assert (await rig.run_at(decided + patience - MINUTE)).state is S.REQUESTED
     assert (await rig.run_at(decided + patience + MINUTE)).failure_code == code
+
+
+async def test_a_predecessor_s_undated_stop_that_nobody_decides_ends_its_request(
+    rig: Rig,
+) -> None:
+    """Nothing resumes a session stopped by a limit nobody can date: its request is given up, a
+    full patience after the hold, and with it the checkout's one request slot."""
+    patience, code = _answer_wait(rig)
+    await _asked_and_stopped(rig, UndatedStop(rig.clock))
+    noted = rig.clock
+
+    row = await rig.run_at(noted + UNDATED_PATIENCE + patience - MINUTE)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    row = await rig.run_at(noted + UNDATED_PATIENCE + patience + MINUTE)
+    assert row.failure_code == code
+
+
+@pytest.mark.parametrize("rig", [NOTE], indirect=True, ids=["note"])
+async def test_a_press_found_days_after_an_undated_stop_is_not_typed(rig: Rig) -> None:
+    """The service was down and the stop is gone: the hold did not last until this look."""
+    rig.limits[rig.predecessor] = UndatedStop(rig.clock)
+    rig.looks[rig.predecessor] = "dialog"
+    await rig.asked()
+    await rig.run()
+    rig.limits.clear()
+    rig.looks.clear()
+    rig.restart()
+
+    row = await rig.run_at(rig.clock + timedelta(days=3))
+    assert row.failure_code == "request-stale"
+    assert rig.sends == []
 
 
 async def test_an_early_lift_starts_the_predecessor_s_wait_then(rig: Rig) -> None:
@@ -852,11 +913,12 @@ async def test_no_wait_runs_out_behind_a_limit(rig: Rig, state: RolloverState, d
     patience, code = _patience(state, rig.kind)
     stopped = await WAITS[state](rig)
     assert rig.row().state is state, rig.row()
-    lift = rig.clock + 4 * patience
+    behind = 4 * patience if dated else min(4 * patience, UNDATED_PATIENCE - MINUTE)
+    lift = rig.clock + behind
     rig.limits[stopped] = lift if dated else UndatedStop(rig.clock)
 
-    for wait in (MINUTE, 2 * patience, patience):
-        row = await rig.run_at(rig.clock + wait)
+    for moment in (rig.clock + MINUTE, lift - behind / 2, lift - MINUTE):
+        row = await rig.run_at(moment)
         assert row.state is state, (row.state, row.failure_code, row.failure_detail)
         assert "rollover waits for the" in await rig.row_note()
 

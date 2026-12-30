@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -36,6 +36,11 @@ LIMIT_HOLD = "waiting: usage limit resets at "
 
 LIMIT_HOLD_UNDATED = "waiting: usage limit"
 """A rollover held on a limit stop that names no reset."""
+
+UNDATED_PATIENCE = timedelta(hours=5)
+"""How long a stop that names no reset holds: the shortest window an agent publishes. Nothing
+says when such a limit lifts, and the lift pass never decides one (DEC-108), so past this the
+rollover goes on as after a lift, and the agent's own answer says whether it was one."""
 
 LIMIT_OVER = "usage limit lifted early"
 """Noted when a hold ends before the reset it named: the waits then count from this row."""
@@ -69,9 +74,15 @@ class LimitHold:
     outcome_at: datetime | None = None
 
     @property
-    def over_at(self) -> datetime | None:
-        """Where a wait behind this hold starts to count; None while nobody can say."""
-        return self.outcome_at or self.ended_at or self.until
+    def ends_by(self) -> datetime:
+        """When it ends at the latest: its reset, or the end of `UNDATED_PATIENCE`."""
+        return self.until or self.noted_at + UNDATED_PATIENCE
+
+    @property
+    def over_at(self) -> datetime:
+        """Where a wait behind this hold starts to count. An end found late, by a service that was
+        down, counts from the hold's own end."""
+        return self.outcome_at or min(self.ended_at or self.ends_by, self.ends_by)
 
     @property
     def stands(self) -> bool:
@@ -79,8 +90,8 @@ class LimitHold:
         return self.ended_at is None and not self.typing and self.outcome is None
 
     def open_at(self, moment: datetime) -> bool:
-        """Whether it still holds at `moment`: it stands, and no reset it named has passed."""
-        return self.stands and (self.until is None or self.until > moment)
+        """Whether it still holds at `moment`: it stands, and its latest end is ahead."""
+        return self.stands and self.ends_by > moment
 
 
 def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:

@@ -1582,7 +1582,8 @@ Its own failure codes (the old session is kept running in every one, and one not
   session was started and nothing more is typed, because a late hand-over could land while you
   were using the session. If the press was stale, nothing was typed; if the note was, the
   request had been typed and the note is removed. Press again.
-- **`note-unwritten`** — the session wrote no note within 10 minutes of being asked. Look at its
+- **`note-unwritten`** — the session wrote no note within 10 minutes of being asked, not counting
+  time a usage limit stopped it. Look at its
   pane: it may have refused, or be asking you something. Press again when it is idle.
 - **`note-refused`** — what the session left at the note's name is not a note (a link, a
   directory, an empty file, over 32 KiB, another user's). Remove it and press again.
@@ -1600,8 +1601,10 @@ Each is recorded on the rollover as `FAILED: <code>`. None of them touches the o
 plan reads a request only at a gate. So press **Rollover now**, then tell the old session to
 carry on with its plan. At its next gate it hands off again, and the pending rollover picks up
 that new handoff. Until then the row reads *rollover pending · waiting for workflow boundary*,
-for up to 24 hours from when you asked, not counting time a usage limit stopped the old session;
-after that the request is given up as
+for up to 24 hours from when you asked, not counting time a usage limit stopped the old session
+(5 hours at most when no reset is known). A session the limit stopped before it handed off goes on
+only when something resumes it: "resume after a limit" does; with that off, or for an agent whose
+limit stops are not read, tell it to carry on yourself. After that the request is given up as
 `request-unanswered`. At the plan's last gate a request does not hand off, because the plan
 closes out instead, so cancel the pending rollover then.
 
@@ -1654,8 +1657,8 @@ closes out instead, so cancel the pending rollover then.
   prompt) ends here at once rather than waiting again.
 - **`adoption-timeout`** — no `accepted` within 30 minutes, not counting time a spent usage
   limit held the rollover (the session row then says it waits for the limit reset, or for the
-  usage limit when no reset is known). A minute after the limit lifts the command is typed again,
-  once, with "resume after a limit" on or off, and the 30 minutes count from then. When it could
+  usage limit when no reset is known). A minute after the reset, or after 5 hours when no reset
+  is known, the command is typed again, once, with "resume after a limit" on or off, and the 30 minutes count from then. When it could
   not be, the message says *not typed again after the limit* and why: the successor held your
   draft or a dialog, it or the old session was busy, or the service restarted while typing. The
   successor is left open. Its

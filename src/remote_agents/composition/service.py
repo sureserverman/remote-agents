@@ -1299,23 +1299,27 @@ def resumed_by_its_rollover(
     stop it never held for, or one after that typing, is nudged like any other session's; left to
     the rollover, nothing would restart it.
 
-    And its predecessor behind such a hold: its handoff is written, and resumed at the same lift
-    it would work the plan beside its successor. With the switch off a workflow rollover is not
+    And its predecessor from the moment its handoff is taken, held or not: resumed at the lift, it
+    would work the plan beside its successor. While it still writes that handoff, only the nudge
+    restarts it. With the switch off a workflow rollover is not
     walked, so it types nothing. A store that cannot be read raises: no answer."""
 
     async def resumes(stop: LimitStop) -> bool:
         for rollover in await rollovers.open_rollovers():
             its_successor = str(rollover.successor_session_id) == stop.session_id
             its_predecessor = str(rollover.predecessor_session_id) == stop.session_id
-            if rollover.state is not RolloverState.ADOPTING or not (
-                its_successor or its_predecessor
+            if not (
+                (its_successor and rollover.state is RolloverState.ADOPTING)
+                or (its_predecessor and rollover.state is not RolloverState.REQUESTED)
             ):
                 continue
             if rollover.kind is not RolloverKind.NOTE and not await enabled():
                 return False
+            if its_predecessor:
+                return True
             hold = limit_hold(await rollovers.events(rollover.id))
             return hold is not None and (
-                its_predecessor or hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
+                hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
             )
         return False
 

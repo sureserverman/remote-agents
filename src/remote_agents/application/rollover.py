@@ -1850,9 +1850,10 @@ class RolloverPass:
         rollover timed out behind it). Noted once per reset instant and state, and again after
         the message was typed again: that is a new hold. Never acted on.
 
-        A stop that names no reset holds until it is no longer the session's undecided news.
-        Nothing decides such a stop at a lift, so one from before the last hold's end is that
-        hold's own limit and holds nothing more, and a reset already named is kept."""
+        A stop that names no reset holds until it is no longer the session's undecided news, and
+        for `UNDATED_PATIENCE` at most. Nothing decides such a stop at a lift, so one from before
+        the last hold's end is that hold's own limit and holds nothing more, and a reset already
+        named is kept."""
         if self._limit_reset is None:
             return False
         events = await self._store.events(rollover.id)
@@ -1871,7 +1872,7 @@ class RolloverPass:
         if isinstance(until, UndatedStop):
             if ahead:
                 return True
-            if hold is not None and hold.over_at is not None and until.stopped_at <= hold.over_at:
+            if hold is not None and until.stopped_at <= hold.over_at:
                 return False
         elif until is None or until <= self._now():
             if not ahead:
@@ -1923,7 +1924,7 @@ class RolloverPass:
         spent limit is not a wait."""
         hold = limit_hold(await self._store.events(rollover.id))
         since = asked_at or rollover.updated_at
-        return since if hold is None else max(since, hold.over_at or self._now())
+        return since if hold is None else max(since, hold.over_at)
 
     async def _owes_typing(self, rollover: Rollover) -> bool:
         """Whether a hold of this state has had no second typing yet, tried or done."""
@@ -1946,7 +1947,7 @@ class RolloverPass:
         if hold.typing and rollover.id not in self._untyped:
             await self._note_typing(rollover, NOT_TYPED_AGAIN + DeliveryVerdict.UNCONFIRMED.value)
             return
-        if hold.ended_at is None and (hold.until is None or self._now() < hold.until + LIFT_GRACE):
+        if hold.ended_at is None and self._now() < hold.ends_by + LIFT_GRACE:
             # The provider rolls its counters on its own clock: the lift rule's own margin.
             return
         _, looked_at = self._untyped.get(rollover.id, ("", self._now()))
