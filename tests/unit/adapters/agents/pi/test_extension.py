@@ -9,11 +9,17 @@ import sys
 from pathlib import Path
 
 import pytest
-from pi_extension import run_extension, saved
+from pi_extension import Run, run_extension, saved
 from process_state import reaped
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES
-from remote_agents.adapters.agents.pi.extension import EXTENSION_MARKER, extension_source
+from remote_agents.adapters.agents.pi import extension
+from remote_agents.adapters.agents.pi.extension import (
+    EXTENSION_MARKER,
+    EXTENSION_VERSION,
+    MESSAGE_BYTES,
+    extension_source,
+)
 
 pytestmark = pytest.mark.requires_node
 
@@ -28,11 +34,13 @@ def test_it_begins_with_the_line_that_says_whose_it_is() -> None:
     assert extension_source(["python"]).startswith(EXTENSION_MARKER)
 
 
-def test_it_listens_to_four_events_and_no_other(tmp_path: Path) -> None:
+def test_it_listens_to_six_events_and_no_other(tmp_path: Path) -> None:
     assert run_extension(tmp_path, []).subscribed == [
         "agent_end",
         "agent_settled",
         "agent_start",
+        "message_start",
+        "session_shutdown",
         "session_start",
     ]
 
@@ -226,3 +234,175 @@ def test_a_long_answer_is_cut_to_what_the_spool_takes(tmp_path: Path, words: str
 
     assert settled["detail"].startswith("Done. ")
     assert len(json.dumps(settled)) < MAXIMUM_PAYLOAD_BYTES
+
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+STARTED = saved("session_start_startup")
+LOOK = {"wait": 700, "look": True}
+"""Long enough for a few of the extension's own looks."""
+
+
+def _shutdown() -> dict:
+    return STARTED | {"event": {"type": "session_shutdown", "reason": "quit"}}
+
+
+def _message(text: str = "hello\nthere", *, token: str = TOKEN, **more: object) -> dict:
+    return {"put": {"name": f"{token}.msg", "text": text, **more}}
+
+
+def _with_inbox(tmp_path: Path, *steps: dict, **options: object) -> Run:
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    return run_extension(tmp_path, list(steps), inbox=inbox, **options)
+
+
+def test_the_inbox_is_ready_from_the_start_of_a_session_to_its_end(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, LOOK, _shutdown(), LOOK)
+
+    (name,) = ran.looks[0]
+    ready = json.loads(ran.looks[0][name])
+    assert name == "ready"
+    assert set(ready) == {"pid", "version"} and ready["version"] == EXTENSION_VERSION
+    assert ran.looks[1] == {}
+    assert ran.returned == ["nothing"] * 2
+
+
+def test_a_message_is_handed_to_pi_once_and_with_no_options(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, _message(), LOOK, LOOK)
+
+    assert ran.sent == [["hello\nthere"]]
+    assert ran.looks[0].keys() == {"ready", f"{TOKEN}.done"}, "the text is still on the disk"
+    assert ran.looks[0][f"{TOKEN}.done"] == "sent"
+    assert set(ran.returned) == {"nothing"}
+
+
+def test_a_message_pi_did_not_take_is_not_called_sent(tmp_path: Path) -> None:
+    """Pi's call answers nothing, and a refusal (no login, a compaction) is told to nobody."""
+    ran = _with_inbox(tmp_path, STARTED, {"refuses": True}, _message(), LOOK)
+
+    assert ran.sent == [["hello\nthere"]]
+    assert ran.looks[0].keys() == {"ready"}
+
+
+def test_what_the_owner_types_meanwhile_is_not_taken_for_the_message(tmp_path: Path) -> None:
+    typed = {"role": "user", "content": [{"type": "text", "text": "another"}]}
+    owner = STARTED | {"event": {"type": "message_start", "message": typed}}
+
+    ran = _with_inbox(tmp_path, STARTED, {"refuses": True}, _message(), {"wait": 700}, owner, LOOK)
+
+    assert ran.looks[0].keys() == {"ready"}
+
+
+def test_a_message_that_finds_pi_at_work_is_answered_busy_and_not_sent(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, {"idle": False}, _message(), LOOK)
+
+    assert ran.sent == []
+    assert ran.looks[0][f"{TOKEN}.done"] == "busy"
+
+
+def test_a_second_message_waits_for_the_first(tmp_path: Path) -> None:
+    """Pi still says it is idle right after it was given one."""
+    other = "f" * 32
+    first = _message("one", token="0" * 32)
+
+    ran = _with_inbox(
+        tmp_path,
+        STARTED,
+        {"refuses": True},
+        first,
+        {"wait": 700},
+        _message("two", token=other),
+        LOOK,
+    )
+
+    assert ran.sent == [["one"]]
+    assert ran.looks[0][f"{other}.done"] == "busy"
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        {"mode": 0o644},
+        {"link": True},
+        {"folder": True},
+        {"text": "x" * (MESSAGE_BYTES + 1)},
+        {"age": 60},
+    ],
+    ids=["others may read it", "a link", "a folder", "too long", "nobody waits for it"],
+)
+def test_a_file_the_service_would_not_write_is_never_sent(tmp_path: Path, how: dict) -> None:
+    if "link" in how:
+        how = {"link": str(tmp_path / "elsewhere")}
+
+    ran = _with_inbox(tmp_path, STARTED, _message(**how), LOOK)
+
+    assert ran.sent == []
+    assert ran.looks[0] == {"ready": ran.looks[0]["ready"], f"{TOKEN}.done": "failed"}
+
+
+def test_a_file_of_another_name_is_left_alone(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, STARTED, {"put": {"name": "x.msg", "text": "no"}}, LOOK)
+
+    assert ran.sent == [] and ran.looks[0].keys() == {"ready", "x.msg"}
+
+
+def test_a_message_that_waits_through_a_reload_is_taken_once(tmp_path: Path) -> None:
+    ran = _with_inbox(
+        tmp_path, STARTED, _shutdown(), _message(), STARTED | {"reload": True}, LOOK, LOOK
+    )
+
+    assert ran.sent == [["hello\nthere"]]
+    assert ran.looks[1][f"{TOKEN}.done"] == "sent"
+
+
+@pytest.mark.parametrize(("session", "mode"), [(None, "tui"), ("sess-pi", "print")])
+def test_a_pi_that_is_not_the_pane_s_own_opens_no_inbox(
+    tmp_path: Path, session: str | None, mode: str
+) -> None:
+    started = STARTED | {"context": STARTED["context"] | {"mode": mode}}
+
+    ran = _with_inbox(tmp_path, started, _message(), LOOK, session_id=session)
+
+    assert ran.sent == [] and ran.looks[0].keys() == {f"{TOKEN}.msg"}
+
+
+def test_a_second_pi_in_the_pane_leaves_the_inbox_to_the_first(tmp_path: Path) -> None:
+    """One started from inside the session has its variables, and its own conversation."""
+    (tmp_path / "inbox").mkdir(mode=0o700)
+    first = json.dumps({"pid": os.getpid(), "version": EXTENSION_VERSION})
+    (tmp_path / "inbox" / "ready").write_text(first, encoding="utf-8")
+
+    ran = _with_inbox(tmp_path, STARTED, _message(), LOOK, _shutdown(), LOOK)
+
+    assert ran.sent == [] and ran.looks[1]["ready"] == first
+
+
+def test_the_mark_of_a_pi_that_is_gone_is_replaced(tmp_path: Path) -> None:
+    (tmp_path / "inbox").mkdir(mode=0o700)
+    (tmp_path / "inbox" / "ready").write_text('{"pid": 4194999, "version": "x"}', encoding="utf-8")
+
+    ran = _with_inbox(tmp_path, STARTED, LOOK)
+
+    assert json.loads(ran.looks[0]["ready"])["version"] == EXTENSION_VERSION
+
+
+def test_without_an_inbox_it_still_reports(tmp_path: Path) -> None:
+    ran = run_extension(tmp_path, [STARTED, *_turn("agent_end_stop"), _shutdown()])
+
+    assert [report["hook_event_name"] for report in ran.reports] == ["agent_start", "agent_settled"]
+
+
+def test_its_version_is_the_same_for_every_command() -> None:
+    line = f'const VERSION = "{EXTENSION_VERSION}";'
+
+    assert line in extension_source(["python"]) and line in extension_source(["another"])
+
+
+@pytest.mark.parametrize("name", ["MESSAGE_BYTES", "MESSAGE_SECONDS", "_SOURCE"])
+def test_its_version_changes_with_all_that_the_two_sides_agree_on(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    changed = getattr(extension, name) * 2
+    monkeypatch.setattr(extension, name, changed)
+
+    assert extension.extension_version() != EXTENSION_VERSION

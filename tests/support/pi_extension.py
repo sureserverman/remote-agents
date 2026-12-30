@@ -24,23 +24,61 @@ SECRET = "SENTINEL-must-not-leave"
 """What every part of Pi's context that no report may name says here."""
 
 _HARNESS = """
+import * as fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
-const [module, steps, seen] = process.argv.slice(2);
+const [module, steps, seen, inbox] = process.argv.slice(2);
 const load = (n) => import(`${module}?load=${n}`);
 let handlers = {};
-const pi = { on: (name, handler) => { (handlers[name] ??= []).push(handler); } };
+let idle = true, refuses = false;
+const sent = [], looks = [];
+const say = async (event, ctx) => {
+  for (const handler of handlers[event.type] ?? []) {
+    const value = await handler(event, ctx); // as Pi's own runner does
+    returned.push(value === undefined ? "nothing" : String(value));
+  }
+};
+const pi = {
+  on: (name, handler) => { (handlers[name] ??= []).push(handler); },
+  // Pi's own answers nothing, and tells of the message once it has it (1.12.0).
+  sendUserMessage: (...given) => {
+    sent.push(given);
+    const message = { role: "user", content: [{ type: "text", text: given[0] }] };
+    if (!refuses) setTimeout(() => say({ type: "message_start", message }, now), 5);
+  },
+};
+let now = null;
+const put = ({ name, text, mode = 0o600, link, folder, age = 0 }) => {
+  const [made, last] = [`${inbox}/.${name}.part`, `${inbox}/${name}`];
+  if (folder) return fs.mkdirSync(last);
+  writeFileSync(made, text, { mode });
+  fs.chmodSync(made, mode);
+  fs.utimesSync(made, Date.now() / 1000 - age, Date.now() / 1000 - age);
+  if (link) { fs.renameSync(made, link); fs.symlinkSync(link, made); }
+  fs.renameSync(made, last);
+};
+const look = () => Object.fromEntries(
+  fs.readdirSync(inbox).sort().map((name) => [name, readFileSync(`${inbox}/${name}`, "utf8")]),
+);
 (await load(0)).default(pi);
 const subscribed = Object.keys(handlers).sort();
 const returned = [];
 const began = Date.now();
 let loads = 0;
-for (const { event, context, raw, reload } of JSON.parse(readFileSync(steps, "utf8"))) {
+for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
+  const { event, context, raw, reload } = step;
+  if (step.idle !== undefined) idle = step.idle;
+  if (step.refuses !== undefined) refuses = step.refuses;
+  if (step.put) put(step.put);
+  if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
+  if (step.look) looks.push(look());
+  if (!("context" in step)) continue;
   if (reload) { handlers = {}; (await load(++loads)).default(pi); }
   const ctx = raw ? context : {
     mode: context.mode,
     cwd: "SENTINEL-must-not-leave",
     model: { id: "SENTINEL-must-not-leave" },
     getSystemPrompt: () => "SENTINEL-must-not-leave",
+    isIdle: () => idle,
     signal: context.aborted === undefined ? undefined : { aborted: context.aborted },
     sessionManager: {
       getSessionId: () => context.session_id,
@@ -49,12 +87,14 @@ for (const { event, context, raw, reload } of JSON.parse(readFileSync(steps, "ut
       getSessionName: () => "SENTINEL-must-not-leave",
     },
   };
+  now = ctx;
   for (const handler of handlers[event?.type ?? "agent_end"] ?? []) {
-    const value = await handler(event, ctx); // as Pi's own runner does
+    const value = await handler(event, ctx);
     returned.push(value === undefined ? "nothing" : String(value));
   }
 }
-writeFileSync(seen, JSON.stringify({ subscribed, returned, milliseconds: Date.now() - began }));
+const milliseconds = Date.now() - began;
+writeFileSync(seen, JSON.stringify({ subscribed, returned, milliseconds, sent, looks }));
 """
 
 _CAPTURE = """
@@ -77,6 +117,10 @@ class Run:
     returned: list[str]
     milliseconds: int
     """How long Pi's own side waited for the handlers."""
+    sent: list[list[Any]]
+    """What `sendUserMessage` was called with, each time."""
+    looks: list[dict[str, str]]
+    """What the inbox held at each `look`: every file's name and text."""
 
 
 def saved(name: str, *, session_file: Path | None = None) -> dict[str, Any]:
@@ -96,6 +140,7 @@ def run_extension(
     wait_milliseconds: int = 30_000,
     timeout: float = 60,
     edit: tuple[str, str] | None = None,
+    inbox: Path | None = None,
 ) -> Run:
     node = shutil.which("node")
     if node is None:
@@ -119,8 +164,10 @@ def run_extension(
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(root)}
     if session_id is not None:
         environment["REMOTE_AGENTS_SESSION_ID"] = session_id
+    if inbox is not None:
+        environment["REMOTE_AGENTS_MESSAGE_INBOX"] = str(inbox)
     finished = subprocess.run(
-        [node, str(harness), module.as_uri(), str(given), str(seen)],
+        [node, str(harness), module.as_uri(), str(given), str(seen), str(inbox)],
         capture_output=True,
         env=environment,
         timeout=timeout,
@@ -133,4 +180,6 @@ def run_extension(
         told["subscribed"],
         told["returned"],
         told["milliseconds"],
+        told["sent"],
+        told["looks"],
     )

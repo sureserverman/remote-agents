@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.108.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.109.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -428,15 +428,16 @@ names the file and not the change. The cases are in the
 
 **Send message** (DEC-099) sits on a running session's screen when its agent has a composer the
 project can read — Claude, Codex, OpenCode, Grok, Pi and Antigravity. Type the message when it asks,
-and the bot answers with one of four outcomes. OpenCode and Codex take it through their own server
-where they can; elsewhere it is typed. *Sent* means the agent was idle and took it. *Queued* means
+and the bot answers with one of four outcomes. OpenCode and Codex take it through their own server,
+and Pi through this project's extension, where they can; elsewhere it is typed. *Sent* means the
+agent was idle and took it. *Queued* means
 the agent was working or asking a question: the message waits, one per session with a newer one
 replacing it, and goes out after that session's next "finished" event, when the pane is checked
 again. The session screen shows its first line with a Cancel. *Not sent* names the reason —
 including, for a typed one, a half-typed draft already in the agent's input, which a later
 "finished" event would not clear. *Typed, but not confirmed* means the text went in and was not seen
-to be submitted, so it may still be sitting in the input; it is never retried. One that went through
-a server reads *Handed to …, but not confirmed*: it may have arrived, so look at the session before
+to be submitted, so it may still be sitting in the input; it is never retried. One that was not
+typed reads *Handed to …, but not confirmed*: it may have arrived, so look at the session before
 you send it again. A Cancel that lands while a waiting message is already being typed cannot stop
 it, and the bot says so. A message is never typed into a dialog, and `Enter` is never pressed on
 one. A message starting with `!` is refused, because Claude, Codex, Pi and Antigravity would run it
@@ -588,10 +589,11 @@ remote-agents install-agent-hooks --provider pi --remove   # take it out
 ```
 
 It reports a finished turn with Pi's last words, bounded, and an interrupted one, and which
-conversation the session is in. It never sends your prompt. Every Pi on this computer loads it, and
-it reports only for the sessions started here. Without it Pi still starts and takes messages; its
-row reads *activity not reported*, and there is no Interrupt and no queued message.
-Run the install again after each `remote-agents` upgrade: `doctor` says when it is out of date.
+conversation the session is in; it never sends your prompt. It also hands Pi the messages sent from
+here, and cannot answer Pi or stop a tool. Every Pi on this computer loads it, and it works only for
+the sessions started here. Without it messages are typed, the row reads *activity not reported*, and
+there is no Interrupt and no queued message. Run the install again after each `remote-agents`
+upgrade: `doctor` says when it is out of date.
 Antigravity reads its hooks from one file, `~/.gemini/config/hooks.json`. Ours is one named entry in
 it, `remote-agents`:
 

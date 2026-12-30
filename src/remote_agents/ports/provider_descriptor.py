@@ -1124,6 +1124,12 @@ class ProviderDescriptor:
     """How the row of this agent's own plan is laid out, or None for an agent that publishes no
     account limits (Pi): it is no account and has no row."""
 
+    message_inbox: str = ""
+    """The folder under the activity directory with this agent's inboxes, one per session
+    (`ports.message_inbox`). A launch and a resume make the session's own and name it to the pane.
+    Empty for an agent that takes no message from a file. How its messages travel is
+    `message_route`'s to say, so this is no capability of its own."""
+
     @property
     def interrupts(self) -> bool:
         """Whether a running turn can be ended with its session kept, either way."""

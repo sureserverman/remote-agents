@@ -5,12 +5,18 @@ own process (DEC-076). What the file may read and when Pi says it are measured i
 `docs/acceptance-pi-events.md`, and its text says why it does each thing. The spool admits its
 reports through `HOOK_LICENCE` again: this file lies in the owner's folder, where it can be
 changed by hand.
+
+It also hands Pi the messages the service leaves in the session's inbox, and `PiMessageRoute` is
+the other end of that. What Pi does with one is measured in `docs/acceptance-pi-message-route.md`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+
+from remote_agents.ports.session_identity import MESSAGE_INBOX_VARIABLE
 
 #: Where it goes, under Pi's agent folder.
 EXTENSION_FILE = Path("extensions") / "remote-agents.js"
@@ -21,22 +27,45 @@ EXTENSION_MARKER = "// remote-agents activity extension for Pi -- GENERATED FILE
 #: How long one report may take before its command is ended. It takes 110 to 139 ms.
 _WAIT_MILLISECONDS = 5000
 
+MESSAGE_BYTES = 65536
+"""The longest message handed over. Telegram's own longest is a quarter of it at most."""
+MESSAGE_SECONDS = 10
+"""How old a message may be when it is taken. The service has stopped waiting long before."""
+
 _SOURCE = """, do not edit.
 //
 // Written by `remote-agents install-agent-hooks --provider pi`, and deleted by the same command
 // with `--remove`. The text comes from src/remote_agents/adapters/agents/pi/extension.py.
 //
 // It tells remote-agents when a turn of a session it started begins and ends, how it ended, the
-// last words of the answer, and Pi's own id for the conversation. It sends nothing else, it
+// last words of the answer, and Pi's own id for the conversation. It hands Pi each message that
+// remote-agents leaves in the session's inbox, as the owner's own. It sends nothing else, it
 // answers Pi nothing, and nothing that goes wrong here reaches Pi.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 
 const COMMAND = @COMMAND@;
 const SESSION_VARIABLE = "REMOTE_AGENTS_SESSION_ID";
 const WAIT_MILLISECONDS = @WAIT@;
 const DETAIL_CHARACTERS = 4096;
+
+const INBOX_VARIABLE = "@INBOX@";
+const VERSION = "@VERSION@";
+const LOOK_MILLISECONDS = 200;
+const MESSAGE_BYTES = @BYTES@;
+const MESSAGE_MILLISECONDS = @AGE@;
 
 // The reports still to be made, one after another: a turn can end before the command that tells
 // of its start has. Kept on the process, because Pi loads this file again on `/reload`.
@@ -85,8 +114,80 @@ function outcome(event, ctx) {
   return words ? { reason: "finished", detail: words } : { reason: "finished" };
 }
 
+// Whole or not there at all, for the service reads it at any moment.
+function put(path, text) {
+  rmSync(`${path}.part`, { force: true });
+  writeFileSync(`${path}.part`, text, { mode: 0o600, flag: "wx" });
+  renameSync(`${path}.part`, path);
+}
+
+// The message, or null for a file the service would not write or no longer waits for.
+function read(path) {
+  const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const about = fstatSync(file);
+    const ours = about.isFile() && about.uid === process.getuid() && (about.mode & 0o777) === 0o600;
+    if (!ours || about.size > MESSAGE_BYTES) return null;
+    if (Date.now() - about.mtimeMs > MESSAGE_MILLISECONDS) return null;
+    return readFileSync(file, "utf8");
+  } finally {
+    closeSync(file);
+  }
+}
+
+// A Pi that the owner or the model starts inside the session has the session's variables too.
+function isAnothers(inbox) {
+  try {
+    const { pid } = JSON.parse(readFileSync(`${inbox}/ready`, "utf8"));
+    return pid !== process.pid && process.kill(pid, 0);
+  } catch (error) {
+    return false;
+  }
+}
+
+function wordsOf(message) {
+  if (typeof message.content === "string") return message.content;
+  return message.content.map((part) => part.text ?? "").join("");
+}
+
 export default function (pi) {
   let ended = null;
+  let inbox = null;
+  let looking = null;
+  let handed = null; // the message Pi was given and has not told of yet
+
+  const answer = (token, word) => put(`${inbox}/${token}.done`, word);
+
+  // Pi's call returns nothing, and Pi tells nobody that it refused. So a message is "sent" only
+  // once Pi tells of it (`message_start`), and one is given at a time. One it never tells of gets
+  // no answer, which the service reads as not confirmed.
+  function deliver(token, ctx) {
+    const taken = `${inbox}/${token}.taken`;
+    try {
+      renameSync(`${inbox}/${token}.msg`, taken);
+    } catch (error) {
+      return; // the service took it back
+    }
+    let text = null;
+    try {
+      text = read(taken);
+    } catch (error) {}
+    rmSync(taken, { force: true, recursive: true });
+    if (text === null) return answer(token, "failed");
+    const waits = handed && Date.now() - handed.since < MESSAGE_MILLISECONDS;
+    if (waits || !ctx.isIdle()) return answer(token, "busy");
+    handed = { token, text, since: Date.now() };
+    pi.sendUserMessage(text);
+  }
+
+  function look(ctx) {
+    try {
+      for (const name of readdirSync(inbox)) {
+        const token = name.match(/^([0-9a-f]{32})\\.msg$/)?.[1];
+        if (token) deliver(token, ctx);
+      }
+    } catch (error) {}
+  }
 
   // Every handler returns nothing: a value returned to Pi is an answer. One in `print` mode
   // belongs to a Pi that a command inside the session started, with the session's own variable.
@@ -105,6 +206,26 @@ export default function (pi) {
     if (file && existsSync(file)) {
       send({ hook_event_name: "session_start", session_id: session });
     }
+    // Made by the service as it starts the pane. Pi loads this file again for each conversation,
+    // so a message goes to the one on the screen.
+    const folder = process.env[INBOX_VARIABLE];
+    if (!folder || !existsSync(folder) || isAnothers(folder)) return;
+    inbox = folder;
+    put(`${inbox}/ready`, JSON.stringify({ pid: process.pid, version: VERSION }));
+    looking = setInterval(() => look(ctx), LOOK_MILLISECONDS);
+    looking.unref();
+  });
+  on("session_shutdown", () => {
+    if (!looking) return;
+    clearInterval(looking);
+    looking = null;
+    rmSync(`${inbox}/ready`, { force: true });
+  });
+  on("message_start", (event) => {
+    if (event.message.role !== "user" || wordsOf(event.message) !== handed?.text) return;
+    const { token } = handed;
+    handed = null;
+    answer(token, "sent");
   });
   on("agent_start", (event, ctx, session) => {
     send({ hook_event_name: "agent_start", session_id: session });
@@ -126,7 +247,25 @@ export default function (pi) {
 """
 
 
+def _with_the_protocol(source: str) -> str:
+    return (
+        source.replace("@INBOX@", MESSAGE_INBOX_VARIABLE)
+        .replace("@BYTES@", str(MESSAGE_BYTES))
+        .replace("@AGE@", str(MESSAGE_SECONDS * 1000))
+    )
+
+
+def extension_version() -> str:
+    """A digest of all the text but the command, so no change can be taken for the same file."""
+    return hashlib.sha256(_with_the_protocol(_SOURCE).encode()).hexdigest()[:12]
+
+
+EXTENSION_VERSION = extension_version()
+"""What the extension in a pane says it is. A pane that runs another one has its messages typed."""
+
+
 def extension_source(command: list[str], *, wait_milliseconds: int = _WAIT_MILLISECONDS) -> str:
     """The file's text, with the reporting command as the words it is started with."""
-    source = _SOURCE.replace("@WAIT@", str(wait_milliseconds))
+    source = _with_the_protocol(_SOURCE).replace("@WAIT@", str(wait_milliseconds))
+    source = source.replace("@VERSION@", EXTENSION_VERSION)
     return EXTENSION_MARKER + source.replace("@COMMAND@", json.dumps(command))

@@ -166,6 +166,7 @@ from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.limit_screen import LimitScreen
+from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
 from remote_agents.ports.provider_descriptor import (
     AgentDaemon,
@@ -701,6 +702,19 @@ def message_routes(
         descriptor.profile_id: descriptor.message_route(context)
         for descriptor in built
         if descriptor.message_route is not None
+    }
+
+
+def message_inboxes(
+    activity_directory: Path,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, MessageInboxes]:
+    """Where each agent that takes messages from files has its sessions' inboxes."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: MessageInboxes(activity_directory / descriptor.message_inbox)
+        for descriptor in built
+        if descriptor.message_inbox
     }
 
 

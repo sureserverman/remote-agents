@@ -170,7 +170,9 @@ _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")
 #: `limits_layout` answers for an agent that says nothing (the fixed grid), and `None` is another
 #: answer: an agent that publishes no account limits has no row to lay out (DEC-200).
-_DEFAULTED_FIELDS = ("limits_layout",)
+#: `message_inbox` is a folder's name, and empty for an agent that takes no message from a file
+#: (2026-12-30, message-routes Sub-plan 3 Task 2.1).
+_DEFAULTED_FIELDS = ("limits_layout", "message_inbox")
 
 
 def _descriptor_fields() -> tuple[str, ...]:

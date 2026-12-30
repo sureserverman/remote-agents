@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -39,6 +41,8 @@ class Rig(Protocol):
     route: MessageRoute
     sent: list[tuple[str, str]]
     """Each message that reached the agent's side: its id and its text."""
+    asks: bool
+    """Whether the agent asks questions of its own while a session runs."""
 
     def unusable(self) -> None: ...
     def ask(self) -> None: ...
@@ -61,6 +65,8 @@ class _Servers:
 
 
 class _OpenCodeRig:
+    asks = True
+
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from remote_agents.adapters.agents.opencode.api import OpenCodeApi
 
@@ -150,6 +156,8 @@ class _CodexRig:
     """Its shared daemon, on a real socket. It is up only while the route is asked something,
     since each call here has an event loop of its own."""
 
+    asks = True
+
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from codex_daemon import THREAD, ThreadsDaemon, _version
 
@@ -220,9 +228,76 @@ class _CodexRig:
         self._how = how
 
 
+class _PiRig:
+    """Its extension, which takes a message from the session's inbox while the route waits. Pi's one
+    question, project trust, comes before it loads."""
+
+    asks = False
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from remote_agents.adapters.agents.pi.extension import EXTENSION_VERSION
+        from remote_agents.adapters.agents.registry import message_inboxes
+
+        del monkeypatch
+        self.session = SessionId.new()
+        self.sent: list[tuple[str, str]] = []
+        self._how = "taken"
+        ((_profile, inboxes),) = message_inboxes(tmp_path).items()
+        folder = inboxes.make(self.session)
+        assert folder is not None
+        self._folder = folder
+        said = {"pid": os.getpid(), "version": EXTENSION_VERSION}
+        (folder / "ready").write_text(json.dumps(said), encoding="utf-8")
+
+        async def nothing(session_id: SessionId) -> str:
+            raise AssertionError("its extension says what its pane shows")
+
+        (declared,) = (
+            each.message_route for each in provider_descriptors() if str(each.profile_id) == "pi"
+        )
+        self._route = declared(MessageRouteContext(tmp_path, nothing, {}, nothing, nothing))
+        self._route._wait = self._route._grace = 0.2
+        self.route, self.words = self, self._route.words
+
+    async def ready(self, session_id: SessionId) -> RouteState:
+        return await self._route.ready(session_id)
+
+    async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
+        extension = asyncio.create_task(self._extension())
+        try:
+            return await self._route.send(session_id, text, token=token)
+        finally:
+            extension.cancel()
+
+    async def _extension(self) -> None:
+        while not (waiting := list(self._folder.glob("*.msg"))):
+            await asyncio.sleep(0.005)
+        (message,) = waiting
+        text = message.read_text(encoding="utf-8")
+        message.unlink()
+        if self._how != "busy":
+            self.sent.append((message.stem, text))
+        word = {"taken": "sent", "busy": "busy", "other": "another word"}.get(self._how)
+        if word is not None:
+            message.with_suffix(".done").write_text(word, encoding="utf-8")
+
+    def unusable(self) -> None:
+        (self._folder / "ready").unlink()
+
+    def ask(self) -> None:
+        raise AssertionError("it asks nothing")
+
+    def work(self) -> None:
+        self._how = "busy"
+
+    def answer(self, how: str) -> None:
+        self._how = how
+
+
 RIGS: dict[str, Callable[[Path, pytest.MonkeyPatch], Rig]] = {
     "codex": _CodexRig,
     "opencode": _OpenCodeRig,
+    "pi": _PiRig,
 }
 
 
@@ -262,8 +337,9 @@ def test_a_route_that_closes_before_the_message_leaves_says_so(rig: Rig) -> None
 def test_a_question_and_a_running_turn_are_refused_before_anything_is_sent(rig: Rig) -> None:
     rig.work()
     assert _send(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
-    rig.ask()
-    assert _send(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
+    if rig.asks:
+        rig.ask()
+        assert _send(rig) == PromptDelivery(PromptOutcome.REFUSED, PromptReason.DIALOG)
     assert rig.sent == []
 
 

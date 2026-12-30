@@ -281,7 +281,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "launch: --model and --thinking, measured 2026-12-28",
         ),
-        "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
+        "message_route": (SUPPORTED, "through its extension, 1.12.0, measured 2026-12-30"),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),

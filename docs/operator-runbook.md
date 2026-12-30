@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.108.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.109.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.108.0 bash
+  | REMOTE_AGENTS_VERSION=v0.109.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -675,10 +675,10 @@ screen. Send Cancel or Back instead to leave the step without sending.
 
 The `messages` line on a running session's page says which way a message would go when the page was
 drawn (DEC-215); draw the page again after a change in the pane. An
-OpenCode 2 session takes it *through its server* and a Codex session *through its daemon*: a draft in
-the input does not refuse the message and stays where it is. Every other session has it *typed into
-its pane*, by the rules below. A `/` message is always typed. So is every message to an OpenCode
-session in each of these cases:
+OpenCode 2 session takes it *through its server*, a Codex session *through its daemon* and a Pi
+session *through this project's extension*: a draft in the input does not refuse the message and
+stays where it is. Every other session has it *typed into its pane*, by the rules below. A `/`
+message is always typed. So is every message to an OpenCode session in each of these cases:
 
 - its server does not answer;
 - its conversation has no title yet, or one that another conversation shares;
@@ -703,8 +703,25 @@ way in to a second program, so check it after a Codex update, on Linux only and 
 There is no switch for it: to have every Codex message typed again, go back to a version
 [below 0.108.0](#rollback-and-local-recovery).
 
-What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md) and
-[acceptance-codex-message-route](acceptance-codex-message-route.md).
+And every message to a Pi session in each of these (DEC-217):
+
+- the extension is not installed, or the one in the pane is of another release. Run
+  `remote-agents install-agent-hooks --provider pi`, then type `/reload` in Pi or start the session
+  again;
+- the session was started before 0.109.0, or from a console that was still running an earlier
+  version. `/reload` is not enough there: start it again;
+- the extension did not take the message within five seconds. It is taken back first, so it cannot
+  arrive twice.
+
+The message waits as a file in a folder of the session's own, under
+`~/.local/state/remote-agents/activity/pi-inbox/`, and is gone as soon as it is taken. A Pi that has
+no login for its model refuses a message without telling the extension: the reply is then *Handed to
+…, but not confirmed*, and the pane shows Pi's error. After a Pi update, check it without spending
+quota: `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_pi_message_route.py`
+
+What was measured is in [acceptance-opencode-message-route](acceptance-opencode-message-route.md),
+[acceptance-codex-message-route](acceptance-codex-message-route.md) and
+[acceptance-pi-message-route](acceptance-pi-message-route.md).
 
 - **Idle — sent.** The pane is captured fresh. Only an empty composer at rest counts as idle.
   The text is pasted as one bracketed paste, so a multi-line message arrives as one message.
@@ -739,13 +756,14 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   because nothing would deliver it. Claude, Codex, OpenCode, Grok, Pi and Antigravity all have one once
   their hooks are installed; without the install, nothing
   arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
-  a compaction or a shell command of yours, which end in no "finished" event: a message is queued
-  only while a turn of Pi's is running, and refused as busy otherwise.
+  a compaction, which ends in no "finished" event: a message is queued only while a turn of Pi's is
+  running, and refused as busy otherwise. A shell command you run in Pi with `!` refuses a typed
+  message the same way. One that goes through the extension starts its turn beside the command.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
   next `Enter` at the desk would submit it. Check the session before sending again; it is never
-  retried, because a double submit is worse than an unconfirmed one. For a message that went
-  through a server the reply is *Handed to …, but not confirmed*: it may have arrived, so look at
+  retried, because a double submit is worse than an unconfirmed one. For a message that was
+  not typed the reply is *Handed to …, but not confirmed*: it may have arrived, so look at
   the session before sending it again.
 - **Cancel.** A queued reply carries **Cancel queued message**, and so does the session screen,
   under the waiting message's first line (`queued` fact). A stop or an end clears it too. There
@@ -2093,16 +2111,18 @@ uv run --locked remote-agents install-agent-hooks --provider agy
 
 The `pi` line writes one generated file, `~/.pi/agent/extensions/remote-agents.js`, mode 0600, and
 changes no setting of Pi's. Pi loads it into every session on this computer, inside its own process.
-It reports only for a session this project started, and only while Pi runs on a screen, not for
-`pi -p`. It listens to `session_start`, `agent_start`, `agent_end` and `agent_settled`, and sends the
-session's id, the outcome and Pi's last words, bounded; never your prompt. Its handlers return
+It works only for a session this project started, and only while Pi runs on a screen, not for
+`pi -p`. It listens to `session_start`, `session_shutdown`, `message_start`, `agent_start`,
+`agent_end` and `agent_settled`, and sends the session's id, the outcome and Pi's last words,
+bounded; never your prompt. It also gives Pi each message this project leaves in the session's
+folder, as yours (DEC-217). That is the one thing it asks of Pi. Its handlers return
 nothing, so it can neither block a tool call nor answer a question. A report that fails or is slow
 costs Pi nothing. A link is refused where the file, the `extensions` folder or `~/.pi/agent` must
 be, so a `~/.pi/agent` linked from a dotfiles folder is too. Run it with
 `PI_CODING_AGENT_DIR` unset: managed panes never carry that variable, so they always read
 `~/.pi/agent`. Sessions already running load the extension once they are started again, or on
 `/reload` in Pi. Until
-it is installed, Pi starts and takes messages, its row reads *activity not reported*, a message sent
+it is installed, Pi starts and has its messages typed, its row reads *activity not reported*, a message sent
 while it works is refused, and there is no Interrupt.
 
 The `agy` line writes one entry named `remote-agents` into `~/.gemini/config/hooks.json`, and makes the
@@ -2173,6 +2193,10 @@ at most ten seconds.
 > could be loaded by our hook in place of Python's own. Until it is re-run, `doctor` calls the entry
 > `stale`, and it works as before. Codex then opens a new session on *Hooks need review*: read them and
 > trust them. The `agy` line is new; without it an Antigravity session reads *activity not reported*.
+
+> **Upgrading to 0.109.0 or later: run the `pi` line again if you use Pi.** The extension now hands Pi
+> your messages. Until it is re-run, `doctor` calls it `stale`. A Pi session that was already running
+> has its messages typed, as before, until you start it again.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
@@ -3568,8 +3592,9 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
-**Rolling back below 0.108.0 has every Codex message typed into its pane again**, and below 0.107.0 every
-OpenCode message too. Nothing has to be undone first.
+**Rolling back below 0.109.0 has every Pi message typed into its pane again**, below 0.108.0 every Codex
+message too, and below 0.107.0 every OpenCode message. Nothing has to be undone first. For Pi, run
+`remote-agents install-agent-hooks --provider pi` with the older version afterwards.
 
 **Rolling back below 0.103.0: delete the `[models]` and `[efforts]` tables from `config.toml` first**, if it
 has either. 0.103.0 writes them on the first press on a model or effort row; an older version refuses the

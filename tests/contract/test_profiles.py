@@ -412,6 +412,10 @@ def test_the_production_terminal_is_told_every_launch_preset(
     assert at_launch and on_server
     assert terminal._launch_permissions == at_launch
     assert terminal._server_permissions == on_server
+    inboxes = {d.profile_id: d.message_inbox for d in descriptors if d.message_inbox}
+    assert inboxes and inboxes == {
+        profile: each.directory.name for profile, each in terminal._message_inboxes.items()
+    }
 
 
 def _awaiting(terminal, profile_id: str, capture: str) -> bool:

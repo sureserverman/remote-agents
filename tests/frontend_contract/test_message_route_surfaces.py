@@ -7,6 +7,8 @@ message would go. A route that is declared but closed is a paste.
 from __future__ import annotations
 
 import html
+import json
+import os
 import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -16,6 +18,8 @@ from backends import SessionUseCaseDouble, backend_for
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.pi.extension import EXTENSION_VERSION
+from remote_agents.adapters.agents.pi.message_route import PiMessageRoute
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.domain.models import (
@@ -26,6 +30,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.message_route import RouteState
 
 AGENT = ProfileId("claude")
@@ -149,3 +154,28 @@ async def test_a_session_that_takes_no_message_says_nothing(surface, detail) -> 
 @pytest.mark.parametrize("surface,detail", surface_pairs(telegram=_telegram, tui=_tui))
 async def test_a_host_that_sends_no_messages_says_nothing(surface, detail) -> None:
     assert await detail(_record(), None) == [], surface
+
+
+@pytest.mark.parametrize("surface,detail", surface_pairs(telegram=_telegram, tui=_tui))
+@pytest.mark.parametrize(
+    ("version", "said"),
+    [
+        (EXTENSION_VERSION, "through this project's extension"),
+        ("an earlier release", "typed into its pane"),
+        (None, "typed into its pane"),
+    ],
+    ids=["this release", "an earlier one", "no extension there"],
+)
+async def test_a_page_says_whether_the_extension_in_the_pane_takes_the_message(
+    tmp_path, surface, detail, version, said
+) -> None:
+    """An upgrade writes a new extension, and a pane keeps the one it started with."""
+    record = _record()
+    inboxes = MessageInboxes(tmp_path / "inboxes")
+    folder = inboxes.make(record.session_id)
+    assert folder is not None
+    if version is not None:
+        mark = json.dumps({"pid": os.getpid(), "version": version})
+        (folder / "ready").write_text(mark, encoding="utf-8")
+    delivery = MessageDelivery(_Terminal(), {AGENT: PiMessageRoute(inboxes)})
+    assert await detail(record, delivery) == [said], surface
