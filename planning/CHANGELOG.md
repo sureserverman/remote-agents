@@ -1,5 +1,27 @@
 # Changelog
 
+## 7.0.0 — 2026-12-30
+
+- **The plugin lives in `sureserverman/remote-agents` now**, in its `planning/` folder. The old
+  repo gets no more releases. An installed plugin stays on its old version until you install it
+  from the new address; `planning/README.md` § Moving from the old address says how.
+- **New install commands**, one set per host:
+  - Claude Code: `claude plugin marketplace add sureserverman/remote-agents`, then
+    `claude plugin install planning@staged-planning`
+  - Codex: `codex plugin marketplace add sureserverman/remote-agents`, then
+    `codex plugin add planning@staged-planning`
+  - Grok: `grok plugin marketplace add sureserverman/remote-agents`, then
+    `grok plugin install planning@remote-agents --trust`. Grok names a marketplace after its
+    repo, so the id's second half changes here and on no other host.
+  - OpenCode:
+    `opencode plugin add 'github:sureserverman/remote-agents#v7.0.0::path:planning/packages/opencode'`
+  - Pi: `pi install git:github.com/sureserverman/remote-agents@v7.0.0`
+  - Antigravity: `agy plugin install <clone>/planning/plugins/antigravity/planning`
+- **The version follows the service's.** One tag, `vX.Y.Z`, releases both, so the number can
+  move with no change in the plugin. No `planning--v*` tag is made any more.
+- `v7.0.0` is the first tag of that repo with the plugin in it. Pi installs an older one without
+  an error and loads no skill.
+
 ## 6.2.0 — 2026-12-29
 
 - **A `[ Plan ]` button on the bar, on OpenCode and Pi.** It ends the bar's first row, as on
