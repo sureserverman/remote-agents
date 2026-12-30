@@ -97,16 +97,21 @@ daemon's own (`thread/read`, `name`):
 | one that asks | `[ . ] Action Required \| plain \| workspace` | `plain` |
 | a name of 153 characters | `word word … word ... \| workspace`, 60 in all | the whole name |
 
+The project is the checkout the folder is in: `workspace` for `workspace/sub`, and the worktree's own
+folder in a worktree. Without one it is the folder. It is cut at 24 characters
+(`a-very-long-project-f...`).
+
 A tab or two spaces in a name are drawn as one space. Two live panes of the owner's, with their own
 configuration, had titles of this form that matched the daemon's names (compared, not recorded).
 
-Two conversations can have one name, and every new one has none. `thread/loaded/list` holds each
+Two conversations can have one name, and every new one has none. `/resume` takes one from another
+folder too: Codex asks whether to use its folder or this one. `thread/loaded/list` holds each
 conversation a pane can show, and `thread/read` its name and folder. Sub-agents' threads and the one
 that writes a title are on it too, told apart by `parentThreadId` and `ephemeral`.
 
 Verdict: the pane's own conversation -- the title is no proof of a thread, but one that does not
 match shows that the proof is out of date. A message may be posted only to the proven thread, while
-the title is that thread's, and while no other conversation in the folder would read the same.
+the title is that thread's, and while no other conversation would read the same.
 
 Not measured: a real provider's turn, since the stand-in showed every case. A pane with
 `tui.terminal_title` changed (it would not match, so its messages stay pasted). A skill of a plugin,

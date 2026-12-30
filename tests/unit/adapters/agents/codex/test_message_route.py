@@ -118,6 +118,8 @@ async def test_a_conversation_nobody_has_written_to_is_addressed(daemon, pane) -
         "Another task | project",  # just after `/resume`
         "Fix the tabs | and more | project",
         "Fix | project",
+        "Fix ... | project",  # a whole name, not a cut one
+        "Fix the tabs | elsewhere",
         "",
         "user@host",
     ],
@@ -145,11 +147,49 @@ async def test_two_conversations_that_read_the_same_are_not_told_apart(daemon, p
 
 
 @pytest.mark.parametrize(
-    "other", [{"cwd": "/dev/elsewhere"}, {"ephemeral": True}, {"parentThreadId": THREAD}]
+    "other", [{"ephemeral": True}, {"parentThreadId": THREAD}, {"name": "Fix"}]
 )
 async def test_a_thread_this_pane_cannot_show_does_not_count(daemon, pane, other) -> None:
     daemon.thread(OTHER, **other)
     assert await _route(daemon, pane).send(SESSION, "hello", token=TOKEN) == SENT
+
+
+async def test_a_conversation_of_another_folder_can_be_resumed_into_this_pane(daemon, pane) -> None:
+    """Codex asks which folder to use, and with this one the title is the same."""
+    daemon.thread(OTHER, cwd="/dev/elsewhere")
+    await _is_pasted(daemon, pane, "ambiguous_title")
+
+
+async def test_a_new_conversation_of_another_folder_cannot(daemon, pane) -> None:
+    """Or every fresh session would be pasted into while another one is open."""
+    daemon.thread(name=None)
+    daemon.thread(OTHER, name=None, cwd="/dev/elsewhere")
+    pane.title = "project"
+    assert await _route(daemon, pane).ready(SESSION) == RouteState.ready()
+
+
+@pytest.mark.parametrize("name", [None, "Fix the tabs"])
+@pytest.mark.parametrize(
+    ("root", "drawn"),
+    [("workspace", "workspace"), ("a-very-long-project-folder-name", "a-very-long-project-f...")],
+)
+async def test_the_project_is_the_checkout_a_folder_is_in(
+    daemon, pane, tmp_path, name, root, drawn
+) -> None:
+    (tmp_path / root / ".git").mkdir(parents=True)
+    daemon.thread(name=name, cwd=str(tmp_path / root / "deep" / "down"))
+    pane.title = drawn if name is None else f"{name} | {drawn}"
+    assert await _route(daemon, pane).ready(SESSION) == RouteState.ready()
+
+
+async def test_the_thread_is_read_last_right_before_the_turn(daemon, pane) -> None:
+    """So that a turn that starts while the others are read is seen."""
+    daemon.thread(OTHER, name="Another task")
+    await _route(daemon, pane).send(SESSION, "hello", token=TOKEN)
+
+    *_, read, turn = [m for m in daemon.received if "id" in m]
+    assert (read["method"], read["params"]["threadId"]) == ("thread/read", THREAD)
+    assert turn["method"] == "turn/start"
 
 
 async def test_a_thread_let_go_while_the_others_are_read_does_not_count(
@@ -193,6 +233,12 @@ async def test_a_name_is_known_as_the_pane_draws_it(daemon, pane, name, title) -
     daemon.thread(name=name)
     pane.title = title
     assert await _route(daemon, pane).ready(SESSION) == RouteState.ready()
+
+
+async def test_another_long_name_is_not_this_one(daemon, pane) -> None:
+    daemon.thread(name=LONG)
+    pane.title = "other other other other other other other oth... | project"
+    await _is_pasted(daemon, pane, "another_conversation")
 
 
 # --- a turn is running ------------------------------------------------------------------------

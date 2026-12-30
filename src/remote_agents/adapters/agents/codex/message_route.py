@@ -8,7 +8,7 @@ pane, and still asks its questions once that client has gone. A draft stays.
 That proof can be out of date: a `/new` is noticed at the next look at the daemon, and a `/resume`
 only at that conversation's next turn. A message sent to the one left behind runs where nobody
 sees it. The pane's title changes at once, so one that does not read as the proven conversation, or
-that another in the folder would share, closes the route. The message is then pasted into what the
+that another conversation would share, closes the route. The message is then pasted into what the
 owner sees.
 
 **A turn is never joined.** The daemon takes a message sent during one into it, so a running turn is
@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
@@ -37,9 +38,9 @@ _SEPARATOR = " | "
 _SPINNER = re.compile(r"^[\u2800-\u28ff] ")
 """What leads the title while a turn runs."""
 _CUT_MARK = "..."
-_CUT_AT_LEAST = 40
-"""A long name is drawn as its first 45 characters or so and the mark. A shorter one that ends in
-the mark is whole."""
+_CUT_AT_LEAST = 20
+"""A name is cut at 48 characters and a project at 24, the mark included. A space before the mark
+may be dropped. A shorter one that ends in the mark is whole."""
 
 
 class CodexMessageRoute:
@@ -118,9 +119,7 @@ class CodexMessageRoute:
             return "not_loaded", None
         if not _shows(title, own):
             return "another_conversation", None
-        if others is None or any(
-            other["cwd"] == own["cwd"] and _shows(title, other) for other in others
-        ):
+        if others is None or any(_may_be(title, other) for other in others):
             return "ambiguous_title", None
         if own["status"]["type"] != "active":
             return None, None
@@ -158,7 +157,7 @@ async def _others(line: DaemonLine, thread: str) -> list[Mapping[str, Any]] | No
 
 
 async def _read(line: DaemonLine, thread: str) -> Mapping[str, Any] | None:
-    """What the daemon says of `thread`, its folder resolved, or None once it has let it go."""
+    """What the daemon says of `thread`, or None once it has let it go."""
     try:
         said = await line.call("thread/read", {"threadId": thread, "includeTurns": False})
     except ThreadPermissionsError as error:
@@ -176,23 +175,44 @@ async def _read(line: DaemonLine, thread: str) -> Mapping[str, Any] | None:
         raise ThreadPermissionsError("unexpected reply from the Codex daemon")
     if status.get("type") == "notLoaded":
         return None
-    return {**about, "cwd": os.path.realpath(about["cwd"])}
+    return about
 
 
 def _shows(title: str, thread: Mapping[str, Any]) -> bool:
-    """Whether a pane titled `title` may show `thread`: `<name> | <project>`, or the project alone
-    for a conversation nobody has written to."""
-    drawn = _flat(title)
-    drawn = _SPINNER.sub("", drawn)
-    drawn = ACTION_REQUIRED_TITLE.sub("", drawn)
-    name = _flat(thread["name"] or "")
-    if not name:
-        return drawn == _flat(os.path.basename(thread["cwd"]))
-    shown = drawn.rpartition(_SEPARATOR)[0]
-    if shown == name:
+    """Whether a pane titled `title` shows a conversation that reads as `thread` does."""
+    name, project = _parts(title)
+    return _drawn(name, thread["name"] or "") and _drawn(project, _project(thread["cwd"]))
+
+
+def _may_be(title: str, other: Mapping[str, Any]) -> bool:
+    """Whether what a pane titled `title` shows could be `other`. A named one can be resumed from
+    any folder and then keep this one's project. One nobody has written to cannot be resumed."""
+    return _drawn(_parts(title)[0], other["name"]) if other["name"] else _shows(title, other)
+
+
+def _parts(title: str) -> tuple[str, str]:
+    """The name, empty for a conversation nobody has written to, and the project."""
+    drawn = ACTION_REQUIRED_TITLE.sub("", _SPINNER.sub("", _flat(title)))
+    name, _separator, project = drawn.rpartition(_SEPARATOR)
+    return name, project
+
+
+def _project(folder: str) -> str:
+    """The folder a title names: the root of the checkout `folder` is in, or `folder` itself."""
+    here = Path(folder)
+    for each in (here, *here.parents):
+        if os.path.lexists(each / ".git"):
+            return each.name
+    return here.name
+
+
+def _drawn(shown: str, whole: str) -> bool:
+    """Whether a title draws `whole` as `shown`, which may be cut."""
+    whole = _flat(whole)
+    if shown == whole:
         return True
-    cut = len(shown) > _CUT_AT_LEAST and shown.endswith(_CUT_MARK)
-    return cut and name.startswith(shown.removesuffix(_CUT_MARK).rstrip())
+    cut = len(shown) >= _CUT_AT_LEAST and shown.endswith(_CUT_MARK)
+    return cut and whole.startswith(shown.removesuffix(_CUT_MARK).rstrip())
 
 
 def _flat(text: str) -> str:
