@@ -20,6 +20,7 @@ from pi_stand_in import StandInModel, pi_agent_folder, stand_in_model
 from remote_agents.adapters.agents.registry import (
     default_settings_path,
     install_agent_hooks,
+    message_inboxes,
     profile_composers,
     profile_trust_dialogs,
     provider_descriptors,
@@ -63,6 +64,7 @@ class Drill:
             trust_dialogs=profile_trust_dialogs(),
             composers=profile_composers(),
             turn_markers=self.markers,
+            message_inboxes=message_inboxes(self.spool),
         )
 
     def _environment(self) -> dict[str, str]:
