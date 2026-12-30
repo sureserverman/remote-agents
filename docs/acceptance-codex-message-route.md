@@ -75,6 +75,9 @@ It does not repeat our `clientUserMessageId`. The same id sent twice started two
 protects from nothing. A thread the daemon has not loaded is `thread not found`. A method it does not have
 is error -32600, `unknown variant`.
 
+`turn/start` with no parameters is refused for what is missing and starts nothing. So `doctor` can
+ask a running daemon whether it has the method (`tests/live/test_codex_message_route.py`).
+
 Verdict: accepted -- a reply with a turn's id proves the daemon took the message. An error proves it
 did not. Nothing else proves either.
 

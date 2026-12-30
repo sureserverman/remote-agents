@@ -710,6 +710,7 @@ async def _call(
             raise ThreadPermissionsError(
                 _refusal(message["error"], method, thread_id),
                 not_loaded=_thread_not_found(message["error"], thread_id),
+                not_offered=_not_offered(message["error"], method),
             )
         return message["result"]
 
@@ -792,6 +793,16 @@ def _thread_not_found(error: object, thread_id: str | None) -> bool:
     text = error.get("message") if isinstance(error, dict) else None
     missing = ("thread not found", "thread not loaded")
     return isinstance(text, str) and text.startswith(missing) and thread_id is not None
+
+
+def _not_offered(error: object, method: str) -> bool:
+    """Whether the daemon refused because it does not have `method`: in its own words, or by
+    JSON-RPC's code for it."""
+    if not isinstance(error, dict):
+        return False
+    text = error.get("message")
+    named = isinstance(text, str) and "unknown variant" in text and method in text
+    return named or error.get("code") == -32601
 
 
 def _refusal(error: object, method: str, thread_id: str | None) -> str:

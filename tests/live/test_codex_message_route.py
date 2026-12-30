@@ -84,6 +84,8 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
         "MARK_LAST hello",
     ]
     assert facts["the_one_by_hand_was_sent"] == ["BY_HAND hello"]
+    assert facts["the_daemon_says_it_takes_them"] is True
+    assert facts["it_says_so_of_a_method_it_lacks"] is False
     # Codex keeps the pane up and tries to reach its daemon, so the message waits in the input.
     assert facts["with_no_daemon"]["pastes"] == 1 and facts["with_no_daemon"]["typed"]
 
@@ -432,6 +434,7 @@ async def _drill(model: _Model) -> dict[str, Any]:
         _tmux,
     )
 
+    from remote_agents.adapters.agents.codex import message_route
     from remote_agents.application.activity import drain_activity
     from remote_agents.ports.agent_activity import ActivityKind
 
@@ -508,6 +511,18 @@ async def _drill(model: _Model) -> dict[str, Any]:
         facts["the_model_was_sent"] = whole[-1]
         mine = [asked for asked in model.asked if any("BY_HAND" in each for each in asked)]
         facts["the_one_by_hand_was_sent"] = mine[-1]
+
+        # What `doctor` asks. It starts nothing: the last conversation above is still the last.
+        asked = len(model.asked)
+        facts["the_daemon_says_it_takes_them"] = await message_route.takes_messages(service.daemon)
+        has, message_route._METHOD = message_route._METHOD, "turn/nosuch"
+        try:
+            lacks = await message_route.takes_messages(service.daemon)
+        finally:
+            message_route._METHOD = has
+        facts["it_says_so_of_a_method_it_lacks"] = lacks
+        await asyncio.sleep(1)
+        assert len(model.asked) == asked, "asking ran a turn"
 
         stopped = await _AsyncRunner().run(
             (str(service.codex), "app-server", "daemon", "stop"), timeout=30

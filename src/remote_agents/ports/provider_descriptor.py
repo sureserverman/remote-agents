@@ -700,6 +700,10 @@ class AgentDaemon:
     stop_hint: str
     """What the owner does to replace a confined daemon, worded as an instruction."""
 
+    takes_messages: Callable[[], Awaitable[bool | None]] | None = None
+    """Whether the running daemon still takes a message by the agent's `message_route`, or None
+    when it does not say. Starts nothing. Asked by `doctor`, which runs apart from the service."""
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeContext:

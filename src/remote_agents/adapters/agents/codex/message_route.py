@@ -14,6 +14,9 @@ owner sees.
 **A turn is never joined.** The daemon takes a message sent during one into it, so a running turn is
 looked for first. One that starts in the milliseconds between is joined.
 
+**A daemon without the method is asked once.** Its maker promises it to no second client, so a new
+version may drop it. The route is then closed until another daemon runs.
+
 The request holds the text and nothing that sets a model, a sandbox or an approval policy: each
 would replace the owner's choice for every later turn too (DEC-139).
 """
@@ -34,6 +37,7 @@ from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptRe
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import PresentConversation
 
+_METHOD = "turn/start"
 _SEPARATOR = " | "
 _SPINNER = re.compile(r"^[\u2800-\u28ff] ")
 """What leads the title while a turn runs."""
@@ -58,11 +62,15 @@ class CodexMessageRoute:
         self._daemon = daemon
         self._present_conversation = present_conversation
         self._pane_title = pane_title
+        self._without_it: set[str | None] = set()
+        """Each daemon that said it does not have the method, by its identity."""
 
     async def ready(self, session_id: SessionId) -> RouteState:
         thread = await self._present_conversation(session_id)
         if thread is None:
             return RouteState.unavailable("no_conversation")
+        if await self._is_without_it():
+            return RouteState.unavailable("not_offered")
         try:
             async with self._daemon.connected(thread) as line:
                 closed, _busy = await self._look(line, session_id, thread)
@@ -72,6 +80,8 @@ class CodexMessageRoute:
 
     async def send(self, session_id: SessionId, text: str, *, token: str) -> PromptDelivery:
         thread = await self._thread(session_id)
+        if await self._is_without_it():
+            raise RouteUnusable("not_offered")
         closed: str | None = "no_daemon"
         delivery: PromptDelivery | None = None
         try:
@@ -83,10 +93,12 @@ class CodexMessageRoute:
                     # From here on, only a reply says what became of the message.
                     delivery = PromptDelivery(PromptOutcome.UNCONFIRMED, PromptReason.NOT_CONFIRMED)
                     try:
-                        reply = await line.call("turn/start", _turn(thread, text, token))
+                        reply = await line.call(_METHOD, _turn(thread, text, token))
                     except ThreadPermissionsError as refused:
                         # The daemon's own answer that it started nothing.
                         closed, delivery = refused.reason, None
+                        if refused.not_offered:
+                            self._without_it.add(await self._daemon.server_identity())
                     else:
                         if _started(reply):
                             delivery = PromptDelivery(PromptOutcome.SENT)
@@ -95,6 +107,9 @@ class CodexMessageRoute:
         if delivery is None:
             raise RouteUnusable(closed)
         return delivery
+
+    async def _is_without_it(self) -> bool:
+        return bool(self._without_it) and await self._daemon.server_identity() in self._without_it
 
     async def _thread(self, session_id: SessionId) -> str:
         try:
@@ -124,6 +139,22 @@ class CodexMessageRoute:
         if own["status"]["type"] != "active":
             return None, None
         return None, PromptReason.DIALOG if own["status"].get("activeFlags") else PromptReason.BUSY
+
+
+async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
+    """Whether the running daemon has the method, or None when it does not say.
+
+    It is asked for a turn of no conversation, which starts nothing: a daemon that has the method
+    refuses what is missing from the request, and one that does not refuses its name."""
+    try:
+        async with daemon.connected(None) as line:
+            try:
+                await line.call(_METHOD, {})
+            except ThreadPermissionsError as refused:
+                return not refused.not_offered
+    except ThreadPermissionsError:
+        pass  # no daemon, or none that answered
+    return None
 
 
 def _turn(thread: str, text: str, token: str) -> dict[str, object]:

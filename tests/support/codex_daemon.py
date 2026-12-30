@@ -144,6 +144,13 @@ def _client(
     return CodexThreadPermissions(runner=runner, timeout=timeout), runner
 
 
+NOT_OFFERED = {
+    "code": -32600,
+    "message": "Invalid request: unknown variant `turn/start`, expected one of `initialize`",
+}
+"""What a daemon says of a method it does not have."""
+
+
 class ThreadsDaemon(FakeDaemon):
     """A daemon with threads on it, answering what a message to one of them asks: which are
     loaded, what each is, and `turn/start`. As measured on 0.180.0
@@ -154,7 +161,8 @@ class ThreadsDaemon(FakeDaemon):
         self.threads: dict[str, dict] = {}
         self.how: object = "taken"
         """What `turn/start` gets: `taken`, `other` (a reply that names no turn), `lost` (the
-        connection ends), or a JSON-RPC error."""
+        connection ends), or a JSON-RPC error. An error for the method itself, `NOT_OFFERED`,
+        comes before any look at what was asked of it."""
 
     def thread(self, identity: str = THREAD, **fields) -> None:
         self.threads[identity] = {
@@ -172,6 +180,11 @@ class ThreadsDaemon(FakeDaemon):
 
     def _answered(self, message):
         method, params = message.get("method"), message.get("params", {})
+        if method == "turn/start" and self.how == NOT_OFFERED:
+            return ({"id": message["id"], "error": NOT_OFFERED},)
+        if method == "turn/start" and "threadId" not in params:
+            text = "Invalid request: missing field `threadId`"
+            return ({"id": message["id"], "error": {"code": -32600, "message": text}},)
         if method == "thread/loaded/list":
             result = {"data": list(self.threads), "nextCursor": None}
         elif method in ("thread/read", "turn/start") and params["threadId"] not in self.threads:

@@ -94,6 +94,7 @@ def _arrange(tmp_path, monkeypatch, supervisor, *, liveness_exit_zero: bool) -> 
     monkeypatch.setattr(
         "remote_agents.bootstrap._remote_control_lines", lambda _paths: {"example": "off"}
     )
+    monkeypatch.setattr("remote_agents.bootstrap._typed_again", tuple)
     monkeypatch.setattr(
         "remote_agents.bootstrap._telegram_credentials_are_private", lambda _paths: True
     )

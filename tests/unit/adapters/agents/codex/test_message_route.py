@@ -9,9 +9,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import pytest
-from codex_daemon import THREAD, ThreadsDaemon, _client
+from codex_daemon import NOT_OFFERED, THREAD, ThreadsDaemon, _client
 
-from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute
+from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute, takes_messages
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.message_route import RouteState, RouteUnusable
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
@@ -293,7 +293,7 @@ async def test_no_answer_in_time_is_unconfirmed(daemon, pane, monkeypatch) -> No
 @pytest.mark.parametrize(
     "error",
     [
-        {"code": -32600, "message": "Invalid request: unknown variant `turn/start`"},
+        NOT_OFFERED,
         {"code": -32602, "message": "missing field `model`"},
         {"code": -32600, "message": f"thread not found: {THREAD}"},
     ],
@@ -321,3 +321,59 @@ async def test_a_pane_whose_title_cannot_be_read_gets_nothing(daemon, pane) -> N
     with pytest.raises(RouteUnusable):
         await _route(daemon, pane).send(SESSION, "hello", token=TOKEN)
     assert daemon.started == []
+
+
+# --- a daemon without the method --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("identity", ["daemon-A", None])
+async def test_a_daemon_without_the_method_is_asked_once(
+    daemon, pane, monkeypatch, identity
+) -> None:
+    """A daemon whose identity cannot be read is the same one while it stays unreadable."""
+    running = [identity]
+
+    async def server_identity() -> str | None:
+        return running[0]
+
+    route = _route(daemon, pane)
+    monkeypatch.setattr(route._daemon, "server_identity", server_identity)
+    daemon.how = NOT_OFFERED
+    with pytest.raises(RouteUnusable, match="offer"):
+        await route.send(SESSION, "hello", token=TOKEN)
+
+    assert await route.ready(SESSION) == RouteState.unavailable("not_offered")
+    with pytest.raises(RouteUnusable, match="not_offered"):
+        await route.send(SESSION, "again", token=TOKEN)
+    assert len(daemon.started) == 1, "the method was tried again"
+
+    # Another daemon, as after an update of Codex, is asked afresh.
+    running[0], daemon.how = "daemon-B", "taken"
+    assert await route.ready(SESSION) == RouteState.ready()
+    assert await route.send(SESSION, "hello", token=TOKEN) == SENT
+
+
+async def test_any_other_error_does_not_turn_the_route_off(daemon, pane, monkeypatch) -> None:
+    async def server_identity() -> str:
+        return "daemon-A"
+
+    route = _route(daemon, pane)
+    monkeypatch.setattr(route._daemon, "server_identity", server_identity)
+    daemon.how = {"code": -32603, "message": "internal error"}
+    with pytest.raises(RouteUnusable):
+        await route.send(SESSION, "hello", token=TOKEN)
+
+    daemon.how = "taken"
+    assert await route.ready(SESSION) == RouteState.ready()
+
+
+async def test_the_daemon_says_whether_it_takes_messages_and_starts_nothing(daemon) -> None:
+    """What `doctor` asks: it runs apart from the service, so it cannot read what a route found."""
+    client, _ = _client(daemon.path)
+    assert await takes_messages(client) is True
+    assert [message["params"] for message in daemon.received if "turn" in message["method"]] == [{}]
+
+    daemon.how = NOT_OFFERED
+    assert await takes_messages(client) is False
+    daemon.path.unlink()
+    assert await takes_messages(client) is None, "no daemon says nothing about the method"

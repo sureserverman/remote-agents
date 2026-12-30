@@ -1,5 +1,7 @@
 """Doctor reports component health rather than configuration-shaped guesses."""
 
+import pytest
+
 from remote_agents.application.doctor import (
     SandboxReading,
     doctor,
@@ -738,3 +740,39 @@ def test_every_limits_switch_line_is_reported_under_its_key_and_never_moves_heal
     assert report["fourth_limits_source"] == "off (a fourth provider's words)"
     assert report["healthy"] is True
     assert "fourth_limits_source" not in report["components"]
+
+
+def test_an_agent_whose_messages_are_typed_again_is_named_and_never_moves_health() -> None:
+    report = _healthy_production(typed_again=("example",))
+
+    assert set(report["messages"]) == {"example"}
+    assert report["messages"]["example"].startswith("typed into its pane again")
+    assert report["healthy"] is True
+    assert "messages" not in _healthy_production(), "said only when there is something to say"
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [(False, ("codex",)), (True, ()), (None, ()), (RuntimeError("a private word"), ())],
+)
+def test_only_a_daemon_that_says_so_has_its_messages_typed_again(monkeypatch, answer, said) -> None:
+    """Read from the daemon itself: what the service's own route found is in another process."""
+    from dataclasses import replace
+
+    from remote_agents import bootstrap
+    from remote_agents.adapters.agents import registry
+
+    async def takes_messages() -> bool | None:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    built = tuple(
+        found
+        if found.daemon is None
+        else replace(found, daemon=replace(found.daemon, takes_messages=takes_messages))
+        for found in registry.provider_descriptors()
+    )
+    monkeypatch.setattr(registry, "provider_descriptors", lambda **_: built)
+
+    assert bootstrap._typed_again() == said

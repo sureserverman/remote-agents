@@ -11,7 +11,7 @@ from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
 from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
-from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute
+from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute, takes_messages
 from remote_agents.adapters.agents.codex.remote_control import host_remote_control
 from remote_agents.adapters.agents.codex.sessions import (
     CodexAppServerClient,
@@ -127,6 +127,7 @@ def descriptor() -> ProviderDescriptor:
         daemon=AgentDaemon(
             pid=daemon_pid,
             stop_hint="stop Codex's app-server daemon (`codex app-server daemon stop`)",
+            takes_messages=lambda: takes_messages(daemon),
         ),
         # Observed in the managed Codex TUI while a native local approval is open (BL-034,
         # DEC-063): Codex animates the bracket (`[ ! ]` and `[ . ]` alternate), so one
