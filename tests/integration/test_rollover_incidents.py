@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from fake_tmux import FakeTerminal
+from planning_checkout import PLANNING
 
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.sqlite.database import open_database
@@ -1861,13 +1862,7 @@ def _real_failed(tmp_path: Path, session: str, code: str, plan: str):
 
     from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 
-    checkout = os.environ.get("RA_STAGED_PLANNING", "")
-    if not checkout:
-        pytest.skip("RA_STAGED_PLANNING is unset: no checkout to run the writer")
-    script = (
-        Path(checkout)
-        / "plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py"
-    )
+    script = PLANNING / "plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py"
     root = tmp_path / "writer-root"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=60)

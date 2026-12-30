@@ -265,7 +265,7 @@ def test_opencode_folds_a_long_cross_root_adopt_request_and_enter_may_be_pressed
     screen = (_PANES / "opencode" / "composed_long.txt").read_text(encoding="utf-8")
     text = (
         "run the executing-plans skill with --adopt-handoff h-0123456789abcdef0123"
-        " --handoff-root /home/user/dev/ai-tools/staged-planning/.claude/worktrees/"
+        " --handoff-root /home/user/dev/projects/staged-planning/.claude/worktrees/"
         "rollover-root-causes"
     )
 

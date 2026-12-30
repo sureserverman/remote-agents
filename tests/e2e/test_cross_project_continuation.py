@@ -4,11 +4,10 @@ Host/synthetic terminal evidence, explicitly separate from native acceptance.
 """
 
 import json
-import os
-from pathlib import Path
 
 import pytest
 from five_project_journey import FiveProjectWriter, JourneyRig
+from planning_checkout import PLANNING
 
 from remote_agents.domain.models import ProfileId, ProjectId, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -17,10 +16,7 @@ from remote_agents.domain.rollover import RolloverState
 
 @pytest.fixture
 def writer(tmp_path, request):
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    if not checkout:
-        pytest.fail("BLOCKED: RA_STAGED_PLANNING must name the qualified built writer")
-    return FiveProjectWriter(tmp_path, Path(checkout), request.param)
+    return FiveProjectWriter(tmp_path, PLANNING, request.param)
 
 
 @pytest.mark.parametrize("writer", ["codex", "claude"], indirect=True)
