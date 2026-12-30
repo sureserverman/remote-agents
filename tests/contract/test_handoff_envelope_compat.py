@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from handoff_fixtures import FIXTURES
 from planning_checkout import PLANNING
 
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
@@ -275,13 +276,19 @@ def test_what_the_planning_side_writes_reads_back_typed(harness: Harness, repo: 
     assert all(e.timestamp.tzinfo is not None for e in events.values())
 
 
+def _shared(rule: str) -> dict:
+    """The one field the shared rejected body for `rule` changes, to put in a real envelope."""
+    fixture = FIXTURES.load(f"rejected/ready-1-{rule}.json")
+    return {fixture["field"]: fixture["body"][fixture["field"]]}
+
+
 _TAMPERS = {
-    "version-2": lambda body: body | {"version": 2},
-    "protocol": lambda body: body | {"protocol": "planning-handoff-v2"},
-    "retired-protocol": lambda body: body | {"protocol": "remote-agents-handoff"},
-    "extra-key": lambda body: body | {"note": "hello"},
-    "session-id": lambda body: body | {"managed_session_id": "../escape"},
-    "traversal-id": lambda body: body | {"handoff_id": "h-../../x"},
+    "version-2": {"version": 2},
+    "protocol": {"protocol": "planning-handoff-v2"},
+    "retired-protocol": _shared("protocol-id"),
+    "extra-key": _shared("extra-key"),
+    "session-id": _shared("session-id"),
+    "traversal-id": _shared("handoff-id-pattern"),
 }
 
 
@@ -294,7 +301,7 @@ def test_a_tampered_copy_of_each_kind_is_rejected_beside_the_real_one(
     handoffs = repo / ".claude" / "handoffs"
     original = json.loads((handoffs / written[kind][1]).read_bytes())
     copy_id = _new_id(harness, repo)
-    body = _TAMPERS[tamper](original | {"handoff_id": copy_id})
+    body = original | {"handoff_id": copy_id} | _TAMPERS[tamper]
     (handoffs / f"{copy_id}.{kind}.json").write_text(json.dumps(body))
     # An untampered copy under a name that is not its id: the name is part of the envelope.
     renamed_id = _new_id(harness, repo)
