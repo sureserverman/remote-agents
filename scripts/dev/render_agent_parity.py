@@ -190,6 +190,7 @@ ROWS = (
     Row("Send it a message", ("composer", "message_route"), _message),
     Row("Send a message into a running turn", ("message_route",), _mid_turn),
     Row("Send it a `/` command", ("composer",), _commands),
+    Row("Compact it without a command", ("compact",), _has("compact")),
     Row("Interrupt a running turn, session kept", ("turn_interrupt", "runtime"), _interrupt),
     Row(
         "Interrupt a running turn together with its subagents",
@@ -269,6 +270,14 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Send a message into a running turn", ("claude", "cursor-agent", "agy")): (
         "DEC-218",
         "It has no way in but its pane, so the message waits for the end of the turn.",
+    ),
+    ("Compact it without a command", ("claude", "cursor-agent", "agy")): (
+        "DEC-219",
+        "It has no such call but in its pane. Send its own `/` command instead.",
+    ),
+    ("Compact it without a command", ("pi",)): (
+        "DEC-217",
+        "This project's extension only reports and delivers messages. Send `/compact` instead.",
     ),
     ("Send it a `/` command", ("opencode",)): (
         "DEC-176",

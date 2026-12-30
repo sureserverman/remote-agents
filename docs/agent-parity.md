@@ -18,6 +18,7 @@ reasons are below the table.
 | Send it a message | yes, typed into its pane | yes, through its daemon | yes, through its server | yes, typed into its pane | yes, through this project's extension | yes, typed into its pane |
 | Send a message into a running turn | **no** (DEC-218) | yes | yes | **no** (DEC-218) | yes | **no** (DEC-218) |
 | Send it a `/` command | yes | yes | **no** (DEC-176) | yes | yes | yes |
+| Compact it without a command | **no** (DEC-219) | yes | yes | **no** (DEC-219) | **no** (DEC-217) | **no** (DEC-219) |
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
 | Interrupt a running turn together with its subagents | **no** (DEC-203) | **no** (DEC-203) | yes, with Interrupt all (drops queued messages) | **no** (DEC-203) | **no** (DEC-203) | **no** (DEC-203) |
 | Told when it finishes or asks | yes, from its hooks | yes, from its hooks and its pane's title | yes, from its hooks | yes, from its hooks | yes, from its hooks | yes, from its hooks and its pane's title |
@@ -47,6 +48,8 @@ reasons are below the table.
 - **Change its permission mode mid-session** (Pi): Pi has no permission modes. A session runs with the access Pi gives. DEC-193.
 - **Send a message into a running turn** (Claude, Grok, Antigravity): It has no way in but its pane, so the message waits for the end of the turn. DEC-218.
 - **Send it a `/` command** (OpenCode): Its command menu cannot be read well enough to know what `Enter` would run. DEC-176.
+- **Compact it without a command** (Claude, Grok, Antigravity): It has no such call but in its pane. Send its own `/` command instead. DEC-219.
+- **Compact it without a command** (Pi): This project's extension only reports and delivers messages. Send `/compact` instead. DEC-217.
 - **Interrupt a running turn together with its subagents** (Claude, Codex, Grok, Pi, Antigravity): Only OpenCode declares a control that can end a session with its subagents; the others have no family to interrupt. DEC-203.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.

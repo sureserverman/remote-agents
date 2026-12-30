@@ -769,7 +769,8 @@ What was measured is in [acceptance-opencode-message-route](acceptance-opencode-
   their hooks are installed; without the install, nothing
   arrives to deliver a queued message, so a busy send is refused then too. Pi also reads busy over
   a compaction, which ends in no "finished" event: a message is queued only while a turn of Pi's is
-  running, and refused as busy otherwise. A shell command you run in Pi with `!` refuses a typed
+  running, and refused as busy otherwise. Codex is the same, over a compaction and over a shell
+  command you run with `!`. A shell command you run in Pi with `!` refuses a typed
   message the same way. One that goes through the extension starts its turn beside the command.
 - **Unconfirmed.** The text was pasted but the composer was not seen to take it or clear. The
   reply says *Typed, but not confirmed*: the text may still be in the agent's input, where the
@@ -1271,6 +1272,26 @@ When nothing was sent, the answer says why:
 
 *The agent did not confirm the interrupt* is different: it **was** sent, once. Look at the session
 before you press again.
+
+### Compacting a session
+
+**Compact** makes the agent go on from a summary of the conversation. OpenCode and Codex sessions
+have it, on the bot and on the console. One press acts, and it cannot be undone (DEC-219). For the
+others, send `/compact` as a message where the agent takes one; Pi's extension does not do it for you
+(DEC-217).
+
+- *Compacting*: the agent took the request. The pane shows the summary, or why there is none.
+- *The session is busy*: a turn, a question or another compaction runs. In Codex a `!` command counts
+  too. Nothing was asked, because Codex would end the turn.
+- *This conversation could not be reached from here*: the pane shows another conversation than the
+  service knows, or the server or the daemon does not answer. The service log has the reason, after
+  `was not compacted`. After `/new` or `/resume` in Codex, wait until the service has asked the pane
+  again (DEC-207), or type `/compact` in the pane.
+- *The agent did not confirm*: it was asked, once. Look at the session before you press again.
+
+After an update of one of the two, check it without spending quota:
+`REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_compact.py`. What was
+measured is in [acceptance-compact](acceptance-compact.md).
 
 ### Answering a permission request from the bot
 
