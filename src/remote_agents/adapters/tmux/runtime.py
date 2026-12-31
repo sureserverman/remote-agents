@@ -1817,6 +1817,10 @@ class TmuxTerminal:
             PaneState.COMPOSING,
         )
 
+    async def shows_a_turn(self, session_id: SessionId) -> bool:
+        """Whether one managed pane shows its agent at work. False where it could not be read."""
+        return await self._shown(session_id) is PaneState.BUSY
+
     async def _shown(self, session_id: SessionId) -> PaneState | None:
         """What one managed pane shows, or None if unreadable."""
         observation = await self.inspect(session_id)

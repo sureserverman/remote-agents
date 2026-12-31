@@ -18,8 +18,8 @@ documents, so each end of its turn is a finish. Human review is still required b
      them. It takes the place of the session's earlier notice, a "Paused" one too.
   4. The console's Feed gets the same line. The session's row no longer says `paused`.
   5. A message the owner left for this session is typed.
-- **Postconditions:** One notice for one end, whichever source told it. The row says that the session waits
-  for the owner.
+- **Postconditions:** One notice for one end, whichever source told it. The row says `running`, as for any
+  session whose program runs.
 - **Side effects:** One row in the feed, with one bounded line of the agent's last words (DEC-037).
 - **Failure states:**
   - A turn that failed says nothing, unless the session was paused: then it says `Interrupted`, since
@@ -28,6 +28,9 @@ documents, so each end of its turn is a finish. Human review is still required b
   - A Codex turn that ended while neither the hook nor the daemon was heard is not told.
 - **Invariants:**
   - "Finished" is told when the agent says that nothing of its own runs. No timer makes a finish.
+  - Of a paused session it is told at least two seconds after that, and only if the agent did not wake
+    again: other work may have ended during that very turn. Grok's hooks do not tell of a wake, so its
+    pane is looked at.
   - An agent that wakes itself sends no notice for the wake, only for how that turn ends.
 - **See also:** DEC-031, DEC-104, DEC-222, DEC-230; WF-TURN-002; WF-OC-002 for OpenCode's own events; the
   runbook's table of notice kinds.
@@ -45,7 +48,7 @@ documents, so each end of its turn is a finish. Human review is still required b
      same line.
   3. The session's row says `paused` on both surfaces, and leads its note with that line.
   4. The work ends. Claude, OpenCode, Grok and Antigravity then wake by themselves, and that turn ends in WF-TURN-001 or in
-     another pause. Codex does not wake: the end of the work is the finish.
+     another pause. Where more work ended meanwhile, they wake once more, and nothing is told between. Codex does not wake: the end of the work is the finish.
 - **Postconditions:** The session is paused until it does something else. A question from a helper agent is told
   meanwhile, and the pause stands.
 - **Side effects:** One row in the feed, with three counts: shells, helper agents, other. No command and

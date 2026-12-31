@@ -8,6 +8,7 @@ owner's waiting message, 120 quiet seconds after the pause, as it did before.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -93,7 +94,9 @@ class _Notifier:
 
 
 def _composition(markers: _Markers | None = None) -> SimpleNamespace:
-    return SimpleNamespace(paused_turns={}, turn_markers=markers, activity_store=None)
+    return SimpleNamespace(
+        paused_turns={}, turn_markers=markers, activity_store=None, wakes_unseen=None
+    )
 
 
 @pytest.fixture
@@ -312,6 +315,91 @@ async def test_the_end_of_work_inside_a_woken_turn_is_not_told() -> None:
     told, _quiet = await _follow_pauses(_composition(markers), [_PAUSE, _WORK_ENDED])
 
     assert told == [_PAUSE]
+
+
+# Work that ends while the woken turn still runs. That turn's `Stop` lists nothing, and the next
+# wake follows it: after 0.03 s in Claude, with a submit; in Grok at once, with nothing but a busy
+# pane (docs/acceptance-paused-turns-claude.md, docs/acceptance-paused-turns-others.md).
+
+
+async def _paused(tmp_path, store, **parts) -> _Service:
+    service = _Service(tmp_path, store, **parts)
+    service.pause()
+    await service.look()
+    return service
+
+
+async def test_an_end_that_the_next_wake_follows_is_no_finish(tmp_path, store) -> None:
+    service = await _paused(tmp_path, store)
+    service.hook(after=60)
+    service.markers.started[_SESSION] = _PAUSED_AT + timedelta(seconds=60.03)
+    assert await service.look() == []
+    assert service.relay.retried == []
+
+    service.markers.started.clear()
+    service.hook(after=70, detail="All of it ended.")
+    (told,) = await service.look()
+
+    assert (told.kind, told.detail) == (ActivityKind.COMPLETED, "All of it ended.")
+    assert await service.kinds() == [ActivityKind.PAUSED, ActivityKind.COMPLETED]
+
+
+@pytest.mark.parametrize("last", ("completed", "paused", "interrupted"))
+async def test_of_two_ends_read_together_the_last_one_counts(tmp_path, store, last) -> None:
+    service = await _paused(tmp_path, store)
+    service.hook(after=60)
+    if last == "paused":
+        service.pause(after=60.3)
+    else:
+        service.hook(after=60.3, kind=last, ends_pause=last == "interrupted")
+
+    assert [one.kind.value for one in await service.look()] == [last]
+
+
+async def test_a_prompt_of_the_owners_after_the_finish_does_not_hide_it(tmp_path, store) -> None:
+    service = await _paused(tmp_path, store)
+    service.hook(after=60)
+    service.markers.started[_SESSION] = _PAUSED_AT + timedelta(seconds=65)
+
+    assert [one.kind for one in await service.look()] == [ActivityKind.COMPLETED]
+
+
+@pytest.mark.parametrize("busy", (True, False))
+async def test_an_agent_that_wakes_without_a_word_is_looked_at(tmp_path, store, busy) -> None:
+    async def goes_on(session_id: str) -> bool:
+        assert session_id == _SESSION
+        return busy
+
+    service = await _paused(tmp_path, store, wakes_unseen=goes_on)
+    service.hook(after=60)
+
+    assert [one.kind for one in await service.look()] == ([] if busy else [ActivityKind.COMPLETED])
+
+
+async def test_an_end_of_a_session_that_is_not_paused_is_told_as_ever(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.hook()
+    service.markers.started[_SESSION] = _PAUSED_AT + timedelta(seconds=0.03)
+
+    assert [one.kind for one in await service.look()] == [ActivityKind.COMPLETED]
+
+
+async def test_an_end_just_reported_stays_on_disk_until_a_wake_would_have_come(
+    tmp_path, store
+) -> None:
+    """So a pass between the end and its wake tells nothing, and a restart then loses nothing."""
+    service = await _paused(tmp_path, store)
+    now = datetime.now(UTC)
+    young = f"{_SESSION}-{now:%Y%m%dT%H%M%S%f}Z.json"
+    service.hook(observed_at=now.isoformat())
+    (written,) = service.spool.glob("*.json")
+    written.rename(service.spool / young)
+
+    assert await service.look() == []
+    assert (service.spool / young).exists()
+    await asyncio.wait_for(service.composition.activity_wake.wait(), 5)
+
+    assert [one.kind for one in await service.look()] == [ActivityKind.COMPLETED]
 
 
 async def test_a_helpers_question_does_not_end_the_pause(tmp_path, store) -> None:

@@ -331,7 +331,9 @@ action on managed panes, and is built so the bot never decides anything about a 
   (`BackgroundWork`). A vertical says so in its hook licence (`HookLicence.paused`), and Codex's watch from
   what its daemon tells. `composition/service.py: _follow_pauses` is the one rule: no timer makes a finish.
   A later turn that ends with nothing running does, or the end of the work itself (`ends_pause`) for an
-  agent that does not wake (DEC-230).
+  agent that does not wake (DEC-230). An end that another wake follows is not one: the report of a paused
+  session stays in the spool until it is two seconds old (`application/activity.py: settling`), and Grok's
+  pane is read for the turn no hook tells of (`HookLicence.wakes_unseen`, `UnseenWakes`).
 - Before a pass looks at a Grok pane, it has stored and told every other session's activities. The look
   is bounded by ten seconds. `ProviderDescriptor.standing_card` says which card of a helper agent stands, so
   that one card rings once (`SelfAnsweredAsks`, DEC-213, DEC-231).

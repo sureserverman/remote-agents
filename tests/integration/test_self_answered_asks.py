@@ -19,6 +19,7 @@ from owner_channels import channels_over
 
 from remote_agents.adapters.agents.registry import (
     profiles_answering_their_own_asks,
+    profiles_waking_unseen,
     standing_cards,
 )
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
@@ -30,7 +31,7 @@ from remote_agents.adapters.sqlite.database import (
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
-from remote_agents.application.activity import SelfAnsweredAsks
+from remote_agents.application.activity import SelfAnsweredAsks, UnseenWakes
 from remote_agents.composition import service, tui
 from remote_agents.composition.service import ServiceComposition, _watch_activity_once
 from remote_agents.config import AppConfig
@@ -283,6 +284,7 @@ async def test_the_composed_service_looks_before_it_tells(
         composition = service.compose_service(
             config, connection, paths, ui_connection=ui, channels=()
         )
+        assert isinstance(composition.wakes_unseen, UnseenWakes)
         now = datetime.now(UTC)
         await SQLiteSessionStore(connection).save(
             SessionRecord(
@@ -455,6 +457,40 @@ async def test_an_agent_that_cannot_tell_its_cards_apart_is_told_each_time(tmp_p
     assert await pane.rings(CARD) == [True]
 
 
+@pytest.mark.parametrize(
+    ("screen", "goes_on"),
+    (("signed_in_busy_100", True), ("signed_in_idle_100", False), ("", False)),
+)
+async def test_groks_own_wake_is_read_off_its_pane(tmp_path, screen, goes_on) -> None:
+    """The wake sends no hook, and another turn may follow an end that lists nothing."""
+    host = _Host(tmp_path, _screen(screen) if screen else "")
+    look = UnseenWakes(host, profiles_waking_unseen(), host.pane.terminal.shows_a_turn)
+    assert await look(str(host.pane.session_id)) is goes_on
+
+
+async def test_no_other_agents_pane_is_read_for_a_wake(tmp_path) -> None:
+    async def looked(_session) -> bool:
+        raise AssertionError("its hooks tell of its wake")
+
+    host = _Host(tmp_path, "", profile="claude")
+    assert await UnseenWakes(host, profiles_waking_unseen(), looked)(_OTHER) is False
+
+
+async def test_a_look_for_a_wake_that_fails_or_hangs_tells_the_end(tmp_path) -> None:
+    async def fails(_session) -> bool:
+        raise RuntimeError("no tmux")
+
+    async def hangs(_session) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    host = _Host(tmp_path, "")
+    for busy in (fails, hangs):
+        look = UnseenWakes(host, profiles_waking_unseen(), busy, limit=0.01)
+        assert await look(str(host.pane.session_id)) is False
+
+
 def test_only_grok_declares_it() -> None:
+    assert profiles_waking_unseen() == {"cursor-agent"}
     assert profiles_answering_their_own_asks() == {"cursor-agent"}
     assert set(standing_cards()) == {"cursor-agent"}

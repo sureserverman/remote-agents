@@ -150,6 +150,8 @@ HOOK_LICENCE = HookLicence(
     paused=_paused_on_background_work,
     admits=_finished_turn,
     tells_answered_asks=True,
+    # Its wake sends no `UserPromptSubmit` (docs/acceptance-paused-turns-others.md).
+    wakes_unseen=True,
     limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
     once_per_turn_field="promptId",
     conversation_events=("SessionStart",),

@@ -86,6 +86,10 @@ leader. A hook of the drill's own wrote down key names, types and statuses. Two 
   `sessionCrons` beside it for scheduled wakes. That list was there and empty.
 - **The wake has no start.** The model was asked again 0.01 to 0.06 s after the hook that told the end
   of the work, and no `UserPromptSubmit` ran. The next hook of the main session was the wake's own `Stop`.
+- **An empty list may not be the end either.** Two commands of 8 and 12 seconds, and a wake whose answer
+  took 8 seconds (one run): the wake's `Stop` at 17.0 s had an empty `backgroundTasks`, and a second
+  wake's `Stop` came at 25.1 s. `task_complete` came for each command as it ended, at 9.0 and 13.0 s.
+  Between the two `Stop`s no hook ran, and the pane read as busy the whole time.
 - `backgroundTasks` comes after `lastAssistantMessage` in the payload, so a payload cut at a size
   bound can lose it.
 - A quit's `Stop` (`shutdown`) has no `backgroundTasks`.

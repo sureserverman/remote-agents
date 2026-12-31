@@ -53,6 +53,23 @@ Verdict: (wake) `UserPromptSubmit` fires, and it is the first and only hook befo
 
 Verdict: (the end) yes. The `Stop` of the wake's own turn has `background_tasks` as an empty list when nothing else runs; while other work of the session runs, it lists what is left.
 
+### Work that ends while the woken turn still runs
+
+Two shells of 8 and 12 seconds, and a wake whose answer took 8 seconds. Two runs; a third with three
+shells was alike.
+
+| Time | What happened |
+|---|---|
+| 0.000 | `Stop`, two entries |
+| 7.88 | the first shell's wake: `UserPromptSubmit` |
+| 11.93 | the second shell ended, and no hook said so |
+| 15.92 | `Stop` of that wake, `background_tasks` empty |
+| 15.95 | the second shell's wake: `UserPromptSubmit` |
+| 23.98 | `Stop`, `background_tasks` empty |
+
+So an empty list is not yet the end: the next wake follows 0.03 s later, and nothing in the payload
+announces it. The service waits two seconds before it says that a paused session finished.
+
 ## A helper's end
 
 | | Run 1 | Run 2 |

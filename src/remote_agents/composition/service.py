@@ -41,6 +41,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_busy_outside_a_turn,
     profiles_keeping_a_draft,
     profiles_that_roll_over_with_a_note,
+    profiles_waking_unseen,
     profiles_watched_by_title,
     profiles_with_finished_events,
     program_table,
@@ -86,10 +87,13 @@ from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
 from remote_agents.application.activity import (
     TITLE_DRAWN_SECONDS,
+    WAKE_FOLLOWS_SECONDS,
     CodexApprovalWatcher,
     NotedAsks,
     SelfAnsweredAsks,
+    UnseenWakes,
     drain_activity,
+    settling,
 )
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
@@ -352,6 +356,10 @@ class ServiceComposition:
     turn_markers: TurnMarkers | None = None
     """Which sessions' hooks said a turn started (DEC-104), for the fast check, or None where no
     relay is wired."""
+
+    wakes_unseen: Callable[[str], Awaitable[bool]] | None = None
+    """Whether a session goes on by itself after a turn's end, for an agent whose wake no hook tells
+    (`application.activity.UnseenWakes`), or None where nothing looks."""
 
     paused_turns: dict[str, PausedTurn] = field(default_factory=dict, repr=False, compare=False)
     """The sessions paused on their own work whose waiting message is not due yet. In memory only:
@@ -1733,6 +1741,9 @@ async def _follow_pauses(
     of its own, and is dropped when the session is not paused or a turn has started since. A turn
     that failed ends a pause the same way, as `INTERRUPTED` and without those words.
 
+    An end that lists nothing is still no finish when other work ended during that turn: the agent
+    wakes again at once. The pause then stands, and that wake's own end is judged in its turn.
+
     The waiting message is due after `_PAUSED_QUIET_SECONDS` in which the session did nothing else.
     A session in `waiting` is not quiet: a subagent's question outlives the main turn. The two
     minutes start again when it is answered. One in `later` still has activities to follow in this
@@ -1743,8 +1754,20 @@ async def _follow_pauses(
     passing: list[AgentActivity] = []
     #: What this pass says of each session's pause, which the store does not hold yet.
     pauses: dict[str, AgentActivity | None] = {}
-    for activity in activities:
+    for index, activity in enumerate(activities):
         session_id = activity.session_id
+        if activity.kind is ActivityKind.COMPLETED and not activity.ends_pause:
+            pause = (
+                pauses[session_id]
+                if session_id in pauses
+                else await _stored_pause(composition, session_id)
+            )
+            if pause is not None and (
+                any(_ends_later(each, activity) for each in activities[index + 1 :])
+                or await _woken_again(composition, activity)
+            ):
+                held.pop(session_id, None)
+                continue
         if activity.ends_pause:
             pause = (
                 pauses[session_id]
@@ -1775,6 +1798,43 @@ async def _follow_pauses(
             del held[session_id]
             due.append(session_id)
     return passing, tuple(due)
+
+
+def _ends_later(later: AgentActivity, activity: AgentActivity) -> bool:
+    """Whether `later` is an end of a later turn of the same session."""
+    return later.session_id == activity.session_id and (
+        later.kind in (ActivityKind.PAUSED, ActivityKind.INTERRUPTED)
+        or (later.kind is ActivityKind.COMPLETED and not later.ends_pause)
+    )
+
+
+async def _woken_again(composition: ServiceComposition, end: AgentActivity) -> bool:
+    """Whether the agent started another turn by itself at this end of a paused session's turn.
+
+    A turn that started later than a wake does is the owner's, and the finish before it is told."""
+    markers = composition.turn_markers
+    started = markers.started_at(end.session_id) if markers is not None else None
+    if started is not None and started > end.observed_at:
+        return (started - end.observed_at).total_seconds() < WAKE_FOLLOWS_SECONDS
+    look = composition.wakes_unseen
+    return look is not None and await look(end.session_id)
+
+
+async def _settling_ends(composition: ServiceComposition, activity_directory: Path) -> list[str]:
+    """The paused sessions whose newest report waits until a wake would have come after it.
+
+    The reports stay on disk, and the next pass comes as soon as they can be judged."""
+    left: list[str] = []
+    try:
+        for session in await asyncio.to_thread(settling, activity_directory):
+            if await _stored_pause(composition, session) is not None:
+                left.append(session)
+    except Exception:
+        _LOG.exception("could not tell which turn ends are too young; they are read now")
+        return []
+    if left:
+        asyncio.get_running_loop().call_later(WAKE_FOLLOWS_SECONDS, composition.activity_wake.set)
+    return left
 
 
 async def _stored_pause(composition: ServiceComposition, session_id: str) -> AgentActivity | None:
@@ -1843,7 +1903,11 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
     if composition.activity_directory is not None:
         try:
             activities.extend(
-                await asyncio.to_thread(drain_activity, composition.activity_directory)
+                await asyncio.to_thread(
+                    drain_activity,
+                    composition.activity_directory,
+                    await _settling_ends(composition, composition.activity_directory),
+                )
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
@@ -2619,6 +2683,7 @@ def compose_service(
         ),
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),
+        wakes_unseen=UnseenWakes(store, profiles_waking_unseen(descriptors), terminal.shows_a_turn),
         self_answered_asks=SelfAnsweredAsks(
             store,
             profiles_answering_their_own_asks(descriptors),

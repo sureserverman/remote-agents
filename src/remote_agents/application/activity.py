@@ -103,8 +103,79 @@ the argument `MAXIMUM_DETAIL_CHARACTERS` is written down for, applied to the fie
 """
 
 
-def drain_activity(activity_directory: Path) -> tuple[AgentActivity, ...]:
+WAKE_FOLLOWS_SECONDS = 2.0
+"""How soon after a turn's end an agent has started the turn that its own ended work wakes. Claude
+took 0.03 s and OpenCode at most 0.04 s (docs/acceptance-paused-turns-claude.md,
+docs/acceptance-paused-turns-opencode.md)."""
+
+_SETTLES_AT_MOST_SECONDS = 10.0
+"""The oldest record that is left for its session's newest one, so that none waits for long."""
+
+
+def settling(activity_directory: Path, now: datetime | None = None) -> tuple[str, ...]:
+    """The sessions whose newest spooled record is so young that a wake may still follow it."""
+    now = datetime.now(UTC) if now is None else now
+    ages: dict[str, list[float]] = {}
+    try:
+        names = [path.name for path in activity_directory.glob("*.json")]
+    except OSError:
+        return ()
+    for name in names:
+        found = _STAMP.search(name)
+        if found is None:
+            continue
+        try:
+            written = datetime.strptime(found.group(0), "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        age = (now - written).total_seconds()
+        ages.setdefault(name[: found.start()].removesuffix("-"), []).append(age)
+    return tuple(
+        session
+        for session, each in ages.items()
+        if 0 <= min(each) < WAKE_FOLLOWS_SECONDS and max(each) < _SETTLES_AT_MOST_SECONDS
+    )
+
+
+class UnseenWakes:
+    """Whether a session goes on by itself, for an agent whose wake no hook tells (Grok).
+
+    Asked only of an end that is `WAKE_FOLLOWS_SECONDS` old, when the pane shows the next turn if
+    there is one. Any doubt says no: a finish too early is better than none.
+    """
+
+    def __init__(
+        self,
+        store: SessionStore,
+        profiles: Collection[str],
+        busy: Callable[[SessionId], Awaitable[bool]],
+        *,
+        limit: float = 5.0,
+    ) -> None:
+        self._store = store
+        self._profiles = profiles
+        self._busy = busy
+        self._limit = limit
+
+    async def __call__(self, session: str) -> bool:
+        try:
+            session_id = SessionId.parse(session)
+            record = await self._store.get(session_id)
+            if record is None or str(record.profile_id) not in self._profiles:
+                return False
+            async with asyncio.timeout(self._limit):
+                return await self._busy(session_id)
+        except Exception:
+            _LOG.warning("could not tell whether a session goes on; its turn's end is told")
+            return False
+
+
+def drain_activity(
+    activity_directory: Path, leave: Collection[str] = ()
+) -> tuple[AgentActivity, ...]:
     """Take up to `MAXIMUM_DRAIN` of the oldest spooled records and return what they mean.
+
+    The records of the sessions in `leave` stay for a later pass.
 
     The rest stay on disk for the next pass, seconds later; this does not leave the spool
     empty when it is backlogged, and a caller that assumed it did would stop polling with
@@ -119,7 +190,11 @@ def drain_activity(activity_directory: Path) -> tuple[AgentActivity, ...]:
     """
     _clear_abandoned_temporaries(activity_directory)
     try:
-        paths = sorted(activity_directory.glob("*.json"), key=_written_at)[:MAXIMUM_DRAIN]
+        kept = tuple(f"{session}-" for session in leave)
+        paths = sorted(
+            (path for path in activity_directory.glob("*.json") if not path.name.startswith(kept)),
+            key=_written_at,
+        )[:MAXIMUM_DRAIN]
     except OSError:
         # A spool that does not exist yet is the ordinary case before the first managed
         # launch, and one that cannot be listed is a problem for the operator, not for the

@@ -1102,6 +1102,17 @@ def profiles_answering_their_own_asks(
     )
 
 
+def profiles_waking_unseen(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose own work wakes them without a hook (`wakes_unseen`)."""
+    return frozenset(
+        name
+        for name, descriptor in _profile_descriptors(descriptors).items()
+        if descriptor.activity is not None and descriptor.activity.wakes_unseen
+    )
+
+
 def standing_cards(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> Mapping[str, Callable[[str], str | None]]:

@@ -38,7 +38,12 @@ _SUPPORT = _ROOT / "tests" / "support"
 _CASES = {
     "shell": {"shells": 1, "helpers": 0, "other": 0},
     "helper": {"shells": 0, "helpers": 1, "other": 0},
+    # The second shell ends while the turn that the first one woke still runs. That turn's end
+    # lists nothing, and is no finish: the second one's wake follows it.
+    "overlap": {"shells": 2, "helpers": 0, "other": 0},
 }
+_OVERLAP_SECONDS = (15, 18)
+_OVERLAP_ANSWER_SECONDS = 5
 _WORKS_SECONDS = 40
 """How long the work outlives the turn that started it."""
 _SETTLES_SECONDS = 8.0
@@ -196,8 +201,26 @@ def _claude_model(mark: Path) -> ThreadingHTTPServer:
                 time.sleep(_WORKS_SECONDS)
                 mark.touch()
                 return {"kind": "text", "text": "HELPER_DONE"}
+            if "<task-notification>" in newest and "BEGIN_overlap" in texts:
+                time.sleep(_OVERLAP_ANSWER_SECONDS)
             if "<task-notification>" in newest or used:
                 return {"kind": "text", "text": "TURN_DONE"}
+            if "BEGIN_overlap" in newest:
+                return {
+                    "kind": "tool",
+                    "blocks": [
+                        {
+                            "id": f"toolu_{time.time_ns()}_{seconds}",
+                            "name": "Bash",
+                            "input": {
+                                "command": f"sleep {seconds}; touch {mark}",
+                                "description": "Wait",
+                                "run_in_background": True,
+                            },
+                        }
+                        for seconds in _OVERLAP_SECONDS
+                    ],
+                }
             if "BEGIN_shell" in newest:
                 call = {
                     "name": "Bash",
@@ -283,6 +306,7 @@ def _opencode_model(mark: Path) -> type:
     wait = f"sleep {_WORKS_SECONDS}; touch {mark}"
     #: The one tool each prompt gets, before the answer that ends its turn.
     calls = {
+        "PLAN_overlap": shell(f"sleep {_OVERLAP_SECONDS[0]}; touch {mark}"),
         "PLAN_shell": shell(wait),
         "PLAN_quiet_cancel": shell("sleep 600"),
         "PLAN_helper": helper("HELPER_waits"),
@@ -299,16 +323,26 @@ def _opencode_model(mark: Path) -> type:
             asked = json.dumps(messages[prompts[-1]].get("content")) if prompts else ""
             plan = re.search(r"(?:PLAN|HELPER)_[a-z_]+", asked)
             used = any(each.get("role") == "tool" for each in messages[prompts[-1] :])
+            overlaps = "PLAN_overlap" in json.dumps(messages)
+            if overlaps and not plan and request.get("tools"):
+                time.sleep(_OVERLAP_ANSWER_SECONDS)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             if plan and request.get("tools") and not used:
-                name, arguments = calls[plan[0]]
-                function = {"name": name, "arguments": json.dumps(arguments)}
-                call = {"index": 0, "id": f"call_{time.time_ns()}", "type": "function"}
-                self._chunk(
-                    {"role": "assistant", "tool_calls": [call | {"function": function}]}, None
-                )
+                wanted = [calls[plan[0]]]
+                if overlaps:
+                    wanted.append(shell(f"sleep {_OVERLAP_SECONDS[1]}; touch {mark}"))
+                made = [
+                    {
+                        "index": index,
+                        "id": f"call_{time.time_ns()}_{index}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)},
+                    }
+                    for index, (name, arguments) in enumerate(wanted)
+                ]
+                self._chunk({"role": "assistant", "tool_calls": made}, None)
                 self._chunk({}, "tool_calls")
             else:
                 self._chunk({"role": "assistant", "content": "done"}, None)

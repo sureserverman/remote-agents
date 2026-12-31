@@ -554,6 +554,11 @@ class HookLicence:
     to tell them by. The service then drops one whose pane shows no question (DEC-213). Grok's
     alone; Codex's are told apart in the hook, by `admits` (DEC-112)."""
 
+    wakes_unseen: bool = False
+    """Whether the turn that the agent's own ended work wakes starts without any hook. After an end
+    the service then looks whether the pane is busy before it says that the session finished
+    (DEC-230). Grok's alone."""
+
     limit_evidence: LimitEvidence | None = None
     """What to keep when the hook hears of a limit this agent's vertical cannot read yet. Grok's
     alone."""
