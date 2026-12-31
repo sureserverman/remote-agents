@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 
 from remote_agents.adapters.agents.agy.ask_card import card_on
 from remote_agents.adapters.agents.hook_settings import _HookProvider, _NamedEntry
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
+from remote_agents.ports.current_step import CurrentStep, CurrentSteps, StepKind
 from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
 from remote_agents.ports.session_identity import safe_session_id
 
@@ -58,13 +60,17 @@ def _turn_end(payload: Mapping[str, object]) -> dict[str, object] | None:
 
 
 def _tool_call(payload: Mapping[str, object]) -> dict[str, object]:
-    """What a card for this call would show. A file's new content is not among it."""
+    """The tool's name, and what a card for this call would show. A file's new content is not
+    among it."""
     call = payload.get("toolCall")
     name = call.get("name") if isinstance(call, Mapping) else None
     said = call.get("args") if isinstance(call, Mapping) else None
-    if not isinstance(name, str) or name not in _ASKS or not isinstance(said, Mapping):
+    if not isinstance(name, str):
         return {}
+    if name not in _ASKS or not isinstance(said, Mapping):
+        return {"tool": name}
     return {
+        "tool": name,
         "tool_name": _ASKS[name],
         "tool_input": {
             "command": said.get("CommandLine"),
@@ -147,6 +153,49 @@ def _of_a_subagent(fields: Mapping[str, object]) -> bool:
     )
 
 
+#: The tools that are no plain "using it": the step each one is.
+_STEPS = {
+    "run_command": StepKind.COMMAND,
+    "edit_file": StepKind.FILE,
+    "write_file": StepKind.FILE,
+    "invoke_subagent": StepKind.HELPER,
+}
+
+
+def _tell_step(
+    steps: CurrentSteps,
+    session_id: str,
+    fields: Mapping[str, object],
+    owner: str | None,
+    moment: datetime,
+) -> None:
+    """A tool call is what the session does until its model is asked again: no hook of ours hears
+    a call end, and the next model call comes right after it.
+
+    Only for the turn that runs. A helper works on after the session's own turn has ended, and no
+    event of ours would take its step away then.
+    """
+    if owner is None or owner != fields.get("root_session_id"):
+        return
+    event, tool, given = (fields.get(n) for n in ("hook_event_name", "tool", "tool_input"))
+    if event == "PreInvocation":
+        steps.clear(session_id)
+    if event != "PreToolUse":
+        return
+    kind = _STEPS.get(tool, StepKind.TOOL) if isinstance(tool, str) else StepKind.TOOL
+    text = tool
+    if _by_a_subagent(fields):
+        kind = StepKind.HELPER
+    if kind is StepKind.HELPER:
+        text = ""
+    elif kind is not StepKind.TOOL:
+        said = given if isinstance(given, Mapping) else {}
+        text = said.get("command" if kind is StepKind.COMMAND else "file_path")
+        if kind is StepKind.FILE and isinstance(text, str):
+            text = text.rsplit("/", 1)[-1]
+    steps.put(session_id, CurrentStep(kind, text if isinstance(text, str) else "", moment))
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
@@ -195,6 +244,7 @@ HOOK_LICENCE = HookLicence(
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
     noted_aside=_by_another,
+    tells_step=_tell_step,
     # A cancelled turn and a refused card tell no end, and `/clear` may come next.
     keeps_its_terminal=True,
     # Never an ask: the hook tells of calls, and the title watch of those that wait.

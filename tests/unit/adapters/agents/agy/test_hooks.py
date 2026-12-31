@@ -16,7 +16,9 @@ from owner_channels import channels_over
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
 from remote_agents.adapters.agents.agy.ask_card import card_on
+from remote_agents.adapters.agents.agy.hooks import INSTALLED_EVENTS
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import ask_cards, profiles_watched_by_title
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
@@ -1126,3 +1128,115 @@ def test_the_watcher_keeps_no_word_of_the_pane_or_the_note(host: Host) -> None:
 )
 def test_only_antigravitys_own_title_waits(host: Host, title: str, waits: bool) -> None:
     assert bool(host.look(title, drawn("command_card"))) is waits
+
+
+# --- what the session does now ------------------------------------------------------------------
+
+
+def doing(host: Host) -> tuple[str, str] | None:
+    work = FileCurrentSteps(host.spool).read(SESSION)
+    if work is None or work.step is None:
+        return None
+    assert START <= work.step.began_at <= host.clock
+    return work.step.kind.value, work.step.text
+
+
+STARTS, GOES_ON = saved("pre_invocation"), saved("pre_invocation_after_a_tool")
+#: Each payload was saved from a conversation of its own.
+OURS = {name: STARTS[name] for name in ("conversationId", "rootConversationId")}
+
+
+@pytest.mark.parametrize(
+    ("call", "step"),
+    [
+        (saved("pre_tool_background_command", **OURS), "command"),
+        (COMMAND, ("command", COPY)),
+        (
+            a_call("run_command", CommandLine="cat <<E\n\x1b[31mred\nE"),
+            ("command", "cat <<E red E"),
+        ),
+        (a_call("run_command", CommandLine="x" * 300), ("command", "x" * 159 + "…")),
+        (a_call("run_command", Unknown=SECRET), ("command", "")),
+        (an_edit("service.py"), ("file", "service.py")),
+        (a_new_file("notes.txt"), ("file", "notes.txt")),
+        (a_call("edit_file", Path=[SECRET]), ("file", "")),
+        (a_call("read_file", Path=SECRET), ("tool", "read_file")),
+        (a_call("invoke_subagent", Task=SECRET), ("helper", "")),
+        (saved("pre_tool_command", toolCall=None), ("tool", "")),
+        (saved("pre_tool_command", toolCall={"name": 7, "args": SECRET}), ("tool", "")),
+    ],
+)
+def test_a_call_is_the_sessions_step_until_the_model_goes_on(
+    tmp_path: Path, call: dict, step: tuple[str, str] | str
+) -> None:
+    host = Host(tmp_path)
+    assert host.hook(STARTS) == () and doing(host) is None
+
+    assert host.hook(call) == (), "a step is no news"
+    seen = doing(host)
+    assert seen is not None and step in (seen, seen[0])
+    assert SECRET.encode() not in host.spooled
+
+    host.hook(GOES_ON)
+    assert doing(host) is None, "the model was asked again, so the call is over"
+
+
+def test_the_newest_of_two_calls_is_the_step(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.hook(STARTS, COMMAND, an_edit("service.py"))
+    assert doing(host) == ("file", "service.py")
+
+
+@pytest.mark.parametrize("end", ["stop_finished", "stop_background"])
+def test_a_turns_end_leaves_no_step_and_its_helper_brings_none_back(
+    tmp_path: Path, end: str
+) -> None:
+    host = Host(tmp_path)
+    host.hook(STARTS, COMMAND)
+    assert doing(host) is not None
+
+    host.hook(saved(end, **OURS))
+    assert doing(host) is None
+    host.hook(SUBAGENTS | {"rootConversationId": OURS["rootConversationId"]})
+    assert doing(host) is None
+
+
+def test_a_helpers_call_is_a_helper_at_work_and_none_of_its_words(tmp_path: Path) -> None:
+    root = SUBAGENTS["rootConversationId"]
+    ids = {"conversationId": root, "rootConversationId": root}
+    host = Host(tmp_path)
+    host.hook(STARTS | ids, SUBAGENTS)
+    assert doing(host) == ("helper", "")
+    assert b"made-by-subagent" not in host.files()[f"steps/{SESSION}"]
+
+    host.hook(saved("pre_invocation_subagent", rootConversationId=root))
+    assert doing(host) == ("helper", ""), "a helper's own model call says nothing of the session"
+    host.hook(GOES_ON | ids)
+    assert doing(host) is None
+
+
+def test_another_agy_the_turn_started_moves_no_step(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.hook(STARTS, COMMAND)
+    other = {"conversationId": "another-agy", "rootConversationId": "another-agy"}
+
+    host.nested(STARTS | other, an_edit("theirs.py") | other, GOES_ON | other)
+
+    assert doing(host) == ("command", COPY)
+
+
+def test_a_call_outside_a_turn_is_no_step(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.hook(COMMAND)
+    assert doing(host) is None
+
+
+def test_a_step_that_cannot_be_written_costs_no_question_its_words(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    (host.spool / "steps").write_text("a file where the folder belongs", encoding="utf-8")
+    host.hook(STARTS, COMMAND)
+    assert [note.detail for note in FileAskNotes(host.spool).latest(SESSION)] == [f"$ {COPY}"]
+
+
+def test_the_steps_need_no_event_that_was_not_installed_before() -> None:
+    assert INSTALLED_EVENTS == ("SessionStart", "PreInvocation", "PreToolUse", "Stop")

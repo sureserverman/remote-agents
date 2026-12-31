@@ -425,6 +425,15 @@ def spool_agent_event(
                         conversations.record(session_id, agent)
             except Exception:
                 pass
+        if document is not None and found is not None and found.tells_step is not None:
+            # Guarded on its own: a step that is not shown never costs a record.
+            try:
+                from remote_agents.adapters.agents.current_steps import FileCurrentSteps
+
+                steps = FileCurrentSteps(activity_directory)
+                found.tells_step(steps, session_id, document, turns.owner(session_id), now())
+            except Exception:
+                pass
         if entry is not None and entry.forgets_asks:
             # Another agent's model call says nothing of what this conversation asked.
             another = found is not None and found.noted_aside

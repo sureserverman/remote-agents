@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import MISSING, dataclass, field, fields
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from re import Pattern
@@ -45,6 +46,7 @@ from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import ContextWindow
 from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
+from remote_agents.ports.current_step import CurrentSteps
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 from remote_agents.ports.limit_account import KeySource, RowLayout
@@ -627,6 +629,14 @@ class HookLicence:
     noted_aside: Callable[[Mapping[str, object], str | None], bool] | None = None
     """A predicate naming a noted call that the session's own conversation did not make
     (`AskNote.aside`), given the agent whose turn runs; None when every call is its own."""
+
+    tells_step: (
+        Callable[[CurrentSteps, str, Mapping[str, object], str | None, datetime], None] | None
+    ) = None
+    """Puts or clears what the session does now, as this event says it, or None for a hook that
+    says nothing of it. Given where a step sits, the session, the payload, the agent whose turn
+    runs and the time. What it puts is in no record. Antigravity's; Claude's hook for its tools
+    is a command of its own."""
 
     keeps_its_terminal: bool = False
     """Whether every conversation of the agent on a pane runs its hooks in the terminal session of

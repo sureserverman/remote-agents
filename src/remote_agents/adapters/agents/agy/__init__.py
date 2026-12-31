@@ -103,5 +103,6 @@ def descriptor(
         # adopting on Antigravity 1.6.4 (`docs/acceptance-agy-plan-rollover.md`, 2026-12-29).
         adopt_template="/executing-plans --adopt-handoff {handoff_id}",
         action_required_title=ACTION_REQUIRED_TITLE,
+        step_source="its hooks",
         marks_unreported=True,
     )
