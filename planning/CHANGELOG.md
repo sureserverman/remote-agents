@@ -5,9 +5,10 @@
 - **The Telegram bot has a new design.** Each screen, notice and result has one shape, every button
   a mark, and the keyboard is two rows of two. Sessions lists what needs attention first, and
   Settings says what each section holds.
-- **Notices carry the agent's own answers.** A question has a button for each option and one for an
-  answer of your own. A permission request has Always allow where the agent offers a lasting
-  grant. What cannot be shown whole is answered on the session's page.
+- **Notices carry the agent's own answers.** A question has a button for each option, and one for an
+  answer of your own where the agent takes one. A permission request has Always allow where the
+  agent offers a lasting grant. A question the notice cannot show whole is answered on the
+  session's page, and a permission request that cannot be shown whole in the pane.
 - **The session card keeps what is done often.** Rename, Permissions, Remote Control, Compact, the
   rollovers, Fresh session, Interrupt all and Force stop are behind `⋯ More`.
 - **New session has one Permissions button** in place of a row for each agent.
