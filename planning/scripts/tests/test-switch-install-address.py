@@ -101,7 +101,7 @@ def switch(home, *args, prefix=(), path=None):
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     r = subprocess.run([*prefix, "bash", str(SWITCH), "--home", str(home), *args],
                        env=env, cwd=home, capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=300)
+                       stdin=subprocess.DEVNULL, timeout=300, start_new_session=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -141,6 +141,23 @@ def interrupted(host, root, home):
                 rc == 0 and NEW in now and pub.listed(host, home)[1], (rc, text, now)))
     rc, text = switch(home, "--to", "old", "--apply", "--host", host)
     out.append((f"{host}: and it goes back from there", rc == 0, text))
+    # Killed half way, as by a closed terminal or a time limit: nothing of the script runs on.
+    stub.write_text(f'#!/bin/sh\ncase "$*" in *"{fails}"*) kill -KILL 0 ;; esac\n'
+                    f'exec "{shutil.which(BINARY[host])}" "$@"\n')
+    rc, text = switch(home, "--host", host, "--to", "new", "--apply", path=broken)
+    out.append((f"{host}: the kill came half way", rc == -9, (rc, text)))
+    rc, text = switch(home, "--host", host)
+    out.append((f"{host}: after a kill half way the report says so",
+                rc == 1 and "stopped half way" in text, (rc, text)))
+    rc, text = switch(home, "--to", "new", "--apply")
+    now = "".join(config_text(host, home).values())
+    version, skills = pub.listed(host, home)
+    out.append((f"{host}: the same command without --host then finishes the move",
+                rc == 0 and NEW in now and OLD not in now and "v" + version == tag and skills,
+                (rc, text, now)))
+    rc, text = switch(home, "--host", host, "--to", "old", "--apply")
+    out.append((f"{host}: and nothing is left to finish",
+                rc == 0 and switch(home, "--host", host)[0] == 0, text))
     return out
 
 
@@ -194,7 +211,7 @@ def case(host, root, repos):
     except (pub.Failed, subprocess.SubprocessError, OSError) as exc:
         out.append((f"{host}: the case ran", False, repr(exc)))
     finally:
-        if host == "grok":
+        if shutil.which("grok"):  # a run without --host asks Grok in every HOME
             pub.qualify("grok").kill_grok_home(str(home / ".grok"))
     return out
 

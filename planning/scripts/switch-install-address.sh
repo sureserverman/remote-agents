@@ -26,6 +26,9 @@
 # only: a plugin that is disabled or not installed for the user, and another plugin of the
 # same name. Codex may ask you to review the plugin's hooks again.
 #
+# Stopped half way, a host can be left with no plugin. Run the same command again: a file named
+# moving-<host> in ~/.config/staged-planning says which hosts to finish.
+#
 # Exit 0 when every host is where it should be, 1 when one is not, 2 on a usage error.
 set -uo pipefail
 
@@ -219,6 +222,18 @@ done
 SH
 }
 
+# moving set|clear|is HOST: the file that says a move of this host began and has not ended.
+moving() {
+    at_home bash -s -- "$1" "$2" <<'SH'
+file="${XDG_CONFIG_HOME:-$HOME/.config}/staged-planning/moving-$2"
+case "$1" in
+    set) mkdir -p "${file%/*}" && : > "$file" ;;
+    clear) rm -f "$file" ;;
+    is) [ -e "$file" ] ;;
+esac
+SH
+}
+
 # Print a host command and, with --apply, run it. Its output is shown only when it fails.
 step() {
     local out
@@ -333,7 +348,11 @@ settled() {
 # After a failed move: a host that lost the plugin gets its old address back.
 put_back() {
     local host="$1" was="$2" side n
-    if read_state "$host" && [ "$NOW" = "$was" ]; then echo "  the host is as it was"; return; fi
+    if read_state "$host" && [ "$NOW" = "$was" ]; then
+        echo "  the host is as it was"
+        [ "$half" = 1 ] || moving clear "$host"
+        return
+    fi
     case "$host:${was#*|}" in
         claude:sureserverman/*|codex:sureserverman/*|grok:sureserverman/*)
             case "$was" in *staged-planning*) side=old ;; *) side=new ;; esac
@@ -343,7 +362,7 @@ put_back() {
                 && echo "  the host is back on $SLUG"
             n=$?
             aim "$TO"
-            [ "$n" = 0 ] && return ;;
+            if [ "$n" = 0 ]; then moving clear "$host"; return; fi ;;
     esac
     echo "  the host is not as it was. To finish by hand:"
     printf '    bash %q --host %s --to %s' "$0" "$host" "$TO"
@@ -356,27 +375,36 @@ put_back() {
 report() { printf '%-12s planning %-8s %s\n' "$1" "${NOW%%|*}" "${NOW#*|}"; }
 
 one_host() {
-    local host="$1" was
+    local host="$1" was half=0
     if ! command -v "$(binary "$host")" >/dev/null 2>&1; then
         printf '%-12s not on this machine\n' "$host"; return 0
     fi
     read_state "$host" || { printf '%-12s could not be read\n' "$host"; return 1; }
     was="$NOW"
     if [ -n "$NOW" ]; then report "$host"; else printf '%-12s does not have the plugin\n' "$host"; fi
-    if [ -z "$TO" ]; then return 0; fi
+    if moving is "$host"; then half=1; echo "  a move of it was stopped half way"; fi
+    if [ -z "$TO" ]; then
+        [ "$half" = 1 ] || return 0
+        echo "  to finish it, use --to new --apply or --to old --apply"
+        return 1
+    fi
     if [ -n "$HOLD" ]; then echo "  not moved: $HOLD"; return 1; fi
-    if [ -z "$NOW" ] && [ -z "$ONLY" ]; then return 0; fi
+    if [ -z "$NOW" ] && [ -z "$ONLY" ] && [ "$half" = 0 ]; then return 0; fi
     # Antigravity stores no address, so its version cannot say which repo it came from.
-    if [ "$host" != antigravity ] && settled "$host"; then echo "  already there"; return 0; fi
+    if [ "$half" = 0 ] && [ "$host" != antigravity ] && settled "$host"; then
+        echo "  already there"; return 0
+    fi
     SOURCE="<clone of $SLUG at $REF>"
     if [ "$APPLY" = 0 ]; then move "$host" "${NOW#*|}"; return; fi
     fetched "$host" || return 1
     backup "$host" || { echo "  its config could not be copied: nothing was changed"; return 1; }
+    moving set "$host" || { echo "  ~/.config/staged-planning cannot be written: nothing was changed"; return 1; }
     if ! move "$host" "${NOW#*|}"; then put_back "$host" "$was"; return 1; fi
     read_state "$host" || { echo "  moved, and could not be read again"; return 1; }
     [ -n "$NOW" ] || { echo "  the host no longer lists the plugin"; put_back "$host" "$was"; return 1; }
     printf '  now: '; report "$host"
     settled "$host" || { echo "  that is not what was asked for"; return 1; }
+    moving clear "$host"
 }
 
 # The hosts this script runs under: any ancestor process with a host program's name.
