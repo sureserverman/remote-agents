@@ -1,27 +1,24 @@
 """The envelope reader agrees with the planning plugin's own writer, run for real.
 
-The protocol's writer is staged-planning's `handoff-envelope.py`. It writes the envelopes and
+The protocol's writer is the planning plugin's `handoff-envelope.py`. It writes the envelopes and
 reads `request.json`; `adapters/workflow` does the reverse. Fixtures written
 by hand here would only prove the reader agrees with this file's idea of the protocol; this
 runs the other side's script into a temporary git repository and reads what it actually wrote.
 It also writes a tampered copy of every envelope kind beside the real one, so a reader that
 accepted anything shaped like JSON would fail here and not just in the security suite.
 
-The test runs the built writer from a checkout for each host's installed path
-(`plugins/claude/...`, `packages/pi/...` and `plugins/antigravity/...`), never a copy in this
-repo. The writer names its session by running
-`$PLANNING_SUPERVISOR_ID_CMD`, here an absolute stub path, with a decoy `remote-agents` earlier
-on `PATH` that must not answer. It reads and writes only `planning-handoff`, and it reports the
-root it writes under to that command as `PLANNING_HANDOFF_ROOT`. The shell carries a different
-`REMOTE_AGENTS_SESSION_ID` throughout -- the daemon starter's, as measured -- which it must
-never stamp.
+The test runs the built writer from this repo's `planning/`, at each host's installed path
+(`plugins/claude/...`, `packages/pi/...` and `plugins/antigravity/...`). The writer names its
+session by running `$PLANNING_SUPERVISOR_ID_CMD`, here an absolute stub path, with a decoy
+`remote-agents` earlier on `PATH` that must not answer. It reads and writes only
+`planning-handoff`, and it reports the root it writes under to that command as
+`PLANNING_HANDOFF_ROOT`. The shell carries a different `REMOTE_AGENTS_SESSION_ID` throughout -- the
+daemon starter's, as measured -- which it must never stamp.
 
 The coder-plugins and engineering-skills writers stamped `remote-agents-handoff`. They were
 retired with that id at 0.67.1, so an envelope carrying it is one more tampered copy here.
 
-The writer is skipped unless `RA_STAGED_PLANNING` names a checkout, so CI -- which has none --
-is unaffected. Set but pointing at no script is a failure, not a skip: a gate run with the
-variable set is claiming this test ran.
+The writer is always there, so nothing here skips: a missing built script is a failure.
 """
 
 from __future__ import annotations
@@ -35,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from handoff_fixtures import FIXTURES
+from planning_checkout import PLANNING
 
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
 from remote_agents.adapters.tmux.profiles import supervisor_id_command
@@ -72,24 +71,20 @@ _ROOT_VARIABLE = "PLANNING_HANDOFF_ROOT"
 @dataclass(frozen=True)
 class Writer:
     name: str
-    variable: str
     relative: str
 
 
 _WRITERS = {
     "staged-planning": Writer(
         "staged-planning",
-        "RA_STAGED_PLANNING",
         "plugins/claude/planning/skills/executing-plans/scripts/handoff-envelope.py",
     ),
     "staged-planning-pi": Writer(
         "staged-planning-pi",
-        "RA_STAGED_PLANNING",
         "packages/pi/skills/executing-plans/scripts/handoff-envelope.py",
     ),
     "staged-planning-antigravity": Writer(
         "staged-planning-antigravity",
-        "RA_STAGED_PLANNING",
         "plugins/antigravity/planning/skills/executing-plans/scripts/handoff-envelope.py",
     ),
 }
@@ -172,11 +167,8 @@ def staged_harness(tmp_path: Path) -> Harness:
 
 
 def _harness(writer: Writer, tmp_path: Path) -> Harness:
-    checkout = os.environ.get(writer.variable, "")
-    if not checkout:
-        pytest.skip(f"{writer.variable} is unset: no checkout to run the {writer.name} writer")
-    script = Path(checkout) / writer.relative
-    assert script.is_file(), f"{writer.variable} is set but {script} does not exist"
+    script = PLANNING / writer.relative
+    assert script.is_file(), f"the built {writer.name} writer is missing: {script}"
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     decoy_dir = tmp_path / "decoys"
@@ -284,13 +276,19 @@ def test_what_the_planning_side_writes_reads_back_typed(harness: Harness, repo: 
     assert all(e.timestamp.tzinfo is not None for e in events.values())
 
 
+def _shared(rule: str) -> dict:
+    """The one field the shared rejected body for `rule` changes, to put in a real envelope."""
+    fixture = FIXTURES.load(f"rejected/ready-1-{rule}.json")
+    return {fixture["field"]: fixture["body"][fixture["field"]]}
+
+
 _TAMPERS = {
-    "version-2": lambda body: body | {"version": 2},
-    "protocol": lambda body: body | {"protocol": "planning-handoff-v2"},
-    "retired-protocol": lambda body: body | {"protocol": "remote-agents-handoff"},
-    "extra-key": lambda body: body | {"note": "hello"},
-    "session-id": lambda body: body | {"managed_session_id": "../escape"},
-    "traversal-id": lambda body: body | {"handoff_id": "h-../../x"},
+    "version-2": {"version": 2},
+    "protocol": {"protocol": "planning-handoff-v2"},
+    "retired-protocol": _shared("protocol-id"),
+    "extra-key": _shared("extra-key"),
+    "session-id": {"managed_session_id": "../escape"},
+    "traversal-id": _shared("handoff-id-pattern"),
 }
 
 
@@ -303,7 +301,7 @@ def test_a_tampered_copy_of_each_kind_is_rejected_beside_the_real_one(
     handoffs = repo / ".claude" / "handoffs"
     original = json.loads((handoffs / written[kind][1]).read_bytes())
     copy_id = _new_id(harness, repo)
-    body = _TAMPERS[tamper](original | {"handoff_id": copy_id})
+    body = original | {"handoff_id": copy_id} | _TAMPERS[tamper]
     (handoffs / f"{copy_id}.{kind}.json").write_text(json.dumps(body))
     # An untampered copy under a name that is not its id: the name is part of the envelope.
     renamed_id = _new_id(harness, repo)

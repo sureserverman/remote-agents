@@ -723,9 +723,6 @@ def _normal_environment() -> dict[str, str]:
     ):
         env.pop(key, None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    staged = Path("/home/user/dev/ai-tools/staged-planning")
-    if staged.is_dir():
-        env["RA_STAGED_PLANNING"] = str(staged)
     return env
 
 

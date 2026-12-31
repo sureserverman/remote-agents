@@ -1,0 +1,15 @@
+{
+  "rule": "requested-at",
+  "reason": "the time is not a UTC time",
+  "base": "requests/request-1.json",
+  "field": "requested_at",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "managed_session_id": "session-one",
+    "requested_at": "yesterday"
+  }
+}

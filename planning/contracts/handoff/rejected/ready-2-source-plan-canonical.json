@@ -1,0 +1,33 @@
+{
+  "rule": "source-plan-canonical",
+  "reason": "the source plan path is not canonical",
+  "base": "valid/ready-2.json",
+  "field": "source_plan",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}",
+    "source_root": "{ROOT}",
+    "source_plan": "{ROOT}/../work-plan.md",
+    "predecessor_session_id": "session-one",
+    "destination": {
+      "root": "{ROOT}",
+      "branch": "feature",
+      "plan": "{PLAN}",
+      "locator": "Task 1.1",
+      "master_plan": null
+    },
+    "selection": {
+      "boundary": false,
+      "subplan": null,
+      "current_subplan": null
+    }
+  }
+}

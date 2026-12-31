@@ -1,0 +1,33 @@
+{
+  "rule": "missing-key",
+  "reason": "the timestamp is missing",
+  "base": "valid/ready-2.json",
+  "field": "timestamp",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "plan": "{PLAN}",
+    "source_root": "{ROOT}",
+    "source_plan": "{PLAN}",
+    "predecessor_session_id": "session-one",
+    "destination": {
+      "root": "{ROOT}",
+      "branch": "feature",
+      "plan": "{PLAN}",
+      "locator": "Task 1.1",
+      "master_plan": null
+    },
+    "selection": {
+      "boundary": false,
+      "subplan": null,
+      "current_subplan": null
+    }
+  }
+}

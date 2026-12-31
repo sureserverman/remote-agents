@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"matcher": "compact", "hooks": [{"type": "command", "command": "bash \"${PLUGIN_ROOT}/hooks/run-card.sh\"", "timeout": 10}]},
+      {"hooks": [{"type": "command", "command": "bash \"${PLUGIN_ROOT}/hooks/seen.sh\"", "timeout": 5}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "bash \"${PLUGIN_ROOT}/hooks/plan-continue.sh\"", "timeout": 10}]}
+    ]
+  }
+}

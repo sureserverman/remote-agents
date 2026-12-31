@@ -1,0 +1,8 @@
+{
+  "name": "button",
+  "description": "Primary action button",
+  "props": {
+    "label": "string",
+    "disabled": "boolean"
+  }
+}

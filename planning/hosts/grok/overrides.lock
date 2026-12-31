@@ -1,0 +1,24 @@
+README.md:
+  base_sha256: 534100995487a087d07ecced406aeb1af985eb55b8cfd5f95faa9c4ea29fd07f
+agents/code-reviewer.md:
+  base_sha256: d04d373307bd3802261fdad18695cae486686d7a428e41b2762cd61f29e8b927
+hooks/plan-continue.sh:
+  base_sha256: 9172eded495360cd2aa6a16c95be0df24c717cbadbc4226de64bb4fa8c632776
+  host_fact: Grok's Stop input carries the last message as last_assistant_message (its transcript_path is a file in Grok's own format, not read), continues a blocked stop in the same turn with stop_hook_active true on the next Stop, and sends a session-end Stop with reason shutdown (grok-probe.sh, grok 2.0.15), so the fork reads that field, blocks once per turn and reads only end_turn, opted in with GROK_PLAN_CONTINUE=1.
+  depends_on:
+    hooks/plan_continue_classify.py: 63f9175b29b08417bee996094ae517492732544f6490cf2bc73c6500bcb18d5e
+skills/executing-plans/references/session-handoff.md:
+  base_sha256: 278f60ce70c032c6dc8c53fd6d8e2839e60de31f08cf2efa3ecfb9c4dcf2568d
+skills/executing-plans/scripts/context-usage.py:
+  base_sha256: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+  host_fact: Grok's usage.json holds billed totals and its session.sqlite content-addressed blobs; the context a session occupies was read from a status-line command row's stdin (context_window.context_tokens of .context_window_size, grok-probe.sh, grok 2.0.15; updates.jsonl was not examined), and Grok documents no session id in a shell command's environment, so the fork reads what the status row records and takes the session whose context changed last.
+  depends_on:
+    skills/executing-plans/scripts/handoff-envelope.py: c4d4a64aa0478824eb49aa1f9ab422f699fc2bf966eed56467f4df35da2acc84
+    skills/executing-plans/scripts/handoff_destination.py: 5005cbb1d2efde52ef402cca1d8d523f1787caa6751d676c580f23736773ca82
+    skills/executing-plans/scripts/plan-progress.py: bbcb7db986e32d4497c8e66450c2bcac7eeabb6fd85b6146b365e372c58beddd
+skills/executing-plans/scripts/statusline-chain.sh:
+  base_sha256: 930df5bf1e77fdf09366ff3723369e7bfe6aad6980feff674cff2219ad4c1fd2
+  host_fact: On Grok the context a session occupies reaches a script through a status-line command row's stdin (grok-probe.sh, grok 2.0.15), and Grok kills a row's run at 10 seconds (25-status-line.md), so the row hands that stdin to context-usage.py --write-statusline first and, where timeout or gtimeout exists, bounds each step under that limit.
+  depends_on:
+    skills/executing-plans/scripts/context-usage.py: 54ec7151392624d7030671076a98b87b5bb537d6be6b46dbb8efa52bb747c7a4
+    skills/executing-plans/scripts/plan-progress.py: bbcb7db986e32d4497c8e66450c2bcac7eeabb6fd85b6146b365e372c58beddd

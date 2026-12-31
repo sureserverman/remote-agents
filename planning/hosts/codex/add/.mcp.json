@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "planning": {
+      "command": "python3",
+      "cwd": ".",
+      "args": ["-u", "./scripts/statusline-provider.py"]
+    }
+  }
+}

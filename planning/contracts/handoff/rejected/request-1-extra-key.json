@@ -1,0 +1,16 @@
+{
+  "rule": "extra-key",
+  "reason": "a key the version does not have",
+  "base": "requests/request-1.json",
+  "field": "note",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "managed_session_id": "session-one",
+    "requested_at": "2026-01-01T00:00:00Z",
+    "note": "hello"
+  }
+}

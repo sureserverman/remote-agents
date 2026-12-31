@@ -257,3 +257,21 @@ def test_ci_runs_the_node_set_and_proves_node_is_there() -> None:
     """CI runs the marked set rather than excluding it, and fails loudly if node is missing."""
     assert f"not {NODE_MARKER}" not in _pytest_step()
     assert "node --version" in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_ci_runs_the_planning_plugins_own_suites_as_one_linux_job() -> None:
+    """The plugin in `planning/` has its own runner, and this badge covers it by a named job.
+
+    One unconditional Linux job, so a skipped or widened one is a change to this test.
+    """
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["planning"]
+    commands = [step["run"] for step in job["steps"] if "run" in step]
+
+    assert "bash planning/scripts/run-tests.sh" in commands
+    assert "python3 planning/scripts/check-host-parity.py --committed" in commands
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "strategy" not in job and "if" not in job
+    assert 0 < job["timeout-minutes"] <= 35
+    checkout = next(step for step in job["steps"] if "checkout" in step.get("uses", ""))
+    assert checkout["with"]["fetch-depth"] == 0, "the plugin's checks read every release tag"
+    assert not Path("planning/.github").exists(), "GitHub never runs a workflow below the git root"

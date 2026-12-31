@@ -1,11 +1,9 @@
 """A real built writer's frozen destination reaches durable project routing."""
 
-import os
-from pathlib import Path
-
 import pytest
 from cross_project_writer import WriterJourney
 from fake_tmux import FakeTerminal
+from planning_checkout import PLANNING
 
 from remote_agents.adapters.agents.registry import adopt_templates
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
@@ -30,10 +28,7 @@ from remote_agents.domain.rollover import RolloverState
 
 @pytest.fixture(params=("claude", "codex"))
 def journey(tmp_path, request):
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    if not checkout:
-        pytest.skip("RA_STAGED_PLANNING unset: no built planning writer checkout")
-    return WriterJourney(tmp_path, Path(checkout), request.param)
+    return WriterJourney(tmp_path, PLANNING, request.param)
 
 
 def test_actual_writer_v2_destination_is_read_without_reinterpreting_plan_prose(journey):
@@ -809,9 +804,7 @@ async def test_the_source_root_argument_preserves_spaces_quotes_and_shell_charac
     # Build a new fixture at its final path, before creating owned state.
     special = journey.base / "source space ' $()"
     special.mkdir()
-    nested = WriterJourney(
-        special, Path(os.environ["RA_STAGED_PLANNING"]), journey.script.parents[4].name
-    )
+    nested = WriterJourney(special, PLANNING, journey.script.parents[4].name)
     rig = RoutedRig(nested)
     try:
         await rig.start()

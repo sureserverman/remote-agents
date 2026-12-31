@@ -284,8 +284,8 @@ checks that run's latest saved handoff receipt. Different repositories retain in
 owned runs and source-channel outcomes; copying a predecessor's state or reusing a terminal
 completed run is not destination acceptance.
 
-**Evidence scope.** The five-project source matrix runs the built Claude and Codex writers
-through A→B→B stage 2→C→D worktree→E with real application composition and SQLite, using a
+**Evidence scope.** The five-project source matrix runs the Claude and Codex writers built
+from `planning/` in this repo through A→B→B stage 2→C→D worktree→E with real application composition and SQLite, using a
 synthetic terminal. It covers frozen presets, owner/automatic requests, root refusals and
 restart/crash boundaries. Stage 2 separately observed a genuine completed Codex conversation
 resumed through the public terminal and a named hold after its owned pane became unavailable.

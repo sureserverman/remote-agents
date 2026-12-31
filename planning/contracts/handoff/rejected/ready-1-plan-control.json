@@ -1,0 +1,18 @@
+{
+  "rule": "plan-control",
+  "reason": "the plan path holds a control character",
+  "base": "valid/ready-1.json",
+  "field": "plan",
+  "refused_by": [
+    "reader"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "/plans/a\nb.md"
+  }
+}

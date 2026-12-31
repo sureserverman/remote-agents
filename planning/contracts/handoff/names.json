@@ -1,0 +1,23 @@
+{
+  "protocol": "planning-handoff",
+  "folder": ".claude/handoffs",
+  "max_bytes": 4096,
+  "events": {
+    "ready": "HANDOFF_READY",
+    "accepted": "HANDOFF_ACCEPTED",
+    "failed": "HANDOFF_FAILED",
+    "finished": "HANDOFF_FINISHED"
+  },
+  "files": {
+    "ready": "{ID}.ready.json",
+    "accepted": "{ID}.accepted.json",
+    "failed": "{ID}.failed.json",
+    "finished": "{ID}.finished.json",
+    "request": "request.json"
+  },
+  "claim": ".{ID}.claim",
+  "gitignore": {
+    "name": ".gitignore",
+    "body": "*\n"
+  }
+}

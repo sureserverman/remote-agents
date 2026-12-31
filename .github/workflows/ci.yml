@@ -61,6 +61,46 @@ jobs:
       - name: Formatting
         run: uv run --locked ruff format --check .
 
+  planning:
+    # The planning plugin's own suites, validators and committed builds, from `planning/`. One
+    # Linux job, no matrix: `planning/scripts/check-host-parity.py` holds it to this shape.
+    # It leaves out no suite. What needs a host this runner lacks (`agy`, `pi`) is printed as
+    # NOT CHECKED in the log. About 12 minutes a run.
+    name: planning
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      # Every tag: planning/scripts/codex-shipped-roles.py reads the role templates of each
+      # release.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # The OpenCode and Pi adapters are TypeScript run by Node's own type stripping, which
+      # needs 22.18 or later.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install test dependencies
+        run: python -m pip install pyyaml
+
+      # planning/hosts/claude/add/hooks/tests/test-mod.sh runs `claude plugin validate` and
+      # `claude plugin test` on the built plugin, and a missing CLI is a failure, never a skip.
+      # Neither command needs a login. Pinned to a version the tests pass on.
+      - name: Install the Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@2.1.303
+
+      - name: Every suite and validator of the plugin
+        run: bash planning/scripts/run-tests.sh
+
+      - name: The committed packages and release inventory match their sources
+        run: python3 planning/scripts/check-host-parity.py --committed
+
   suites:
     name: suites (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

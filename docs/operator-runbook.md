@@ -78,7 +78,7 @@ The same two steps without the fetched script:
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v0.112.1"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v7.0.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -199,7 +199,7 @@ the repository and the version before installing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sureserverman/remote-agents/main/scripts/install.sh \
-  | REMOTE_AGENTS_VERSION=v0.112.1 bash
+  | REMOTE_AGENTS_VERSION=v7.0.0 bash
 remote-agents onboard --install-daemon
 ```
 
@@ -277,6 +277,27 @@ what to run when you do not yet know what state a host is in, and it is what the
 contract's own check reads the definition back with. It names the *definition*: on macOS that is
 deliberately narrower than what removal sweeps, because the two log files exist on account of the
 plist rather than being part of it.
+
+### Cutting a release
+
+One tag, `vX.Y.Z`, releases the service and the planning plugin in `planning/` together. Both carry
+that number; `test_the_release_version_agrees_across_all_mirrors` fails when they differ.
+
+1. Set the number in every mirror that test and `planning/scripts/check-version-mirrors.py` read,
+   write its entry in `planning/CHANGELOG.md`, and rebuild the six host packages.
+2. On the commit to be tagged, run the linter (`uv run --locked ruff check .` and
+   `uv run --locked ruff format --check .`), both suites (`uv run --locked pytest -q -n 3
+   --timeout=300 tests` and `bash planning/scripts/run-tests.sh`) and the parity sweep
+   (`python3 planning/scripts/check-host-parity.py --committed`).
+3. Run `ci.yml` by hand on the branch. Its macOS leg otherwise runs only on tags.
+4. Merge into `main`, push `main`, and wait for its CI to pass. Do this before the tag: Claude Code,
+   Codex, Grok and the bootstrap one-liner read `main`, while `upgrade` offers a tag the moment it
+   is pushed.
+5. Tag that commit, then push the tag by name: `git push origin vX.Y.Z`, never `--tags`.
+
+The 42 `planning--v*` tags are the plugin's releases up to 6.2.0, from when it had a repo of its own.
+No new one is made. That repo's plain tags, `v1` to `v6`, are never fetched or pushed here:
+`remote-agents upgrade` would offer them as versions of the service.
 
 ## Health checks
 
@@ -1437,7 +1458,7 @@ it and ask for it but never act.
   context limit is unknown, is never marked. It is not a Settings row.
 - **What starts one.** Claude, Codex, OpenCode, Grok Build, Pi and Antigravity sessions take
   part: each runs a planning plugin that writes handoff envelopes. On all six that is
-  staged-planning's planning plugin, which stamps
+  the planning plugin built from `planning/` in this repo, which stamps
   `planning-handoff` and learns who it is by running `PLANNING_SUPERVISOR_ID_CMD`. Envelopes
   under the older `remote-agents-handoff` id, from the retired coder-plugins and
   engineering-skills copies, are not read since 0.67.1.
@@ -1453,7 +1474,7 @@ it and ask for it but never act.
   Grok Build; one that is unverified -- its program never read -- is never rolled over or typed
   into, and an owner's request on one fails `not-rollable`.
   A `ready` envelope from a running one, under `.claude/handoffs/` at the session's handoff
-  root (staged-planning's planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
+  root (the planning plugin, 1.0.0 or later), opens a rollover -- if it is seen
   within five minutes of being written. One written while the switch was off or `serve` was
   down is cleared, never acted on: the plugin has already told you to resume by hand. So does the
   owner's **Rollover now**: the button on the bot's session screen, or `l` on the terminal's

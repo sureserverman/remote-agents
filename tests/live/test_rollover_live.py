@@ -68,8 +68,8 @@ activity and planning records stay in owned fixture storage. Missing credentials
 provider support or explicit hook review remain BLOCKED. Fixture policy is
 independent of the normal profile, and no model/provider preference is selected.
 
-**The Codex case** runs the qualified local marketplace named by
-`RA_STAGED_PLANNING`, installed only in a short disposable CODEX_HOME. The
+**The Codex case** runs the local marketplace at this repo's
+root, installed only in a short disposable CODEX_HOME. The
 existing login is a read-only bwrap mount over an empty non-symlink placeholder.
 Only owned fixture roots are writable; HOME, transcripts, hooks, plugin cache and
 all generated configuration stay private. No normal model/provider preference or
@@ -79,8 +79,8 @@ uses the retained-directory and pidfd helper even if a pane or test fails.
 Its panes share one daemon, as the owner's do, and the drill asserts that only one ever ran. The
 binding pass runs on `serve`'s own loop, so a fresh session is bound by the service's real line.
 
-**The OpenCode case** (`-k opencode`) runs the built OpenCode package of the checkout
-`RA_STAGED_PLANNING` names, the only plugin of a throwaway home beside the activity hook. It runs
+**The OpenCode case** (`-k opencode`) runs the built OpenCode package of this repo's
+`planning/`, the only plugin of a throwaway home beside the activity hook. It runs
 outside bwrap: the supervisor starts its own `opencode serve` and checks the process it launched
 answers with its own pid, which a PID namespace hides. So the test runs itself again inside
 bwrap with the host read-only and no PID namespace, only its own scratch root writable: the
@@ -161,6 +161,7 @@ from native_isolation import (
     sharing_daemon,
 )
 from owner_channels import channels_over
+from planning_checkout import PLANNING
 
 from remote_agents.adapters.agents import codex as codex_provider
 from remote_agents.adapters.agents.codex import descriptor as codex_descriptor
@@ -312,19 +313,7 @@ def _blocked(reason: str) -> None:
 def _planning_checkout() -> Path:
     """The planning plugin to load, which must write handoff envelopes and adopt a handoff."""
     configured = os.environ.get("REMOTE_AGENTS_PLANNING_PLUGIN_DIR")
-    if not configured and os.environ.get("RA_STAGED_PLANNING"):
-        configured = str(Path(os.environ["RA_STAGED_PLANNING"]) / "plugins/claude/planning")
-    plugin = (
-        Path(configured)
-        if configured
-        else Path.home()
-        / "dev"
-        / "ai-tools"
-        / "staged-planning"
-        / "plugins"
-        / "claude"
-        / "planning"
-    )
+    plugin = Path(configured) if configured else PLANNING / "plugins/claude/planning"
     envelope = plugin / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
     skill = plugin / "skills" / "executing-plans" / "SKILL.md"
     manifest = plugin / ".claude-plugin" / "plugin.json"
@@ -460,17 +449,16 @@ def _codex_prerequisites(config: pytest.Config) -> Path:
     codex = _resolve_profile_executable("codex", Path.home())
     if codex is None:
         _blocked("executable_missing: codex")
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    if not checkout or not (Path(checkout) / ".agents/plugins/marketplace.json").is_file():
-        _blocked("RA_STAGED_PLANNING must name the qualified built local marketplace")
+    if not (PLANNING.parent / ".agents/plugins/marketplace.json").is_file():
+        _blocked(f"no local Codex marketplace at {PLANNING.parent}")
     return codex
 
 
 def _install_codex_plugin(command: tuple[str, ...], root: Path, codex_home: Path) -> None:
     """Install only in the fixture, without setting hook trust or model/provider preferences."""
-    checkout = Path(os.environ["RA_STAGED_PLANNING"]).resolve()
+    checkout = PLANNING
     for args in (
-        ("plugin", "marketplace", "add", str(checkout), "--json"),
+        ("plugin", "marketplace", "add", str(checkout.parent), "--json"),
         ("plugin", "add", "planning@staged-planning", "--json"),
     ):
         result = subprocess.run(
@@ -720,11 +708,10 @@ def _opencode_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
         _blocked(f"OpenCode 2.x is needed for a private server per session, not {version!r}")
     if not owner_opencode_login().is_file():
         _blocked("OpenCode is not logged in")
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    package = Path(checkout or "") / "packages" / "opencode"
+    package = PLANNING / "packages" / "opencode"
     writer = package / "skills" / "executing-plans" / "scripts" / "handoff_v2.py"
-    if not checkout or not writer.is_file():
-        _blocked("RA_STAGED_PLANNING must name a checkout with the built OpenCode package")
+    if not writer.is_file():
+        _blocked(f"no built OpenCode package at {package}")
     return opencode, package.resolve()
 
 
@@ -904,7 +891,7 @@ def _owner_grok_login() -> Path:
 
 
 def _grok_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
-    """The real `grok` 2.x and the Grok planning plugin of `RA_STAGED_PLANNING`, or a failure
+    """The real `grok` 2.x and the Grok planning plugin of `planning/`, or a failure
     naming the gap."""
     if not _opted_in(config):
         pytest.skip("BLOCKED: native acceptance was not requested")
@@ -929,12 +916,11 @@ def _grok_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
     login = _owner_grok_login()
     if not login.is_file() or login.stat().st_size == 0:
         _blocked("Grok is not logged in (no ~/.grok/auth.json)")
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    plugin = Path(checkout or "") / "plugins" / "grok" / "planning"
+    plugin = PLANNING / "plugins" / "grok" / "planning"
     manifest = plugin / ".grok-plugin" / "plugin.json"
     writer = plugin / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
-    if not checkout or not manifest.is_file() or not writer.is_file():
-        _blocked("RA_STAGED_PLANNING must name a checkout with the Grok planning plugin")
+    if not manifest.is_file() or not writer.is_file():
+        _blocked(f"no built Grok planning plugin at {plugin}")
     version = str(json.loads(manifest.read_text(encoding="utf-8")).get("version", "0"))
     parts = tuple(int(piece) for piece in version.split(".")[:3] if piece.isdigit())
     if parts < _GROK_PLANNING_AT_LEAST:
@@ -1091,7 +1077,7 @@ def _pi_login_snapshot() -> tuple[tuple[int, int, int], str]:
 
 
 def _pi_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
-    """The real `pi` and the Pi planning package of `RA_STAGED_PLANNING`, or a failure naming
+    """The real `pi` and the Pi planning package of `planning/`, or a failure naming
     the gap."""
     if not _opted_in(config):
         pytest.skip("BLOCKED: native acceptance was not requested")
@@ -1124,12 +1110,11 @@ def _pi_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
             f"Pi 1.11.0 or later is needed for the rollover, not "
             f"{printed or completed.stderr.strip()!r}"
         )
-    checkout = os.environ.get("RA_STAGED_PLANNING")
-    package = Path(checkout or "") / "packages" / "pi"
+    package = PLANNING / "packages" / "pi"
     manifest = package / "package.json"
     writer = package / "skills" / "executing-plans" / "scripts" / "handoff-envelope.py"
-    if not checkout or not manifest.is_file() or not writer.is_file():
-        _blocked("RA_STAGED_PLANNING must name a checkout with the built Pi package")
+    if not manifest.is_file() or not writer.is_file():
+        _blocked(f"no built Pi package at {package}")
     version = str(json.loads(manifest.read_text(encoding="utf-8")).get("version", "0"))
     parts = tuple(int(piece) for piece in version.split(".")[:3] if piece.isdigit())
     if parts < _PI_PLANNING_AT_LEAST:
@@ -2021,11 +2006,8 @@ async def test_native_destination_adoption_waits_for_trust_and_preserves_saved_p
     predecessor. This measures destination trust/adoption and persisted routing,
     separately from the native tool-shell identity drill and five-project source matrix.
     """
-    checkout = os.environ.get("RA_STAGED_PLANNING")
     if not _opted_in(request.config):
         pytest.skip("BLOCKED: native acceptance was not requested")
-    if not checkout:
-        _blocked("RA_STAGED_PLANNING must name the qualified built writer")
     if profile == "codex":
         executable = _codex_prerequisites(request.config)
         planning = None
@@ -2034,7 +2016,7 @@ async def test_native_destination_adoption_waits_for_trust_and_preserves_saved_p
     # BL-144 (Sub-plan 1 Task 3.2): withhold the source grant and run under Approve for me, the
     # preset the backlog entry is about; the drill may pass or fail, its record is the product.
     withhold = profile == "codex" and os.environ.get("RA_DRILL_WITHHOLD_SOURCE_GRANT") == "1"
-    journey = WriterJourney(tmp_path, Path(checkout), profile)
+    journey = WriterJourney(tmp_path, PLANNING, profile)
     # Give the native successor a complete, executable fixture plan, with external records.
     target_text = (_FIXTURES / "fixture-plan.md").read_text()
     target_text = target_text.replace(

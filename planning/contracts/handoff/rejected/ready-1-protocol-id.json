@@ -1,0 +1,19 @@
+{
+  "rule": "protocol-id",
+  "reason": "the protocol id is not planning-handoff",
+  "base": "valid/ready-1.json",
+  "field": "protocol",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "remote-agents-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

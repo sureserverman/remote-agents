@@ -1,0 +1,86 @@
+# Dispatch — running a plan's `Dispatch: YES` tasks
+
+For the tasks `../SKILL.md` § Step 3.2 chose to hand to an agent. `stack-routing.md` says which agent
+and stack skill each one gets.
+
+## Before dispatching
+
+- The task says `Dispatch: YES` (older plans: `Parallel:`), and everything in its `Depends on` is
+  green and committed.
+- No two tasks sent together change the same file, or the same shared thing: a schema migration, a CI
+  section, a feature flag. On overlap, send the one with more `Blocks` and run the other after it.
+- The stage gate has not run yet.
+
+Then dispatch without asking, every ready task together before waiting on any of them.
+
+## Brief each agent
+
+A sub-agent sees only its prompt. Build one per task from this template:
+
+```
+You are a sub-agent executing Task <N.M> from plan <plan-path>.
+
+## What this is for
+Stage goal: <the stage's **Goal:** line, verbatim>
+<The Research Summary lines that promise something this task delivers, verbatim.>
+Who uses this task's result: <the user, another app, a later task> — and what they see when it
+works and when it cannot.
+
+## Task
+<Task description from plan, verbatim>
+
+## Files
+<Files from plan, verbatim — Create / Modify / Test paths>
+
+## Context (only what this task needs)
+<The 2-4 Research Summary bullets that bear on this task.>
+
+## Decisions in force
+<Only the entries bearing on this task, each in its own words: "DEC-NNN (accepted) — <constraint>".
+Include any the task Honors or Supersedes. Omit the heading when none does.>
+
+## Stack skill — invoke first (omit if the routing table names none)
+<The installed stack skill, by name — load it before editing.>
+
+## How to work
+1. Write the test first. If the Test command names a `-k` expression or a test id, name your test
+   so it is collected.
+2. Run it and see it fail for the reason this task names. Any other failure means the test is wrong:
+   fix the test.
+3. Implement what "What this is for" describes: the success path and every way it can fail that a
+   user can meet. The Test is the minimum evidence, not the spec.
+4. Run the Test again: <Test command, verbatim>. Expected: <pass criterion>
+5. If it fails: find the cause, make ONE fix, retest. At most <Red-Green max cycles> times, then stop
+   and report.
+6. If a fix breaks something that worked, take the whole fix out before trying another.
+7. Run nothing wider than the Test. The main session does that at the gate.
+
+## Constraints
+- Do NOT modify files outside the Files list, refactor unrelated code, or add dependencies
+- A bug you find outside this task: report it, do not fix it
+- Dispatch no agents of your own
+- Wait on a background job you start by its own completion — its notification, `wait <pid>`, or a
+  file it writes last
+- Commit with message: "Stage <N> Task <N.M>: <description>"
+
+## Return
+- STATUS: GREEN | ESCALATE
+- If GREEN: commit SHA, how the test failed first, test output summary, bugs seen elsewhere
+- If ESCALATE: last error, diagnosis, what was tried, what you need
+- Return only after your own background work has finished or been stopped, and say which
+```
+
+A constraint that is not in the prompt is one the agent cannot honor. A security-sourced decision
+never brings its report body into a prompt.
+
+## Collect
+
+For each GREEN task: check the commit exists and read the diff, run the task's test in this session,
+flip its Status, and see what its `Blocks` list opens. An agent that did the work but could not
+commit it: this session runs the test and commits.
+
+For each ESCALATE task: hold its dependents, treat the diagnosis as evidence and not as a fix, and
+bring the user the last error, your reading of it and the option you recommend.
+
+After a round, run the round's own tests together in one invocation. Not the full suite: the stage
+gate runs the stage-scope command once. Then back to `../SKILL.md` § Step 3.4.

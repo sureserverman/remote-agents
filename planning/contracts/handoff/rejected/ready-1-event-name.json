@@ -1,0 +1,19 @@
+{
+  "rule": "event-name",
+  "reason": "the event is not the one the file name says",
+  "base": "valid/ready-1.json",
+  "field": "event",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_ACCEPTED",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

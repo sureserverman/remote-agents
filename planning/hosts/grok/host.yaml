@@ -1,0 +1,186 @@
+# Grok Build: facts measured by scripts/probes/grok-probe.sh (grok 2.0.15, model grok-4.7,
+# Grok's default for the owner's login; the model case pins its parent to grok-4.6) on 2026-12-16, on the Claude build, in throwaway
+# homes: HOME and GROK_HOME both, since Grok also reads other agents' folders under HOME and would
+# list the real setup. Verdicts and raw payloads: <records home>/evidence/2026-12-grok-probe/.
+#
+# load (no model): `grok plugin install <folder> --trust` then `grok inspect --json` listed
+# the build's 10 skills and its statusline command (both in the skills list, by bare
+# name, with source.plugin_name planning), its 4 agents as planning:<name> and its hooks
+# file, all from the install. A local install is named after
+# its folder, not its manifest: a copy in a folder called claude-minus installed as
+# claude-minus. Plugin hooks carry waitsForFolderTrust: true. With a Claude Code copy of
+# planning also under HOME's .claude/plugins, `grok inspect --json` listed only the
+# .grok/installed-plugins copy for plugins, skills, agents and hooks (the sub-plan's dry
+# run, 2026-12-15).
+#
+# agent tools (live, 2026-12-16, records home evidence/2026-12-grok-agent-tools/): an
+# agent file's `tools:` takes Claude Code's names. Plain `Bash` gave the agent Grok's
+# shell; `Shell` and `run_terminal_command` gave none, and so did the reviewer's scoped
+# `Bash(git diff:*)` entries ("Bash is not available as a tool"). A Grok agent that must
+# run commands lists plain `Bash` (hosts/grok/tests/test-grok-agent-tools.py). Only the
+# shell's name was probed; Read and Bash are shown working by the clean-machine run's
+# review, and the agents' other names (Grep, Glob, WebFetch, WebSearch, Write, Edit) are
+# Claude Code's, not measured one by one.
+#
+# hooks (one interactive tmux session and one `grok -p` run, a probe plugin logging every
+# payload): SessionStart, PreToolUse, PostToolUse, Stop, SubagentStart and SubagentStop
+# fired in both modes. The shell tool is run_terminal_command and the subagent tool
+# spawn_subagent (Grok's own GetDynamicTools also passes PreToolUse). A PreToolUse answer
+# {"decision":"deny"} kept the shell command from running. A Stop answer
+# {"decision":"block","reason":…} continued the turn, and the next Stop carried
+# stopHookActive: true. Not measured, from Grok's guide (user-guide/10-hooks.md): after 8
+# continuations in one turn the stop is forced. Ending a session sends one more Stop,
+# reason shutdown, where a
+# turn's end says end_turn. SubagentStop carries the child's own sessionId and
+# subagentType (planning:<name> form, probe:whoami here); SubagentStart carries the
+# parent's. Every hook's environment carries GROK_SESSION_ID and GROK_PLUGIN_ROOT.
+#
+# model: a headless parent pinned with -m grok-4.6 (Grok's default is grok-4.7) spawned an
+# agent file with no model. The parent's agent-host/sessions/<id>/grok-session-model said
+# grok-4.6, and the subagent's turn in the parent's usage.json (its turnId names the
+# child's session) has primaryModelId grok-4.6: the subagent inherits its parent's model,
+# not the default. A subagent's own session folder keeps only meta.json and session.sqlite.
+#
+# tokens: $GROK_HOME/agent-host/sessions/<id>/usage.json, and `grok usage <id>`, hold the
+# session's running totals (inputTokens summed over every call) while it runs: billed
+# tokens, not the window. The window a session occupies now reaches only a status-line
+# command row's stdin, as context_window.context_tokens of context_window_size (21122 of
+# 256000 in the run), measured in the interactive session only: a headless session has
+# no status-line row. The files that named a token field were usage.json and the daemon
+# log; the daemon log was not read for a window figure. The session store
+# (agent-host/sessions/<id>/session.sqlite) keeps content-addressed blobs.
+# `sessions/<cwd>/` held only prompt_history.jsonl.
+#
+# Rules fixed by these facts for the build (Sub-plan 2, Task 1.2):
+#   stop-continue ships: Stop blocks in an interactive session, and headless too.
+#   context-usage ships (Task 2.4): a running session's window is readable, through the
+#     status-line row the bar already installs; with no such row the reading is unknown.
+#   No hook event the build relies on failed to fire, so no feature is absent for that.
+host: grok
+out: plugins/grok/planning
+probe_script: scripts/probes/grok-probe.sh
+rewrites:
+  # Agents ship with no model or effort pin: an unpinned agent runs on its parent
+  # session's model (grok probe, model), so a review runs on the model the person picked.
+  - glob: agents/*.md
+    pattern: '^(model|effort): .*\n'
+    replace: ''
+  # A plugin installed by `grok plugin install` lives at $GROK_HOME/installed-plugins/
+  # <name>-<hash>, not in Claude Code's versioned cache (grok probe, load).
+  - glob: agents/*.md
+    pattern: 'the \*\*versioned plugin cache\*\* — `Glob` with `path` set to the plugin cache root\n   \(`~/\.claude/plugins/cache/`, or `\$CLAUDE_CONFIG_DIR/plugins/cache/` when that is set\)\n   and pattern `\*\*/planning/\*/'
+    replace: 'the **installed plugin** — `Glob` with `path` set to Grok''s plugin folder\n   (`~/.grok/installed-plugins/`, or `$GROK_HOME/installed-plugins/` when that is set)\n   and pattern `planning-*/'
+  # Grok fills ${CLAUDE_PLUGIN_ROOT} only for a skill run as a slash command; a skill the
+  # model loads with its skill tool is read with no placeholder filled (user-guide
+  # 08-skills.md), and no plugin-root variable is documented in its shell. So skills and
+  # their references name the root as core's <planning-plugin>; each skill says where it is.
+  # Agents keep the variable: their reference-resolution block falls back to a Glob.
+  - glob: 'skills/**/*.md'
+    pattern: '\$\{CLAUDE_PLUGIN_ROOT\}'
+    replace: '<planning-plugin>'
+  - glob: skills/*/SKILL.md
+    pattern: '\A(---\n(?:(?!---\n).*\n)*?---\n)'
+    replace: '\1\n> On Grok, `<planning-plugin>` is this plugin''s installed folder: the folder that holds `skills/` and `.grok-plugin/`, which is `../..` from this SKILL.md (by default under `~/.grok/installed-plugins/`). In a shell command use its absolute path, quoted.\n'
+  - glob: skills/executing-plans/SKILL.md
+    pattern: '\bTodoWrite\b'
+    replace: 'todo_write'
+  - glob: skills/planning-projects/SKILL.md
+    pattern: 'Use WebSearch / WebFetch'
+    replace: 'Use web_search / web_fetch'
+  - glob: agents/architecture-researcher.md
+    pattern: 'use WebSearch/WebFetch'
+    replace: 'use web_search/web_fetch'
+  - glob: agents/architecture-researcher.md
+    pattern: 'your default research tools are WebFetch and\n   WebSearch\)'
+    replace: 'your default research tools are web_fetch and\n   web_search)'
+  # Grok spells its built-in read-only agent type in lowercase: general-purpose, explore,
+  # plan (user-guide 16-subagents.md); a plugin agent is planning:<name> as on Claude Code.
+  - glob: skills/executing-plans/references/stack-routing.md
+    pattern: '`Explore`'
+    replace: '`explore`'
+  - glob: skills/executing-plans/references/stack-routing.md
+    pattern: 'as Claude Code dispatches them'
+    replace: 'as Grok dispatches them'
+  - glob: skills/executing-plans/scripts/validate-stack-routing.py
+    pattern: '\bExplore\b'
+    replace: 'explore'
+  - glob: skills/executing-plans/scripts/validate-stack-routing.py
+    pattern: 'the form Claude Code dispatches'
+    replace: 'the form Grok dispatches'
+  # Grok's status row lives in its own config.toml, written by statusline-install-grok.py
+  # through the Grok build's statusline command (Task 2.5), not in ~/.claude/settings.json.
+  - glob: skills/executing-plans/references/progress-state-file.md
+    pattern: '^\*\*One-time user setup\*\*[\s\S]*?rather than clearing the key\.$'
+    replace: |-
+      **One-time user setup** (only if asked to wire it): run `/planning:statusline install`.
+      That command is the invocation — do not hand a user a relative `../scripts/…` path, which
+      resolves only when the shell's cwd happens to be this file's own directory and fails
+      everywhere else. The command runs
+      `python3 "<planning-plugin>/skills/executing-plans/scripts/statusline-install-grok.py"`,
+      which writes the `[ui.status_line]` table in Grok's `config.toml` as a command row running
+      the shipped `statusline-chain.sh` of the newest installed copy of this plugin; that script
+      runs the user's existing row first and appends this renderer's output on the next line
+      when non-empty, both from the same stdin JSON. On Grok the same row also records the
+      session's context reading for `context-usage.py` (`session-handoff.md`). `--status`
+      reports what is wired; `--remove` puts back the row that was there before.
+
+      **What "existing row" covers.** Another command row is kept as the chain's base: its
+      command is saved to `planning-statusline-base.sh` beside the config and runs first. A row
+      already running `statusline-chain.sh`, from this copy or the Claude Code one, is repaired
+      in place, keeping its base. A `builtin` row is refused without `--force`, since a command
+      row replaces it; so is a row that itself runs `plan-progress.py`, because chaining it would
+      print the bar twice.
+  - glob: skills/executing-plans/references/progress-state-file.md
+    pattern: '^\*\*The written pointer resolves the newest installed version at render time\*\*[\s\S]*?since the chain script is what invokes the base\.$'
+    replace: |-
+      **The written row resolves the newest installed copy at render time**, rather than
+      freezing today's path. `grok plugin install` puts each install in its own
+      `installed-plugins/<name>-<hash>` folder, and a plugin cannot set the status row, so no
+      reload re-points it. The row picks, each time it is drawn, the copy whose plugin.json
+      carries the highest version. A frozen path would take the user's *base* row down with
+      it once that copy is gone, since the chain script is what invokes the base.
+  - glob: skills/executing-plans/references/progress-state-file.md
+    pattern: 'is the one piece that cannot ship with the plugin: `statusLine` is not a plugin\ncontribution point \(a plugin''s `settings.json` supports only `agent` and\n`subagentStatusLine`\), so exactly one entry must live in the user''s global settings\.'
+    replace: |-
+      is the one piece that cannot ship with the plugin: only the user's own `config.toml` can
+      set Grok's status row, so exactly one `[ui.status_line]` table must live there.
+probe_date: '2026-12-16'
+features:
+  - id: skills
+    status: native
+    note: 'grok inspect lists each plugin skill by its bare name with source.plugin_name planning (agents carry planning:<name>); the install is named after its folder, so the build folder is planning (grok probe, load)'
+  - id: agents
+    status: equivalent
+    note: 'the three ship with no model or effort pin and run on the parent session''s model, measured: under a parent pinned to grok-4.6, not the default grok-4.7, an unpinned plugin agent ran on grok-4.6. Lost: the per-agent model and effort pins core agents carry'
+  - id: review-dispatch
+    status: native
+    note: 'a review is a spawn_subagent call naming planning:code-reviewer; inferred from the probe''s own agent (probe:whoami), for which spawn_subagent ran and SubagentStart and SubagentStop fired'
+  - id: parallel-dispatch
+    status: native
+    note: 'several spawn_subagent calls before waiting on any; not measured: the probe made one call, so the concurrency is from Grok''s tool, not a run'
+  - id: stop-continue
+    status: native
+    note: 'measured in both modes: a Stop hook answer {"decision":"block"} continued the turn and the next Stop carried stopHookActive: true; Grok''s guide caps a turn at 8 continuations (not measured); a session end sends a Stop with reason shutdown, which must not be blocked'
+  - id: handoff-envelope
+    status: native
+    note: 'the writer learns its id from $PLANNING_SUPERVISOR_ID_CMD, as on every host; not exercised by the probe'
+  - id: plan-progress
+    status: native
+  - id: statusline
+    status: equivalent
+    note: 'a [ui.status_line] command row in ~/.grok/config.toml runs statusline-chain.sh, which draws the bar from core''s renderer, its filled cells Grok''s own grey, #767676; statusline-install-grok.py writes it, pointing at the Grok install'
+  - id: band-pane-mod
+    status: absent
+    note: 'no band or plan pane: they are a Claude Code mod, and Grok has no mod API'
+  - id: design-sync
+    status: equivalent
+    note: 'a local handoff pack only; DesignSync is a Claude Code connector that Grok does not have'
+  - id: context-usage
+    status: equivalent
+    note: 'of what the probe read, the window a session occupies reaches only a status-line command row (context_window.context_tokens of .context_window_size); the row the bar installs keeps it for context-usage.py (Task 2.4). A reading counts for 2 minutes and is checked against HEAD: on the shell route the row redraws on a HEAD move and during a turn, so a gate''s reading is recent; on the daemon route (the probe''s interactive session) it redraws only at turn start and end, so at a gate, where HEAD has moved, the verdict is unknown, as in every headless session. usage.json holds billed totals'
+  - id: run-card
+    status: absent
+    note: 'no hook is registered for it yet; the script skills/executing-plans/scripts/run-card.py prints the card on request'
+  - id: commands
+    status: native
+    note: 'a plugin command is listed among the skills (statusline); not invoked by the probe'

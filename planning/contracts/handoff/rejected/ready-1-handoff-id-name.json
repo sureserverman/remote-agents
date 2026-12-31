@@ -1,0 +1,19 @@
+{
+  "rule": "handoff-id-name",
+  "reason": "the id is not the one in the file name",
+  "base": "valid/ready-1.json",
+  "field": "handoff_id",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 1,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-fedcba9876543210fedc",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

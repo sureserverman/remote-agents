@@ -111,7 +111,8 @@ qualification remains an independent final gate.
   **Rollover now** request or a supported writer's ready envelope.
 - **Preconditions:** A running managed Claude, Codex, OpenCode, Pi or Antigravity predecessor,
   or a `cursor-agent` one whose pane was read to run Grok Build, an enabled rollover setting,
-  and a supported `planning-handoff` envelope. Which program rolls over is the program's own
+  and a supported `planning-handoff` envelope, whose writer is built from `planning/` in this
+  repo. Which program rolls over is the program's own
   declaration (its adopt command), keyed as the pane's controls are: the records
   `docs/acceptance-pi-plan-rollover.md` and `docs/acceptance-agy-plan-rollover.md` both say
   `Verdict: adopts`, and all six declare the command their successor is typed; a

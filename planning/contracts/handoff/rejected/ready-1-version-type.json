@@ -1,0 +1,19 @@
+{
+  "rule": "version-type",
+  "reason": "the version is not an integer, though Python reads true as 1",
+  "base": "valid/ready-1.json",
+  "field": "version",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": true,
+    "event": "HANDOFF_READY",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "plan": "{PLAN}"
+  }
+}

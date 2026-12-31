@@ -1,0 +1,23 @@
+{
+  "rule": "source-root",
+  "reason": "the source root is not the root the file is in",
+  "base": "valid/finished-2.json",
+  "field": "source_root",
+  "refused_by": [
+    "reader",
+    "writer"
+  ],
+  "body": {
+    "protocol": "planning-handoff",
+    "version": 2,
+    "event": "HANDOFF_FINISHED",
+    "handoff_id": "h-0123456789abcdef0123",
+    "managed_session_id": "session-one",
+    "timestamp": "2026-01-01T00:05:00Z",
+    "plan": "{PLAN}",
+    "source_root": "/somewhere/else",
+    "request_id": "h-0123456789abcdef0123",
+    "requested_at": "2026-01-01T00:00:00Z",
+    "outcome": "completed"
+  }
+}

@@ -663,9 +663,7 @@ def test_one_command_runner_collects_both_preflights_and_rejects_skipped_native(
     bins = tmp_path / "bin"
     bins.mkdir()
     calls = tmp_path / "calls"
-    source_head, writer_head = "a" * 40, "b" * 40
-    writer = tmp_path / "writer"
-    writer.mkdir()
+    source_head = "a" * 40
 
     def executable(name, body):
         path = bins / name
@@ -674,8 +672,7 @@ def test_one_command_runner_collects_both_preflights_and_rejects_skipped_native(
 
     executable(
         "git",
-        "import sys\nif 'rev-parse' in sys.argv: "
-        f"print({writer_head!r} if sys.argv[2]=={str(writer)!r} else {source_head!r})\n",
+        f"import sys\nif 'rev-parse' in sys.argv: print({source_head!r})\n",
     )
     executable(
         "bwrap",
@@ -733,8 +730,6 @@ def test_one_command_runner_collects_both_preflights_and_rejects_skipped_native(
             "bash",
             str(root / "tests/support/run_folder_native.sh"),
             source_head,
-            str(writer),
-            writer_head,
             "one-turn" if mode == "one_turn" else "model-free",
         ],
         env={
@@ -752,6 +747,7 @@ def test_one_command_runner_collects_both_preflights_and_rejects_skipped_native(
     report = json.loads(reports[0].read_text())
     assert (result.returncode == 0) is (mode in ("green", "one_turn"))
     assert (report["status"] == "passed") is (mode in ("green", "one_turn"))
+    assert report["writer_head"] == report["source_head"] == source_head
     assert calls.read_text().splitlines() == (
         ["unit", "namespace"]
         if mode in ("both_preflights_fail", "unit_log_fail")

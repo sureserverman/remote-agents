@@ -1,0 +1,10 @@
+{
+  "protocol": "planning-handoff",
+  "version": 1,
+  "event": "HANDOFF_FAILED",
+  "handoff_id": "h-0123456789abcdef0123",
+  "managed_session_id": "session-two",
+  "timestamp": "2026-01-01T00:05:00Z",
+  "plan": null,
+  "failure_code": "no-ready"
+}

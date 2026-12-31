@@ -1,0 +1,29 @@
+# planning's feature ids, in host-matrix order. Every hosts/<host>/host.yaml reports a
+# status for each (scripts/host-matrix.py --check).
+features:
+  - id: skills
+    what: the skills, invocable by name
+  - id: agents
+    what: the bundled agent roles (architecture researcher, design-handoff reproducer, code reviewer)
+  - id: review-dispatch
+    what: a review or evaluator runs as a fresh agent that sees only its brief
+  - id: parallel-dispatch
+    what: Dispatch YES tasks run as concurrent agents
+  - id: stop-continue
+    what: a Stop hook keeps a plan in flight running past an early end of turn
+  - id: handoff-envelope
+    what: a session handoff writes and verifies the handoff envelopes
+  - id: plan-progress
+    what: the execution state file the progress display and the tools read
+  - id: statusline
+    what: a status-line progress bar for the plan in flight
+  - id: band-pane-mod
+    what: the band and pane above the prompt that show the plan in flight
+  - id: design-sync
+    what: reading a design handoff from the host's design tool, not only a local pack
+  - id: context-usage
+    what: a measured context-usage reading decides when a run hands off
+  - id: run-card
+    what: after a compaction the run gets its place and its calls back
+  - id: commands
+    what: slash commands the plugin ships (statusline install)

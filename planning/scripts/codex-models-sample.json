@@ -1,0 +1,78 @@
+{
+ "about": "The models codex-cli 0.179.0 listed on 2026-12-22 (models_cache.json: slug, visibility, upgrade). check-agent-pins.py reads the tiers and the retiring models from it. Refresh it when a release changes a Codex role's model.",
+ "models": [
+  {
+   "slug": "gpt-6.3-astra",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6.2-astra",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6.2-sol",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-reserve",
+   "visibility": "hide",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6.1-terra",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6.1-sol",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6-astra",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6-sol",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-6-luna",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "gpt-5.6-sol",
+   "visibility": "hide",
+   "upgrade": {
+    "model": "gpt-6.2-sol",
+    "migration_markdown": "GPT-5.6 Sol retires on December 23, 2026.\n\nSwitch to GPT-6.2 Sol to continue working in Codex.",
+    "retirement_at": "2026-12-23T20:00:00Z"
+   }
+  },
+  {
+   "slug": "gpt-5.6-terra",
+   "visibility": "hide",
+   "upgrade": {
+    "model": "gpt-6.1-terra",
+    "migration_markdown": "GPT-5.6 Terra retires on December 23, 2026.\n\nSwitch to GPT-6.1 Terra to continue working in Codex.",
+    "retirement_at": "2026-12-23T20:00:00Z"
+   }
+  },
+  {
+   "slug": "gpt-5.6-luna",
+   "visibility": "list",
+   "upgrade": null
+  },
+  {
+   "slug": "codex-auto-review",
+   "visibility": "hide",
+   "upgrade": null
+  }
+ ]
+}

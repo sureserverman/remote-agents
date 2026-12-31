@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from handoff_fixtures import FIXTURES
 
 from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelopes
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
@@ -26,6 +27,7 @@ OTHER_ID = "h-fedcba9876543210fedc"
 SESSION = "ra-session_1"
 STAMP = "2026-10-05T12:34:56Z"
 SUFFIX = {"HANDOFF_READY": "ready", "HANDOFF_ACCEPTED": "accepted", "HANDOFF_FAILED": "failed"}
+PLAN = "/work/plans/the-plan.md"
 PROTOCOL = "planning-handoff"
 #: The id the planning writers stamped before staged-planning, refused since remote-agents
 #: 0.67.1 (DEC-132): no installed writer emitted it and no envelope held it.
@@ -46,19 +48,18 @@ def _body(
     protocol: object = PROTOCOL,
     **changes: object,
 ) -> dict:
-    body: dict[str, object] = {
-        "protocol": protocol,
-        "version": 1,
-        "event": event,
-        "handoff_id": handoff_id,
-        "managed_session_id": SESSION,
-        "timestamp": STAMP,
-        "plan": "/work/plans/the-plan.md",
-    }
-    if event == "HANDOFF_FAILED":
-        body["failure_code"] = "no-ready"
-    body.update(changes)
-    return body
+    """The shared version-1 body of `event`, for this file's session, time and plan."""
+    body: dict[str, object] = FIXTURES.load(f"valid/{SUFFIX[event]}-1.json")
+    body |= {"protocol": protocol, "handoff_id": handoff_id, "managed_session_id": SESSION}
+    body |= {"timestamp": STAMP, "plan": PLAN}
+    return body | changes
+
+
+def _rejected(name: str):
+    """The shared rejected body `name`: a dict, or the bytes of one JSON cannot say."""
+    fixture = FIXTURES.fill(FIXTURES.load(f"rejected/{name}.json"), "/work", PLAN)
+    bad = FIXTURES.content(fixture) if "raw" in fixture else fixture["body"]
+    return pytest.param(bad, id=name)
 
 
 def _handoffs(project: Path) -> Path:
@@ -171,52 +172,46 @@ def test_a_symlinked_directory_is_dropped_and_its_target_untouched(
     assert _snapshot(tmp_path) == before
 
 
+#: The shared bodies, then this reader's own cases, which no fixture holds.
 _BAD_ENVELOPES = [
-    pytest.param(_body(plan="/p/" + "x" * 5120), id="5-KiB"),
+    _rejected("ready-1-too-large"),
+    _rejected("ready-1-version-type"),
+    _rejected("ready-1-handoff-id-pattern"),
+    _rejected("ready-1-handoff-id-name"),
+    _rejected("ready-1-session-id"),
+    _rejected("ready-1-timestamp-format"),
+    _rejected("ready-1-timestamp-date"),
+    _rejected("ready-1-plan-null"),
+    _rejected("ready-1-extra-key"),
+    _rejected("ready-1-missing-key"),
+    _rejected("failed-1-failure-code"),
+    _rejected("failed-1-missing-key"),
+    _rejected("ready-1-not-json"),
+    _rejected("ready-1-duplicate-key"),
+    _rejected("ready-1-plan-control"),
+    _rejected("ready-1-plan-bidi"),
+    _rejected("ready-1-plan-relative"),
     pytest.param(_body(version=2), id="version-2"),
-    pytest.param(_body(version=True), id="version-true"),
     pytest.param(_body(version=1.0), id="version-float"),
     pytest.param(_body(version="1"), id="version-string"),
-    pytest.param(_body(handoff_id="h-../../x"), id="traversal-id-in-body"),
-    pytest.param(_body(handoff_id=OTHER_ID), id="body-id-not-the-name"),
     pytest.param(_body(protocol="something-else"), id="protocol"),
-    pytest.param(_body(managed_session_id="a/b"), id="session-id-slash"),
     pytest.param(_body(managed_session_id="x" * 129), id="session-id-long"),
     pytest.param(_body(managed_session_id=""), id="session-id-empty"),
     pytest.param(_body(timestamp="2026-10-05 12:34:56"), id="timestamp-not-iso"),
-    pytest.param(_body(timestamp="2026-10-05T12:34:56+00:00"), id="timestamp-offset"),
-    pytest.param(_body(timestamp="2026-13-05T12:34:56Z"), id="timestamp-month-13"),
     pytest.param(_body(timestamp=1759667696), id="timestamp-number"),
-    pytest.param(_body(plan=None), id="ready-without-plan"),
     pytest.param(_body(plan=["/a"]), id="plan-not-a-string"),
-    pytest.param(_body(extra="field"), id="extra-key"),
-    pytest.param({k: v for k, v in _body().items() if k != "timestamp"}, id="missing-key"),
     pytest.param(_body(failure_code="no-ready"), id="ready-with-failure-code"),
-    pytest.param(_body("HANDOFF_FAILED", failure_code="rm -rf"), id="unknown-failure-code"),
-    pytest.param(
-        {k: v for k, v in _body("HANDOFF_FAILED").items() if k != "failure_code"},
-        id="failed-without-failure-code",
-    ),
-    pytest.param(b"this is not json {", id="non-JSON"),
     pytest.param(b"\xff\xfe{}", id="not-utf8"),
     pytest.param(b"[1, 2, 3]", id="json-array"),
     pytest.param(b"[" * 2000 + b"]" * 2000, id="deeply-nested"),
-    pytest.param(
-        b'{"protocol": "planning-handoff", "protocol": "planning-handoff",'
-        + json.dumps(_body()).encode()[1:],
-        id="duplicate-key",
-    ),
     pytest.param(_body("HANDOFF_FAILED", failure_code=["no-ready"]), id="failure-code-list"),
     pytest.param(_body("HANDOFF_FAILED", failure_code={"a": 1}), id="failure-code-object"),
-    pytest.param(_body(plan="/p/a\nb"), id="plan-newline"),
     pytest.param(_body(plan="/p/\x1b[2Jx"), id="plan-escape"),
     pytest.param(_body(plan="/p/\x7f"), id="plan-delete"),
     pytest.param(_body(plan="/p/\x85x"), id="plan-c1-control"),
-    pytest.param(_body(plan="/p/\u202etxt.md"), id="plan-bidi-override"),
     pytest.param(_body(plan="/p/\u2028x"), id="plan-line-separator"),
     pytest.param(_body(plan="/p/\u2029x"), id="plan-paragraph-separator"),
     pytest.param(_body(plan="/p/\u200bx"), id="plan-zero-width"),
-    pytest.param(_body(plan="plans/relative.md"), id="plan-relative"),
     pytest.param(
         _body(timestamp="\u0662\u0660\u0662\u0666-10-05T12:34:56Z"), id="timestamp-unicode-digits"
     ),
@@ -310,12 +305,9 @@ def test_write_request_creates_the_request_and_an_ignore_everything_gitignore(
 
     directory = tmp_path / ".claude" / "handoffs"
     assert (directory / ".gitignore").read_bytes() == b"*\n"
-    assert json.loads((directory / "request.json").read_bytes()) == {
-        "protocol": "planning-handoff",
-        "version": 1,
-        "managed_session_id": SESSION,
-        "requested_at": "2026-10-05T09:08:07Z",
-    }
+    assert json.loads((directory / "request.json").read_bytes()) == FIXTURES.load(
+        "requests/request-1.json"
+    ) | {"managed_session_id": SESSION, "requested_at": "2026-10-05T09:08:07Z"}
     assert sorted(p.name for p in directory.iterdir()) == [
         ".gitignore",
         ".request.lock",
@@ -392,8 +384,7 @@ def test_clear_request_through_a_symlinked_directory_removes_nothing(
     tmp_path: Path, reader
 ) -> None:
     project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
-    request = {"protocol": PROTOCOL, "version": 1}
-    request |= {"managed_session_id": SESSION, "requested_at": STAMP}
+    request = FIXTURES.load("requests/request-1.json") | {"managed_session_id": SESSION}
     (_handoffs(elsewhere) / "request.json").write_text(json.dumps(request))
     (project / ".claude").mkdir(parents=True)
     (project / ".claude" / "handoffs").symlink_to(elsewhere / ".claude" / "handoffs")
@@ -405,10 +396,10 @@ def test_clear_request_through_a_symlinked_directory_removes_nothing(
 
 
 def _request(project: Path, protocol: object) -> Path:
-    """A request.json naming SESSION under `protocol`, written by hand as a writer would."""
+    """The shared request, naming SESSION under `protocol`."""
     path = _handoffs(project) / "request.json"
-    body = {"protocol": protocol, "version": 1, "managed_session_id": SESSION}
-    path.write_text(json.dumps(body | {"requested_at": STAMP}))
+    body = FIXTURES.load("requests/request-1.json")
+    path.write_text(json.dumps(body | {"protocol": protocol, "managed_session_id": SESSION}))
     return path
 
 

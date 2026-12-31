@@ -1,0 +1,5 @@
+{
+  "name": "home",
+  "description": "Home screen using the button component",
+  "components": ["button"]
+}

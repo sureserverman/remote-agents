@@ -1,0 +1,22 @@
+# Size ceiling per skill file — `<repo-relative SKILL.md> <max bytes>`.
+#
+# Every byte of a SKILL.md is paid each time the skill fires. A ceiling is the file's measured
+# size: it comes down when the file shrinks, and goes up only for a rule that has to sit there.
+# Every SKILL.md at or above 10000 B needs a line. check-trunk-budget.py checks both.
+
+core/skills/executing-plans/SKILL.md 33518
+core/skills/planning-projects/SKILL.md 38419
+core/skills/honest-gates/SKILL.md 12532
+core/skills/backlog/SKILL.md 14849
+core/skills/applying-design-handoff/SKILL.md 16070
+core/skills/project-maturity/SKILL.md 13958
+core/skills/brainstorming/SKILL.md 4989
+core/skills/decisions/SKILL.md 7411
+core/skills/architecting-projects/SKILL.md 11748
+core/skills/workflow-spec/SKILL.md 10066
+hosts/codex/overrides/skills/applying-design-handoff/SKILL.md 17534
+hosts/codex/overrides/skills/architecting-projects/SKILL.md 13536
+hosts/opencode/overrides/skills/applying-design-handoff/SKILL.md 17294
+hosts/opencode/overrides/skills/architecting-projects/SKILL.md 13500
+hosts/antigravity/overrides/skills/executing-plans/SKILL.md 19585
+hosts/antigravity/overrides/skills/planning-projects/SKILL.md 20066
