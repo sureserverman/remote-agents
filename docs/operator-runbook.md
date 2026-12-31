@@ -289,7 +289,9 @@ that number; `test_the_release_version_agrees_across_all_mirrors` fails when the
    `uv run --locked ruff format --check .`), both suites (`uv run --locked pytest -q -n 3
    --timeout=300 tests` and `bash planning/scripts/run-tests.sh`) and the parity sweep
    (`python3 planning/scripts/check-host-parity.py --committed`).
-3. Run `ci.yml` by hand on the branch. Its macOS leg otherwise runs only on tags.
+3. Run `ci.yml` by hand on the branch. Tick `macos` (`gh workflow run ci.yml --ref <branch> -f
+   macos=true`) for a release that changes macOS code: the macOS leg runs nowhere else, and not on
+   the tag.
 4. Merge into `main`, push `main`, and wait for its CI to pass. Do this before the tag: Claude Code,
    Codex, Grok and the bootstrap one-liner read `main`, while `upgrade` offers a tag the moment it
    is pushed.

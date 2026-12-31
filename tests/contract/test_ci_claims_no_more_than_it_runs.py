@@ -108,21 +108,30 @@ def test_the_matrix_runs_on_both_supported_operating_systems() -> None:
     assert job["strategy"]["fail-fast"] is False
 
 
-def test_macos_runs_only_on_release_tags_and_manual_runs() -> None:
+def test_macos_runs_only_on_a_manual_run_that_asks_for_it() -> None:
     """The macOS leg costs ten Linux minutes a minute; it runs where the two-OS claim is made.
 
-    November 2026: the macOS leg on every push was 96% of this repository's Actions usage.
+    November 2026: the macOS leg on every push was 96% of this repository's Actions usage. Since
+    2026-12-31 a tag does not run it either: a tag is never moved, so its failure came too late.
     """
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     triggers = workflow[True]  # PyYAML reads the bare key `on` as boolean True
     excluded = workflow["jobs"]["suites"]["strategy"]["matrix"]["exclude"]
 
     assert triggers["push"] == {"branches": ["main"], "tags": ["v*"]}
-    assert "workflow_dispatch" in triggers
+    assert triggers["workflow_dispatch"] == {
+        "inputs": {
+            "macos": {
+                "description": "Also run the suites on macOS",
+                "type": "boolean",
+                "default": False,
+            }
+        }
+    }
     assert excluded == [
         {
-            "os": "${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == "
-            "'workflow_dispatch') && 'none' || 'macos-latest' }}"
+            "os": "${{ (github.event_name == 'workflow_dispatch' && inputs.macos) && 'none' || "
+            "'macos-latest' }}"
         }
     ]
 

@@ -1,10 +1,12 @@
 # The two-OS matrix, and the first CI this repository has had.
 #
 # What it proves: the portable suites pass on both supported operating systems from one commit.
-# Both operating systems run on release tags (`v*`) and on manual runs; an ordinary push to `main`
-# or a pull request runs Linux only. A macOS minute costs ten Linux minutes, and in November 2026
-# the macOS leg was 96% of this repository's Actions usage -- so a commit that is not being
-# released is proven on Linux, and the release tag is where the two-OS claim is made.
+# Both operating systems run only on a manual run with `macos` ticked; a push to `main`, a pull
+# request, a release tag (`v*`) and a manual run without the tick run Linux only. A macOS minute
+# costs ten Linux minutes, and in November 2026 the macOS leg was 96% of this repository's
+# Actions usage -- so a commit is proven on Linux, and the two-OS claim is made by hand, on the
+# branch, before a release that needs it (docs/operator-runbook.md, "Cutting a release"). A tag
+# is never moved, so a macOS failure on a tag's own run came too late to act on.
 # That is the gap it exists to close -- until sub-plan 1 the codebase had four Linux-coupled
 # sites and no way to notice a fifth, because every test run happened on the same Ubuntu
 # workstation.
@@ -25,6 +27,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: 'Also run the suites on macOS'
+        type: boolean
+        default: false
 
 # A second push supersedes a first: the question this workflow answers is about the commit, and
 # an answer about a commit that has been replaced is not worth a runner.
@@ -114,10 +121,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        # macOS only on a release tag or a manual run (see the header). On any other event this
-        # excludes the macOS leg; on those two it names a value no leg has, so nothing is dropped.
+        # macOS only on a manual run with `macos` ticked (see the header). On any other run this
+        # excludes the macOS leg; on that one it names a value no leg has, so nothing is dropped.
+        # `inputs.macos` is a Boolean on a manual run and empty on every other event.
         exclude:
-          - os: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && 'none' || 'macos-latest' }}
+          - os: ${{ (github.event_name == 'workflow_dispatch' && inputs.macos) && 'none' || 'macos-latest' }}
 
     steps:
       - uses: actions/checkout@v7
