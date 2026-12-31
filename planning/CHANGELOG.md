@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.1.0 — 2026-12-31
+
+- **The Telegram bot has a new design.** Each screen, notice and result has one shape, every button
+  a mark, and the keyboard is two rows of two. Sessions lists what needs attention first, and
+  Settings says what each section holds.
+- **Notices carry the agent's own answers.** A question has a button for each option and one for an
+  answer of your own. A permission request has Always allow where the agent offers a lasting
+  grant. What cannot be shown whole is answered on the session's page.
+- **The session card keeps what is done often.** Rename, Permissions, Remote Control, Compact, the
+  rollovers, Fresh session, Interrupt all and Force stop are behind `⋯ More`.
+- **New session has one Permissions button** in place of a row for each agent.
+- A new optional setting, `[telegram.agent_icons]`, gives each agent a custom emoji.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.0.0 — 2026-12-30
 
 - **The plugin lives in `sureserverman/remote-agents` now**, in its `planning/` folder. The old

@@ -1,6 +1,6 @@
 # planning (Codex)
 
-An eleven-skill pipeline (v7.0.0) that turns a vague idea into executed work and keeps each
+An eleven-skill pipeline (v7.1.0) that turns a vague idea into executed work and keeps each
 project's contracts and records honest: brainstorm a design, write a plan whose stages end
 in runnable checks, execute it Red-Green with honest gates and code review, and keep a
 backlog and decisions. This is the Codex build of the plugin; the skills are invoked as
