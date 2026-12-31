@@ -80,7 +80,8 @@ still required before these become canonical.
 ## WF-CTRL-002 — Interrupt a running turn
 
 - **Entry:** The session's screen on the bot, or its detail on the terminal → `Interrupt` and, for a
-  control that declares `interrupts_subagents`, `Interrupt all` beside it, above the stops.
+  control that declares `interrupts_subagents`, `Interrupt all`: beside it on the terminal, behind
+  `⋯ More` on the bot (DEC-229).
 - **Preconditions:** The session is RUNNING, a turn is known to be running, and when it started is
   known. Otherwise the button is not drawn. For Codex both come from its daemon and the pane must
   read busy, not a dialog: the turn is looked up in the conversation the pane itself said it shows
@@ -281,7 +282,8 @@ still required before these become canonical.
 
 ## WF-CTRL-006 — Compact a session
 
-- **Entry:** The session's screen on the bot, or its detail on the console → `Compact`.
+- **Entry:** The session's screen on the bot → `⋯ More` → `Compact`, or its detail on the console →
+  `Compact`.
 - **Preconditions:** The session is RUNNING and its agent declares `compact` (OpenCode, Codex). The
   button is drawn while the agent works too; the press then says that it is busy.
 - **Steps:**

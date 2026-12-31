@@ -100,7 +100,9 @@ whichever agent spends it. Human review is still required before these become ca
      that has no column says each pace beside its own window (`▼9`, `▲10`), or where that does not fit the worse
      of them after its name (`mo ▲ 10 over`). A low one draws one line for each account.
   6. `/limits` has one section for each row and says what an opened row says, but for the month's day and daily
-     share. The Sessions block has one line for each row, with its fullest window and that window's own pace.
+     share. Its `Refresh` button reads again. The Sessions screen ends in one line: the account closest
+     to its limit, with its fullest window and that window's own pace, under a heading that says of how many
+     accounts it is the tightest. With no figure at all the line is left out.
 - **An account with no figures** keeps its place and says why in words: `no reading yet`, `unreadable`,
   `sign in to …`, `… limits: withheld, see Settings`, or what is wrong with its key (WF-LIM-001).
 - **Postconditions:** none.
@@ -110,8 +112,9 @@ whichever agent spends it. Human review is still required before these become ca
   - The order never follows what was read.
   - Both surfaces draw the same accounts in the same order, with the same figures.
   - One account that fails costs no other account its row.
-- **See also:** WF-LIM-001, DEC-043, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210, DEC-214.
-- **Last verified:** 2026-12-29 on branch `ra/876470c3`, by
+- **See also:** WF-LIM-001, DEC-043, DEC-229, DEC-100, DEC-106, DEC-117, DEC-153, DEC-200, DEC-210, DEC-214.
+- **Last verified:** the bot's two views, 2026-12-31 on branch `bot-redesign`, by
+  `tests/unit/adapters/telegram/test_bot_golden_sessions.py`. The console: 2026-12-29 on branch `ra/876470c3`, by
   `tests/unit/adapters/tui/test_limits_pane_grid.py`, `tests/unit/adapters/tui/test_limits_pane_narrow.py`,
   `tests/unit/adapters/telegram/test_limits_golden.py`, `tests/frontend_contract/test_limits_parity.py` and
   `tests/live/test_tui_parity.py`.

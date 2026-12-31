@@ -347,7 +347,7 @@ qualification remains an independent final gate.
 
 ## WF-CONT-006 — Change a running session's permissions
 
-- **Entry:** Telegram session screen → `🛡 Permissions` →
+- **Entry:** Telegram session screen → `⋯ More` → `🛡️ Permissions` →
   `SessionScreens._live_permissions_question` / `_live_permissions_reply`; terminal session
   detail → `Permissions` row → `SessionDetailScreen.show_permissions` → `PermissionsScreen`.
   Both call `Backend.change_session_permissions` → `SessionPermissions.change`.
@@ -449,8 +449,8 @@ qualification remains an independent final gate.
 
 ## WF-CONT-007 — Roll over a session that runs no plan
 
-- **Entry:** Telegram session screen → `🔁 Rollover with a note` (`session.rollover.note`, a
-  claimed mutation); terminal session detail → `Rollover with a note` row. Both call
+- **Entry:** Telegram session screen → `⋯ More` → `📝 Rollover with a note`
+  (`session.rollover.note`, a claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
   (Claude, Codex, Grok, OpenCode, Pi), with no rollover open. The auto-rollover switch is **not** read: the press
@@ -539,8 +539,8 @@ qualification remains an independent final gate.
 
 ## WF-CONT-008 — Fresh session in the same working folder
 
-F6 operates on the agent displayed in the console. Telegram’s **Fresh session** operates on the
-selected session card. Both act on one press, with no confirmation (DEC-169). The folder and the
+F6 operates on the agent displayed in the console. Telegram’s **Fresh session**, behind the card's
+**⋯ More**, operates on the selected session card. Both act on one press, with no confirmation (DEC-169). The folder and the
 permissions are read once, at the press. The result names the source, the profile, the working
 folder and the effective permissions, and says the original closes once both are ready. A fresh
 conversation inherits that folder and those permissions. The operator supplies the first

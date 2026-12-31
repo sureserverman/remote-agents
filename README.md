@@ -273,13 +273,13 @@ Settings groups machine-wide controls under **Remote Control**, **Launch permiss
 limits** and **Recovery**, on the bot and in the console, which adds **This terminal**.
 Each acts on one press and says first what the press does (DEC-169): a limits row says what a
 press sets, so turning one on names the login it reads and where it calls.
-**Launch permissions** lists the agents, and each opens its default picker. On the bot, the agents
-under New session also offer a one-session override. Where supported, `/remote` opens Codex host controls directly.
-`/help` describes the controls this deployment offers. Search, renaming, and
+**Launch permissions** lists the agents, and each opens its default picker. On the bot, **Permissions**
+under New session offers a one-session override for each agent. Where supported, `/remote` opens Codex host controls directly.
+`/help` lists the commands this deployment offers, and the two ways to stop. Search, renaming, and
 project creation ask their question on the screen, with a Cancel button: type the answer, or
 send `Skip`, `Cancel`, or `Back`. Choosing an agent launches the session immediately — there is no
 review step and no label to supply first — and a session is named afterwards, or never, with
-`Rename` on its own detail screen. Ended records remain in local SQLite history but do not clutter the Telegram list.
+`Rename`, behind `⋯ More` on its own detail screen. Ended records remain in local SQLite history but do not clutter the Telegram list.
 Ending a session returns to the session list with the outcome as its lead line, rather than to a
 screen of its own — so the next thing the owner wants is already on screen. The project list,
 and search results, put recently-used projects first, weighted so that recent launches outrank a
@@ -290,12 +290,12 @@ answered by redrawing it and deleting the command itself, and a step that waits 
 asked on that same screen, with a Cancel button. A button does not expire: its
 token is stored in SQLite and is valid for the message it was drawn on rather than for a clock,
 so one drawn before a service restart still works after it. Replacing a screen prunes the tokens
-it drew, so a press that lands after a redraw says the screen has moved on and shows the
-sessions list.
+it drew, so a press that lands after a redraw says that button was out of date and shows the
+screen as it is now.
 
-Every screen closes with the navigation it is entitled to: `Back` to the screen that owns it,
-on its own row. A screen reachable from
-everywhere has no parent, so the project list carries no `Back` at all. There is no
+Every screen closes with the navigation it is entitled to: a way back to the screen that owns it,
+named for where it goes (`‹ Sessions`), on its own row. A screen reachable from
+everywhere has no parent, so the project list has no way back at all. There is no
 `Refresh`: every screen re-derives what it shows on entry, so the view whose answer goes
 stale on its own — the sessions list, and the counts in its heading — is current whenever you
 arrive at it, and `Back` out of a session returns to the page of the list it was opened
@@ -369,11 +369,11 @@ old the reading is and where it came from (`read  4m ago · via status line`), a
 expiry. A closed row says nothing of them.
 A row that has only a phrase and none of these, such as *sign in to Ollama Cloud*, does not open.
 
-**The bot's Sessions block is one line per account** under `Limits`: `codex    wk ██████░░ 71% ↻
-3d  ▲14`, showing the account's fullest window. `/limits` carries the detail: the read time, each
+**The bot's Sessions screen ends in one line**, the account closest to its limit, under `Limits`:
+`codex    wk ██████░░ 71% ↻ 3d  ▲14`, showing that account's fullest window. `/limits` carries the detail: the read time, each
 window on its own line with `↻` and pace words, the source on the account's name line, and banked
 resets as plain text. The bot has no `┃` tick, no `expected` figure and no colour. A read that
-fails marks every account *unreadable* instead of removing the block.
+fails marks every account *unreadable* on `/limits`, and leaves the line on the Sessions screen out.
 
 An account that is on and has no figure keeps its row and says which silence it is rather than
 leaving a blank: *no reading yet* (it does publish limits and none was found — including a
@@ -395,8 +395,8 @@ Every keyboard is widened to one floor, so screens do not alternate between a na
 full-width one as you move between them. The padding sits on the navigation bar and is invisible;
 no button label changes.
 
-Inspect shows safely escaped terminal text inline when it fits, over a `Back` to the session it
-came from. Oversized output is sent as an unforwardable UTF-8 `session-output.txt` attachment; it
+Inspect shows safely escaped terminal text inline when it fits, over a `‹ #7 project` button
+back to the session it came from. Oversized output is sent as an unforwardable UTF-8 `session-output.txt` attachment; it
 is read-only captured output, never an input channel.
 
 For safe stop behavior, choose Stop and close: the agent exits on its own terms and its pane is
@@ -415,15 +415,18 @@ action you chose: an answer to a question you were shown, an interrupt, a stop, 
 rollover, or resuming after a usage limit.
 The bot runs no shell command.
 
-**Allow and Deny on a "needs your input" notice.** When an agent asks for permission, the notice
-shows the whole request and two buttons. Allow is for this one time. Claude is answered through its
+**Answers on a "needs your input" notice.** When an agent asks for permission, the notice
+shows the whole request with **Allow once** and **Deny**. OpenCode can also offer **Always allow**, and
+the notice says what that would permit. A question of Codex's or OpenCode's own shows a button for each
+option, and **Type your own answer** where the agent takes one. When the agent asks several things at
+once, the first press goes on to the rest on the chat's screen, and nothing is sent before you review it. Claude is answered through its
 own hook, Codex through its daemon, OpenCode through its server, and Grok and Antigravity by the
 number beside the answer on the card. An answer goes only to the request you were shown, only while it still waits,
 and only once; the notice then says what came of it, also when you answered in the pane. If the agent
 asks something else at that moment, the notice is about the new question instead. Grok has one
 exception, for the very same command asked twice. A request that cannot be shown whole has no buttons:
-open the session and answer it there. The same goes for a file edit in Codex, Grok or Antigravity, a
-question with choices, a plan, and what a helper agent of Claude's or Antigravity's asks. For a file edit in OpenCode the notice
+open the session and answer it there. The same goes for a file edit in Grok or Antigravity, a
+question with choices in Claude, Grok or Antigravity, a plan, and what a helper agent of Claude's or Antigravity's asks. For a file edit in OpenCode the notice
 names the file and not the change. The cases are in the
 [operator runbook](docs/operator-runbook.md#answering-a-permission-request-from-the-bot).
 
@@ -614,7 +617,7 @@ queued message and no Allow or Deny.
 Two things the service says unprompted are not about a live session. One is a scheduled run
 that did not start (see **Scheduled sessions**, DEC-114). The other: when a provider clears a
 plan's usage windows ahead of the instant it had itself recorded for them, the owner gets one
-Telegram message for that provider — `Claude limits were reset early — 5h 91% → 2%, week 64%
+Telegram message for that provider — `Limits reset early`, then `Claude · 5h 91% → 2%, wk 64%
 → 0%` — naming every window that moved and what it moved from. DEC-097 admits it as the
 account-level exception to the rule that a notification is about a live session, and admits it
 on that rule's own test: a wiped meter changes what the owner can do in the next hour. A
@@ -994,8 +997,8 @@ bot or **Schedule a session** on the local terminal, under the agents. Both ask 
 5. **A review** with the next start time, then save.
 
 When a schedule is due, the bot's service starts a new session (labelled `scheduled`), waits for
-its input box (up to 90 s), types the message once, and tells you: *Scheduled: claude in
-remote-agents started*. Every run that does not happen is reported too (the runbook's
+its input box (up to 90 s), types the message once, and tells you: *Scheduled run
+started*, with the session and a button that opens it. Every run that does not happen is reported too (the runbook's
 **Scheduled sessions** names the few ways a report can be lost):
 
 - **Missed** — the service was down at the time. On restart a run up to 15 minutes late still

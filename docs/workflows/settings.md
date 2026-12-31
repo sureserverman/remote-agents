@@ -13,6 +13,16 @@ does is in the contract that owns it. Human review is still required before this
      Usage limits, Recovery, This terminal. The bot draws a button for each of the first five, and a
      section opens on a page of its own. The console draws all six on one screen, each under a heading.
      This terminal holds the theme and the project order of one console, so the bot has none of it.
+     The bot's `Settings` shows each of the five under its mark and title (📡 🛡️ 🧠 📊 ♻️) with one
+     line of what it holds now, and the mark leads the section's button and each of its rows. The
+     lines: each switch of this computer (`on`, `off`, `unknown`) and then what each agent's new
+     sessions start with; how many agents take launch permissions and what all or most of them start
+     on; the first agent with a model set, with its effort, else `agents' own defaults`; how many
+     accounts are read, which leaves out one that is switched off, and the early reset notice; resume
+     after restart and roll over. A line reads only what the section's page reads. The readings run
+     together and each is waited on for two seconds: one that fails or takes longer says
+     `could not be read` in its own line, and the rest of the screen is drawn. A section this host
+     lacks says `unavailable on this machine` and has no button.
   2. On the console every setting is one line: a short title and a short value, the values in one column.
      The cursor steps over the headings, and a click on one does nothing.
   3. Under the console's list a strip speaks of the row the cursor is on: the setting's full title and the
@@ -39,7 +49,8 @@ does is in the contract that owns it. Human review is still required before this
   own file or daemon, or this terminal's own preferences.
 - **Refusals:**
   - The stored value is not the one shown, on a press that steps on from it: nothing is written, the row is
-    drawn again, and the owner presses again. The same holds for a switch of this computer whose state
+    drawn again, and the owner presses again. The bot says that the button was out of date and which
+    setting changed. The same holds for a switch of this computer whose state
     changed. A bot button that names the value it sets writes that value. One that a version before 0.96.1
     sent names none and still steps on.
   - After such a refusal the console takes no press on that row for two seconds, and says so. Quick presses
@@ -65,7 +76,8 @@ does is in the contract that owns it. Human review is still required before this
   [WF-OC-004 and WF-OC-005](opencode-control.md). Launch permissions,
   [WF-CTRL-001](agent-controls.md). Model and effort, [WF-CTRL-004](agent-controls.md).
 - **See also:** DEC-007, DEC-043, DEC-169, DEC-199, DEC-205.
-- **Last verified:** 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 5, Task 3.4):
+- **Last verified:** the root's summaries and marks, 2026-12-31 on branch `bot-redesign`, by
+  `tests/unit/adapters/telegram/test_bot_golden_settings.py`. Before that: 2026-12-28 on branch `backlog-sweep` (backlog-sweep Sub-plan 5, Task 3.4):
   six sections with Model and effort after Launch permissions, by
   `tests/frontend_contract/test_settings_sections.py`,
   `tests/frontend_contract/test_model_settings_surfaces.py` and

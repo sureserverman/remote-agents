@@ -7,10 +7,11 @@ required before these become canonical.
 
 ## WF-ASK-001 — Answer from the bot
 
-- **Entry:** The "needs your input" notice → `Allow` or `Deny`. The session's page on the bot has the
-  same answers (`Allow once`, `Deny`), and `Always allow` for OpenCode only. For Codex and OpenCode the
-  session's page on the console has them too (DEC-220). A question of Codex's or OpenCode's own is named on
-  the notice and answered on the session's page: `Answer question`. A wait of a Codex session on its
+- **Entry:** The "needs your input" notice → `Allow once`, `Deny`, or `Always allow` where the agent
+  offers a lasting grant (OpenCode only). The session's page on the bot has the same answers. For Codex
+  and OpenCode the session's page on the console has them too (DEC-220). A question of Codex's or
+  OpenCode's own is asked on the notice, with a button for each option and `Type your own answer` where
+  the agent takes one (DEC-229). The session's page answers it too: `Answer question`. A wait of a Codex session on its
   daemon may be told by the daemon, with its kind, though Codex has not yet been allowed to run this
   project's hooks (DEC-222).
 - **Preconditions:** The session is RUNNING, its agent waits on a request that can be read, and all of
@@ -24,7 +25,9 @@ required before these become canonical.
 - **Steps:**
   1. The agent asks. Its pane shows its own question meanwhile, except a Claude helper agent's,
      whose question Claude draws only after its hook has left.
-  2. The notice shows the action and the whole request, then the two buttons. For a Claude helper
+  2. The notice shows the action and the whole request, then the buttons. `Always allow` is there only
+     when what it would permit can be shown whole; the notice says what that is, unless it is the very
+     request above it. For a Claude helper
      agent it says a helper agent asks and that it waits 30 seconds. An OpenCode request for a
      file edit names the file and not the new text, so the notice does too. For Codex the action is one
      of three. A command is shown whole. A file edit is shown as every file it adds, changes, deletes
@@ -40,6 +43,10 @@ required before these become canonical.
      If another question is reported before the answer is through, its notice replaces this one and says
      nothing of this answer. When a Claude helper agent's 30-second wait ends unanswered, the notice
      loses its buttons and says the question is in the pane.
+  7. A question shows its first field, `question 1 of n` when there are several, every option and what
+     each means. Where one option is the whole answer, a press sends it and the notice says so. Where
+     there is more to ask, or the owner types the answer, the press opens the question on the chat's
+     screen with that answer filled in, and the notice goes; the answers are sent from the review there.
 - **Postconditions:** The agent did or did not run what was shown, or the notice says that nothing was
   sent or that the answer is not confirmed.
 - **Side effects:** One row that says this ask was answered, with no words of the request. While Claude
@@ -50,7 +57,10 @@ required before these become canonical.
   there until a turn ends with nothing left running, or the session ends. The report of the ask waits in another until the service reads it, about half a minute
   while it runs.
 - **Invariants:**
-  - Allow is for this one time. No notice grants anything lasting.
+  - `Allow once` is for this one time. Only `Always allow` grants anything lasting, and only what the
+    notice showed.
+  - A question has no answers on the notice when it takes several values, has more than eight options,
+    a label over 40 characters, or words that do not fit. The notice then says to open the session.
   - What cannot be shown whole, or not in its own order, is not answered here. Nor is a command with a
     space between a backslash and the end of a line: it is not seen, and it makes the next line a
     command of its own.
@@ -89,9 +99,12 @@ required before these become canonical.
     to the notice.
   - A question of Codex's own is answered as a whole: an option for each of its fields, or typed words
     where Codex takes them. `Dismiss question` closes it with no answer, and the turn goes on.
-- **See also:** DEC-192, DEC-207, DEC-220; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
+- **See also:** DEC-192, DEC-207, DEC-220, DEC-229; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
   "Answering a permission request from the bot".
-- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for Codex's file
+- **Last verified:** 2026-12-31 on branch `bot-redesign` for `Always allow` and a question's answers on
+  the notice, by `tests/unit/adapters/telegram/test_notice_answers.py` and
+  `tests/security/test_ask_answers.py`, with a stand-in for the agent.
+  Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for Codex's file
   edit, wider permissions and question, by `tests/live/test_codex_questions.py`,
   `docs/acceptance-codex-questions.md` and `tests/frontend_contract/test_ask_answer_surfaces.py`.
   Before that: 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 3, Tasks 1.4 and
@@ -144,7 +157,8 @@ required before these become canonical.
 - **Steps:**
   1. The press is matched with the ask that message was drawn for.
   2. The ask is over or another one took its place: nothing is sent to the agent.
-  3. The owner is told, or the notice already says it.
+  3. The owner is told, or the notice already says it. An old button of any other screen is told *That
+     button was out of date* over that screen as it is now.
 - **Postconditions:** The ask that waits now, if any, still waits.
 - **Side effects:** After a restart the notice gets new buttons if its ask still waits.
 - **Invariants:**
@@ -159,6 +173,7 @@ required before these become canonical.
     and says that the question stays in its pane; the buttons work again once the card fits.
   - A press from another person, another chat or another message reaches no agent.
   - A session that has closed is not started again by a press.
-- **See also:** DEC-011, DEC-122, DEC-192.
-- **Last verified:** 2026-12-23 on branch `bot-answers`, by `tests/security/test_ask_answers.py` and
+- **See also:** DEC-011, DEC-122, DEC-192, DEC-229.
+- **Last verified:** 2026-12-31 on branch `bot-redesign`, by the same tests and
+  `tests/contract/adapters/telegram/test_stored_actions_still_answer.py`. Before that: 2026-12-23 on branch `bot-answers`, by `tests/security/test_ask_answers.py` and
   `tests/frontend_contract/test_ask_answer_surfaces.py`.

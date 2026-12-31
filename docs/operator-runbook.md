@@ -563,7 +563,7 @@ composer is ready, choose **Finish replacement** on its card. After a delivery e
 or restart, reopen the replacement in Sessions. Its card identifies the original and
 tells you if it already closed. Retrying from an open original reuses the same live replacement.
 
-Each row's picker button reads `<state> <mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
+Each row's picker button reads `<mark> #<sequence> <project>`, the mark being the agent's own — ✳️ Claude
 (both spellings), 🔷 Codex, 🔺 OpenCode, 🔶 Grok (the `cursor-agent` profile; a row says `unverified` when its pane was not read to run Grok), 🥧 Pi, 🛸 Antigravity — so two sessions of different
 agents in one project are told apart on the keyboard and not only in the row text above it.
 A profile that declares no mark renders the label without one, unchanged. There is no Home screen and
@@ -576,10 +576,10 @@ lands where `/sessions` lands.
 1. Open Projects and use Search to find a project by name. The screen names the expected
    input; use Cancel or Back to leave it, and retry an empty or unmatched search.
 2. Choose the project, then **New session**, then an agent. The session starts on that press — there is no review screen and no label
-   step in front of it — and the screen shows "Launching…" until the agent reports ready.
+   step in front of it — and the screen shows what it waits for until the agent reports ready.
    Press the same agent a second time while it starts: the repeat is dropped, not serviced,
    and no second session appears.
-3. Launch two sessions for the same project/profile, then open one and use `Rename` to name it.
+3. Launch two sessions for the same project/profile, then open one and use `⋯ More` → `Rename` to name it.
    Send `Skip` to leave a session unnamed and `Cancel` to leave the step. Their project, agent,
    mode, and sequence remain distinguishable whether or not either carries a name, and a name
    set here also shows on the local surface, which reads the same store.
@@ -588,17 +588,17 @@ lands where `/sessions` lands.
    output, verify the separate UTF-8 `session-output.txt` attachment and that Telegram refuses
    to forward it.
 5. Stop and close one session. Verify the screen shows what it is waiting for while the agent
-   exits, then **lands on the session list** with "Stopped <session>" as its lead line above the
-   remaining rows — not on a screen of its own, and with no Back button — and that the session
+   exits, then **lands on the session list** with "✅ Stopped · <session>" as its lead line above the
+   remaining rows — not on a screen of its own, and with no way back — and that the session
    reaches ENDED in that single action with its pane gone from
    `tmux -L remote-agents list-panes -a`. Stopping the *last* running session should still show
    the outcome, above an empty list.
-6. For a separate active session, use Force stop and verify the confirmation names the session,
+6. For a separate active session, use `⋯ More` → Force stop and verify the confirmation names the session,
    says what is lost, and explains the state it is in. The kill is the first row and Cancel follows it.
    Cancel it once, then confirm it.
 7. With more sessions than one page holds, page through Sessions with Previous and Next, open a
    row from a page other than the first, and verify Back returns to that page rather than to
-   the top of the list. The navigation bar's Sessions button and `/sessions` still open the
+   the top of the list. The keyboard's Sessions button and `/sessions` still open the
    first page.
 8. Open Projects. The project you have launched from most recently is first, ahead of registry
    order — including the first time after a service restart, with nothing pressed
@@ -608,8 +608,8 @@ lands where `/sessions` lands.
    remaining managed session has the same identity.
 10. Use `tmux -L remote-agents list-panes -a` only for local read-only confirmation. Never use
    the default tmux server for this service.
-11. For a live managed Claude session only, open Details. It offers one `📡 Remote Control`
-    button, which acts on one press: it reads the pane first and turns it the direction that reading
+11. For a live managed Claude session only, open its card, then `⋯ More`. It offers one
+    `📡 Remote Control` button, which acts on one press: it reads the pane first and turns it the direction that reading
     implies, and an unreadable pane is only ever turned on (DEC-084, DEC-169). The result names the
     direction. The observed result is stored with the session,
     on this surface and in the terminal, and still is after a service restart. A press the pane
@@ -621,7 +621,8 @@ lands where `/sessions` lands.
     a pane capture outside the owner workflow.
 
 11a. **Codex Remote Control is a different thing with the same name, and it is host-level.**
-    It appears beside `Limits` on both surfaces rather than on a session, because it is a
+    It appears beside `Limits` on the console and under `/remote` and Settings on the bot, rather
+    than on a session, because it is a
     setting on the shared `codex app-server` daemon this machine runs: on means this host is
     enrolled with OpenAI's relay and a paired phone can drive the Codex sessions running here.
     Toggle it from its row in Settings in the terminal (`h` opens it) or `/remote` in Telegram;
@@ -1334,9 +1335,9 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
   ask is read and answered in the conversation the pane itself said it shows. After `/new` or
   `/resume` there are no buttons until the pane, empty and idle, has been asked again (DEC-207).
   A file edit shows its files and line counts, not the new text: open the session to read it. Wider
-  permissions last until the turn ends. A question of Codex's own is named on the notice; open the
-  session and press **Answer question**. The session's page on the console has the same answers
-  (DEC-220).
+  permissions last until the turn ends. A question of Codex's own has its options on the notice, and
+  **Type your own answer** where Codex takes one. The session's page has **Answer question** too.
+  The session's page on the console has the same answers (DEC-220).
 - **Grok:** its hooks, and a card that is whole on the screen.
 - **Antigravity:** its hooks, and a command card that is whole on the screen. The command you read
   is the one its hook noted, and the card must show that very command. Antigravity cuts a long
@@ -1365,7 +1366,7 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 What the notice can say after a press or a look, unless another question is reported at that moment
 and takes its place:
 
-- "Answered: Allow." or "Answered: Deny." The agent took it. If you answered in the pane at the same
+- "✅ Answered: Allow once", or the name of another answer. The agent took it. If you answered in the pane at the same
   moment, look there: the pane's answer may have been first.
 - "Answered in the pane, or no longer waiting here." There was no press from the bot.
 - "The wait is over. The question is in the pane." A Claude helper agent's 30-second wait ended
@@ -1424,7 +1425,7 @@ them, on its own 30-second pass; the console panes list and change them but neve
 To drill it: on the deployed service, schedule a one-shot for `claude` two minutes ahead with
 the message `reply with the word OK and nothing else`. Expect one session labelled `scheduled`,
 the message typed and answered in its pane (`tmux -L remote-agents capture-pane -p -t <pane>`),
-exactly one *Scheduled: claude in remote-agents started* message, and the schedule gone from
+exactly one *Scheduled run started* message with its Open button, and the schedule gone from
 the list afterwards. The automated drill is
 `uv run --locked pytest tests/e2e/test_terminal_scheduled_launch.py -q`, on a scratch tmux
 server, run alone.
@@ -1544,8 +1545,8 @@ it and ask for it but never act.
 The two failure notes show while the old session is still running. A completed rollover has no
 state note, only its lineage.
 
-**Only failures send a Telegram message**: *Rollover failed: claude in remote-agents #3 — …;
-predecessor preserved*, or *Rollover stop failed: …*. A completed rollover is silent; the row
+**Only failures send a Telegram message**: *Rollover failed*, the session, why, and *Predecessor
+preserved*, or *Rollover stop failed*. It has a button that opens the session. A completed rollover is silent; the row
 redraws. A message Telegram refuses is retried for ten minutes, and lost if the service stops
 first. The row note is the standing record.
 
@@ -1863,8 +1864,8 @@ this. The terminal never does.
 
   A resume refused before it started is not a skip. Examples are the Codex daemon guard and
   a folder that could not be read. The notice says *it will be tried again at the next start*.
-- **The notice.** One message per start: *Resumed N sessions after restart*, then the sessions
-  not resumed with their reasons, then the ones resumed but not nudged. It also says how many
+- **The notice.** One message per start: *Resumed N sessions after restart*, then each of them, with
+  why where it was not nudged, then the sessions not resumed with their reasons. It also says how many
   sessions could not be judged when tmux could not be read. A `failed` session is counted there
   only when its marks could be read. It waits until the bot is attached.
   If nothing was interrupted, nothing is sent.
@@ -2518,15 +2519,17 @@ the sessions afterwards rather than waiting on the notifications — they are no
 
 ### What each notification means
 
-A message about what an agent reported names the session by its display identity and carries a
-single `Open session` button that renders that session's detail into the live view. There is no
-other button: a notification is not a screen, so it may not carry navigation. It is sent apart
+A message about what an agent reported names the session by its agent's mark, number and project, and
+carries a `↗ Open #n` button that renders that session's detail into the live view. A message that
+asks something has the answers above it. There is no other button: a notification is not a screen, so
+it may not carry navigation. It is sent apart
 from the live view, so navigating the live view (Back, a bar destination, a session detail)
 leaves it alone — the anchor's pruning does not own it.
 
-The service's other messages are plain text and carry no button: a scheduled run starting or
-failing to start (**Scheduled sessions**), a rollover that failed (**Session rollover**), and a
-provider resetting its limits early (described at the end of this section, DEC-097).
+The service's other messages have the same shape, a bold line and what it is about: a scheduled run
+starting or failing to start (**Scheduled sessions**), a rollover that failed (**Session rollover**),
+and a provider resetting its limits early (described at the end of this section, DEC-097). One that is
+about a single session still there has its `↗ Open #n` button.
 
 A session gets one message per delivery pass rather than one message per observation, so several
 things it has to report in one pass ride together instead of arriving as separate messages that
@@ -2544,7 +2547,7 @@ second message for it to go out in.
 message; each later report sends a new one carrying the story so far and deletes the one it
 supersedes. Three turns half an hour apart used to leave three messages in the chat, each
 pushing the menu further up; they now leave one, and it is the newest thing in the chat rather
-than buried where the first report landed. The `Open session` button moves onto the
+than buried where the first report landed. The `↗ Open #n` button moves onto the
 replacement, so it keeps working across the swap.
 
 Sent-then-deleted rather than edited in place, deliberately: an edit is silent and stays where
@@ -2559,7 +2562,7 @@ arrives too: a 5-hour stop and then a weekly one are two different waits (DEC-03
 
 The message is replaced from scratch — starting over from the next report rather than
 continuing the story — only once the old one has left the chat, which is what pressing
-`Open session` does. You have read those lines and acted on them; the next message is about
+`↗ Open #n` does. You have read those lines and acted on them; the next message is about
 what has happened since.
 
 **Which message a session owns is durable, so a restart does not start a second one.** It is a
@@ -2587,7 +2590,7 @@ lookup for a bot. A message whose ID was lost before this upgrade, or in a crash
 Telegram accepting a send and the bot saving its ID, may need manual removal.
 
 Two things follow from Telegram ordering a chat purely by send time, and both were added after
-the first real run showed what their absence feels like. **Pressing `Open session` deletes that
+the first real run showed what their absence feels like. **Pressing `↗ Open #n` deletes that
 notification**: it has been acted on, and left in place it becomes one of a growing pile of
 alerts already dealt with, each still offering the button just pressed. And **every pass that
 sends a new notification moves the live view to the bottom of the chat**, re-sending it below
@@ -2606,7 +2609,7 @@ notifications are still delivered and the menu simply stays where it was.
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213) | reported |
 | `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
-| `interrupted` | ⏹ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
+| `interrupted` | ⏹️ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
 | `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
@@ -2777,10 +2780,10 @@ suppresses another — past Telegram's per-chat rate, at which point its refusal
 a growing backlog. Nothing is dropped: the remainder stays queued and the next poll takes it, so a
 burst arrives spread over a minute or two instead of being refused.
 
-**Two of those plain-text messages are not about a live session.** One is a scheduled
+**Two of those messages are not about a live session.** One is a scheduled
 run that did not start (**Scheduled sessions**, DEC-114). The other: when a provider clears a plan's
 usage windows ahead of the instant it had itself recorded for them, the owner gets one Telegram
-message for that provider — `Claude limits were reset early — 5h 91% → 2%, week 64% → 0%` —
+message for that provider — `Limits reset early`, then `Claude · 5h 91% → 2%, wk 64% → 0%` —
 naming every window that moved and what it moved from. DEC-097 admits it as the
 account-level exception to the rule that a notification is about a live session, and admits it on
 that rule's own test: a wiped meter changes what the owner can do in the next hour. A rollover
@@ -3444,8 +3447,9 @@ uv run --locked remote-agents tui
    they come in the measured shape, the row shows the most spent one, and the opened row names it.
    `remote-agents doctor` reports the switch in its `agy_limits_source` line. The reading starts and
    lifts no limit stop.
-   The bot's `Limits` block on `/sessions` carries the same rows and the same facts, one
-   window per line: bar, percent, `↻` countdown, pace words, and each agent's source and age.
+   The bot's `/limits` carries the same rows and the same facts, one window per line: bar, percent,
+   `↻` countdown, pace words, and each agent's source and age. `/sessions` ends in one line, the
+   account closest to its limit.
    The pane must never collapse to
    `No agent limits reported.` once a read has landed and any agent reported; that sentence
    belongs to the moment before the first read and to a host with no limits reader wired.

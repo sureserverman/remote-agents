@@ -22,12 +22,15 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
      project's sessions…" meanwhile. If the read fails it says so and offers Projects.
   5. Leave out the conversations of step 3 and those that cannot be resumed. Merge the rest,
      newest first.
-  6. Draw the listed sessions, then **New session**, then the history. A history row reads
-     `agent · age · description`.
-  7. Under the history, name on one line the agents that did not answer. With no rows and no
-     silent agent, say "No earlier sessions".
-  8. A long history: the bot shows ten rows with **Older** and **Newer**, which turn from a row
-     and not from a page number. The terminal draws ten more as the cursor nears the end.
+  6. Draw the listed sessions, then **New session**, then the history. On the bot each row is
+     one button led by its agent's icon: a session reads `#n · state · age`, with the owner's
+     name for it before the state, and a history row `age · description`. The terminal's history
+     row reads `agent · age · description`.
+  7. Name on one line the agents that did not answer. The bot's title says how many sessions are
+     open and how many earlier, and leaves a zero part out; with neither, and no silent agent, it
+     says "No earlier sessions".
+  8. A long history: the bot shows ten rows with **‹ Newer** and **Older ›**, which turn from a
+     row and not from a page number. The terminal draws ten more as the cursor nears the end.
 - **Postconditions:** Nothing was started, resumed or stopped. On the terminal the cursor rests
   on **New session**, or on the row it was on before a re-read.
 - **Side effects:** As opening the sessions list, the read can correct the state of a session
@@ -43,8 +46,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - No button or row shows a provider's own conversation id.
   - A bot button of the old Launch and Resume screens still answers. A list or a step opens the
     project it names, or Projects. An agent still launches. A conversation resumes if this
-    process has listed it since it started; else the bot says it is no longer available and
-    offers Projects, since that old button names no project to read again.
+    process has listed it since it started; else the bot says the button was out of date and
+    draws Projects, since that old button names no project to read again.
 - **Last verified:** 2026-12-22 against commit `6383b632`
 
 ## WF-PROJ-002 — A new session starts from its project
@@ -54,15 +57,17 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
 - **Preconditions:** The project is still in the catalogue. The agent is available on this host.
 - **Steps:**
   1. Draw the curated agents (Claude, Codex, OpenCode, Grok, Pi, Antigravity), with scheduling
-     where the host offers it. Permission rows are drawn on the bot only, and Pi has none (DEC-212,
-     DEC-193). The terminal starts each agent with its default from Settings. An agent that cannot
-     be launched says why on the terminal.
+     where the host offers it. The bot alone says what permissions each agent would start with,
+     and its **Permissions** button lists the agents to choose for one of them; Pi has no line and
+     no row (DEC-212, DEC-193). A choice reaches that launch and that agent only. The terminal
+     starts each agent with its default from Settings. An agent that cannot be launched says why
+     on the terminal.
   2. Choosing an agent launches it. No name is asked for.
   3. Where another session is working in the project, ask first: its folder, or a worktree of
      its own. The bot's agent press spends nothing in that case.
   4. The bot checks the project, the agent and the permission choice again, then claims the
      button, then launches.
-  5. The bot answers with the session and its state, a trust question, or the reason it did not
+  5. The bot answers that the session started, asks a trust question, or says why it did not
      start. The terminal is handed to the session's pane, or prints how to reach it.
 - **Postconditions:** At most one new session per press, recorded under the project.
 - **Side effects:** A session record, its launch permissions, a pane, and a worktree with its
@@ -85,7 +90,8 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   1. Resolve the row's opaque reference. After a restart the bot reads the project again and
      resolves once more, since an agent resolves only what this process listed. If that finds
      nothing and an agent did not answer, it names the agent and offers **Try again**.
-  2. Refuse in words a conversation that is gone or can no longer be resumed. The bot also
+  2. Refuse a conversation that is gone or can no longer be resumed. For one that is gone the bot
+     says the button was out of date and draws the project's screen, or Projects. The bot also
      checks the project and the agent.
   3. The bot claims the button. Both surfaces then send one `ResumeCommand`, with the row's own
      agent.
@@ -102,7 +108,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
   - One press resumes, with no agent to choose and no question. The terminal's status line and
     the bot's screen say so before the press.
   - A second press of the same bot button is dropped.
-  - The bot never says "Session resumed" about a session the press did not start.
+  - The bot never says "Resumed" about a session the press did not start.
   - A failed terminal resume is not repeated by a second enter.
 - **Last verified:** 2026-12-22 against commit `6383b632`. Pi: 2026-12-23 on branch `pi-agent`, on the
   real Pi 0.85.1: `pi --session` in the folder its session file records. Antigravity: 2026-12-23 on
@@ -111,7 +117,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
 
 ## WF-PROJ-004 — A typed step keeps the keyboard
 
-- **Entry:** Bot only. **Search** or **Add Project** on the projects list, and every other step
+- **Entry:** Bot only. **Search** or **Add project** on the projects list, and every other step
   that reads typed text (`_TEXT_ENTRY_ACTIONS`) →
   `PrivateBotBoundary._begin_guided_text_entry`, then `PrivateBotBoundary.text`.
 - **Preconditions:** The press or message is the owner's, in the owner's private chat. No other
