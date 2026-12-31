@@ -329,7 +329,8 @@ class LimitHit:
 class BackgroundWork:
     """How much of a session's own work still runs, by kind: three counts and nothing else.
 
-    What runs is the agent's own words (a command, a description), and none of it is kept."""
+    What runs is the agent's own words (a command, a description), and none of it is kept. Three
+    zeros on a pause are an agent that says that something runs, and not what (Antigravity)."""
 
     shells: int = 0
     helpers: int = 0

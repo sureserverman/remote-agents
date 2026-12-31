@@ -7,7 +7,8 @@
   sound. Claude, Codex, OpenCode, Grok and Antigravity have it; Antigravity gives no count.
 - **"Finished" comes once, when nothing runs any more.** Before, a paused Claude session said
   "finished" after two quiet minutes, whatever still ran. A session left on a dev server now stays
-  "paused" until its next turn ends with nothing running.
+  "paused" until its next turn ends with nothing running. Antigravity can still say it too early,
+  when a helper agent ends beside a command that runs on.
 - A message you left for a paused session is still typed after two quiet minutes.
 - **Grok:** while a helper agent's question waits, further reports no longer ring. A question that
   waited behind it rings when its turn comes. A plan that waits for approval on a pane narrower than

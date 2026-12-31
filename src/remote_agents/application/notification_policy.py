@@ -196,7 +196,7 @@ def _retires(later: AgentActivity, activity: AgentActivity) -> bool:
             return True
         if activity.kind is ActivityKind.NEEDS_ANSWER:
             runs = later.background
-            return runs is not None and not runs.helpers and not runs.other
+            return runs is not None and runs.shells > 0 and not runs.helpers and not runs.other
     return activity.kind in _OBSOLETED_BY_LATER_NEWS
 
 

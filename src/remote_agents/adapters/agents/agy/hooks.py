@@ -191,7 +191,7 @@ HOOK_LICENCE = HookLicence(
     prefix_fields=_BEFORE_THE_CUT,
     foreign=_of_a_subagent,
     # It says that something runs, and neither what nor how much.
-    paused=lambda fields: BackgroundWork(other=1) if fields.get("paused") is True else None,
+    paused=lambda fields: BackgroundWork() if fields.get("paused") is True else None,
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
     noted_aside=_by_another,

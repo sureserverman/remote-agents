@@ -143,7 +143,9 @@ async def test_a_paused_turn_is_a_paused_row_and_never_a_finish(
         assert delivered == [ActivityKind.PAUSED]
         (row,) = await SQLiteActivityStore(connection).recent(limit=5)
         assert row.kind is ActivityKind.PAUSED
-        assert row.background is not None and row.background.total > 0
+        # Antigravity says that something runs, and neither what nor how much.
+        assert row.background is not None
+        assert (row.background.total > 0) is (profile != "agy")
 
         end(_payload(profile, "stop_after_background.json"))
         await _watch_activity_once(composition)

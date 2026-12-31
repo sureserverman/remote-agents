@@ -600,6 +600,7 @@ def test_a_pause_and_the_finish_after_it_in_one_pass_leave_the_finish() -> None:
     [
         (BackgroundWork(shells=2), False),
         (BackgroundWork(helpers=1), True),
+        (BackgroundWork(), True),
         (BackgroundWork(shells=1, other=1), True),
         (None, True),
     ],

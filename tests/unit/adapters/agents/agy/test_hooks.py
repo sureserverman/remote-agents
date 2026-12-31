@@ -270,7 +270,7 @@ def test_a_finished_turn_is_paused_while_its_work_runs_on(
 
     kind = ActivityKind.PAUSED if paused else ActivityKind.COMPLETED
     assert _told(told) == (kind, None, ActivityConfidence.REPORTED)
-    assert told.background == (BackgroundWork(other=1) if paused else None)
+    assert told.background == (BackgroundWork() if paused else None), "it gives no count"
     assert host.turn_since is None
 
 
