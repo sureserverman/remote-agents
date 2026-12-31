@@ -24,8 +24,8 @@ failed), completions are dropped until the next `SessionStart`: a queued message
 Known limit: a `grok` the owner starts by hand in the pane while no turn is running would take
 the conversation over.
 
-The record keeps the event, the notification's type, the session and the time, and no other field
-of the payload: the prompt, answer, transcript path and tool input do not reach it (DEC-063).
+The record keeps the event, the notification's type, the session, the time and how many pieces of
+its own work still run, and no other field of the payload: the prompt, answer, transcript path and tool input do not reach it (DEC-063).
 Beside the records, a `StopFailure` that names a limit leaves the sentences of its error that speak
 of one, redacted, in a private folder no notice is read from (`limit_evidence`, DEC-187).
 """
@@ -35,8 +35,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from remote_agents.adapters.agents.background_tasks import counted_tasks
 from remote_agents.adapters.agents.cursor.limit_evidence import limit_payload, limit_screen
-from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
 from remote_agents.ports.provider_descriptor import (
     EventLicence,
     HookLicence,
@@ -51,6 +52,19 @@ def _finished_turn(document: Mapping[str, object]) -> bool:
         return True
     prompt = document.get("promptId")
     return document.get("reason") == "end_turn" and isinstance(prompt, str) and bool(prompt)
+
+
+def _paused_on_background_work(document: Mapping[str, object]) -> BackgroundWork | None:
+    """What a `Stop` says still runs: Grok wakes by itself when it ends (2.0.31, measured
+    2026-12-31, `docs/acceptance-paused-turns-others.md`).
+
+    The wake runs no `UserPromptSubmit`. Its own `Stop`, with another `promptId` and an empty list,
+    is the finish. Of an entry only its kind is read. `sessionCrons` is not: a session that waits
+    for a schedule has finished what it was doing.
+    """
+    if document.get("hook_event_name") != "Stop":
+        return None
+    return counted_tasks(document.get("backgroundTasks"))
 
 
 def _of_a_subagent(fields: Mapping[str, object]) -> bool:
@@ -123,8 +137,14 @@ HOOK_LICENCE = HookLicence(
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,
     reports=frozenset(
-        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+        {
+            ActivityKind.COMPLETED,
+            ActivityKind.PAUSED,
+            ActivityKind.INTERRUPTED,
+            ActivityKind.NEEDS_ANSWER,
+        }
     ),
+    paused=_paused_on_background_work,
     admits=_finished_turn,
     tells_answered_asks=True,
     limit_evidence=LimitEvidence(payload=limit_payload, screen=limit_screen),
@@ -135,6 +155,8 @@ HOOK_LICENCE = HookLicence(
     # subagent shares it too and is dropped by `_of_a_subagent` instead.
     keeps_its_terminal=True,
     foreign=_of_a_subagent,
+    # A `Stop` names what runs after the answer. One longer than this still reads as an end.
+    longest_payload=1024 * 1024,
     oversized=_from_prefix,
     prefix_fields=("sessionId", "promptId", "reason", "notificationType"),
 )

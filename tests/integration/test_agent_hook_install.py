@@ -2109,7 +2109,8 @@ def test_antigravity_gets_one_entry_in_a_private_file(tmp_path: Path) -> None:
 def test_antigravity_s_entry_has_a_handler_for_each_licensed_event_and_no_other() -> None:
     licence = hook_licence("agy")
     assert licence is not None
-    assert set(licence.events) == set(_agy_entry())
+    # And one of this project's own, for a subagent's `Stop` that ends a pause.
+    assert set(licence.events) == {*_agy_entry(), "SubagentIdle"}
 
 
 @pytest.mark.parametrize("indent", [2, 4, None, "\t"])
@@ -2415,7 +2416,9 @@ def test_an_antigravity_turn_is_recorded_under_its_own_conversation(tmp_path: Pa
 
     _agy_reports(spool, "stop_subagent")
     assert turns.started_at("s-42") is not None
-    assert not list(spool.glob("*.json")), "a subagent's end is not the turn's"
+    (record,) = spool.glob("*.json")
+    assert json.loads(record.read_bytes())["ends_pause"] is True, "it is not the turn's end"
+    record.unlink()
 
     _agy_reports(spool, "stop_finished")
     assert turns.started_at("s-42") is None

@@ -531,10 +531,13 @@ class HookLicence:
 
     paused: Callable[[Mapping[str, object]], BackgroundWork | None] | None = None
     """What of the agent's own work still runs at an admitted event that ends a turn, or None for
-    an event that is an end. None as the field: the agent does not say, and every end is one.
+    an event that is an end. None as the field: the hook does not say, and every end it reports is
+    one, unless the agent's server tells what runs (`ProviderDescriptor.thread_watch`).
 
-    Such a turn has paused: its record says `paused` with the three counts, and the owner is told
-    "finished" by a later end.
+    Declared by each agent that was measured to end a turn with its work running and to say so
+    (`docs/acceptance-paused-turns-*.md`), and by no other. Such a turn has paused: its record says
+    `paused` with the three counts, and the owner is told "finished" by a later end, or by the end
+    of the work (`EventLicence.ends_pause`).
     """
 
     admits: Callable[[Mapping[str, object]], bool] | None = None
@@ -592,7 +595,8 @@ class HookLicence:
 
     longest_payload: int = 0
     """How long a payload is still read whole, for a provider that puts the owner's message in every
-    event and names after it how a turn ended (Antigravity's). 0 for the bound all others share."""
+    event and names after it how a turn ended (Antigravity's), or that names what still runs after
+    the answer (Grok's). 0 for the bound all others share."""
 
     oversized: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None
     """How to read a payload past the bound from its prefix, or None to record nothing for one.

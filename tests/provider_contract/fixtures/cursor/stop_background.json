@@ -1,0 +1,29 @@
+{
+  "_provenance": "Keys, their order and the kinds of `backgroundTasks` as Grok Build 2.0.31 sent them on 2026-12-31 (docs/acceptance-paused-turns-others.md); every value is synthetic. A turn that ended while its shell ran.",
+  "hookEventName": "stop",
+  "sessionId": "0000000a-0000-4000-8000-00000000000a",
+  "cwd": "/home/owner/secret-project",
+  "workspaceRoot": "/home/owner/secret-project",
+  "timestamp": "2026-12-31T12:00:00Z",
+  "transcriptPath": "/home/owner/.grok/sessions/secret-project/transcript.jsonl",
+  "promptId": "0000000b-0000-4000-8000-00000000000b",
+  "permissionMode": "default",
+  "reason": "end_turn",
+  "stopHookActive": false,
+  "lastAssistantMessage": "The secret suite is running.",
+  "backgroundTasks": [
+    {
+      "id": "a-task-secret",
+      "type": "shell",
+      "status": "running",
+      "description": "a secret description"
+    }
+  ],
+  "sessionCrons": [],
+  "hook_event_name": "Stop",
+  "session_id": "0000000a-0000-4000-8000-00000000000a",
+  "transcript_path": "/home/owner/.grok/sessions/secret-project/transcript.jsonl",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "last_assistant_message": "The secret suite is running."
+}

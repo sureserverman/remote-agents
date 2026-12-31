@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import stat
@@ -7,8 +8,13 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents import registry
+from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
 from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
+from remote_agents.application.activity import drain_activity
 from remote_agents.bootstrap import main
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, BackgroundWork
+from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
 
 def test_grok_native_hook_round_trip(tmp_path):
@@ -239,3 +245,78 @@ def test_every_installed_event_is_licensed_and_remove_takes_all_of_them(tmp_path
     assert set(json.loads(path.read_text())["hooks"]) == _EVENTS == set(HOOK_LICENCE.events)
     registry.remove_agent_hooks(path, provider="grok")
     assert not path.exists() or not json.loads(path.read_text()).get("hooks")
+
+
+# --- a turn that ends while its own work runs ------------------------------------------------
+
+_PAYLOADS = Path(__file__).parents[4] / "provider_contract" / "fixtures" / "cursor"
+_PANE = "0b6f2c1e-5d7a-4c3b-9e8f-1a2b3c4d5e6f"
+_ENTRY = {"id": "secret-id", "type": "shell", "status": "running", "description": "secret words"}
+
+
+def _saved(name: str, **changes: object) -> dict[str, object]:
+    return {**json.loads((_PAYLOADS / f"{name}.json").read_text("utf-8")), **changes}
+
+
+def _told(spool: Path, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
+    spool.mkdir(mode=0o700, exist_ok=True)
+    for payload in payloads:
+        FileConversationMarks(spool).record(_PANE, str(payload["sessionId"]))
+        spool_agent_event(
+            io.BytesIO(json.dumps(payload).encode()),
+            activity_directory=spool,
+            licence=lambda: HOOK_LICENCE,
+            environment={SESSION_ID_VARIABLE: _PANE},
+        )
+    kept = b"".join(path.read_bytes() for path in spool.rglob("*") if path.is_file())
+    assert b"secret" not in kept
+    return drain_activity(spool)
+
+
+def test_a_turn_that_leaves_work_running_is_paused_and_its_wake_is_the_finish(tmp_path):
+    """The wake sends no `UserPromptSubmit`: its own `Stop`, with another `promptId`, is all."""
+    paused, finished = _told(
+        tmp_path / "activity", _saved("stop_background"), _saved("stop_after_background")
+    )
+    assert (paused.kind, paused.background) == (ActivityKind.PAUSED, BackgroundWork(shells=1))
+    assert (finished.kind, finished.background) == (ActivityKind.COMPLETED, None)
+    assert finished.ends_pause is False
+
+
+@pytest.mark.parametrize(
+    ("kinds", "work"),
+    [
+        (("subagent",), BackgroundWork(helpers=1)),
+        (("shell", "subagent", "monitor"), BackgroundWork(shells=1, helpers=1, other=1)),
+    ],
+)
+def test_a_pause_says_what_runs_by_kind(tmp_path, kinds, work):
+    tasks = [{**_ENTRY, "type": kind} for kind in kinds]
+    (told,) = _told(tmp_path / "activity", _saved("stop_background", backgroundTasks=tasks))
+    assert (told.kind, told.background) == (ActivityKind.PAUSED, work)
+
+
+@pytest.mark.parametrize("tasks", [[], None, "one", {"type": "shell"}])
+def test_a_stop_that_lists_no_work_is_a_finish(tmp_path, tasks):
+    (told,) = _told(tmp_path / "activity", _saved("stop_background", backgroundTasks=tasks))
+    assert (told.kind, told.background) == (ActivityKind.COMPLETED, None)
+
+
+def test_a_quit_beside_work_tells_nothing(tmp_path):
+    payload = _saved("stop_background", reason="shutdown")
+    del payload["promptId"], payload["backgroundTasks"]
+    assert _told(tmp_path / "activity", payload) == ()
+
+
+def test_a_long_answer_does_not_hide_the_work_that_runs(tmp_path):
+    """The answer comes before the list, and twice."""
+    answer = "x" * MAXIMUM_PAYLOAD_BYTES
+    long = {"lastAssistantMessage": answer, "last_assistant_message": answer}
+    (told,) = _told(tmp_path / "activity", _saved("stop_background", **long))
+    assert told.kind is ActivityKind.PAUSED
+
+
+def test_an_answer_past_every_bound_is_a_finish_as_before(tmp_path):
+    answer = "x" * HOOK_LICENCE.longest_payload
+    (told,) = _told(tmp_path / "activity", _saved("stop_background", lastAssistantMessage=answer))
+    assert told.kind is ActivityKind.COMPLETED

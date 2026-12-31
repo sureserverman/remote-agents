@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from owner_channels import channels_over
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES, spool_agent_event
 from remote_agents.adapters.agents.agy.ask_card import card_on
@@ -19,8 +20,11 @@ from remote_agents.adapters.agents.ask_notes import FileAskNotes
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import ask_cards, profiles_watched_by_title
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.application.activity import CodexApprovalWatcher, NotedAsks, drain_activity
 from remote_agents.application.notification_policy import merged, unheard
+from remote_agents.composition.service import ServiceComposition, _watch_activity_once
 from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
@@ -137,6 +141,10 @@ class Host:
         return self.clock
 
     def raw(self, *payloads: bytes) -> tuple[AgentActivity, ...]:
+        self._leave(*payloads)
+        return drain_activity(self.spool)
+
+    def _leave(self, *payloads: bytes) -> None:
         for payload in payloads:
             answer = spool_agent_event(
                 io.BytesIO(payload),
@@ -150,10 +158,13 @@ class Host:
             assert answer == 0
         # The records too, before the drain takes them away.
         self.spooled = b"".join(self.files().values())
-        return drain_activity(self.spool)
 
     def hook(self, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
         return self.raw(*(json.dumps(payload).encode() for payload in payloads))
+
+    def leave(self, *payloads: dict[str, object]) -> None:
+        """As `hook`, with the records left for the service."""
+        self._leave(*(json.dumps(payload).encode() for payload in payloads))
 
     def nested(self, *payloads: dict[str, object]) -> tuple[AgentActivity, ...]:
         """From an `agy` that a command of the session runs: in a terminal session of its own."""
@@ -293,10 +304,16 @@ def test_a_turn_that_ended_otherwise_says_why(
 
 
 @pytest.mark.parametrize(
-    "name", ["session_start_subagent", "pre_invocation_subagent", "stop_subagent"]
+    ("name", "changes"),
+    [
+        ("session_start_subagent", {}),
+        ("pre_invocation_subagent", {}),
+        ("stop_subagent", {"fullyIdle": False}),
+        ("stop_subagent", {"fullyIdle": None}),
+    ],
 )
-def test_a_subagent_starts_and_ends_nothing(host: Host, name: str) -> None:
-    child = saved(name)
+def test_a_subagent_starts_and_ends_nothing(host: Host, name: str, changes: dict) -> None:
+    child = saved(name, **changes)
     assert child["conversationId"] != child["rootConversationId"]
     assert host.hook(child) == ()
     assert host.files() == {}
@@ -305,6 +322,66 @@ def test_a_subagent_starts_and_ends_nothing(host: Host, name: str) -> None:
     before = host.files(), host.turn_since
     assert host.hook(child) == ()
     assert (host.files(), host.turn_since) == before
+
+
+@pytest.mark.parametrize("changes", [{}, {"terminationReason": "ERROR", "error": SECRET}])
+def test_a_subagent_that_is_idle_ends_a_pause_and_no_turn(host: Host, changes: dict) -> None:
+    """It is the last word there is: the main conversation's own `Stop`, 0.4 s before it, said that
+    something still ran, and no later one follows."""
+    child = saved("stop_subagent", **changes)
+    host.hook(saved("pre_invocation", **dict.fromkeys(_IDS, child["rootConversationId"])))
+    before = host.files(), host.turn_since
+
+    (told,) = host.hook(child)
+
+    assert (told.kind, told.ends_pause) == (ActivityKind.COMPLETED, True)
+    assert (told.detail, told.background) == (None, None)
+    assert (host.files(), host.turn_since) == before
+    assert SECRET.encode() not in host.spooled
+
+
+def _service(host: Host, connection) -> tuple[ServiceComposition, list[AgentActivity]]:
+    told: list[AgentActivity] = []
+
+    class Notifier:
+        async def deliver(self, activities) -> None:
+            told.extend(activities)
+
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=Notifier())),
+        None,
+        None,
+        activity_directory=host.spool,
+        activity_store=SQLiteActivityStore(connection),
+        turn_markers=FileTurnMarkers(host.spool),
+    )
+    return composition, told
+
+
+def test_a_session_with_a_subagent_is_told_finished_once_when_that_is_idle(
+    host: Host, tmp_path: Path
+) -> None:
+    connection = open_database(tmp_path / "state.sqlite3")
+    composition, told = _service(host, connection)
+    main, child = saved("stop_beside_a_subagent"), saved("stop_subagent")
+
+    def look(*payloads: dict[str, object]) -> list[ActivityKind]:
+        told.clear()
+        host.leave(*payloads)
+        asyncio.run(_watch_activity_once(composition))
+        return [each.kind for each in told]
+
+    try:
+        start = saved("pre_invocation", **dict.fromkeys(_IDS, main["rootConversationId"]))
+        assert look(start, child) == [], "nothing is paused, and the turn goes on"
+        assert look(main) == [ActivityKind.PAUSED]
+        for held in composition.paused_turns.values():
+            held.quiet_since -= 10_000
+        assert look() == [], "no time makes it a finish"
+        assert look(child) == [ActivityKind.COMPLETED]
+        assert look(child) == []
+    finally:
+        connection.close()
 
 
 _IDS = ("conversationId", "rootConversationId")

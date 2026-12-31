@@ -101,6 +101,9 @@ def test_activity_contract(descriptor) -> None:
     A licence listing an event
     nobody installs admits what never fires; one missing an installed event drops every record
     that event carries, silently, on both surfaces (BL-050).
+
+    `in_standard_names` may give an installed event a name of this project's own, for the end of
+    work that a paused turn left running (Antigravity's subagent).
     """
     licence = drive_or_skip(descriptor, "activity")
     from remote_agents.adapters.agents.registry import _provider
@@ -112,7 +115,10 @@ def test_activity_contract(descriptor) -> None:
     )
     installed = set(_provider(descriptor.hooks).installed_events)
     marker = set() if licence.started_event is None else {licence.started_event}
-    assert set(licence.events) == installed - marker, (
+    renamed = set(licence.events) - installed
+    assert not renamed or licence.in_standard_names is not None
+    assert all(licence.events[each].ends_pause for each in renamed), renamed
+    assert set(licence.events) - renamed == installed - marker, (
         f"{descriptor.profile_id}'s licence admits {sorted(licence.events)} but its hook is "
         f"installed for {sorted(installed)}"
     )

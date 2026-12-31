@@ -30,6 +30,9 @@ PROVIDER = _HookProvider(
 _ENDINGS = {"NO_TOOL_CALL": "finished", "USER_CANCELED": "cancelled"}
 _STOPPED = "stopped"
 
+#: This project's own name for the `Stop` of a subagent that runs nothing any more.
+_SUBAGENT_IDLE = "SubagentIdle"
+
 #: The tools whose card this project can read, as the tokens `ask_class` knows.
 _ASKS = {"run_command": "shell", "edit_file": "Edit", "write_file": "Edit", "ask_question": None}
 
@@ -93,6 +96,8 @@ def _in_standard_names(payload: Mapping[str, object]) -> dict[str, object]:
     if read is None:
         return {}
     ids = {"hook_event_name": event, "session_id": conversation, "root_session_id": root}
+    if event == "Stop" and conversation != root and payload["fullyIdle"]:
+        return ids | {"hook_event_name": _SUBAGENT_IDLE}
     return ids | read
 
 
@@ -135,8 +140,11 @@ def _by_another(fields: Mapping[str, object], owner: str | None) -> bool:
 
 def _of_a_subagent(fields: Mapping[str, object]) -> bool:
     """Its turns are not the session's. Its tool calls are read: their question stands on this
-    pane."""
-    return _by_a_subagent(fields) and fields.get("hook_event_name") != "PreToolUse"
+    pane. So is its last end, which may be all that ends the session's pause."""
+    return _by_a_subagent(fields) and fields.get("hook_event_name") not in (
+        "PreToolUse",
+        _SUBAGENT_IDLE,
+    )
 
 
 HOOK_LICENCE = HookLicence(
@@ -166,6 +174,12 @@ HOOK_LICENCE = HookLicence(
                 discriminating_fields=("reason",),
                 detail_fields=("why",),
             ),
+            # The main conversation's `Stop` came 0.4 s before this one, said that something still
+            # ran, and was its last (`docs/acceptance-agy-hooks.md`, "Background work"). An end
+            # that comes before it finds no pause and tells nothing: that `Stop` then has nothing
+            # of the subagent's left to wait for. Antigravity does not say what runs, so the first
+            # of two subagents to end finishes the pause for both.
+            _SUBAGENT_IDLE: EventLicence(kind=ActivityKind.COMPLETED, ends_pause=True),
         }
     ),
     source=ActivitySource.HYBRID,
