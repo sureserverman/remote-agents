@@ -83,7 +83,7 @@ from remote_agents.application.notification_policy import (
     refused as refused_too_often,
 )
 from remote_agents.application.relative_time import age_short
-from remote_agents.application.session_views import session_generation
+from remote_agents.application.session_views import paused_line, session_generation
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
@@ -91,6 +91,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
     AskClass,
+    BackgroundWork,
     LimitHit,
     ask_class,
 )
@@ -141,7 +142,7 @@ keeps `_HEDGE`: one hedge covers a group, and the weaker claim is the one it mus
 _HEADLINES: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "Waiting for an answer",
     ActivityKind.COMPLETED: "Finished its work",
-    ActivityKind.PAUSED: "Paused",
+    ActivityKind.PAUSED: paused_line(None),
     ActivityKind.INTERRUPTED: "Interrupted",
     ActivityKind.LIMIT_REACHED: "Hit a usage limit",
     ActivityKind.OUTPUT_LIMIT: "Hit its output ceiling",
@@ -267,8 +268,17 @@ def _reset_clause(limit: LimitHit | None, observed_at: datetime) -> str:
     return f" · resets {when}"
 
 
-def _headline_words(kind: ActivityKind, ask: str | None, limit: LimitHit | None) -> str:
-    """The headline without its mark: the kind's words, or the window's, then the ask clause."""
+def _headline_words(
+    kind: ActivityKind,
+    ask: str | None,
+    limit: LimitHit | None,
+    background: BackgroundWork | None = None,
+) -> str:
+    """The headline without its mark: the kind's words, or the window's, then the ask clause.
+
+    A pause says what still runs, in the line every surface says it with."""
+    if kind is ActivityKind.PAUSED:
+        return paused_line(background)
     words = _ASK_WORDS.get(ask_class(ask)) if ask else None
     clause = f" {words}" if words else ""
     named = _limit_headline(limit) if kind is ActivityKind.LIMIT_REACHED else None
@@ -281,6 +291,7 @@ def kind_headline(
     *,
     limit: LimitHit | None = None,
     observed_at: datetime | None = None,
+    background: BackgroundWork | None = None,
 ) -> str:
     """`❓ Waiting for an answer about a shell command` -- the mark, the headline, the ask.
 
@@ -295,7 +306,7 @@ def kind_headline(
     (`⛽ Hit the 5-hour limit · resets 10:50`).
     """
     reset = _reset_clause(limit, observed_at) if observed_at is not None else ""
-    return f"{_KIND_EMOJI[kind]} {_headline_words(kind, ask, limit)}{reset}"
+    return f"{_KIND_EMOJI[kind]} {_headline_words(kind, ask, limit, background)}{reset}"
 
 
 class Subject(Html):
@@ -532,7 +543,7 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
         suffix = f" · {ask.clause}" if ask.clause else ""
         asked = ask.body
     else:
-        words = _headline_words(newest.kind, _ask_of(newest), newest.limit)
+        words = _headline_words(newest.kind, _ask_of(newest), newest.limit, newest.background)
         headline = grammar_notice(
             _KIND_EMOJI[newest.kind], words, age=age_short(newest.observed_at)
         )
@@ -628,6 +639,7 @@ def _lines(
                 _ask_of(activity),
                 limit=activity.limit,
                 observed_at=activity.observed_at,
+                background=activity.background,
             )
         )
         if detail:
@@ -680,6 +692,14 @@ def _notification(
         _validate_callback(open_session)
         keyboard = (*keyboard, (open_button(number, open_session),))
     return render_message(text, keyboard)
+
+
+def _silence(heard: SessionGroup) -> dict[str, object]:
+    """What a new message is sent with so that it makes no sound: only when all it brings is a
+    pause. `heard` is what this pass heard, not the older lines a replacement carries."""
+    if all(activity.kind is ActivityKind.PAUSED for activity in heard.activities):
+        return {"disable_notification": True}
+    return {}
 
 
 def _asks(activities: Iterable[AgentActivity]) -> bool:
@@ -1511,7 +1531,7 @@ class ActivityNotifier:
                     )
                     self._remember(group.session_id, standing.message_id, shown, token or "")
                     return True, False, unsaid(group.activities, shown)
-            await self._replace(standing, updated, shown, display=display)
+            await self._replace(standing, updated, shown, heard=group, display=display)
             return True, True, unsaid(group.activities, shown)
 
         return await self._send_afresh(group, group, display=display)
@@ -1538,6 +1558,7 @@ class ActivityNotifier:
                     outgoing, display=display, ask=self._ask_view(outgoing, None)
                 ),
                 "parse_mode": ParseMode.HTML,
+                **_silence(group),
             },
         )
         if self._asks is not None:
@@ -1715,6 +1736,7 @@ class ActivityNotifier:
         group: SessionGroup,
         shown: tuple[AgentActivity, ...],
         *,
+        heard: SessionGroup,
         display: str,
     ) -> None:
         """Publish the new message before transferring ownership of the old one."""
@@ -1730,6 +1752,7 @@ class ActivityNotifier:
                 "text": rendered.text,
                 "parse_mode": ParseMode.HTML,
                 "reply_markup": _markup(rendered.keyboard),
+                **_silence(heard),
             },
         )
         if self._asks is not None:

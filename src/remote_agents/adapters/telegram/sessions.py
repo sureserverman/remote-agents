@@ -7,6 +7,7 @@ import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from html import escape
 from math import ceil
@@ -139,6 +140,7 @@ from remote_agents.application.session_views import (
     limit_rows,
     message_line,
     owner_dialog,
+    paused_lines,
     rollover_marks,
     server_line,
     session_generation,
@@ -360,13 +362,20 @@ def session_words(
     mark_at: int | None = None,
     waiting: bool = False,
     unreported: bool = False,
+    paused: str | None = None,
 ) -> str:
     """What a row of the list says after the name: only what its group's heading does not.
 
     `3h · context 62%` under Active, `untrusted · 3m` under Needs attention. A note that already
     states the context (`context_mark`) stands in for the figure."""
     parts = session_row_parts(
-        record, context, rollover, mark_at=mark_at, waiting=waiting, unreported=unreported
+        record,
+        context,
+        rollover,
+        mark_at=mark_at,
+        waiting=waiting,
+        unreported=unreported,
+        paused=paused,
     )
     said = [parts.age]
     if waiting or parts.group in {StateGroup.NEEDS_ATTENTION, StateGroup.IN_TRANSITION}:
@@ -430,6 +439,8 @@ class SessionListState:
     page: int = 1
     waiting: frozenset[str] | None = frozenset()
     """The sessions the page on screen says wait for input; None while that is not known."""
+    paused: dict[str, str] = dataclass_field(default_factory=dict)
+    """The `paused_line` of each session the page on screen says is paused."""
 
 
 @dataclass(kw_only=True)
@@ -460,6 +471,7 @@ class SessionScreens(ScreenActions):
         mark: bool = True,
         records: tuple[SessionRecord, ...] | None = None,
         waiting: Mapping[str, str] | None = None,
+        paused: dict[str, str] | None = None,
     ) -> RenderedMessage:
         """Render one page of managed sessions: grouped, one line a row, a picker per row.
 
@@ -508,6 +520,7 @@ class SessionScreens(ScreenActions):
         if not records:
             self.list_state.page = 1
             self.list_state.waiting = frozenset()
+            self.list_state.paused = {}
             # No way on in the body: the keyboard carries Projects.
             return self._message(f"{title}\n\nNothing is running.{spent}", self._schedules_entry())
         page_count = max(1, ceil(len(records) / self.session_page_size))
@@ -535,6 +548,9 @@ class SessionScreens(ScreenActions):
         if waiting is None:
             waiting = await waiting_sessions(self.backend.waiting_reason, shown)
         self.list_state.waiting = frozenset(waiting)
+        if paused is None:
+            paused = await self.paused_on(shown)
+        self.list_state.paused = paused
         unreported = self.backend.activity_unreported
         for group in _GROUP_ORDER:
             members = [record for record in shown if state_group(record.state) is group]
@@ -549,6 +565,7 @@ class SessionScreens(ScreenActions):
                     mark_at=self.backend.mark_at.get(str(record.profile_id)),
                     waiting=str(record.session_id) in waiting,
                     unreported=unreported is not None and unreported(record.profile_id),
+                    paused=paused.get(str(record.session_id)),
                 )
                 label = session_label(record)
                 name = " · ".join(filter(None, (label, record.display.custom_label)))
@@ -589,6 +606,13 @@ class SessionScreens(ScreenActions):
         last = max(1, ceil(len(records) / self.session_page_size))
         start = (min(max(page, 1), last) - 1) * self.session_page_size
         return records[start : start + self.session_page_size]
+
+    async def paused_on(self, records: Sequence[SessionRecord]) -> dict[str, str]:
+        """The `paused_line` of each running session of `records` that is paused."""
+        return await paused_lines(
+            self.backend.paused_turns,
+            [str(one.session_id) for one in records if one.state is SessionState.RUNNING],
+        )
 
     def _schedules_entry(self) -> tuple[tuple[Button, ...], ...]:
         """The sessions page's way to the schedules, where this host manages any."""
@@ -801,7 +825,8 @@ class SessionScreens(ScreenActions):
         # where the value is digits and fixed words — the escape is a property of this
         # boundary (DEC-014), not a judgement about each string's provenance.
         asks = bool(await waiting_sessions(self.backend.waiting_reason, (record,)))
-        parts = session_row_parts(record, waiting=asks)
+        paused = (await self.paused_on((record,))).get(str(record.session_id))
+        parts = session_row_parts(record, waiting=asks, paused=paused)
         finish = fresh = False
         facts: list[tuple[str, str]] = []
         if attachable:
@@ -910,6 +935,8 @@ class SessionScreens(ScreenActions):
         ]
         if record.state is not SessionState.RUNNING:
             head.append(escape(explain_state(record.state, record.orphan_provenance)))
+        elif paused is not None:
+            head.append(escape(paused))
         detail = (
             notice_line(notice)
             + "\n\n".join("\n".join(block) for block in (head, body) if block)

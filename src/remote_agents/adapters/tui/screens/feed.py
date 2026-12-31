@@ -37,7 +37,7 @@ from remote_agents.adapters.tui.screens.base import (
     status_classes,
 )
 from remote_agents.application.relative_time import age_short
-from remote_agents.application.session_views import session_identity
+from remote_agents.application.session_views import paused_line, session_identity
 from remote_agents.domain.models import SessionId, SessionRecord
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
@@ -251,6 +251,14 @@ def _elide(text: str, width: int | None = DETAIL_WIDTH) -> str:
     return f"{collapsed[: max(1, width - 1)]}…"
 
 
+def _feed_detail(activity: AgentActivity) -> str | None:
+    """What a row says after the session's name: the agent's words, behind a pause's own line."""
+    if activity.kind is not ActivityKind.PAUSED:
+        return activity.detail
+    line = paused_line(activity.background)
+    return f"{line} — {activity.detail}" if activity.detail else line
+
+
 def feed_rows(
     activities: tuple[AgentActivity, ...],
     names: dict[str, tuple[str, int]] | None = None,
@@ -317,13 +325,14 @@ def feed_rows(
         # `_ask_words` is keyed on `AskClass` and drops an `INFERRED` observation's ask
         # entirely, so neither a token nobody has measured nor a guess the watcher never read
         # can reach the owner's pane.
-        detail = _elide(activity.detail) if activity.detail else None
+        said = _feed_detail(activity)
+        detail = _elide(said) if said else None
         # The class only when the words are absent. This briefly read `_ask_words(activity)`
         # unconditionally (2026-09-19, with DEC-098), on the argument that the class and the
         # command say different things. They do -- but not differently enough to spend a line
         # on both: the owner read the result as redundant, and the row already carries `needs
         # answer` in its own column. `feed_row_content` states the rule.
-        ask_words = _ask_words(activity) if not activity.detail else None
+        ask_words = _ask_words(activity) if not said else None
         key = feed_key(activity)
         occurrence = seen.get(key, 0)
         seen[key] = occurrence + 1
@@ -351,8 +360,8 @@ def feed_rows(
                 )
             row = disclosure + row
         rows.append((key, row, False))
-        if opened == key and activity.detail:
-            rows.extend(_continuation_rows(key, activity.detail, width))
+        if opened == key and said and activity.detail:
+            rows.extend(_continuation_rows(key, said, width))
     return rows
 
 

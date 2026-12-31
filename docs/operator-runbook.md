@@ -2607,7 +2607,7 @@ notifications are still delivered and the menu simply stays where it was.
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
 | `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished`; Antigravity's `Stop`, without last words | reported |
-| `paused` | ⏸️ **Paused** (never rings) | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Antigravity's `Stop` with `fullyIdle: false` (since 7.2.0). Time never turns it into `completed` | reported |
+| `paused` | ⏸️ **Paused: background work still running**, with the counts where the agent gives them: "Paused: 2 shells and 1 helper agent still running". It never rings | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Antigravity's `Stop` with `fullyIdle: false` (since 7.2.0). Time never turns it into `completed` | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213) | reported |

@@ -57,6 +57,7 @@ from remote_agents.application.session_views import (
     long_windows,
     only_listed,
     pace_cell,
+    paused_line,
     percent_gauge,
     rollover_marks,
     row_cells,
@@ -81,6 +82,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverState
+from remote_agents.ports.agent_activity import BackgroundWork
 from remote_agents.ports.agent_usage import (
     AgentLimits,
     ContextWindow,
@@ -2294,3 +2296,21 @@ def test_a_row_names_the_key_that_gave_its_figures_and_no_other() -> None:
         absence=LimitsAbsence.UNREADABLE, note=LimitsNote.KEY_REFUSED, key_label="Pi's key"
     )
     assert refused.key is None and refused.absence == "Pi's key was refused" and refused.silent
+
+
+@pytest.mark.parametrize(
+    ("runs", "line"),
+    [
+        (BackgroundWork(1, 0, 0), "Paused: 1 shell still running"),
+        (BackgroundWork(2, 1, 0), "Paused: 2 shells and 1 helper agent still running"),
+        (
+            BackgroundWork(1, 2, 3),
+            "Paused: 1 shell, 2 helper agents and 3 other jobs still running",
+        ),
+        (BackgroundWork(0, 0, 1), "Paused: 1 background job still running"),
+        (BackgroundWork(0, 0, 0), "Paused: background work still running"),
+        (None, "Paused: background work still running"),
+    ],
+)
+def test_the_paused_line_counts_each_kind_that_runs(runs, line) -> None:
+    assert paused_line(runs) == line

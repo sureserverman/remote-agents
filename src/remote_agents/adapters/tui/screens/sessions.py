@@ -115,6 +115,7 @@ from remote_agents.application.session_views import (
     git_line,
     message_line,
     owner_dialog,
+    paused_lines,
     screen_reading_line,
     server_line,
     waiting_sessions,
@@ -2119,6 +2120,8 @@ class SessionDetailScreen(ChoiceScreen):
         screen_reading, marked = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
+        key = str(record.session_id)
+        paused = (await paused_lines(self.services.backend.paused_turns, (key,))).get(key)
         reading = await self._waiting_permission(record)
         permission = reading.pending
         # One ask at a time, as the bot reads them: a pending permission is the question. An agent
@@ -2163,9 +2166,15 @@ class SessionDetailScreen(ChoiceScreen):
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
                 permission_fact = " Launch permissions: snapshot unavailable."
+        if record.state is not SessionState.RUNNING:
+            paused = None
+        # A question is explained before the pause it may be asked in; the pause is said either way.
+        meaning = [] if paused is None else [f"{paused}."]
+        if asks or paused is None:
+            meaning.insert(0, explain_state(record.state, record.orphan_provenance, waiting=asks))
+        word = state_word(record.state, None, waiting=asks, paused=paused is not None)
         self.set_status(
-            f"State: {state_word(record.state, None, waiting=asks)}. "
-            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
+            f"State: {word}. {' '.join(meaning)}"
             + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
             + permission_fact
         )

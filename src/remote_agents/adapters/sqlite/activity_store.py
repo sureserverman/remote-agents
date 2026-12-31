@@ -215,6 +215,11 @@ class SQLiteActivityStore:
             background=_background(row[4]),
         )
 
+    async def standing_pauses(self, session_ids: Sequence[str]) -> dict[str, AgentActivity]:
+        """`standing_pause` of each session that has one."""
+        found = {session: await self.standing_pause(session) for session in session_ids}
+        return {session: pause for session, pause in found.items() if pause is not None}
+
     async def last_words(self, session_ids: Sequence[str]) -> dict[str, str]:
         """Each session's newest finished-turn words the agent itself reported, in one query.
 

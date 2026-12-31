@@ -121,6 +121,7 @@ from remote_agents.application.session_views import (
     agent_said,
     listed_sessions,
     only_listed,
+    paused_lines,
     project_name,
     rollover_marks,
     session_row_parts,
@@ -621,6 +622,8 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         #: Each listed session's `agent said:` line, re-read with the rollover marks -- one
         #: feed read per listing (BL-122) -- and drawn where a row has room for a second line.
         self._agent_said: dict[str, str] = {}
+        #: The `paused_line` of each listed session that is paused, re-read with every list read.
+        self._paused: dict[str, str] = {}
         self._catalogue = context.backend.catalogue
         #: Which of the two orders the projects list is in. Read once, from the file the
         #: composition root pointed at, and total in every failure -- an unreadable
@@ -2911,6 +2914,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             mark_at=self._services.backend.mark_at.get(str(record.profile_id)),
             waiting=str(record.session_id) in self._waiting,
             unreported=unreported is not None and unreported(record.profile_id),
+            paused=self._paused.get(str(record.session_id)),
         )
 
     def agent_said_for(self, session_id: object) -> str | None:
@@ -2931,11 +2935,14 @@ class RemoteAgentsTui(App[AttachRequest | None]):
 
         Total like the context read: a rollover read that fails costs the notes, never the
         list. Rebuilt rather than updated, so a rollover that ended stops being drawn. The
-        agents' last words are re-read here too, in one read for the same records, so every
-        list read refreshes both and nothing else has to remember to.
+        agents' last words and the paused sessions are re-read here too, in one read each for the
+        same records, so every list read refreshes them and nothing else has to remember to.
         """
         backend = self._services.backend
         records = tuple(records)
+        self._paused = await paused_lines(
+            backend.paused_turns, [str(record.session_id) for record in records]
+        )
         try:
             self._agent_said = await agent_said(
                 backend.last_words, [str(record.session_id) for record in records]

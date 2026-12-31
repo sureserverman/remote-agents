@@ -58,6 +58,7 @@ from remote_agents.application.session_folders import (
     WORKTREE_REMOVED_SENTENCE,
 )
 from remote_agents.application.session_views import (
+    paused_lines,
     selectable_area,
     session_generation,
     waiting_sessions,
@@ -727,6 +728,9 @@ class LaunchResumeScreens(ScreenActions):
         shown = history.rows[start : start + RESUME_PAGE_SIZE]
         rows: list[tuple[Button, ...]] = []
         waiting = await waiting_sessions(self.backend.waiting_reason, view.sessions)
+        paused = await paused_lines(
+            self.backend.paused_turns, [str(record.session_id) for record in view.sessions]
+        )
         for record in view.sessions:
             display = record.display
             generation = session_generation(record)
@@ -737,6 +741,7 @@ class LaunchResumeScreens(ScreenActions):
                     record.state,
                     record.orphan_provenance,
                     waiting=str(record.session_id) in waiting,
+                    paused=str(record.session_id) in paused,
                 ),
                 age_short(record.created_at),
             )

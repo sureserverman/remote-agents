@@ -41,6 +41,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.projects import ProjectIdentity
 from remote_agents.domain.rollover import TERMINAL, RolloverKind, RolloverState
+from remote_agents.ports.agent_activity import BackgroundWork
 from remote_agents.ports.agent_usage import (
     AgentUsage,
     ContextWindow,
@@ -626,6 +627,7 @@ def session_row_parts(
     mark_at: int | None = None,
     waiting: bool = False,
     unreported: bool = False,
+    paused: str | None = None,
 ) -> SessionRowParts:
     """Take one listed record apart for a two-line or columned row.
 
@@ -645,6 +647,9 @@ def session_row_parts(
     (`context_mark`, with `mark_at` the figure for this session's profile), then
     `activity not reported` where nothing would tell the owner a turn ended (`unreported`), both
     on a RUNNING row only -- the same rule the gauge keeps.
+
+    `paused` is the session's `paused_line`, also for a RUNNING row only. It leads the note, since
+    it says what the state word `paused` means.
     """
     group = state_group(record.state)
     if group is None:
@@ -666,11 +671,15 @@ def session_row_parts(
         note = marked if note is None else f"{note} · {marked}"
     if unreported and record.state is SessionState.RUNNING:
         note = UNREPORTED_NOTE if note is None else f"{note} · {UNREPORTED_NOTE}"
+    if paused is not None and record.state is SessionState.RUNNING:
+        note = paused if note is None else f"{paused} · {note}"
     return SessionRowParts(
         identity=session_identity(record),
         sequence=record.display.sequence,
         group=group,
-        state=state_word(record.state, record.orphan_provenance, waiting=waiting),
+        state=state_word(
+            record.state, record.orphan_provenance, waiting=waiting, paused=paused is not None
+        ),
         age=age_short(record.created_at),
         gauge=gauge,
         note=note,
@@ -994,6 +1003,49 @@ async def agent_said(last_words: _LastWords | None, session_ids: Sequence[str]) 
         for session, said in words.items()
         if isinstance(said, str) and said.strip()
     }
+
+
+def paused_line(runs: BackgroundWork | None) -> str:
+    """`Paused: 2 shells and 1 helper agent still running`, for every place that says it (DEC-091).
+
+    Counts only: no command or description of the work is known here. Where the agent gave no
+    count, the line says that work runs and no number.
+    """
+    counted: list[str] = []
+    if runs is not None:
+        other = "other job" if runs.shells or runs.helpers else "background job"
+        counted = [
+            f"{count} {word}{'' if count == 1 else 's'}"
+            for count, word in (
+                (runs.shells, "shell"),
+                (runs.helpers, "helper agent"),
+                (runs.other, other),
+            )
+            if count
+        ]
+    *most, last = counted or ["background work"]
+    what = f"{', '.join(most)} and {last}" if most else last
+    return f"Paused: {what} still running"
+
+
+class _PausedTurns(Protocol):
+    def __call__(
+        self, session_ids: Sequence[str]
+    ) -> Awaitable[Mapping[str, BackgroundWork | None]]: ...
+
+
+async def paused_lines(read: _PausedTurns | None, session_ids: Sequence[str]) -> dict[str, str]:
+    """Each paused session's `paused_line`, from one read for all of them.
+
+    Total, like `waiting_sessions`: a read that fails costs the lines, never the list."""
+    if read is None or not session_ids:
+        return {}
+    try:
+        paused = await read(tuple(session_ids))
+    except Exception:
+        _LOG.debug("the paused sessions could not be read", exc_info=True)
+        return {}
+    return {session: paused_line(runs) for session, runs in paused.items()}
 
 
 def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:

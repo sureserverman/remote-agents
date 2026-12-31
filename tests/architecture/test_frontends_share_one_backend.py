@@ -598,8 +598,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # draw their Model and effort rows from it and change the stored defaults through it.
     # Thirty-nine since `message_delivery` joined them (message-routes Sub-plan 1, Task 1.3): the
     # one chooser between an agent's own route and the paste, which every sender calls.
-    assert len(fields) == 39, (
-        f"`Backend` now declares {len(fields)} fields, not 39. That is fine — but it widens "
+    # Forty since `paused_turns` joined them (agent-state Sub-plan 1, Task 2.2): both surfaces say
+    # that a session's turn is over while its own work still runs.
+    assert len(fields) == 40, (
+        f"`Backend` now declares {len(fields)} fields, not 40. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )

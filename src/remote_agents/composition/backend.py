@@ -6,14 +6,14 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
@@ -49,7 +49,11 @@ from remote_agents.adapters.agents.thread_binding import (
     UntrustedBinding,
     thread_of,
 )
-from remote_agents.adapters.agents.turn_markers import FileConversationMarks, UntrustedMark
+from remote_agents.adapters.agents.turn_markers import (
+    FileConversationMarks,
+    FileTurnMarkers,
+    UntrustedMark,
+)
 from remote_agents.adapters.git.checkout import GitCli
 from remote_agents.adapters.projects.registry import load_registry
 from remote_agents.adapters.projects.registry_writer import RegistryProjectRecorder
@@ -118,7 +122,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import ProfileCompatibility, closed_profiles
-from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_activity import AgentActivity, BackgroundWork
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
 from remote_agents.ports.ask_answer import AskAnswerContext
@@ -410,6 +414,33 @@ def _unreported_reader(
         return str(profile_id) in marked and hooks_missing(str(profile_id), home, descriptors)
 
     return unreported
+
+
+class _Pauses(Protocol):
+    async def standing_pauses(self, session_ids: Sequence[str]) -> dict[str, AgentActivity]: ...
+
+
+class _TurnStarts(Protocol):
+    def started_at(self, session_id: str) -> datetime | None: ...
+
+
+def paused_turns_reader(
+    store: _Pauses, markers: _TurnStarts
+) -> Callable[[Sequence[str]], Awaitable[dict[str, BackgroundWork | None]]]:
+    """The sessions paused on their own work, with what runs.
+
+    The row says the turn paused; the turn marker says whether one started since, which writes no
+    row (DEC-104)."""
+
+    async def read(session_ids: Sequence[str]) -> dict[str, BackgroundWork | None]:
+        paused: dict[str, BackgroundWork | None] = {}
+        for session_id, pause in (await store.standing_pauses(session_ids)).items():
+            started = markers.started_at(session_id)
+            if started is None or started <= pause.observed_at:
+                paused[session_id] = pause.background
+        return paused
+
+    return read
 
 
 def _usage_record_sweep(
@@ -1075,6 +1106,9 @@ def compose_backend(
         forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
         # The feed's own store, on the same connection: one query answers a whole listing.
         last_words=SQLiteActivityStore(connection).last_words,
+        paused_turns=paused_turns_reader(
+            SQLiteActivityStore(connection), FileTurnMarkers(paths.activity_directory)
+        ),
         mark_at=MappingProxyType(dict(config.mark_at)),
         activity_unreported=_unreported_reader(paths.home, descriptors),
         # Over the same connection as the session store: schedules are domain rows, so a change

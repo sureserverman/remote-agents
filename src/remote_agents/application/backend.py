@@ -49,7 +49,7 @@ from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_views import SessionGit
 from remote_agents.domain.models import MAX_LABEL_LENGTH, ProfileId, SessionId, SessionRecord
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.ports.agent_activity import AgentActivity
+from remote_agents.ports.agent_activity import AgentActivity, BackgroundWork
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage
 
 if TYPE_CHECKING:
@@ -261,6 +261,15 @@ class Backend:
     The feed's own store answers it in one query for a whole listing (BL-122), and both
     surfaces draw it through `session_views.agent_said` as `agent said: ...`. `None` draws no
     such line anywhere.
+    """
+
+    paused_turns: (
+        Callable[[Sequence[str]], Awaitable[Mapping[str, BackgroundWork | None]]] | None
+    ) = None
+    """The sessions whose turn is over while their own work still runs, with how much runs.
+
+    One read for a whole listing; a session that is not paused is absent. Both surfaces draw it
+    through `session_views.paused_lines`. `None` draws no session as paused.
     """
 
     mark_at: Mapping[str, int] = field(default_factory=dict)

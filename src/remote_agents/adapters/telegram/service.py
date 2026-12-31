@@ -144,6 +144,7 @@ from remote_agents.application.session_views import (
     CATALOGUE_GAP_RETRY_SECONDS,
     listed_sessions,
     only_listed,
+    paused_lines,
     project_name,
     schedule_lines,
     session_lines,
@@ -1889,8 +1890,14 @@ class PrivateBotBoundary:
         waiting = await waiting_sessions(
             self.backend.waiting_reason, self.sessions.on_page(records, listing.page)
         )
+        paused = await self.sessions.paused_on(self.sessions.on_page(records, listing.page))
         stale = monotonic() - self._last_drawn_at >= self._REFRESH_INTERVAL_SECONDS
-        if key == self._last_drawn_key and waiting.keys() == listing.waiting and not stale:
+        if (
+            key == self._last_drawn_key
+            and waiting.keys() == listing.waiting
+            and paused == listing.paused
+            and not stale
+        ):
             # Nothing this page shows has changed, so drawing it would mint a new keyboard,
             # write those tokens, and publish the very store change that scheduled this
             # redraw. That loop is the defect: it ran at the floor for eighteen hours with an
@@ -1898,7 +1905,11 @@ class PrivateBotBoundary:
             # left alone, because nothing is owed when there is nothing to say.
             return False
         rendered = await self.sessions._sessions_reply(
-            self._session_list_state.page, mark=False, records=records, waiting=waiting
+            self._session_list_state.page,
+            mark=False,
+            records=records,
+            waiting=waiting,
+            paused=paused,
         )
         # **Both guards again, after the read.** Assembling this page is not quick -- a tmux
         # capture per unready row, an account-wide limits sweep, a Remote Control read, a
@@ -1947,20 +1958,28 @@ class PrivateBotBoundary:
     _SCHEDULES_SCREEN = "schedules"
 
     async def redraw_while_waiting(self) -> None:
-        """Take `waiting for input` off the open sessions page once the question is answered.
+        """Take `waiting for input` off the open sessions page once the question is answered, and
+        a pause once the session's next turn starts.
 
-        An answer given in the pane writes nothing to the store, so nothing else would redraw the
-        page. Costs a flag test unless the page on screen says that a session waits, or an edit
-        that failed left it unknown what the page says."""
-        if self._session_list_state.waiting != frozenset() and self.view.showing(
-            self._SESSIONS_SCREEN
+        Neither writes anything to the store, so nothing else would redraw the page. Costs a flag
+        test unless the page on screen says that a session waits or is paused, or an edit that
+        failed left it unknown what the page says. A page that only says paused is asked for its
+        pauses alone, which reads no pane."""
+        listing = self._session_list_state
+        if not self.view.showing(self._SESSIONS_SCREEN):
+            return
+        if listing.waiting != frozenset() or (
+            listing.paused
+            and await paused_lines(self.backend.paused_turns, tuple(listing.paused))
+            != listing.paused
         ):
             try:
                 await self.redraw_sessions_if_open()
             except (BadRequest, Forbidden):
                 # Telegram's answer to this edit, not a failure on the way to it: every later try
                 # would get the same one. The next change in the store draws the page again.
-                self._session_list_state.waiting = frozenset()
+                listing.waiting = frozenset()
+                listing.paused = {}
                 raise
 
     async def redraw_schedules_if_open(self, bot: Bot | None = None) -> bool:

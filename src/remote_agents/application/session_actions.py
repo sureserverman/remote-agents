@@ -1052,7 +1052,11 @@ def force_stop_failure(observation: _StopObservation) -> StopFailure | None:
 
 
 def state_word(
-    state: SessionState, orphan_provenance: OrphanProvenance | None, *, waiting: bool = False
+    state: SessionState,
+    orphan_provenance: OrphanProvenance | None,
+    *,
+    waiting: bool = False,
+    paused: bool = False,
 ) -> str:
     """The word a list row shows for a session's state (BL-031).
 
@@ -1076,9 +1080,13 @@ def state_word(
 
     `waiting` is what the pane shows now, not a state: a RUNNING session whose agent asks the
     owner something reads `waiting for input` until the question is gone (`waiting_sessions`).
+    `paused` is not a state either: the agent's turn is over and its own work still runs
+    (`paused_lines`). A question comes first, since it waits for the owner.
     """
     if waiting and state is SessionState.RUNNING:
         return "waiting for input"
+    if paused and state is SessionState.RUNNING:
+        return "paused"
     if state is not SessionState.ORPHANED:
         return state.value
     if orphan_provenance is OrphanProvenance.ADOPTED:

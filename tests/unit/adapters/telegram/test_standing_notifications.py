@@ -401,3 +401,41 @@ async def test_stop_during_send_retires_the_accepted_text_even_when_markup_fails
     assert len(chat.sent) == 1
     assert chat.standing_messages() == 0
     assert standing.notification(chat.chat_id, SESSION) is None
+
+
+async def test_a_pause_that_opens_a_message_makes_no_sound_and_a_finish_does() -> None:
+    chat = _Chat()
+    notifier = _notifier(chat, StandingNotificationStore(), callbacks=CallbackStateStore())
+
+    await notifier.deliver([_activity(ActivityKind.PAUSED)])
+    assert [sent.get("disable_notification") for sent in chat.sent] == [True]
+
+    await notifier.deliver([_activity(ActivityKind.COMPLETED, detail="Done.", minutes=5)])
+    assert len(chat.sent) == 2 and "disable_notification" not in chat.sent[1]
+    assert "Paused" not in chat.sent[1]["text"]
+
+
+async def test_a_pause_edits_the_message_the_owner_has() -> None:
+    chat = _Chat()
+    notifier = _notifier(chat, StandingNotificationStore(), callbacks=CallbackStateStore())
+    await notifier.deliver([_activity(ActivityKind.LIMIT_REACHED)])
+
+    await notifier.deliver([_activity(ActivityKind.PAUSED, minutes=5)])
+
+    assert len(chat.sent) == 1
+    ((_message_id, amended),) = chat.amended
+    assert "Paused" in amended["text"]
+
+
+async def test_a_pause_that_must_replace_an_uneditable_message_makes_no_sound() -> None:
+    chat = _Chat()
+    notifier = _notifier(chat, StandingNotificationStore(), callbacks=CallbackStateStore())
+    await notifier.deliver([_activity(ActivityKind.OUTPUT_LIMIT)])
+
+    async def refuses(*_arguments: object) -> bool:
+        return False
+
+    chat.amend_apart = refuses  # type: ignore[method-assign]
+    await notifier.deliver([_activity(ActivityKind.PAUSED, minutes=5)])
+
+    assert chat.sent[-1]["disable_notification"] is True
