@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.2.0 — 2026-12-31
+
+- **A paused session says so.** When a turn ends while the agent's own shells or helper agents still
+  run, the bot and the console say "Paused: 2 shells and 1 helper agent still running", without a
+  sound. Claude, Codex, OpenCode, Grok and Antigravity have it; Antigravity gives no count.
+- **"Finished" comes once, when nothing runs any more.** Before, a paused Claude session said
+  "finished" after two quiet minutes, whatever still ran. A session left on a dev server now stays
+  "paused" until its next turn ends with nothing running.
+- A message you left for a paused session is still typed after two quiet minutes.
+- **Grok:** while a helper agent's question waits, further reports no longer ring. A question that
+  waited behind it rings when its turn comes. A plan that waits for approval on a pane narrower than
+  40 columns is told now.
+- **Codex:** a question that only the pane's title shows is told also right after one that the daemon
+  told.
+- A slow look at a Grok pane, or a restart during it, no longer loses another session's notice.
+- **After the upgrade run `remote-agents install-agent-hooks --provider opencode`.** Until then an
+  OpenCode turn that leaves work running still says "finished".
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.1.0 — 2026-12-31
 
 - **The Telegram bot has a new design.** Each screen, notice and result has one shape, every button

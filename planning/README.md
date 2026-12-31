@@ -58,7 +58,7 @@ bare names (`/executing-plans`, `/backlog`). Agents run on the session's model.
 ### OpenCode
 
 ```bash
-opencode plugin add 'github:sureserverman/remote-agents#v7.1.0::path:planning/packages/opencode'
+opencode plugin add 'github:sureserverman/remote-agents#v7.2.0::path:planning/packages/opencode'
 ```
 
 OpenCode keeps its own copy of that release and adds one entry to the `plugins` array of
@@ -91,7 +91,7 @@ and coexistence details.
 ### Pi
 
 ```bash
-pi install git:github.com/sureserverman/remote-agents@v7.1.0
+pi install git:github.com/sureserverman/remote-agents@v7.2.0
 ```
 
 Pi keeps its own clone at that release and stays on it. To upgrade, run the command again
