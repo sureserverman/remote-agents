@@ -148,14 +148,39 @@ async def test_a_first_answer_to_a_question_that_is_over_leaves_the_notice_sayin
         ),
         replace(ONE, fields=(replace(ONE.fields[0], options=(FormOption("a", "a" * 41),)),)),
         replace(ONE, fields=(replace(ONE.fields[0], options=(FormOption("a", "a", "&" * 900),)),)),
+        replace(ONE, fields=(replace(ONE.fields[0], whole=False),)),
     ],
-    ids=["no generation", "several values", "nine options", "a long label", "a long meaning"],
+    ids=[
+        "no generation",
+        "several values",
+        "nine options",
+        "a long label",
+        "a long meaning",
+        "cut",
+    ],
 )
 async def test_a_question_the_notice_cannot_offer_whole_is_answered_on_the_page(form) -> None:
     phone = await _asked(form)
 
     assert list(phone.buttons) == ["↗ Open #1"]
     assert "Which <colour>?" in phone.text and "Open the session to answer it." in phone.text
+
+
+async def test_a_question_that_changes_as_it_is_opened_leaves_its_notice() -> None:
+    phone = await _asked(TWO)
+    form_from_notice = phone.boundary.sessions.form_from_notice
+
+    async def then_it_changed(_screens, session_value, shown):
+        handle = await form_from_notice(session_value, shown)
+        phone.sessions.agent.form = replace(TWO, title="Another")
+        return handle
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(type(phone.boundary.sessions), "form_from_notice", then_it_changed)
+        notice = await _press(phone, "Red")
+
+    assert phone.sessions.agent.told == []
+    assert notice in phone.chat.messages, "a question nobody answered keeps its notice"
 
 
 @pytest.mark.parametrize("form", [ONE, TWO], ids=["one", "two"])

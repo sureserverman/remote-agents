@@ -139,7 +139,7 @@ async def test_a_stopped_host_starts_on_one_press_the_list_already_explained() -
 
     assert _confirms(pairing) == [("confirm", PairingAction.START_SERVICE, True)]
     assert "running" in unescape(chat.messages[anchor].text)
-    assert "Cancel" not in _labels(chat.messages[anchor]), "no question was asked"
+    assert not any("Cancel" in label for label in _labels(chat.messages[anchor])), "no question"
 
 
 async def test_a_second_tap_on_the_same_button_acts_nothing_more() -> None:

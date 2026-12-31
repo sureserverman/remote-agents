@@ -224,7 +224,7 @@ async def test_the_settings_screen_closes_with_the_navigation_bar() -> None:
 
     rows = _rows(chat.content_messages[0])
     assert not any("Sessions" in row for row in rows)
-    assert all("Back to sessions" not in label for row in rows for label in row)
+    assert not any("‹" in label for row in rows for label in row), "a top screen has no Back"
 
 
 async def test_sessions_tab_from_settings_lands_on_the_sessions_list() -> None:

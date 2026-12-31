@@ -235,7 +235,9 @@ async def test_a_clean_stop_lands_on_list_naming_what_ended() -> None:
     assert rendered.text.startswith("✅ <b>Stopped</b> · #1 Demo\n\n")
     empty_list = "🗂️ <b>Sessions</b> · 0\n\nNothing is running."
     assert empty_list in rendered.text
-    assert "Back" not in _labels(rendered), "the list is the destination, not a stop on the way"
+    assert not any("‹" in label for label in _labels(rendered)), (
+        "the list is the destination, not a stop on the way"
+    )
 
 
 @pytest.mark.asyncio
@@ -260,7 +262,7 @@ async def test_a_graceful_timeout_lands_on_list_with_its_words_unchanged() -> No
     assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1\n<b>#1 Demo</b>" in rendered.text, (
         "it did not take, so the session is still on the list"
     )
-    assert "Back" not in _labels(rendered)
+    assert not any("‹" in label for label in _labels(rendered))
 
 
 @pytest.mark.asyncio
@@ -281,7 +283,7 @@ async def test_a_stop_that_failed_for_a_departed_session_lands_on_list_with_its_
     assert escape(failure.summary) in rendered.text
     assert escape(failure.remedy) in rendered.text
     assert "<b>Stopped</b>" not in rendered.text, "nothing observed says this session was stopped"
-    assert "Back" not in _labels(rendered)
+    assert not any("‹" in label for label in _labels(rendered))
 
 
 @pytest.mark.asyncio
@@ -331,8 +333,8 @@ async def test_every_stop_action_lands_on_list_with_its_own_lead_line(action, le
     assert "Nothing is running." in ended_alone.text
     assert with_survivor.text.startswith(f"{lead}\n")
     assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1\n<b>#2 Demo</b>" in with_survivor.text
-    assert "Back" not in _labels(ended_alone)
-    assert "Back" not in _labels(with_survivor)
+    assert not any("‹" in label for label in _labels(ended_alone))
+    assert not any("‹" in label for label in _labels(with_survivor))
 
 
 class _MovedOnLauncher(SessionUseCaseDouble):
@@ -390,7 +392,7 @@ async def test_a_stop_refused_because_the_session_moved_on_lands_on_list() -> No
     labels = [
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
-    assert "Back" not in labels
+    assert not any("‹" in label for label in labels)
 
 
 @pytest.mark.asyncio

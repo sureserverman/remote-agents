@@ -173,6 +173,7 @@ def _question_parts(form: PendingForm) -> tuple[str, bool]:
     offered = (
         bool(form.generation)
         and answerable_form(form)
+        and first.whole
         and len(first.options) <= _MOST_OPTIONS
         and all(len(option.label) <= _OPTION_LABEL_LIMIT for option in first.options)
         and _utf16_units(quoted + meant) <= _REQUEST_UNITS

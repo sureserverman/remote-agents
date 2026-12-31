@@ -455,6 +455,26 @@ def _field(raw: object) -> FormField | None:
         options=tuple(options),
         multiple=raw.get("multiple") is True,
         custom=raw.get("custom") is True,
+        whole=all(
+            _drawn_whole(text)
+            for text in (
+                raw.get("title"),
+                raw.get("description"),
+                *(
+                    part
+                    for one in raw_options
+                    for part in (one.get("label"), one.get("description"))
+                ),
+                *(option.label for option in options),
+            )
+        ),
+    )
+
+
+def _drawn_whole(text: object) -> bool:
+    """Whether the one line drawn for `text` holds all of it."""
+    return text is None or (
+        isinstance(text, str) and (bounded_detail_line(text) or "") == " ".join(text.split())
     )
 
 

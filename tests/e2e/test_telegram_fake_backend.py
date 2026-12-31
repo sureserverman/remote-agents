@@ -975,7 +975,7 @@ async def test_a_launch_that_raises_lands_on_the_list_like_a_stop_does() -> None
         unpadded(button.text) for row in screen.reply_markup.inline_keyboard for button in row
     ]
     assert "• Sessions" not in labels
-    assert "Back" not in labels
+    assert not any("‹" in label for label in labels)
     assert len(chat.content_messages) == 1, chat.transcript()
 
 
@@ -1020,7 +1020,7 @@ async def test_a_stop_that_raises_lands_on_the_list_rather_than_a_dead_end() -> 
     labels = [
         unpadded(button.text) for row in screen.reply_markup.inline_keyboard for button in row
     ]
-    assert "Back" not in labels
+    assert not any("‹" in label for label in labels)
     assert len(chat.content_messages) == 1, chat.transcript()
 
 

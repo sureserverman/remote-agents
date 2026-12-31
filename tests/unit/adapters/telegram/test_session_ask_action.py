@@ -230,6 +230,22 @@ async def test_a_pending_form_offers_its_options_and_names_the_question() -> Non
     assert "Which target should the drill use?" in unescape(chat.messages[anchor].text)
 
 
+async def test_dismissing_a_question_never_shares_a_row_with_an_answer() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    form = _form()
+    (field,) = form.fields
+    three = replace(field, options=(*field.options, FormOption("Both", "Both")))
+    boundary = _boundary(_Sessions(_record(), None, replace(form, fields=(three,))))
+
+    anchor = await _detail(chat, boundary)
+
+    rows = [
+        [unpadded(key.text) for key in row]
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+    ]
+    assert rows[:3] == [["Local", "Remote"], ["Both"], ["✕ Dismiss question"]]
+
+
 async def test_choosing_an_option_answers_the_form_by_its_field_key() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     sessions = _Sessions(_record(), None, _form())

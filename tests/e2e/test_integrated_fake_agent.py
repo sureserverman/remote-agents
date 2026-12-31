@@ -182,7 +182,7 @@ async def test_stop_returns_to_list_over_real_sqlite_and_tmux(tmp_path: Path) ->
         assert "opaque-editor" in reply["text"]
         assert "Nothing is running." in reply["text"], "the list it lands on no longer holds it"
         labels = [button.text for row in reply["reply_markup"].inline_keyboard for button in row]
-        assert "Back" not in labels
+        assert not any("‹" in label for label in labels)
     finally:
         for record in await service.list_sessions():
             try:

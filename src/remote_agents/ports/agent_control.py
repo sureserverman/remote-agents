@@ -175,6 +175,9 @@ class FormField:
     multiple: bool = False
     custom: bool = False
     """Whether this field accepts a value the owner types, beyond its options."""
+    whole: bool = True
+    """Whether the words above are all the provider sent. False where some were cut or cannot be
+    seen, so a surface that answers in one press leaves the question to the session's page."""
 
 
 @dataclass(frozen=True, slots=True)

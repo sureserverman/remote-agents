@@ -165,7 +165,7 @@ async def test_the_local_queue_and_the_agents_queue_are_separate_rows() -> None:
 
     labels = _labels(chat.messages[anchor])
     assert any(label.startswith("✕ queued-one") for label in labels)
-    assert "Cancel queued message" not in labels, "the local cancel is for the local queue"
+    assert "✕ Cancel queued message" not in labels, "the local cancel is for the local queue"
 
 
 async def test_pressing_a_queue_button_cancels_exactly_that_item_once() -> None:

@@ -13,7 +13,7 @@ from collections.abc import Mapping
 import pytest
 
 from remote_agents.adapters.agents.opencode.api import OpenCodeApi
-from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+from remote_agents.adapters.agents.opencode.control import OpenCodeControl, _field
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileConversationOwners
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
@@ -316,6 +316,25 @@ def test_a_form_option_carries_the_providers_own_description() -> None:
         "this host only",
     )
     assert second.description is None, "an option with no description keeps none"
+
+
+@pytest.mark.parametrize(
+    ("changed", "whole"),
+    [
+        ({}, True),
+        ({"description": "Keep it,\n  or drop it?"}, True),
+        ({"description": "x" * 241}, False),
+        ({"title": "a\u202eb"}, False),
+        ({"options": [{"value": "a", "label": "a\u200bb"}]}, False),
+        ({"options": [{"value": "a\u200bb"}]}, False),
+        ({"options": [{"value": "a", "label": "a", "description": "x" * 241}]}, False),
+    ],
+    ids=["plain", "lines", "long", "hidden title", "hidden label", "hidden value", "long meaning"],
+)
+def test_a_field_says_whether_its_words_are_all_there(changed, whole) -> None:
+    """A notice answers in one press only what it shows whole."""
+    field = _field({"key": "q", "options": [{"value": "a", "label": "A"}], **changed})
+    assert field is not None and field.whole is whole
 
 
 def _inbox_row(conversation: str, **overrides: object) -> dict[str, object]:

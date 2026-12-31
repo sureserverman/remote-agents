@@ -555,6 +555,36 @@ async def test_standing_and_menu_trust_buttons_route_by_their_message(action, se
         assert reply.await_count == 2
 
 
+async def test_open_on_a_trust_question_shows_the_session_and_leaves_the_question() -> None:
+    """It is asked once, so a look at the session must not take it out of the chat."""
+    from backends import SessionUseCaseDouble, backend_for
+    from fake_telegram import FakeChat
+
+    from remote_agents.adapters.telegram.service import build_private_bot
+
+    class Asking(_Sessions, SessionUseCaseDouble):
+        pass
+
+    sessions, store, chat = Asking(_record()), _Store(), FakeChat()
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=sessions), trust_store=store)
+    boundary.trust_notifier.attach(chat.bot)
+    boundary.notifier.attach(chat.bot)
+    await boundary.trust_notifier.pass_once()
+    asked = (await store.standing_for(_SESSION)).message_id
+    keys = {
+        key.text.strip(): key.callback_data
+        for row in chat.messages[asked].reply_markup.inline_keyboard
+        for key in row
+    }
+    (press,) = (token for text, token in keys.items() if text.startswith("↗"))
+
+    await boundary.callback(chat.press(press, on=asked), None)
+
+    assert boundary.view.anchor() != asked and asked in chat.messages
+    for token in keys.values():
+        assert boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=asked)
+
+
 @pytest.mark.asyncio
 async def test_the_notification_gates_on_the_profile_and_the_detail_screen_on_the_pane() -> None:
     """The two surfaces do **not** check the same thing, and that asymmetry is deliberate.

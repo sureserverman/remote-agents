@@ -594,9 +594,9 @@ lands where `/sessions` lands.
    `tmux -L remote-agents list-panes -a`. Stopping the *last* running session should still show
    the outcome, above an empty list.
 6. For a separate active session, use `⋯ More` → Force stop and verify the confirmation names the session,
-   says what is lost, and explains the state it is in. The kill is the first row and Cancel follows it.
-   Cancel it once, then confirm it.
-7. With more sessions than one page holds, page through Sessions with Previous and Next, open a
+   says what is lost, and explains the state it is in. The kill is the first row and `‹ #n project` follows it.
+   Go back once, then confirm it.
+7. With more sessions than one page holds, page through Sessions with `‹ Prev` and `Next ›`, open a
    row from a page other than the first, and verify Back returns to that page rather than to
    the top of the list. The keyboard's Sessions button and `/sessions` still open the
    first page.

@@ -1513,7 +1513,11 @@ class PrivateBotBoundary:
                 ),
                 remember=state.action not in _UNREMEMBERED_ACTIONS,
             )
-            if notified:
+            # Looking at a session does not answer its trust question, which is asked once.
+            if notified and not (
+                self.trust_notifier is not None
+                and await self.trust_notifier.question_for_message(state.entity_id, message_id)
+            ):
                 await self.notifier.dismiss(query.get_bot(), state.entity_id, message_id)
             if state.action in _SESSION_ENDING_ACTIONS:
                 await self.notifier.retire_finished()
@@ -1594,7 +1598,8 @@ class PrivateBotBoundary:
                     await self._suspend_entry(bot)
                     screen = await self.sessions._form_pick(handle, choice)
                     await self._render(query, _reply_arguments(screen))
-                    opened = True
+                    # The question can change between the two reads; then nothing was opened.
+                    opened = handle in self.sessions.form_progress
                 else:
                     await self._begin_guided_text_entry(query, "session.form.type", f"{handle}:0")
                     entry = self._awaiting_text.get(self._entry_key)

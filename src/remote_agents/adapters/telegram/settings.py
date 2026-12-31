@@ -1180,7 +1180,7 @@ class SettingsScreens(ScreenActions):
             if for_default
             else self._callback("launch.agents", entity_id)
         )
-        said = back_label(SECTION_TITLES[SectionKey.PERMISSIONS]) if for_default else "Cancel"
+        said = back_label(SECTION_TITLES[SectionKey.PERMISSIONS]) if for_default else "✕ Cancel"
         return self._message(text, choices, back=back, back_label=said)
 
     async def _settings_permissions_reply(

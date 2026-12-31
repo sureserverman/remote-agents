@@ -1084,8 +1084,8 @@ async def test_no_screen_offers_refresh_now_that_every_route_re_reads() -> None:
 
     sessions_labels = {unpadded(button.text) for row in sessions.keyboard for button in row}
     project_labels = {unpadded(button.text) for row in projects.keyboard for button in row}
-    assert "Refresh" not in sessions_labels
-    assert "Refresh" not in project_labels
+    assert not any("Refresh" in label for label in sessions_labels)
+    assert not any("Refresh" in label for label in project_labels)
 
 
 @pytest.mark.asyncio
@@ -1229,8 +1229,8 @@ async def test_a_graceful_stop_that_times_out_reports_the_session_as_still_runni
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
     assert len(labels) == 1
-    assert "Back" not in labels
-    assert "Open session" not in labels
+    assert not any("‹" in label for label in labels)
+    assert not any("Open" in label for label in labels)
     assert labels[0].endswith(" Demo"), "the session that would not stop is on the list"
 
 

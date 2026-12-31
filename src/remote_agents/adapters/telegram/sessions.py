@@ -670,6 +670,8 @@ class SessionScreens(ScreenActions):
         attachable = await self._attach_row_is_offered(record)
         waiting = self._waiting_message(record.session_id)
         answers: list[Button] = []
+        # Dismissing a question must not sit beside an answer to it.
+        answer_alone: list[Button] = []
         # The agent's own queue (measured inbox), listed separately from the local one and
         # labelled with the provider's delivery word: these are items the agent holds, and
         # cancelling one goes through its server rather than through this project's store.
@@ -768,7 +770,9 @@ class SessionScreens(ScreenActions):
                     f"{escape(pending_form.question)}"
                 )
             if not more:
-                answers.extend(self._form_buttons(session_value, pending_form))
+                *options, dismiss = self._form_buttons(session_value, pending_form)
+                answers.extend(options)
+                answer_alone.append(dismiss)
         # A dialog only the owner may answer is said as a fact below and gets no trust row,
         # whatever the trust reading says: it is the dialog drawn, and nothing is pressed on it
         # (BL-146). One pane read, for both.
@@ -1013,6 +1017,7 @@ class SessionScreens(ScreenActions):
             detail + ask_block,
             (
                 *paired_rows(answers),
+                *((one,) for one in answer_alone),
                 *paired_rows(acts),
                 *((one,) for one in alone),
                 *paired_rows(queue_buttons),
