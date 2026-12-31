@@ -58,14 +58,13 @@ def _columns(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
-#: The sidebar's own rows above its titles, on 2.0.25 and on 2.0.31 (2026-12-29).
+#: The sidebar's own rows above its titles, on 2.0.25 and as recorded on 2.0.31 (2026-12-31, a
+#: private home with a stand-in model).
 _HEADS = {
     "2.0.25": ("", "  + New Agent", "", "  Sessions"),
-    "2.0.31": (
-        "",
-        "  + New Agent                  [Hide]",
-        "",
-        "  Projects                        [+]",
+    "2.0.31": tuple(
+        row.split("│")[0].rstrip()
+        for row in unstyled(_capture("wide_sidebar_183.txt")).split("\n")[:5]
     ),
 }
 
@@ -106,6 +105,7 @@ def test_every_recorded_screen_reads_the_same_beside_a_sidebar(
     [
         ("wide_welcome_183.txt", PaneState.IDLE, ""),
         ("wide_idle_183.txt", PaneState.IDLE, ""),
+        ("wide_sidebar_183.txt", PaneState.IDLE, ""),
         ("wide_draft_183.txt", PaneState.COMPOSING, "a draft that is never sent"),
         ("wide_exit_confirm_183.txt", PaneState.DIALOG, ""),
     ],
@@ -113,6 +113,30 @@ def test_every_recorded_screen_reads_the_same_beside_a_sidebar(
 def test_a_wide_pane_is_read(name: str, state: PaneState, draft: str) -> None:
     assert classify(_capture(name), _GROK) is state
     assert composer_draft(_capture(name), _GROK) == draft
+
+
+def test_the_recorded_sidebar_has_its_hide_button() -> None:
+    assert _HEADS["2.0.31"][1].split() == ["+", "New", "Agent", "[Hide]"]
+
+
+@pytest.mark.parametrize("width", (34, 20))
+def test_a_plan_card_on_a_narrow_pane_is_still_a_question(width: int) -> None:
+    """Below 40 columns its action row holds `a approve` alone (2.0.31, 2026-12-31)."""
+    card = _capture(f"plan_approval_{width}.txt")
+
+    assert "request changes" not in unstyled(card)
+    assert classify(card, _GROK) is PaneState.DIALOG
+
+
+def test_a_draft_that_says_the_cards_words_is_a_draft() -> None:
+    drafted = re.sub(
+        r"(  │ ❯) {10}([^\n]*\n)",
+        r"\1 a line   \2  │   a approve" + " " * 82 + "│\n",
+        _capture("signed_in_idle_100.txt"),
+        count=1,
+    )
+
+    assert classify(drafted, _GROK) is PaneState.COMPOSING
 
 
 def test_a_wrapped_draft_on_a_wide_pane_may_be_entered() -> None:

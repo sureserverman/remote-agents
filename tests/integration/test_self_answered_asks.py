@@ -19,12 +19,28 @@ from owner_channels import channels_over
 
 from remote_agents.adapters.agents.registry import profiles_answering_their_own_asks
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
-from remote_agents.adapters.sqlite.database import open_database
+from remote_agents.adapters.sqlite.database import (
+    open_database,
+    open_ui_database,
+    ui_database_path,
+)
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.application.activity import SelfAnsweredAsks
+from remote_agents.composition import service, tui
 from remote_agents.composition.service import ServiceComposition, _watch_activity_once
-from remote_agents.domain.models import ProfileId
+from remote_agents.config import AppConfig
+from remote_agents.domain.models import (
+    ProfileId,
+    ProjectId,
+    SessionDisplayIdentity,
+    SessionId,
+    SessionRecord,
+    SessionState,
+)
 from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.production import ProductionPaths
 
 _NOW = datetime(2026, 12, 29, 19, 16, tzinfo=UTC)
 _OTHER = "00000000-0000-4000-8000-00000000000a"
@@ -33,6 +49,23 @@ _THIRD = "00000000-0000-4000-8000-00000000000b"
 
 def _screen(name: str) -> str:
     return (FIXTURES / "grok_migration" / f"{name}.txt").read_text(encoding="utf-8")
+
+
+def _spool(folder, session: str, kind: str, observed_at: datetime, number: int) -> None:
+    (folder / f"{session}-20261229T19154000000{number}Z.json").write_text(
+        json.dumps(
+            {
+                "session_id": session,
+                "event": "Notification",
+                "reason": None,
+                "observed_at": observed_at.isoformat(),
+                "detail": None,
+                "kind": kind,
+                "confidence": "reported",
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 class _Host:
@@ -64,20 +97,7 @@ class _Host:
         session: str | None = None,
     ) -> None:
         session = session or str(self.pane.session_id)
-        (self.spool / f"{session}-20261229T19154000000{number}Z.json").write_text(
-            json.dumps(
-                {
-                    "session_id": session,
-                    "event": "Notification",
-                    "reason": None,
-                    "observed_at": (_NOW - timedelta(seconds=age)).isoformat(),
-                    "detail": None,
-                    "kind": kind,
-                    "confidence": "reported",
-                }
-            ),
-            encoding="utf-8",
-        )
+        _spool(self.spool, session, kind, _NOW - timedelta(seconds=age), number)
 
     async def run(self, asks_nothing=None, *, limit: float = 5) -> list[ActivityKind]:
         """One pass. What was recorded is what was delivered, in every case here."""
@@ -106,7 +126,9 @@ class _Host:
         return kinds
 
 
-@pytest.mark.parametrize("screen", ("signed_in_busy_100", "signed_in_busy_50", "wide_idle_183"))
+@pytest.mark.parametrize(
+    "screen", ("signed_in_busy_100", "signed_in_busy_50", "wide_idle_183", "wide_sidebar_183")
+)
 async def test_an_ask_with_no_card_on_the_screen_is_not_told(tmp_path, screen) -> None:
     host = _Host(tmp_path, _screen(screen))
     host.report(number=1)
@@ -126,6 +148,8 @@ async def test_an_ask_with_no_card_on_the_screen_is_not_told(tmp_path, screen) -
         # Drawn above an input box that is still there.
         "signed_in_plan_approval_100",
         "signed_in_plan_approval_50",
+        "plan_approval_34",
+        "plan_approval_20",
         # Nothing this project recognises: told, as before.
         "current_idle_100",
     ),
@@ -225,6 +249,55 @@ async def test_the_whole_look_has_one_limit_and_then_tells_what_it_did_not_judge
     await asyncio.wait_for(host.run(stuck_after_the_first, limit=0.2), 3)
     assert looked == [judged, _OTHER]
     assert [one.session_id for one in host.delivered] == [_OTHER, _THIRD]
+
+
+@pytest.mark.parametrize("asks_nothing", (True, False))
+async def test_the_composed_service_looks_before_it_tells(
+    tmp_path, monkeypatch, asks_nothing
+) -> None:
+    """Red without the filter's lines in `compose_service`: no other test here would notice."""
+
+    async def no_process(*_argv, **_kwargs) -> str:
+        return ""
+
+    async def look(_terminal, _session) -> bool:
+        return asks_nothing
+
+    monkeypatch.setattr(tui.AsyncTmuxRunner, "run", no_process)
+    monkeypatch.setattr(tui.AsyncTmuxRunner, "feed", no_process)
+    monkeypatch.setattr(tui, "_resolve_profile_executable", lambda executable, home: None)
+    monkeypatch.setattr(service, "_resolve_profile_executable", lambda executable, home: None)
+    monkeypatch.setattr(TmuxTerminal, "asks_nothing", look)
+    paths = ProductionPaths.for_home(tmp_path / "home")
+    paths.ensure_directories()
+    (tmp_path / "home" / "dev").mkdir()
+    config = AppConfig(
+        tmp_path / "home" / "dev", tmp_path / "registry.yaml", paths.database_path, 40, 10, 30
+    )
+    connection = open_database(paths.database_path, migrations=MIGRATIONS)
+    ui = open_ui_database(ui_database_path(paths.database_path))
+    try:
+        composition = service.compose_service(
+            config, connection, paths, ui_connection=ui, channels=()
+        )
+        now = datetime.now(UTC)
+        await SQLiteSessionStore(connection).save(
+            SessionRecord(
+                SessionId.parse(_OTHER),
+                ProjectId("project"),
+                ProfileId("cursor-agent"),
+                SessionDisplayIdentity("project", "Grok", "regular", 1),
+                SessionState.RUNNING,
+                now,
+            )
+        )
+        _spool(paths.activity_directory, _OTHER, "needs_answer", now - timedelta(seconds=20), 1)
+        await _watch_activity_once(composition)
+        told = [row.kind for row in await composition.activity_store.recent(limit=9)]
+    finally:
+        connection.close()
+        ui.close()
+    assert told == ([] if asks_nothing else [ActivityKind.NEEDS_ANSWER])
 
 
 def test_only_grok_declares_it() -> None:

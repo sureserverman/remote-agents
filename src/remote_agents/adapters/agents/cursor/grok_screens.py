@@ -20,7 +20,8 @@ measured on 2026-12-07 in a disposable, signed-out home.
   and survives the 50-column wrap. No row is marked or movable; `y` trusts and `n` quits.
 - **Sidebar.** At 140 columns and wider, the owner's sessions down the left, 39 columns closed
   by `│` on every row, with `+ New Agent` on its second (`wide_*_183.txt`, 2.0.25), and
-  `[Hide]` after that since 2.0.31 (2026-12-29). The trust question is drawn without it.
+  `[Hide]` after that since 2.0.31 (`wide_sidebar_183.txt`, 2026-12-31). The trust question is
+  drawn without it.
 - **Exit.** `Ctrl+D`, then `Ctrl+D` again while `Ctrl+d:press again to quit` is drawn (under a
   second), from an idle composer or into a running turn (measured on 2.0.25). Never over a draft,
   which is not measured.
@@ -79,6 +80,9 @@ GROK_COMPOSER = ComposerScreen(
         r"a:approve",
         # The card's own action row, which a 50-column footer drops `a:approve` from.
         r"a approve +\| +s request changes",
+        # Below 40 columns the row holds `a approve` alone, above the card's plain border: the
+        # input box's border names the model (`plan_approval_{34,20}.txt`, 2.0.31, 2026-12-31).
+        r"^  │ +a approve +│\n  ╰─+╯$",
         r"Grok Build may run",
         _SIGN_IN.marker,
         _SIGNED_OUT.marker,
