@@ -1,0 +1,7 @@
+{
+  "_provenance": "What the generated plugin sends its spool command at the end of a turn with no job running, since 2026-12-31; the events it reads were measured on OpenCode 2.6.7 (docs/acceptance-paused-turns-opencode.md). Every value is synthetic. test_opencode_plugin.py drives the plugin to exactly these fields.",
+  "hook_event_name": "session.execution.succeeded",
+  "session_id": "ses_synthetic000000000000000",
+  "event_id": "evt_synthetic0000000000000002",
+  "detail": "The build passed."
+}

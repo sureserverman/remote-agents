@@ -37,8 +37,14 @@ JavaScript** (`docs/acceptance-2026-09-06-opencode-activity.md`, measured agains
     carried 14 distinct types across two short runs, 90 `plugin.added` among them, so a handler
     that parsed first and filtered afterwards would be reading payloads it has no licence for.
 
+**The v2 half also follows the work a turn leaves running**
+(`docs/acceptance-paused-turns-opencode.md`, measured on 2.6.7 on 2026-12-31).
+`experimental.job.updated` -> `data.info.id`, `.kind`, `.sessionID`, `.childSessionID` and
+`.status`, kept in memory to count what runs when a turn ends. Three counts are sent, and nothing
+else of a job: its `title`, `command`, `description` and `output` are never read.
+
 A permission's `patterns`, `metadata`, `always`, `tool` and `id` are never named in the
-generated source (the only `id` it reads is a session's, `info.id`, above). Two of them hold the
+generated source (the ids it reads are a session's, a job's and a model's). Two of them hold the
 literal command the owner was asked to approve, which is the string this whole boundary exists
 to keep out of a phone notification.
 
@@ -72,6 +78,16 @@ LEGACY_PLUGIN_PATH = Path("remote-agents/activity-plugin.mjs")
 #: this comment said 0.07s and "roughly seventy times", from a single run that included an
 #: interpreter cold start; a close-out evaluator re-measured it.
 _WAIT_MILLISECONDS = 5000
+
+#: How long a paused session waits for a wake after its last work ended, before the plugin says
+#: that the work is over (docs/acceptance-paused-turns-opencode.md).
+#:
+#: An ended job wakes its session with a new turn, and that turn's end is the finish. After a quiet
+#: cancel or a deleted session no turn follows, and nothing in the event says which it will be.
+#: Every one of 72 measured wakes began 13 to 39 ms after the job's end. This is 75 times the
+#: longest: too short tells one piece of work as finished twice, too long only delays the finish of
+#: work that was cancelled.
+_SETTLE_MILLISECONDS = 3000
 
 PLUGIN_MARKER = "// remote-agents activity plugin for OpenCode -- GENERATED FILE"
 """The first bytes of every file this project generates here, and how removal recognises one.
@@ -261,6 +277,66 @@ function managed(conversation) {
 const SENT_EVENTS = 1024;
 const SENT = (globalThis[Symbol.for("remote-agents.activity.sent")] ??= new Set());
 
+// What the sessions of this process left running (docs/acceptance-paused-turns-opencode.md).
+// Shared too: a copy loaded late never heard a running job start, and may be the first to hear
+// its turn end. Ids, kinds and nothing else of a job. All bounded, the oldest dropped.
+//   seen     the events already counted here, so a slow copy does not count one again
+//   jobs     each running job: its session, what it counts as, and the session of its helper
+//   helpers  each helper's session: its parent, and until when it is at work
+//   paused   each managed session last told as paused, and the event that told it
+//   copies   how many copies are loaded
+const JOB = "experimental.job.updated";
+const SETTLE_MILLISECONDS = %(settle)d;
+const WORK_ENTRIES = 1024;
+const WORK = (globalThis[Symbol.for("remote-agents.activity.work")] ??= {
+  seen: new Set(), jobs: new Map(), helpers: new Map(), paused: new Map(), copies: 0,
+});
+
+function keep(map, key, value, most) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > most) map.delete(map.keys().next().value);
+}
+
+// A session, the session it helps, and so on up.
+function lineOf(session) {
+  const line = [];
+  for (let at = session; at !== undefined && !line.includes(at); ) {
+    line.push(at);
+    const helper = WORK.helpers.get(at);
+    at = helper && helper.parent;
+  }
+  return line;
+}
+
+// How much runs for a session, its helpers' work included, or null for nothing. A helper counts by
+// its job, and without one while its own turn runs: a shell it left running wakes it, and only then
+// it wakes its parent. `owed` counts a helper about to be woken as well.
+function running(root, owed) {
+  const counts = { shells: 0, helpers: 0, other: 0 };
+  const counted = new Set();
+  for (const job of WORK.jobs.values()) {
+    if (!lineOf(job.session).includes(root)) continue;
+    counts[job.counts] += 1;
+    counted.add(job.helper);
+  }
+  for (const [session, helper] of WORK.helpers) {
+    const busy = helper.until === Infinity || (owed && helper.until > performance.now());
+    if (busy && session !== root && !counted.has(session) && lineOf(session).includes(root)) {
+      counts.helpers += 1;
+    }
+  }
+  return counts.shells + counts.helpers + counts.other === 0 ? null : counts;
+}
+
+// This session was handed a result, which wakes it unless its turn runs and reads it there.
+function owe(session) {
+  const helper = WORK.helpers.get(session);
+  if (helper && helper.until !== Infinity) {
+    helper.until = performance.now() + SETTLE_MILLISECONDS;
+  }
+}
+
 export default {
   id: "remote-agents.activity",
   server: RemoteAgentsActivity,
@@ -281,6 +357,8 @@ export default {
       "permission.asked",
       "form.created",
       "session.model.selected",
+      // An older server ignores a name it does not know and sends the rest (measured).
+      JOB,
     ];
     // One turn per conversation: whether it ended, and the last text it wrote. A replay of the
     // terminal event must not deliver the same completion twice; the next start re-arms it,
@@ -323,9 +401,12 @@ export default {
         turn.words = "";
         if (event.type === "session.execution.succeeded") {
           // Only a succeeded turn carries words, and only the ones its own turn wrote.
-          return words === ""
-            ? {hook_event_name: "session.execution.succeeded", session_id: root}
-            : {hook_event_name: "session.execution.succeeded", session_id: root, detail: words};
+          const record = {hook_event_name: "session.execution.succeeded", session_id: root};
+          if (words !== "") record.detail = words;
+          // With work still running the turn has paused, and a later one is the finish.
+          const work = running(root, true);
+          if (work !== null) record.background = work;
+          return record;
         }
       }
       if (event.type === "session.execution.interrupted") {
@@ -374,19 +455,99 @@ export default {
             : undefined;
       return {hook_event_name: "form.created", session_id: root, detail};
     };
-    // Where each event names its session. A form puts it one level down, inside `form`;
-    // every other admitted event carries it at the top. Measured 2026-12-14.
+    // Where each event names its session. A form puts it one level down, inside `form`, and a job
+    // inside `info`; every other admitted event carries it at the top. Measured 2026-12-14 and
+    // 2026-12-31.
     const sessionOf = (event) => {
       const data = event.data;
       if (!data) return undefined;
       if (event.type === "form.created") return data.form && data.form.sessionID;
+      if (event.type === JOB) return data.info && data.info.sessionID;
       return data.sessionID;
+    };
+    const send = (record) => {
+      // The private server terminates async children as soon as a headless turn ends.
+      // Complete this small local write before yielding that final event back to it.
+      spawnSync(COMMAND[0], COMMAND.slice(1), {
+        input: JSON.stringify(record), stdio: ["pipe", "ignore", "ignore"],
+        timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
+      });
+    };
+    const followJob = (info, session) => {
+      if (typeof info.id !== "string" || !SESSION_TOKEN.test(info.id)) return;
+      const helper =
+        typeof info.childSessionID === "string" && SESSION_TOKEN.test(info.childSessionID)
+          ? info.childSessionID
+          : undefined;
+      if (helper !== undefined) {
+        const known = WORK.helpers.get(helper);
+        const until = known && info.status === "running" ? known.until : 0;
+        keep(WORK.helpers, helper, { parent: session, until }, WORK_ENTRIES);
+      }
+      if (info.status === "running") {
+        // An ended id may come back: a helper used again has the same one.
+        const counts =
+          info.kind === "shell" ? "shells" : info.kind === "subagent" ? "helpers" : "other";
+        keep(WORK.jobs, info.id, { session, counts, helper }, WORK_ENTRIES);
+        return;
+      }
+      // Any other status is an end, a new one too: a job kept for good would hold back every
+      // later finish. A foreground command sends its end and never `running`.
+      WORK.jobs.delete(info.id);
+      owe(session);
+    };
+    const followTurn = (type, session) => {
+      const helper = WORK.helpers.get(session);
+      if (type === "session.execution.started") {
+        WORK.paused.delete(session);
+        if (helper) helper.until = Infinity;
+      } else if (helper && type.startsWith("session.execution.")) {
+        helper.until = 0;
+        owe(helper.parent);
+      }
+    };
+    // The end of the work is told when nothing has run or started for a paused session since its
+    // last work ended. Every copy waits, so one that unloads does not take the finish with it, and
+    // the first to wake tells it.
+    const waits = new Map();
+    const settle = (root) => {
+      clearTimeout(waits.get(root));
+      const timer = setTimeout(() => {
+        waits.delete(root);
+        try {
+          const told = WORK.paused.get(root);
+          if (told === undefined || controller.signal.aborted || running(root, false)) return;
+          WORK.paused.delete(root);
+          if (!managed(root)) return;
+          // This project's own event: OpenCode has none for it.
+          const record = {hook_event_name: "remote-agents.work.ended", session_id: root};
+          if (told !== null) record.event_id = `${told}-ended`;
+          send(record);
+        } catch (error) {}
+      }, SETTLE_MILLISECONDS);
+      if (typeof timer.unref === "function") timer.unref();
+      waits.set(root, timer);
+    };
+    // Every session's events, on the roster or not: a helper is on none.
+    const follow = (event, session) => {
+      if (event.type !== JOB && !event.type.startsWith("session.execution.")) return;
+      if (!WORK.seen.has(event.id)) {
+        if (typeof event.id === "string" && SESSION_TOKEN.test(event.id)) {
+          WORK.seen.add(event.id);
+          if (WORK.seen.size > SENT_EVENTS) WORK.seen.delete(WORK.seen.values().next().value);
+        }
+        if (event.type === JOB) followJob(event.data.info, session);
+        else followTurn(event.type, session);
+      }
+      for (const root of lineOf(session)) if (WORK.paused.has(root)) settle(root);
     };
     const consume = async () => {
       for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
         if (!types.includes(event.type)) continue;
         const root = sessionOf(event);
-        if (typeof root !== "string" || !SESSION_TOKEN.test(root) || !managed(root)) continue;
+        if (typeof root !== "string" || !SESSION_TOKEN.test(root)) continue;
+        follow(event, root);
+        if (event.type === JOB || !managed(root)) continue;
         const record = recordFor(event, root, turnOf(root));
         if (record === null) continue;
         // The provider's own id for this event, the same in every copy of this file that saw it.
@@ -396,16 +557,28 @@ export default {
           if (SENT.size > SENT_EVENTS) SENT.delete(SENT.values().next().value);
           record.event_id = event.id;
         }
-        // The private server terminates async children as soon as a headless turn ends.
-        // Complete this small local write before yielding that final event back to it.
-        spawnSync(COMMAND[0], COMMAND.slice(1), {
-          input: JSON.stringify(record), stdio: ["pipe", "ignore", "ignore"],
-          timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
-        });
+        if (record.background) {
+          keep(WORK.paused, root, record.event_id ?? null, CONVERSATIONS);
+          settle(root);
+        }
+        send(record);
       }
     };
-    const running = consume().catch(() => {});
-    return () => { controller.abort(); return running; };
+    WORK.copies += 1;
+    const consumed = consume().catch(() => {});
+    return () => {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        for (const timer of waits.values()) clearTimeout(timer);
+        WORK.copies -= 1;
+        // With no copy left to hear a job end, one kept here would hold back every later finish.
+        if (WORK.copies === 0) {
+          WORK.jobs.clear();
+          WORK.helpers.clear();
+        }
+      }
+      return consumed;
+    };
   },
 };
 
@@ -420,7 +593,11 @@ def plugin_source(command: list[str]) -> str:
     chance to re-split it. `json.dumps` is the escaping, which is exactly right here because
     JSON string literals are JavaScript string literals.
     """
-    return _SOURCE % {"command": json.dumps(command), "wait": _WAIT_MILLISECONDS}
+    return _SOURCE % {
+        "command": json.dumps(command),
+        "wait": _WAIT_MILLISECONDS,
+        "settle": _SETTLE_MILLISECONDS,
+    }
 
 
 def rendered_by_this_build(text: str) -> bool:

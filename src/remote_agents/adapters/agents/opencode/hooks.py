@@ -13,12 +13,13 @@ evaluator caught it. The decision this file's existence rests on is DEC-076.
 
 `INSTALLED_EVENTS` is therefore documentation of what the generated plugin subscribes to rather
 than a set of keys anything writes. It is still the honest place for the list, and the
-licence's `reports` claims only the two kinds those events can carry: a completion and an ask.
+licence's `reports` claims only the kinds those events can carry.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
@@ -31,7 +32,12 @@ from remote_agents.adapters.agents.opencode.plugin import (
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.domain.profiles import opencode_session_id
-from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_activity import (
+    ActivityKind,
+    ActivitySource,
+    BackgroundWork,
+    background_work,
+)
 from remote_agents.ports.provider_descriptor import (
     EventLicence,
     HookIdentity,
@@ -48,15 +54,19 @@ INSTALLED_EVENTS = (
     "permission.asked",
     "form.created",
     "session.model.selected",
+    "remote-agents.work.ended",
 )
-"""The event types the generated plugin acts on.
+"""The records the generated plugin writes, by the event each is named for.
 
 These are the wire names either handler acts on. v1 delivers two of them (`session.idle`,
 `permission.asked`); v2 adds the turn edges, the two ways a turn ends without finishing, and the
 form ask, all measured on 2.5.1 (`docs/acceptance-2026-12-14-opencode-events.md`), and the change
-of a session's model (BL-200). The licence
-below keys on normalized names, and the provider-contract test pins the mapping between the two
-vocabularies, so a subscription that stops delivering fails there rather than going quiet.
+of a session's model (BL-200). `remote-agents.work.ended` is the one name OpenCode does not publish:
+the plugin's own, for a paused session whose work ended with no turn after it. The two events that
+the plugin only follows, `session.text.ended` and `experimental.job.updated`, write no record.
+
+The licence below keys on normalized names, and the provider-contract test pins the mapping between
+the two vocabularies, so a subscription that stops delivering fails there rather than going quiet.
 `permission.replied` fired too and is deliberately absent: nothing here needs to know how the
 owner answered, and the answer travels back through OpenCode's own surface rather than this pipe.
 """
@@ -133,6 +143,20 @@ def _on_shared_server(activity_directory: Path, session_id: str) -> bool:
     return os.path.lexists(binding_path(activity_directory.parent, session))
 
 
+def _paused_on_jobs(document: Mapping[str, object]) -> BackgroundWork | None:
+    """The jobs that still run when a turn succeeds, as the plugin counted them, or None for a
+    finish (docs/acceptance-paused-turns-opencode.md).
+
+    OpenCode wakes the session by itself when one ends, so the woken turn's end is the finish.
+    Counts that are absent, malformed or all zero are an end: a pause with nothing behind it would
+    never finish.
+    """
+    if document.get("hook_event_name") != "session.execution.succeeded":
+        return None
+    work = background_work(document.get("background"))
+    return work if work is not None and work.total > 0 else None
+
+
 HOOK_LICENCE = HookLicence(
     events=MappingProxyType(
         {
@@ -167,6 +191,8 @@ HOOK_LICENCE = HookLicence(
                 kind=ActivityKind.MODEL_CHANGED,
                 detail_fields=("detail",),
             ),
+            # The last job ended and no turn followed, as after a quiet cancel.
+            "remote-agents.work.ended": EventLicence(kind=ActivityKind.COMPLETED, ends_pause=True),
         }
     ),
     # Both completions name OpenCode's own session, the conversation a restart resumes; the
@@ -186,11 +212,13 @@ HOOK_LICENCE = HookLicence(
     reports=frozenset(
         {
             ActivityKind.COMPLETED,
+            ActivityKind.PAUSED,
             ActivityKind.INTERRUPTED,
             ActivityKind.NEEDS_ANSWER,
             ActivityKind.MODEL_CHANGED,
         }
     ),
+    paused=_paused_on_jobs,
     identity=HookIdentity.PAYLOAD_CONVERSATION,
     conversation_root=opencode_session_id,
     conversation_variable="REMOTE_AGENTS_OPENCODE_SESSION",
@@ -205,6 +233,7 @@ HOOK_LICENCE = HookLicence(
         "permission.asked",
         "form.created",
         "session.model.selected",
+        "remote-agents.work.ended",
     ),
     # One server loads the plugin several times, and every copy delivers every v2 event.
     once_per_event_field="event_id",

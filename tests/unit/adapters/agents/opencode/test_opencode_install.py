@@ -852,6 +852,21 @@ def test_the_plugin_v0_70_installed_reads_out_of_date(tmp_path: Path) -> None:
     assert opencode_plugin_state(settings) == "out_of_date"
 
 
+_V7_1_PLUGIN = _V0_70_PLUGIN.with_name("activity-plugin-v7.1.0.mjs")
+"""The plugin v7.1.0 generated, the last before it followed jobs: it calls every end a finish."""
+
+
+def test_the_plugin_from_before_it_followed_jobs_reads_out_of_date(tmp_path: Path) -> None:
+    settings = _config(tmp_path)
+    _planted(settings).write_text(_V7_1_PLUGIN.read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert opencode_plugin_state(settings) == "out_of_date"
+
+    install_agent_hooks(settings, provider="opencode")
+    assert opencode_plugin_state(settings) == "current"
+    assert "experimental.job.updated" in _plugin_path(settings).read_text(encoding="utf-8")
+
+
 def test_no_installed_plugin_reads_as_none(tmp_path: Path) -> None:
     assert opencode_plugin_state(_config(tmp_path)) is None
 

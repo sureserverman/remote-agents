@@ -402,6 +402,7 @@ def _v2(
     roster: str | None = None,
     default_directory: bool = False,
     copies: int = 1,
+    harness: str = _V2_HARNESS,
 ) -> list[dict]:
     """What the v2 half hands its spool command for `events`, with nothing in its environment."""
     home = tmp_path / "home"
@@ -432,7 +433,7 @@ def _v2(
     if not default_directory:
         command += ["--activity-dir", str(activity)]
     (tmp_path / "index.mjs").write_text(plugin_source(command), encoding="utf-8")
-    (tmp_path / "probe.mjs").write_text(_V2_HARNESS, encoding="utf-8")
+    (tmp_path / "probe.mjs").write_text(harness, encoding="utf-8")
     (tmp_path / "events.json").write_text(json.dumps(events), encoding="utf-8")
     subprocess.run(
         [_node(), "probe.mjs", str(path), str(copies)],
@@ -618,6 +619,417 @@ def test_v2_a_conversation_in_use_outlasts_the_idle_ones(tmp_path: Path) -> None
     delivered = _v2(tmp_path, [*held, *ends], names)
 
     assert [r.get("detail") for r in delivered] == ["still here", None]
+
+
+_JOBS_HARNESS = """
+import { readFileSync, writeFileSync } from "node:fs";
+const steps = JSON.parse(readFileSync("events.json", "utf8"));
+const listening = new Set();
+// Each copy hears the events published while it is subscribed, in its own queue.
+const subscribe = async function* ({ types, signal }) {
+  const queue = [];
+  let wake = () => {};
+  const hear = (event) => {
+    if (event && types.includes(event.type)) queue.push(event);
+    if (!hear.slow) wake();
+  };
+  signal.addEventListener("abort", () => wake());
+  listening.add(hear);
+  try {
+    while (!signal.aborted) {
+      while (queue.length) yield queue.shift();
+      if (!signal.aborted) await new Promise((resolve) => { wake = resolve; });
+    }
+  } finally { listening.delete(hear); }
+};
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const copies = [];
+const load = async () => {
+  const plugin = (await import(`./index.mjs?copy=${copies.length}`)).default;
+  copies.push(plugin.setup({ event: { subscribe } }));
+  await pause(5);
+};
+await load();
+for (const step of steps) {
+  if (step.wait !== undefined) await pause(step.wait);
+  else if (step.load) await load();
+  else if (step.slow !== undefined) [...listening][step.slow].slow = true;
+  else if (step.catch_up !== undefined) {
+    const hear = [...listening][step.catch_up];
+    hear.slow = false;
+    hear();
+    await pause(5);
+  } else if (step.unload !== undefined) await copies[step.unload]();
+  else {
+    // The newest copy hears it first, so what only an older one knows has to be shared.
+    for (const hear of [...listening].reverse()) hear(step);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+const plain = (key, value) =>
+  value instanceof Map ? [...value] : value instanceof Set ? [...value] : value;
+const held = Object.getOwnPropertySymbols(globalThis)
+  .filter((symbol) => String(symbol.description).startsWith("remote-agents."))
+  .map((symbol) => globalThis[symbol]);
+writeFileSync("held.json", JSON.stringify(held, plain));
+for (const cleanup of copies) await cleanup();
+"""
+
+#: How long the plugin waits for a wake in these tests, and a wait that outlasts it.
+_SETTLE_MS = 300
+_OUTLAST = {"wait": 700}
+
+_JOB = "experimental.job.updated"
+_ENDED = "remote-agents.work.ended"
+
+#: What a job says of itself in the agent's or the owner's words. None of it may be kept or sent.
+_JOB_WORDS = ("secret-title", "secret-command", "secret-words", "secret-agent", "secret-output")
+
+
+def _job(
+    name: str,
+    status: str = "running",
+    *,
+    session: str = "ses_root",
+    child: str | None = None,
+    kind: str | None = None,
+) -> dict:
+    """One job event in its measured shape: no `data.sessionID`, and the private fields filled."""
+    info: dict[str, object] = {
+        "kind": kind or ("shell" if child is None else "subagent"),
+        "id": child or name,
+        "sessionID": session,
+        "status": status,
+        "title": "secret-title",
+        "output": "secret-output",
+        "time": {"started": 1},
+    }
+    if child is None:
+        info |= {"shellID": name, "command": "secret-command"}
+    else:
+        info |= {"childSessionID": child, "agent": "secret-agent", "description": "secret-words"}
+    return {"id": f"evt_{next(_numbers):026d}", "created": 1, "type": _JOB, "data": {"info": info}}
+
+
+def _helper(status: str = "running", *, session: str = "ses_root", child: str = "ses_help") -> dict:
+    return _job(child, status, session=session, child=child)
+
+
+def _start(session: str = "ses_root") -> dict:
+    return _wire("session.execution.started", session)
+
+
+def _end(session: str = "ses_root", how: str = "succeeded") -> dict:
+    return _wire(f"session.execution.{how}", session)
+
+
+def _with_jobs(
+    tmp_path: Path, steps: list[dict], managed: tuple[str, ...] = ("ses_root",)
+) -> list[dict]:
+    """What the v2 half sends while `steps` happen in one server: events, waits, and copies of
+    the plugin that load and unload."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            "remote_agents.adapters.agents.opencode.plugin._SETTLE_MILLISECONDS",
+            _SETTLE_MS,
+        )
+        return _v2(tmp_path, steps, managed, harness=_JOBS_HARNESS)
+
+
+def _told(delivered: list[dict]) -> list[object]:
+    """What the owner's service hears of turn ends: the counts of a pause, or the finish."""
+    said: list[object] = []
+    for record in delivered:
+        if record["hook_event_name"] == "session.execution.succeeded":
+            work = record.get("background")
+            said.append(
+                "finished" if work is None else (work["shells"], work["helpers"], work["other"])
+            )
+        elif record["hook_event_name"] == _ENDED:
+            said.append("work ended")
+    return said
+
+
+def test_v2_a_turn_that_leaves_a_shell_running_pauses_and_its_wake_finishes(tmp_path: Path) -> None:
+    text = _wire("session.text.ended", text="It builds.")
+    paused = _end()
+
+    delivered = _with_jobs(
+        tmp_path,
+        [_start(), _job("sh_1"), text, paused, _job("sh_1", "completed"), {"wait": 20}]
+        + [_start(), _end(), _OUTLAST],
+    )
+
+    assert _told(delivered) == [(1, 0, 0), "finished"]
+    assert delivered[1] == {
+        "hook_event_name": "session.execution.succeeded",
+        "session_id": "ses_root",
+        "event_id": paused["id"],
+        "detail": "It builds.",
+        "background": {"shells": 1, "helpers": 0, "other": 0},
+    }
+
+
+def test_the_recorded_payloads_have_the_fields_the_plugin_sends(tmp_path: Path) -> None:
+    """`stop_background.json` and `stop_after_background.json` stand for the plugin elsewhere."""
+    first, second = _event("stop_background"), _event("stop_after_background")
+    session = first["session_id"]
+    ends = [_end(session) | {"id": one["event_id"]} for one in (first, second)]
+
+    delivered = _with_jobs(
+        tmp_path,
+        [
+            _start(session),
+            _job("sh_1", session=session),
+            _helper(session=session),
+            _wire("session.text.ended", session, text=first["detail"]),
+            ends[0],
+            _job("sh_1", "completed", session=session),
+            _helper("completed", session=session),
+            _start(session),
+            _wire("session.text.ended", session, text=second["detail"]),
+            ends[1],
+        ],
+        (session,),
+    )
+
+    assert [r for r in delivered if r["hook_event_name"] == first["hook_event_name"]] == [
+        first,
+        second,
+    ]
+
+
+def test_v2_two_shells_end_one_by_one_and_only_the_last_wake_finishes(tmp_path: Path) -> None:
+    steps = [_start(), _job("sh_1"), _job("sh_2"), _end()]
+    steps += [_job("sh_1", "completed"), _start(), _end()]
+    steps += [_job("sh_2", "error"), _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(2, 0, 0), (1, 0, 0), "finished"]
+
+
+def test_v2_a_helper_at_work_is_one_helper_and_its_report_finishes_once(tmp_path: Path) -> None:
+    """The helper is on no roster, so nothing is sent for its own turn."""
+    steps = [_start(), _helper(), _start("ses_help"), _end(), _OUTLAST]
+    steps += [_end("ses_help"), _helper("completed"), {"wait": 20}, _start(), _end(), _OUTLAST]
+
+    delivered = _with_jobs(tmp_path, steps)
+
+    assert _told(delivered) == [(0, 1, 0), "finished"]
+    assert {record["session_id"] for record in delivered} == {"ses_root"}
+
+
+@pytest.mark.parametrize("how", ["failed", "interrupted"])
+def test_v2_a_helper_whose_turn_did_not_succeed_is_no_longer_at_work(
+    tmp_path: Path, how: str
+) -> None:
+    steps = [_start(), _helper(), _start("ses_help"), _end()]
+    steps += [_end("ses_help", how), _helper("error"), _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 1, 0), "finished"]
+
+
+def test_v2_a_helpers_own_shell_holds_the_session_until_the_last_wake(tmp_path: Path) -> None:
+    """The helper is reported done while its shell runs on. The shell wakes the helper, and the
+    helper wakes the session with no job event of its own (measured, 5 of 5)."""
+    steps = [_start(), _helper(), _start("ses_help"), _end()]
+    steps += [_job("sh_1", session="ses_help"), _end("ses_help"), _helper("completed")]
+    steps += [_start(), _end(), _OUTLAST]
+    steps += [_job("sh_1", "completed", session="ses_help"), {"wait": 20}, _start("ses_help")]
+    steps += [_OUTLAST, _end("ses_help"), {"wait": 20}, _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 1, 0), (1, 0, 0), "finished"]
+
+
+@pytest.mark.parametrize("woken", [False, True])
+def test_v2_a_turn_that_ends_while_a_helper_is_woken_is_a_pause(
+    tmp_path: Path, woken: bool
+) -> None:
+    """No job runs anywhere then: only the helper's own turn shows the work, or just before it
+    the end of the job that wakes the helper."""
+    steps = [_start(), _helper(), _start("ses_help"), _job("sh_1", session="ses_help")]
+    steps += [_end("ses_help"), _helper("completed")]
+    steps += [_job("sh_1", "completed", session="ses_help")]
+    steps += [_start("ses_help"), _end()] if woken else [_end(), _start("ses_help")]
+    steps += [_OUTLAST, _end("ses_help"), _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 1, 0), "finished"]
+
+
+def test_v2_a_command_that_ends_inside_a_helpers_turn_does_not_end_the_turn(tmp_path: Path) -> None:
+    """The helper reads it there, however long it works on."""
+    steps = [_start(), _helper(), _helper("completed"), _start("ses_help")]
+    steps += [_job("sh_1", "completed", session="ses_help"), _OUTLAST, _end()]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 1, 0)]
+
+
+def test_v2_a_helpers_helper_is_work_of_the_session_too(tmp_path: Path) -> None:
+    steps = [_start(), _helper(), _start("ses_help")]
+    steps += [_helper(session="ses_help", child="ses_deep"), _start("ses_deep")]
+    steps += [_job("sh_1", session="ses_deep"), _end("ses_help"), _helper("completed"), _end()]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 1, 0)]
+
+
+def test_v2_an_ended_id_that_returns_is_running_again(tmp_path: Path) -> None:
+    """A helper used a second time has the same id."""
+    steps = [_start(), _helper(), _end(), _helper("completed"), _start(), _helper(), _end()]
+    steps += [_helper("completed"), _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 1, 0), (0, 1, 0), "finished"]
+
+
+def test_v2_an_end_nobody_saw_start_is_no_work(tmp_path: Path) -> None:
+    """A foreground command sends its end alone."""
+    steps = [_start(), _job("sh_1", "completed"), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == ["finished"]
+
+
+def test_v2_a_job_that_ends_inside_the_turn_leaves_an_ordinary_finish(tmp_path: Path) -> None:
+    steps = [_start(), _job("sh_1"), _job("sh_1", "completed"), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == ["finished"]
+
+
+@pytest.mark.parametrize("kind", ["image", "video", "codemode", "constructor"])
+def test_v2_a_kind_not_counted_by_name_is_other_work(tmp_path: Path, kind: str) -> None:
+    steps = [_start(), _job("job_1", kind=kind), _end()]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(0, 0, 1)]
+
+
+def test_v2_a_quiet_cancel_finishes_the_pause_by_the_end_of_the_work(tmp_path: Path) -> None:
+    """No turn follows it, so the cancel is the last word (measured)."""
+    paused = _end()
+    steps = [_start(), _job("sh_1"), paused, _OUTLAST, _job("sh_1", "cancelled")]
+    steps += [_OUTLAST, _OUTLAST]
+
+    delivered = _with_jobs(tmp_path, steps)
+
+    assert _told(delivered) == [(1, 0, 0), "work ended"]
+    assert delivered[-1] == {
+        "hook_event_name": _ENDED,
+        "session_id": "ses_root",
+        "event_id": f"{paused['id']}-ended",
+    }
+
+
+def test_v2_a_quiet_cancel_of_a_helpers_shell_finishes_the_pause_too(tmp_path: Path) -> None:
+    steps = [_start(), _helper(), _start("ses_help"), _job("sh_1", session="ses_help")]
+    steps += [_end("ses_help"), _helper("completed"), _start(), _end()]
+    steps += [_job("sh_1", "cancelled", session="ses_help"), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "work ended"]
+
+
+def test_v2_one_of_two_jobs_cancelled_leaves_the_pause_standing(tmp_path: Path) -> None:
+    steps = [_start(), _job("sh_1"), _job("sh_2"), _end(), _job("sh_1", "cancelled"), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(2, 0, 0)]
+
+
+@pytest.mark.parametrize("how", ["interrupted", "failed"])
+def test_v2_a_turn_that_did_not_succeed_means_what_it_did_whatever_runs(
+    tmp_path: Path, how: str
+) -> None:
+    steps = [_start(), _job("sh_1"), _end(how=how), _job("sh_1", "cancelled"), _OUTLAST]
+
+    delivered = _with_jobs(tmp_path, steps)
+
+    assert [sorted(record) for record in delivered] == [
+        ["event_id", "hook_event_name", "session_id"]
+    ] * 2
+    assert delivered[1]["hook_event_name"] == f"session.execution.{how}"
+
+
+def test_v2_a_copy_loaded_late_knows_the_job_that_already_ran(tmp_path: Path) -> None:
+    """It hears the turn's end first here, and never heard the job start (measured, 3 of 3)."""
+    steps = [_start(), _job("sh_1"), {"load": True}, _end()]
+    steps += [_job("sh_1", "completed"), {"wait": 20}, _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "finished"]
+
+
+def test_v2_two_copies_tell_the_end_of_the_work_once(tmp_path: Path) -> None:
+    steps = [{"load": True}, _start(), _job("sh_1"), _end(), _job("sh_1", "cancelled"), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "work ended"]
+
+
+def test_v2_a_copy_that_falls_behind_counts_nothing_twice(tmp_path: Path) -> None:
+    """Its old turn start must not take away the pause that the other copy told since."""
+    steps = [{"load": True}, {"slow": 1}, _start(), _job("sh_1"), _end()]
+    steps += [{"catch_up": 1}, _job("sh_1", "cancelled"), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "work ended"]
+
+
+@pytest.mark.parametrize("gone", [0, 1])
+def test_v2_a_copy_that_unloads_does_not_take_the_finish_with_it(tmp_path: Path, gone: int) -> None:
+    steps = [{"load": True}, _start(), _job("sh_1"), _end(), _job("sh_1", "cancelled")]
+    steps += [{"unload": gone}, _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "work ended"]
+
+
+def test_v2_jobs_nobody_was_there_to_follow_hold_no_later_turn(tmp_path: Path) -> None:
+    """With no copy loaded a job's end is lost, and a job kept for good would never finish."""
+    steps = [_start(), _job("sh_1"), _end(), {"unload": 0}, _job("sh_1", "completed")]
+    steps += [{"load": True}, _start(), _end(), _OUTLAST]
+
+    assert _told(_with_jobs(tmp_path, steps)) == [(1, 0, 0), "finished"]
+
+
+def test_v2_another_sessions_jobs_are_not_this_ones(tmp_path: Path) -> None:
+    steps = [_start(), _job("sh_1", session="ses_owner"), _end()]
+
+    assert _told(_with_jobs(tmp_path, steps)) == ["finished"]
+
+
+def test_v2_a_server_that_sends_no_job_events_tells_each_end_as_before(tmp_path: Path) -> None:
+    delivered = _with_jobs(
+        tmp_path, [*_turn("ses_root", "one"), _OUTLAST, *_turn("ses_root", "two")]
+    )
+
+    assert _told(delivered) == ["finished", "finished"]
+    assert [record.get("detail") for record in delivered] == [None, "one", None, "two"]
+
+
+@pytest.mark.parametrize(
+    "info",
+    [None, 7, {}, {"id": "sh_1"}, {"id": 7, "sessionID": "ses_root", "status": "running"}]
+    + [{"id": "x" * 200, "sessionID": "ses_root", "status": "running"}]
+    + [{"id": "sh_1", "sessionID": {}, "status": "running"}],
+)
+def test_v2_a_job_it_cannot_read_costs_no_finish(tmp_path: Path, info: object) -> None:
+    odd = {"id": "evt_odd", "type": _JOB, "data": {"info": info}}
+    steps = [_start(), odd, {"id": "evt_none", "type": _JOB}, _end()]
+
+    assert _told(_with_jobs(tmp_path, steps)) == ["finished"]
+
+
+def test_v2_no_words_of_a_job_are_sent_or_held(tmp_path: Path) -> None:
+    steps = [_start(), _job("sh_1"), _helper(), _start("ses_help"), _end()]
+
+    delivered = _with_jobs(tmp_path, steps)
+
+    held = (tmp_path / "held.json").read_text(encoding="utf-8")
+    assert _told(delivered) == [(1, 1, 0)]
+    assert "sh_1" in held and "ses_help" in held
+    for words in _JOB_WORDS:
+        assert words not in held
+        assert words not in json.dumps(delivered)
+
+
+def test_v2_what_it_holds_of_jobs_is_bounded(tmp_path: Path) -> None:
+    """A shared server runs for weeks. The oldest go first."""
+    steps = [_helper(session=f"ses_p{n}", child=f"ses_c{n}") for n in range(1100)]
+
+    _with_jobs(tmp_path, steps)
+
+    held = (tmp_path / "held.json").read_text(encoding="utf-8")
+    assert '"ses_c0"' not in held and '"ses_c1099"' in held
 
 
 def test_the_v1_handler_is_the_one_that_was_measured() -> None:

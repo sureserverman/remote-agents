@@ -27,7 +27,7 @@ from pathlib import Path
 from remote_agents.adapters.agents.activity_spool import _observed_event
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE, INSTALLED_EVENTS
-from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.ports.agent_activity import ActivityKind, BackgroundWork
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "opencode"
 
@@ -122,6 +122,7 @@ def test_the_opencode_field_allow_lists_are_exactly_what_the_measurement_license
         "permission.asked",
         "form.created",
         "session.model.selected",
+        "remote-agents.work.ended",
     }
     assert all(not f.detail_from_tool_input for f in events.values())
     assert {event: f.detail_fields for event, f in events.items() if f.detail_fields} == {
@@ -227,6 +228,7 @@ def test_the_admitted_events_are_exactly_the_ones_the_provider_declares() -> Non
         "permission.asked",
         "form.created",
         "session.model.selected",
+        "remote-agents.work.ended",
     }
 
 
@@ -237,6 +239,7 @@ def test_every_other_event_type_is_refused_at_the_spool_too() -> None:
         "plugin.added",
         "message.part.updated",
         "session.updated",
+        "experimental.job.updated",
         "Stop",
         "PermissionRequest",
         "Notification",
@@ -305,3 +308,65 @@ def test_a_succeeded_turn_carries_the_agents_final_words() -> None:
     assert observed is not None
     assert observed.kind is ActivityKind.COMPLETED
     assert observed.detail == "verified"
+
+
+def test_a_turn_with_jobs_running_keeps_three_counts_and_nothing_of_the_jobs() -> None:
+    payload = _fixture("stop_background.json")
+    payload["background"] |= {"title": "secret-title", "command": "secret-command"}
+    payload["jobs"] = [{"command": "secret-command"}]
+
+    observed = _opencode(payload)
+
+    assert observed is not None
+    assert observed.background == BackgroundWork(shells=1, helpers=1)
+    assert observed.detail == payload["detail"]
+    document = observed.document()
+    assert document["paused"] is True
+    assert document["background"] == {"shells": 1, "helpers": 1, "other": 0}
+    assert "secret" not in json.dumps(document)
+
+
+def test_a_turn_with_nothing_running_is_an_end() -> None:
+    observed = _opencode(_fixture("stop_after_background.json"))
+
+    assert observed is not None and observed.background is None
+    assert observed.document()["paused"] is False
+
+
+def test_counts_that_do_not_read_leave_the_end_an_end() -> None:
+    """A finish too many is the lesser failure: a pause nothing runs behind never finishes."""
+    for counts in (
+        None,
+        [],
+        3,
+        {},
+        {"shells": 1},
+        {"shells": True, "helpers": 0, "other": 0},
+        {"shells": -1, "helpers": 1, "other": 0},
+        {"shells": "1", "helpers": 0, "other": 0},
+        {"shells": 0, "helpers": 0, "other": 0},
+    ):
+        observed = _opencode(
+            {"hook_event_name": "session.execution.succeeded", "background": counts}
+        )
+        assert observed is not None and observed.background is None, counts
+
+
+def test_only_a_succeeded_turn_can_pause() -> None:
+    running = {"shells": 1, "helpers": 0, "other": 0}
+    for event in ("session.execution.interrupted", "session.idle", "remote-agents.work.ended"):
+        observed = _opencode({"hook_event_name": event, "background": running})
+        assert observed is not None and observed.background is None, event
+
+
+def test_the_end_of_the_work_is_a_finish_that_moves_no_turn_and_has_no_words() -> None:
+    """The plugin's own event, for a pause that no turn follows. The service tells it only while
+    the session is paused."""
+    observed = _opencode({"hook_event_name": "remote-agents.work.ended", "detail": "never read"})
+
+    assert observed is not None
+    assert observed.kind is ActivityKind.COMPLETED
+    assert observed.ends_pause is True
+    assert observed.detail is None
+    assert HOOK_LICENCE.events["remote-agents.work.ended"].turn is None
+    assert "remote-agents.work.ended" in HOOK_LICENCE.identity_events

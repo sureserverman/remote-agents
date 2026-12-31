@@ -100,15 +100,52 @@ def test_the_one_licensed_session_id_is_read_only_at_its_two_admitted_places() -
 
     legacy, current = code.split("export default {")
     assert legacy.count("sessionID") == 1
-    # Two reads, both in `sessionOf`: the top-level id every admitted event carries, and the
-    # one a form carries inside `form`. The guard calls `sessionOf` rather than reading either.
-    assert current.count("sessionID") == 2
+    # Three reads, all in `sessionOf`: the top-level id every admitted event carries, the one a
+    # form carries inside `form`, and the one a job carries inside `info`. The guard calls
+    # `sessionOf` rather than reading any of them.
+    assert current.count("sessionID") == 3
     assert "return data.form && data.form.sessionID;" in current
+    assert "return data.info && data.info.sessionID;" in current
     assert "return data.sessionID;" in current
     assert current.count("sessionOf(event)") == 1
     assert "const root = sessionOf(event);" in current
     assert "!managed(root)) continue;" in current
     assert "properties.sessionID" in _session_idle_branch(code)
+
+
+#: What may be read of a job (docs/acceptance-paused-turns-opencode.md). Its `title` repeats the
+#: command or the description, so it is as private as they are.
+_JOB_FIELDS = {"id", "kind", "sessionID", "childSessionID", "status"}
+
+
+def _job_reads(code: str) -> tuple[set[str], list[str]]:
+    """The fields the v2 half reads of a job's `info`, and every other use of the word."""
+    current = code.split("export default {")[1]
+    fields = set(re.findall(r"\binfo\.(\w+)", current))
+    # Handing `info` on whole, spreading it or indexing it would read a field no name shows.
+    whole = [line.strip() for line in current.splitlines() if re.search(r"\binfo\b(?!\.\w)", line)]
+    return fields, whole
+
+
+def test_only_the_licensed_fields_of_a_job_are_read() -> None:
+    fields, whole = _job_reads(_code(plugin_source(_COMMAND)))
+
+    assert fields == _JOB_FIELDS
+    assert whole == [
+        "if (event.type === JOB) return data.info && data.info.sessionID;",
+        "const followJob = (info, session) => {",
+        "if (event.type === JOB) followJob(event.data.info, session);",
+    ]
+
+
+def test_the_job_sweep_fires_on_a_read_it_must_catch() -> None:
+    code = _code(plugin_source(_COMMAND))
+    named = code.replace("info.status", "info.title", 1)
+    spread = code.replace("info.status", "({ ...info }).status", 1)
+
+    assert named != code and spread != code
+    assert "title" in _job_reads(named)[0]
+    assert _job_reads(spread)[1] != _job_reads(code)[1]
 
 
 def test_the_session_id_check_fires_on_a_read_outside_session_idle() -> None:

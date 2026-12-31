@@ -12,7 +12,12 @@ from datetime import UTC, datetime
 
 from remote_agents.adapters.agents.opencode.hooks import HOOK_LICENCE
 from remote_agents.application.activity import _activity
-from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import (
+    ActivityConfidence,
+    ActivityKind,
+    AgentActivity,
+    BackgroundWork,
+)
 
 
 def _record(event: str, **overrides: object) -> dict:
@@ -71,3 +76,27 @@ def test_permission_replied_is_not_a_kind_this_project_has() -> None:
     does not list it, so the hook writes nothing, and a record of it carries no meaning."""
     assert "permission.replied" not in HOOK_LICENCE.events
     assert not isinstance(_activity(_record("permission.replied")), AgentActivity)
+
+
+def test_a_turn_with_jobs_running_is_a_pause_with_its_counts_and_its_words() -> None:
+    activity = _activity(
+        _record(
+            "session.execution.succeeded",
+            detail="It builds.",
+            paused=True,
+            background={"shells": 0, "helpers": 1, "other": 0},
+        )
+    )
+
+    assert isinstance(activity, AgentActivity)
+    assert activity.kind is ActivityKind.PAUSED
+    assert activity.background == BackgroundWork(helpers=1)
+    assert activity.detail == "It builds."
+
+
+def test_the_end_of_the_work_is_a_completion_that_ends_a_pause() -> None:
+    activity = _activity(_record("remote-agents.work.ended", ends_pause=True))
+
+    assert isinstance(activity, AgentActivity)
+    assert activity.kind is ActivityKind.COMPLETED
+    assert activity.ends_pause
