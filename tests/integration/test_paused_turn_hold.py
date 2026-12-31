@@ -376,6 +376,16 @@ async def test_a_waiting_session_is_not_quiet() -> None:
     assert await _follow_pauses(composition, [], now=soon) == ([], (_SESSION,))
 
 
+async def test_a_session_whose_news_follows_later_in_the_pass_is_not_judged_yet() -> None:
+    """Its reported question is still being looked for. If it was none, the two minutes stand."""
+    composition = _composition()
+    await _follow_pauses(composition, [_PAUSE], now=0.0)
+    late = _PAUSED_QUIET_SECONDS
+
+    assert await _follow_pauses(composition, [], now=late, later={_SESSION}) == ([], ())
+    assert await _follow_pauses(composition, [], now=late) == ([], (_SESSION,))
+
+
 async def test_a_question_seen_as_the_quiet_runs_out_holds_the_message(tmp_path, store) -> None:
     """The title is read before the quiet is judged, so the pass that first sees the question does
     not also type the owner's message."""

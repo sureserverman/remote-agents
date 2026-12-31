@@ -420,6 +420,9 @@ _TITLE_DRAWN_SECONDS = 10.0
 #: How old a report is before its pane is looked at: the hook runs beside the drawing of the card.
 _CARD_DRAWN_SECONDS = 2.0
 
+#: How long one pass may look at panes for such reports, all sessions together.
+_LOOK_SECONDS = 10.0
+
 
 class SelfAnsweredAsks:
     """Drops the reported asks that an agent answered itself, before they are recorded or told.
@@ -437,33 +440,64 @@ class SelfAnsweredAsks:
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        limit: float = _LOOK_SECONDS,
     ) -> None:
         self._store = store
         self._profiles = profiles
         self._asks_nothing = asks_nothing
         self._now = now
         self._sleep = sleep
+        self._limit = limit
+
+    async def apart(
+        self, activities: Sequence[AgentActivity]
+    ) -> tuple[list[AgentActivity], list[AgentActivity]]:
+        """The activities that need no look, and those of the sessions `dropped` has to look at.
+
+        A session goes whole, so its own order is kept and it gets one message a pass.
+        """
+        reported = dict.fromkeys(one.session_id for one in activities if _reported_ask(one))
+        looked_at = {session for session in reported if await self._declares_it(session)}
+        return (
+            [one for one in activities if one.session_id not in looked_at],
+            [one for one in activities if one.session_id in looked_at],
+        )
 
     async def dropped(self, activities: Sequence[AgentActivity]) -> list[AgentActivity]:
-        """The activities without those asks, in their order. Each session is looked at once."""
+        """What `apart` set aside, without those asks, in order. Each session is looked at once.
+
+        All looks share one time limit. An ask not judged when it runs out is told.
+        """
         asked: dict[str, datetime] = {}
         for activity in activities:
             if _reported_ask(activity):
                 last = asked.get(activity.session_id, activity.observed_at)
                 asked[activity.session_id] = max(last, activity.observed_at)
-        over = {session for session, last in asked.items() if await self._over(session, last)}
+        over: set[str] = set()
+        try:
+            async with asyncio.timeout(self._limit):
+                for session, last in asked.items():
+                    if await self._over(session, last):
+                        over.add(session)
+        except TimeoutError:
+            _LOG.warning("looking for the questions sessions reported took too long; they are told")
         return [
             activity
             for activity in activities
             if not (_reported_ask(activity) and activity.session_id in over)
         ]
 
+    async def _declares_it(self, session: str) -> bool:
+        try:
+            record = await self._store.get(SessionId.parse(session))
+        except Exception:
+            _LOG.warning("could not tell which agent reported a question; it is told")
+            return False
+        return record is not None and str(record.profile_id) in self._profiles
+
     async def _over(self, session: str, last: datetime) -> bool:
         try:
             session_id = SessionId.parse(session)
-            record = await self._store.get(session_id)
-            if record is None or str(record.profile_id) not in self._profiles:
-                return False
             young = _CARD_DRAWN_SECONDS - (self._now() - last).total_seconds()
             if young > 0:
                 await self._sleep(min(young, _CARD_DRAWN_SECONDS))

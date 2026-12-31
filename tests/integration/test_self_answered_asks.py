@@ -7,7 +7,9 @@ an hour, and no card was drawn for any of them.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -25,6 +27,8 @@ from remote_agents.domain.models import ProfileId
 from remote_agents.ports.agent_activity import ActivityKind
 
 _NOW = datetime(2026, 12, 29, 19, 16, tzinfo=UTC)
+_OTHER = "00000000-0000-4000-8000-00000000000a"
+_THIRD = "00000000-0000-4000-8000-00000000000b"
 
 
 def _screen(name: str) -> str:
@@ -51,8 +55,15 @@ class _Host:
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
 
-    def report(self, kind: str = "needs_answer", *, age: float = 20, number: int = 1) -> None:
-        session = str(self.pane.session_id)
+    def report(
+        self,
+        kind: str = "needs_answer",
+        *,
+        age: float = 20,
+        number: int = 1,
+        session: str | None = None,
+    ) -> None:
+        session = session or str(self.pane.session_id)
         (self.spool / f"{session}-20261229T19154000000{number}Z.json").write_text(
             json.dumps(
                 {
@@ -68,7 +79,7 @@ class _Host:
             encoding="utf-8",
         )
 
-    async def run(self, asks_nothing=None) -> list[ActivityKind]:
+    async def run(self, asks_nothing=None, *, limit: float = 5) -> list[ActivityKind]:
         """One pass. What was recorded is what was delivered, in every case here."""
         store = SQLiteActivityStore(self.connection)
         await _watch_activity_once(
@@ -84,11 +95,13 @@ class _Host:
                     asks_nothing or self.pane.terminal.asks_nothing,
                     now=lambda: _NOW,
                     sleep=self.sleep,
+                    limit=limit,
                 ),
             )
         )
         kinds = [activity.kind for activity in self.delivered]
-        assert sorted(row.kind for row in await store.recent(limit=9)) == sorted(kinds)
+        recorded = [row.kind for row in await store.recent(limit=9)]
+        assert Counter(recorded) == Counter(kinds)
         self.connection.close()
         return kinds
 
@@ -152,6 +165,66 @@ async def test_a_report_just_made_is_given_time_to_draw_its_card(tmp_path) -> No
     host.report(age=0.5)
     await host.run()
     assert host.slept == [1.5]
+
+
+async def test_a_service_stopped_during_the_look_has_told_the_other_sessions(tmp_path) -> None:
+    looking = asyncio.Event()
+
+    async def stuck(_session) -> bool:
+        looking.set()
+        await asyncio.Event().wait()
+        return True
+
+    host = _Host(tmp_path, _screen("signed_in_busy_100"))
+    host.report(number=1)
+    host.report("completed", number=2, session=_OTHER)
+    service = asyncio.create_task(host.run(stuck, limit=60))
+    await asyncio.wait_for(looking.wait(), 5)
+    service.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await service
+    assert [(one.session_id, one.kind) for one in host.delivered] == [
+        (_OTHER, ActivityKind.COMPLETED)
+    ]
+    rows = await SQLiteActivityStore(host.connection).recent(limit=9)
+    assert [row.session_id for row in rows] == [_OTHER]
+
+
+async def test_a_sessions_own_order_is_kept(tmp_path) -> None:
+    async def waits(_session) -> bool:
+        return False
+
+    host = _Host(tmp_path, _screen("permission_card_command_100"))
+    own = str(host.pane.session_id)
+    host.report("completed", age=40, number=1)
+    host.report("completed", age=30, number=2, session=_OTHER)
+    host.report(age=20, number=3)
+    host.report("completed", age=10, number=4)
+    await host.run(waits)
+    assert [one.kind for one in host.delivered if one.session_id == own] == [
+        ActivityKind.COMPLETED,
+        ActivityKind.NEEDS_ANSWER,
+        ActivityKind.COMPLETED,
+    ]
+
+
+async def test_the_whole_look_has_one_limit_and_then_tells_what_it_did_not_judge(tmp_path) -> None:
+    host = _Host(tmp_path, _screen("signed_in_busy_100"))
+    judged = str(host.pane.session_id)
+    looked: list[str] = []
+
+    async def stuck_after_the_first(session) -> bool:
+        looked.append(str(session))
+        if len(looked) > 1:
+            await asyncio.Event().wait()
+        return True
+
+    host.report(age=40, number=1)
+    host.report(age=30, number=2, session=_OTHER)
+    host.report(age=20, number=3, session=_THIRD)
+    await asyncio.wait_for(host.run(stuck_after_the_first, limit=0.2), 3)
+    assert looked == [judged, _OTHER]
+    assert [one.session_id for one in host.delivered] == [_OTHER, _THIRD]
 
 
 def test_only_grok_declares_it() -> None:

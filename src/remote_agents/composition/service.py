@@ -1717,6 +1717,7 @@ async def _follow_pauses(
     activities: Sequence[AgentActivity],
     now: float | None = None,
     waiting: Collection[str] = frozenset(),
+    later: Collection[str] = frozenset(),
 ) -> tuple[list[AgentActivity], tuple[str, ...]]:
     """This pass's activities, and the paused sessions whose waiting message is now due.
 
@@ -1729,7 +1730,8 @@ async def _follow_pauses(
 
     The waiting message is due after `_PAUSED_QUIET_SECONDS` in which the session did nothing else.
     A session in `waiting` is not quiet: a subagent's question outlives the main turn. The two
-    minutes start again when it is answered.
+    minutes start again when it is answered. One in `later` still has activities to follow in this
+    pass, so its message is not judged yet.
     """
     moment = time.monotonic() if now is None else now
     held = composition.paused_turns
@@ -1760,6 +1762,8 @@ async def _follow_pauses(
     for session_id, turn in list(held.items()):
         if _turn_started_since(composition, session_id, turn.observed_at):
             del held[session_id]
+        elif session_id in later:
+            continue
         elif session_id in waiting:
             turn.quiet_since = moment
         elif moment - turn.quiet_since >= _PAUSED_QUIET_SECONDS:
@@ -1838,8 +1842,9 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             )
         except Exception:
             _LOG.exception("draining the activity spool failed")
+    to_look_at: list[AgentActivity] = []
     if composition.self_answered_asks is not None:
-        activities = await composition.self_answered_asks.dropped(activities)
+        activities, to_look_at = await composition.self_answered_asks.apart(activities)
     if watch is not None:
         try:
             activities = await watch.told_once(heard, activities)
@@ -1870,11 +1875,16 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
         except Exception:
             _LOG.exception("could not tell a title's wait from one its server names; it is told")
     due: tuple[str, ...] = ()
+    waiting: Collection[str] = ()
     try:
-        waiting = (
-            () if composition.approval_watcher is None else composition.approval_watcher.waiting()
+        if composition.approval_watcher is not None:
+            waiting = composition.approval_watcher.waiting()
+        activities, due = await _follow_pauses(
+            composition,
+            activities,
+            waiting=waiting,
+            later={activity.session_id for activity in to_look_at},
         )
-        activities, due = await _follow_pauses(composition, activities, waiting=waiting)
     except Exception:
         _LOG.exception("following paused turns failed; they are delivered as they arrived")
     activities.extend(asks)
@@ -1888,6 +1898,23 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             activities.extend(await composition.limit_screen_watcher.poll())
         except Exception:
             _LOG.exception("the limit-screen watch failed")
+    await _record_and_tell(composition, activities, due)
+    if composition.self_answered_asks is None or not to_look_at:
+        return
+    # Last, for the look waits: what it is not about is recorded and told by now, so a service
+    # stopped here loses only what these sessions reported.
+    activities, due = await composition.self_answered_asks.dropped(to_look_at), ()
+    try:
+        activities, due = await _follow_pauses(composition, activities, waiting=waiting)
+    except Exception:
+        _LOG.exception("following paused turns failed; they are delivered as they arrived")
+    await _record_and_tell(composition, activities, due)
+
+
+async def _record_and_tell(
+    composition: ServiceComposition, activities: list[AgentActivity], due: Sequence[str]
+) -> None:
+    """Record these activities, deliver them, and send on the messages that waited for them."""
     if composition.limit_classifier is not None:
         try:
             activities = await asyncio.wait_for(
