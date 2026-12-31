@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,8 @@ from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import FileFinishedTurns, FileTurnMarkers
+from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
+from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.application.activity import CodexApprovalWatcher
 from remote_agents.application.codex_watch import CodexWatchPass
 from remote_agents.composition import service
@@ -30,10 +33,18 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
     AskClass,
+    BackgroundWork,
     ask_class,
 )
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
-from remote_agents.ports.thread_watch import Lost, TurnEnded, TurnStarted, Waiting, WaitKind
+from remote_agents.ports.thread_watch import (
+    Lost,
+    TurnEnded,
+    TurnStarted,
+    Waiting,
+    WaitKind,
+    Working,
+)
 
 _SESSION = "01234567-89ab-cdef-0123-456789abcdef"
 _THREAD = "019a0000-0000-7000-8000-000000000001"
@@ -75,6 +86,8 @@ class _Rig:
         self.watch = _Watch()
         self.wakes = 0
         self.meanwhile: Callable[[], object] | None = None
+        self.feed: SQLiteActivityStore | None = None
+        self.work = BackgroundWork()
         store = SimpleNamespace(list=self._running)
         self.watching = CodexWatchPass(
             store,
@@ -118,12 +131,18 @@ class _Rig:
             environment={SESSION_ID_VARIABLE: _SESSION},
             now=lambda: self.now,
         )
+        if event == "UserPromptSubmit":  # the marker's time is its file's
+            os.utime(self.directory / "turns" / _SESSION, (self.now.timestamp(),) * 2)
 
     async def ended(self, turn: str = "t1", answered: bool = True) -> None:
         await self.watch.tell(TurnEnded(_THREAD, turn, self.now, answered))
 
     async def waits(self, kind: WaitKind, turn: str = "t1", stood: bool = False) -> None:
         await self.watch.tell(Waiting(_THREAD, turn, self.now, kind, stood))
+
+    async def runs(self, work: BackgroundWork, in_turn: bool = False) -> None:
+        self.work = work
+        await self.watch.tell(Working(_THREAD, self.now, in_turn, work))
 
     async def look(self, after: float = 0.0) -> list[AgentActivity]:
         """One pass of the service, `after` seconds later."""
@@ -141,6 +160,8 @@ class _Rig:
                 self.titles,
                 self.directory,
                 codex_watch=self.watching,
+                activity_store=self.feed,
+                turn_markers=FileTurnMarkers(self.directory),
             )
         )
         return told
@@ -448,3 +469,233 @@ def test_an_agent_that_is_watched_names_its_turns_in_its_hook() -> None:
 
     assert watched
     assert all(each.activity.watched_turn_field for each in watched)
+
+
+# --- a turn that ends while its own work runs --------------------------------------------------
+
+_NOTHING, _SHELL = BackgroundWork(), BackgroundWork(shells=1)
+_FINISHED, _PAUSED = ActivityKind.COMPLETED, ActivityKind.PAUSED
+
+
+@pytest.fixture
+async def paused(rig, tmp_path: Path):
+    """The service with its feed, and a turn that ended while a command of it runs."""
+    connection = open_database(tmp_path / "state.sqlite3")
+    rig.feed = SQLiteActivityStore(connection)
+    await rig.runs(_NOTHING)
+    assert await rig.look() == []
+    rig.hook("UserPromptSubmit", turn_id="t1")
+    await rig.runs(_NOTHING, in_turn=True)
+    await rig.runs(_SHELL, in_turn=True)
+    rig.now += timedelta(seconds=1)
+    yield rig
+    connection.close()
+
+
+async def _ends(rig, turn: str = "t1", *, hook: bool = True, answered: bool = True) -> None:
+    """In the order it was measured: the hook first, then the turn's end, then what runs on."""
+    if hook:
+        rig.hook("Stop", turn_id=turn, last_assistant_message="the suite runs")
+    await rig.ended(turn, answered)
+    await rig.runs(rig.work)
+
+
+@pytest.mark.parametrize("hook", [True, False], ids=["the hook told it", "the server told it"])
+async def test_a_turn_that_leaves_work_running_is_a_pause_and_finishes_once(paused, hook) -> None:
+    await _ends(paused, hook=hook)
+
+    (pause,) = await paused.look()
+
+    words = "the suite runs" if hook else None
+    assert (pause.kind, pause.background, pause.detail) == (_PAUSED, _SHELL, words)
+    assert await paused.look(300) == [], "no time makes it a finish"
+    wakes = paused.wakes
+    await paused.runs(_NOTHING)
+    assert paused.wakes == wakes + 1, "it is told now, and not at the next look"
+    (finish,) = await paused.look(1)
+    assert (finish.kind, finish.background, finish.detail) == (_FINISHED, None, words)
+    assert await paused.look(30) == []
+    assert [row.kind for row in await paused.feed.recent(limit=9)] == [_FINISHED, _PAUSED]
+
+
+@pytest.mark.parametrize("hook", [True, False])
+async def test_work_that_is_over_when_the_end_is_read_leaves_a_finish_and_no_pause(
+    paused, hook
+) -> None:
+    await _ends(paused, hook=hook)
+    await paused.runs(_NOTHING)
+
+    assert _kinds(await paused.look()) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_one_piece_of_two_that_ends_finishes_nothing(paused) -> None:
+    await paused.runs(BackgroundWork(shells=1, helpers=1), in_turn=True)
+    await _ends(paused)
+    assert [each.background for each in await paused.look()] == [BackgroundWork(1, 1)]
+
+    await paused.runs(_SHELL)
+    assert await paused.look(5) == []
+    await paused.runs(_NOTHING)
+
+    assert _kinds(await paused.look(5)) == [_FINISHED]
+
+
+async def test_an_end_the_hook_writes_before_the_server_says_what_runs(paused) -> None:
+    """The look falls between the hook's record and the last words of the turn."""
+    await paused.runs(_NOTHING, in_turn=True)
+    paused.hook("Stop", turn_id="t1", last_assistant_message="the suite runs")
+
+    async def heard() -> None:
+        await paused.runs(_SHELL, in_turn=True)
+        await paused.ended()
+        await paused.runs(_SHELL)
+
+    paused.meanwhile = heard
+
+    assert _kinds(await paused.look()) == [_PAUSED]
+
+
+async def test_work_that_ends_while_the_records_are_read_waits_for_the_pause(
+    paused, monkeypatch
+) -> None:
+    """The turn's record comes too late for this look, and the work is over before the next."""
+    await _ends(paused)
+    assert _kinds(await paused.look()) == [_PAUSED]
+    paused.hook("UserPromptSubmit", turn_id="t2")
+    await paused.runs(_SHELL, in_turn=True)
+    loop, drain, late = asyncio.get_running_loop(), service.drain_activity, []
+
+    def drained(directory: Path):
+        found = tuple(drain(directory))
+        if not late:
+            late.append(True)
+            paused.now += timedelta(seconds=1)
+            asyncio.run_coroutine_threadsafe(_ends(paused, "t2"), loop).result(5)
+            asyncio.run_coroutine_threadsafe(paused.runs(_NOTHING), loop).result(5)
+        return found
+
+    monkeypatch.setattr(service, "drain_activity", drained)
+
+    assert await paused.look(5) == [], "the end of the work is not told before the turn's"
+    assert _kinds(await paused.look(5)) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_a_pause_told_in_the_look_that_hears_the_old_work_end_stays(paused) -> None:
+    await _ends(paused)
+    await paused.look()
+    await paused.runs(_NOTHING)
+    drain = service.drain_activity
+    paused.hook("Stop", turn_id="t2", last_assistant_message="another")
+
+    async def another() -> None:
+        await paused.runs(_SHELL)
+
+    loop = asyncio.get_running_loop()
+
+    def drained(directory: Path):
+        asyncio.run_coroutine_threadsafe(another(), loop).result(5)
+        return drain(directory)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(service, "drain_activity", drained)
+        assert _kinds(await paused.look(1)) == [_PAUSED]
+    await paused.runs(_NOTHING)
+    assert _kinds(await paused.look(1)) == [_FINISHED]
+
+
+async def test_work_that_ends_inside_the_owners_next_turn_is_not_told(paused) -> None:
+    await _ends(paused)
+    await paused.look()
+    paused.now += timedelta(seconds=5)
+    paused.hook("UserPromptSubmit", turn_id="t2")
+    await paused.runs(_SHELL, in_turn=True)
+    await paused.runs(_NOTHING, in_turn=True)
+    assert await paused.look(5) == []
+
+    await _ends(paused, "t2")
+
+    assert _kinds(await paused.look(5)) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_a_pause_is_finished_though_the_turn_after_it_was_cut_short(paused) -> None:
+    """Escape runs no hook, so the turn's marker stands until a look at the screen removes it."""
+    await _ends(paused)
+    await paused.look()
+    paused.now += timedelta(seconds=5)
+    paused.hook("UserPromptSubmit", turn_id="t2")
+    await paused.runs(_NOTHING, in_turn=True)
+    await _ends(paused, "t2", hook=False, answered=False)
+    assert await paused.look(5) == [], "the marker says that a turn started since"
+
+    FileTurnMarkers(paused.directory).end(_SESSION)
+
+    assert _kinds(await paused.look(30)) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_a_command_of_the_owners_beside_a_pause_ends_nothing(paused) -> None:
+    await _ends(paused)
+    await paused.look()
+    await paused.runs(_SHELL, in_turn=True)
+    await _ends(paused, "t2", hook=False, answered=False)
+    assert await paused.look(5) == []
+
+    await paused.runs(_NOTHING)
+
+    assert _kinds(await paused.look(5)) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_a_lost_connection_leaves_the_pause_until_the_work_is_asked_for(paused) -> None:
+    await _ends(paused)
+    await paused.look()
+
+    await paused.watch.tell(Lost(_THREAD, paused.now))
+    assert await paused.look(30) == []
+    await paused.runs(_SHELL)
+    assert await paused.look(30) == []
+    await paused.runs(_NOTHING)
+
+    assert _kinds(await paused.look(1)) == [_FINISHED]
+
+
+@pytest.mark.parametrize("left", [_NOTHING, _SHELL], ids=["ended meanwhile", "still runs"])
+async def test_a_pause_from_before_a_restart_is_finished(paused, tmp_path, left) -> None:
+    await _ends(paused)
+    await paused.look()
+    again = _Rig(paused.directory)
+    again.feed, again.now = paused.feed, paused.now + timedelta(minutes=5)
+    await again.start()
+    try:
+        assert await again.look() == [], "nobody has said yet what runs"
+        await again.runs(left)
+        told = await again.look(1)
+        assert _kinds(told) == ([] if left.total else [_FINISHED])
+        await again.runs(_NOTHING)
+        assert _kinds([*told, *await again.look(1)]) == [_FINISHED]
+        assert await again.look(30) == []
+    finally:
+        await again.watching.close()
+
+
+async def test_a_session_nobody_listens_to_reports_each_end_as_before(tmp_path: Path) -> None:
+    directory = tmp_path / "activity"
+    directory.mkdir(mode=0o700)
+    rig = _Rig(directory)
+    rig.hook("Stop", turn_id="t1", last_assistant_message="done")
+
+    assert _kinds(await rig.look()) == [_FINISHED]
+
+
+async def test_a_question_beside_the_work_of_a_paused_turn_leaves_the_pause(paused) -> None:
+    await _ends(paused)
+    await paused.look()
+    await paused.waits(WaitKind.QUESTION)
+    assert _kinds(await paused.look(5)) == [ActivityKind.NEEDS_ANSWER]
+
+    await paused.runs(_NOTHING)
+
+    assert _kinds(await paused.look(5)) == [_FINISHED]

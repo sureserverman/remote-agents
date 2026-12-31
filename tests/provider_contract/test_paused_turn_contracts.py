@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from remote_agents.composition.service import (
 from remote_agents.ports.agent_activity import ActivityKind
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 
+_ROOT = Path(__file__).parents[2]
 _FIXTURES = Path(__file__).parent / "fixtures"
 _SESSION = "0b6f2c1e-5d7a-4c3b-9e8f-1a2b3c4d5e6f"
 _NOW = datetime(2026, 12, 31, 19, 11, tzinfo=UTC)
@@ -47,6 +49,43 @@ def _declaring() -> dict[str, object]:
         for descriptor in provider_descriptors()
         if descriptor.activity is not None and descriptor.activity.paused is not None
     }
+
+
+#: The agents whose verdict stands in the record of the others, by the name it has there.
+_OTHERS = {"Codex": "codex", "Grok": "cursor-agent", "Pi": "pi", "Antigravity": "agy"}
+
+
+def _measured() -> dict[str, bool]:
+    """Whether each agent was measured to end a turn with its work running, as recorded."""
+    said = re.findall(
+        r"^Verdict \((\w+)[^)]*\): (yes|no), ",
+        (_ROOT / "docs" / "acceptance-paused-turns-others.md").read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
+    )
+    return {
+        _OTHERS[name]: all(verdict == "yes" for each, verdict in said if each == name)
+        for name, _verdict in said
+    }
+
+
+def test_a_pause_is_declared_where_it_was_measured_and_nowhere_else() -> None:
+    measured = _measured()
+    assert set(measured) == set(_OTHERS.values()), "each verdict of the record is read"
+    declared = {
+        str(descriptor.profile_id): descriptor.activity for descriptor in provider_descriptors()
+    }
+    for profile, licence in declared.items():
+        if licence is None:
+            continue
+        says = measured.get(profile, profile in ("claude", "opencode"))
+        assert (ActivityKind.PAUSED in licence.reports) is says, profile
+        assert says or licence.paused is None, f"{profile} has a predicate and no measurement"
+
+
+def test_codex_says_a_pause_through_its_server_and_not_its_hook() -> None:
+    (codex,) = [each for each in provider_descriptors() if str(each.profile_id) == "codex"]
+    assert codex.activity is not None and codex.activity.paused is None
+    assert codex.thread_watch is not None
 
 
 def test_a_licence_that_declares_a_pause_says_so_among_its_kinds() -> None:

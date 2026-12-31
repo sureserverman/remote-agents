@@ -2214,7 +2214,7 @@ async def test_the_composed_service_listens_to_codex_and_stops_with_serve(
         heard: list = []
 
         async def look(which) -> None:
-            heard.extend(which.codex_watch.told_once(which.codex_watch.take(), ()))
+            heard.extend(await which.codex_watch.told_once(which.codex_watch.take(), ()))
 
         monkeypatch.setattr(service, "_watch_activity_once", look)
         before = asyncio.all_tasks()

@@ -1841,7 +1841,7 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
         activities = await composition.self_answered_asks.dropped(activities)
     if watch is not None:
         try:
-            activities = watch.told_once(heard, activities)
+            activities = await watch.told_once(heard, activities)
         except Exception:
             _LOG.exception("telling what a session's server told failed")
     asks: tuple[AgentActivity, ...] = ()

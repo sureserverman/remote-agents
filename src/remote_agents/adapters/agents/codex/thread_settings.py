@@ -79,6 +79,15 @@ type _Request = tuple[str, Mapping[str, object]]
 #: settings answer.
 _TIMEOUT_SECONDS = 10.0
 _MAX_MESSAGE_BYTES = 1 << 20
+#: How long an item may be that a line which `skims` passes over: one was 2.1 MB, for a command that
+#: printed 3 MB (0.180.0, 2026-12-31).
+_MAX_SKIMMED_BYTES = 64 << 20
+#: What stands first in a notification about an item. Its words come after.
+_ITEM_OPENING = re.compile(
+    rb'\{"method":\s?"(item/\w+)",\s?"params":\s?\{"item":\s?'
+    rb'\{"type":\s?"(\w+)",\s?"id":\s?"([\w.:-]{1,200})"'
+)
+_OPENING_BYTES = 512
 #: Pages of `thread/loaded/list` read before giving up; a repeated cursor stops sooner.
 _MAX_PAGES = 100
 _WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -359,13 +368,13 @@ class CodexThreadPermissions:
     ) -> AsyncIterator[DaemonLine]:
         """One initialized connection, probed, used and closed under one deadline.
 
-        One that `stays` is only opened under it. The daemon sends no notification named in
-        `unheard`. Whatever goes wrong on it, in the caller's own block included, is this port's
-        one error."""
+        One that `stays` is only opened under it, and skims an item too long to take: `next` then
+        gives its method, type and id alone. The daemon sends no notification named in `unheard`.
+        Whatever goes wrong on it, in the caller's own block included, is this port's one error."""
         try:
             async with asyncio.timeout(self._timeout) as deadline:
                 socket_path = await self._socket_path()
-                async with self._open(socket_path, thread_id, unheard) as line:
+                async with self._open(socket_path, thread_id, unheard, skims=stays) as line:
                     if stays:
                         deadline.reschedule(None)
                     yield line
@@ -430,7 +439,12 @@ class CodexThreadPermissions:
 
     @contextlib.asynccontextmanager
     async def _open(
-        self, socket_path: Path, thread_id: str | None, unheard: tuple[str, ...] = ()
+        self,
+        socket_path: Path,
+        thread_id: str | None,
+        unheard: tuple[str, ...] = (),
+        *,
+        skims: bool = False,
     ) -> AsyncIterator[DaemonLine]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
@@ -438,7 +452,7 @@ class CodexThreadPermissions:
             raise ThreadPermissionsError("no Codex daemon") from None
         try:
             await _handshake(reader, writer)
-            line = DaemonLine(reader, writer, thread_id)
+            line = DaemonLine(reader, writer, thread_id, skims=skims)
             able: dict[str, object] = {"experimentalApi": True}
             if unheard:
                 able["optOutNotificationMethods"] = list(unheard)
@@ -464,11 +478,17 @@ class DaemonLine:
     """One open, initialized connection to the daemon, for one block of `connected`."""
 
     def __init__(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, thread_id: str | None
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        thread_id: str | None,
+        *,
+        skims: bool = False,
     ) -> None:
         self._reader = reader
         self._writer = writer
         self._thread_id = thread_id
+        self._skims = skims
         self._last_id = 0
         self._heard: list[dict] = []
 
@@ -483,12 +503,13 @@ class DaemonLine:
             params,
             self._thread_id,
             self._heard,
+            skims=self._skims,
         )
 
     async def next(self) -> dict:
         """The daemon's next own message, a notification or a request of its own."""
         while not self._heard:
-            message = await _message(self._reader, self._writer)
+            message = await _message(self._reader, self._writer, skims=self._skims)
             if "method" in message:
                 self._heard.append(message)
         return self._heard.pop(0)
@@ -655,8 +676,11 @@ def _frame(payload: bytes, opcode: int) -> bytes:
     return head + mask + bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
 
 
-async def _message(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> dict:
-    """The next whole text message, answering pings and reassembling fragments."""
+async def _message(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, skims: bool = False
+) -> dict:
+    """The next whole text message, answering pings and reassembling fragments. With `skims`, of an
+    item that is too long its opening, and the connection stands."""
     parts: list[bytes] | None = None
     received = 0
     while True:
@@ -671,6 +695,9 @@ async def _message(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -
         elif length == 127:
             (length,) = struct.unpack(">Q", await reader.readexactly(8))
         if length + received > _MAX_MESSAGE_BYTES:
+            whole = final and opcode == _TEXT and parts is None and not second & 0x80
+            if skims and whole and length <= _MAX_SKIMMED_BYTES:
+                return await _skimmed(reader, length)
             raise _Closed
         mask = await reader.readexactly(4) if second & 0x80 else None
         data = await reader.readexactly(length)
@@ -696,6 +723,17 @@ async def _message(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -
             return _json_object(b"".join(parts))
 
 
+async def _skimmed(reader: asyncio.StreamReader, length: int) -> dict:
+    opening = _ITEM_OPENING.match(await reader.readexactly(_OPENING_BYTES))
+    if opening is None:
+        raise _Closed  # a reply, or a turn's end: it cannot be done without
+    left = length - _OPENING_BYTES
+    while left:
+        left -= len(await reader.readexactly(min(left, 1 << 16)))
+    method, kind, identity = (part.decode() for part in opening.groups())
+    return {"method": method, "params": {"item": {"type": kind, "id": identity}}}
+
+
 def _json_object(raw: bytes) -> dict:
     try:
         message = json.loads(raw.decode("utf-8"))
@@ -714,12 +752,14 @@ async def _call(
     params: Mapping[str, object],
     thread_id: str | None,
     heard: list[dict],
+    *,
+    skims: bool = False,
 ) -> object:
     """Send one request and return its `result`; a refusal raises in this adapter's words.
     A notification, or a request from the daemon, goes into `heard`."""
     await _send(writer, {"id": request_id, "method": method, "params": params})
     while True:
-        message = await _message(reader, writer)
+        message = await _message(reader, writer, skims=skims)
         reply_id = message.get("id")
         if "method" in message:
             heard.append(message)

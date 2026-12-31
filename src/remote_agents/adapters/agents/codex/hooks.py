@@ -236,7 +236,11 @@ HOOK_LICENCE = HookLicence(
     # is *reported*: a limit stop is read off its pane by `application.limit_stops`'s
     # `LimitScreenWatcher` and arrives INFERRED -- an inference with a measured marker behind
     # it, not a claim this licence makes about the hook.
-    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
+    #
+    # `PAUSED` comes of both halves: this `Stop` ends the turn, and says nothing of what runs on, so
+    # there is no `paused` here. `thread_watch` hears that from the daemon, and
+    # `application.codex_watch` makes the end a pause (`docs/acceptance-paused-turns-others.md`).
+    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.PAUSED, ActivityKind.NEEDS_ANSWER}),
     admits=_the_owner_answers,
     foreign=_sent_by_grok,
     # Codex runs every turn, and so every hook, in its per-home app-server daemon. The daemon

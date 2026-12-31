@@ -25,7 +25,8 @@ Known limit: a `grok` the owner starts by hand in the pane while no turn is runn
 the conversation over.
 
 The record keeps the event, the notification's type, the session, the time and how many pieces of
-its own work still run, and no other field of the payload: the prompt, answer, transcript path and tool input do not reach it (DEC-063).
+its own work still run, and no other field of the payload: the prompt, answer, transcript path and
+tool input do not reach it (DEC-063).
 Beside the records, a `StopFailure` that names a limit leaves the sentences of its error that speak
 of one, redacted, in a private folder no notice is read from (`limit_evidence`, DEC-187).
 """

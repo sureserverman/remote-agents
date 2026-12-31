@@ -16,7 +16,15 @@ from codex_daemon import THREAD, TURN, ListenedDaemon, _client
 from remote_agents.adapters.agents.codex import thread_watch
 from remote_agents.adapters.agents.codex.thread_watch import CodexThreadWatch
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.thread_watch import Lost, TurnEnded, TurnStarted, Waiting, WaitKind
+from remote_agents.ports.agent_activity import BackgroundWork
+from remote_agents.ports.thread_watch import (
+    Lost,
+    TurnEnded,
+    TurnStarted,
+    Waiting,
+    WaitKind,
+    Working,
+)
 
 SESSION = SessionId.new()
 AT = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
@@ -69,6 +77,8 @@ class Heard:
 
     def __init__(self, daemon: ListenedDaemon) -> None:
         self.events: list[object] = []
+        """All it told but what runs."""
+        self.working: list[Working] = []
         self.present: str | None | Exception = THREAD
         self.pauses: list[float] = []
         self.refuses: tuple[type, ...] = ()
@@ -88,7 +98,12 @@ class Heard:
     async def tell(self, event: object) -> None:
         if isinstance(event, self.refuses):
             raise OSError("the disk is full")
-        self.events.append(event)
+        (self.working if isinstance(event, Working) else self.events).append(event)
+
+    @property
+    def runs(self) -> tuple[bool, BackgroundWork] | None:
+        """Whether a turn runs, and what else, by the last word of it."""
+        return (self.working[-1].in_turn, self.working[-1].work) if self.working else None
 
     async def until(self, check, what: str = "it is told") -> None:
         async with asyncio.timeout(5):
@@ -192,8 +207,9 @@ async def test_nothing_the_agent_says_or_does_leaves_the_watch() -> None:
         assert SECRET not in repr(heard.events)
         (hello,) = [m["params"] for m in daemon.received if m.get("method") == "initialize"]
         unheard = set(hello["capabilities"]["optOutNotificationMethods"])
-        assert {"item/completed", "item/agentMessage/delta", "turn/diff/updated"} <= unheard
+        assert {"item/commandExecution/outputDelta", "item/agentMessage/delta"} <= unheard
         assert unheard.isdisjoint({"turn/started", "turn/completed", "thread/status/changed"})
+        assert unheard.isdisjoint({"item/started", "item/completed"})
 
 
 async def test_a_question_that_stood_already_is_told_apart_from_a_new_one() -> None:
@@ -399,3 +415,286 @@ async def test_the_daemon_says_whether_it_tells_a_listener_and_resumes_nothing()
         assert asked["params"] == {}, "it names no thread"
 
     assert await client.offers(thread_watch.RESUME) is None, "no daemon says nothing"
+
+
+# --- what still runs -------------------------------------------------------------------------
+
+HELPER, NESTED = "01a2cd8a-2ffe-7a42-85c1-a08fe08067a0", "01a2cd8a-2ffe-7a42-85c1-a08fe08067a1"
+NOTHING, SHELL, HELPS = BackgroundWork(), BackgroundWork(shells=1), BackgroundWork(helpers=1)
+
+
+def item(
+    what: str,
+    identity: str = "call_1",
+    thread: str = THREAD,
+    *,
+    kind: str = "commandExecution",
+    source: str = "unifiedExecStartup",
+    output: str = SECRET,
+    how: str | None = None,
+) -> dict:
+    """In the daemon's own order: what was heard of 0.180.0 on 2026-12-31."""
+    about = {
+        "type": kind,
+        "id": identity,
+        "command": SECRET,
+        "source": source,
+        "status": how or ("inProgress" if what == "started" else "completed"),
+        "aggregatedOutput": output,
+    }
+    return {
+        "method": f"item/{what}",
+        "params": {"item": about, "threadId": thread, "turnId": TURN},
+    }
+
+
+class WorkingDaemon(ListenedDaemon):
+    """One that says of each loaded thread its status and its parent, and which commands run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.others: dict[str, tuple[dict, str | None]] = {}
+        self.commands: dict[str, list[str]] = {}
+        self.offers_commands = True
+
+    def _answered(self, message):
+        method, params = message.get("method"), message.get("params", {})
+        result: dict | None = None
+        if method == "thread/loaded/list":
+            result = {"data": [self.thread, *self.others], "nextCursor": None}
+        elif method == "thread/read" and params["threadId"] != self.thread:
+            if params["threadId"] not in self.others:
+                return ({"id": message["id"], "error": {"code": -32600, "message": "no"}},)
+            what, parent = self.others[params["threadId"]]
+            result = {"thread": {"status": what, "parentThreadId": parent, "preview": SECRET}}
+        elif method == "thread/backgroundTerminals/list":
+            if not self.offers_commands:
+                return ({"id": message["id"], "error": {"code": -32601, "message": "no"}},)
+            rows = self.commands.get(params["threadId"], [])
+            result = {"data": [{"itemId": each, "command": SECRET} for each in rows]}
+        if result is None:
+            return super()._answered(message)
+        return ({"id": message["id"], "result": result},)
+
+
+@contextlib.asynccontextmanager
+async def working(daemon: WorkingDaemon, **known) -> AsyncIterator[Heard]:
+    async with daemon, listening(daemon, **known) as heard:
+        await heard.until(lambda: heard.working)
+        yield heard
+
+
+async def test_a_command_that_outlives_its_turn_is_counted_until_it_ends() -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        assert heard.runs == (False, NOTHING)
+        await daemon.say(started(), item("started"), item("completed", "m", kind="agentMessage"))
+        await daemon.say(ended())
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        assert isinstance(heard.events[-1], TurnEnded)
+        await daemon.say(item("completed"))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+        assert SECRET not in repr(heard.working)
+
+
+@pytest.mark.parametrize("how", ["completed", "failed", "declined"])
+async def test_a_command_that_ends_inside_its_turn_leaves_nothing(how) -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started"), item("completed", how=how), ended())
+        await heard.until(lambda: heard.events and heard.runs == (False, NOTHING))
+
+
+async def test_a_command_the_owner_runs_himself_is_no_work_of_the_agents() -> None:
+    """A `!` command is a turn while it runs, and the line that binds a session is one."""
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started", source="userShell"), ended(items=()))
+        await heard.until(lambda: len(heard.events) == 2 and heard.runs == (False, NOTHING))
+        assert all(each.work == NOTHING for each in heard.working)
+
+
+async def test_an_interrupted_turn_leaves_what_really_runs() -> None:
+    """Measured on 0.180.0, 2026-12-31: Escape ends the turn and no command of it, and `/stop` is
+    told as the end of each."""
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started"), ended(status="interrupted", items=()))
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        await daemon.say(item("completed", how="failed"))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+
+
+async def test_a_helper_is_counted_while_its_thread_is_active() -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        daemon.others[HELPER] = (ACTIVE, THREAD)
+        await daemon.say(started(), status(IDLE, HELPER), status(ACTIVE, HELPER))
+        await daemon.say(started(thread=HELPER), ended())
+        await heard.until(lambda: heard.runs == (False, HELPS))
+        await daemon.say(status(IDLE, HELPER), ended(thread=HELPER))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+        assert [type(each) for each in heard.events] == [TurnStarted, TurnEnded]
+        await daemon.say(status(ACTIVE, HELPER))
+        await heard.until(lambda: heard.runs == (False, HELPS))
+        asked = [m for m in daemon.received if m.get("params", {}).get("threadId") == HELPER]
+        assert len([m for m in asked if m["method"] == "thread/read"]) == 1
+
+
+async def test_a_helpers_own_helper_and_command_are_work_of_the_session() -> None:
+    """The helper's command was heard under the helper's thread, after that was idle."""
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        daemon.others = {HELPER: (IDLE, THREAD), NESTED: (ACTIVE, HELPER)}
+        await daemon.say(status(ACTIVE, NESTED), item("started", thread=HELPER))
+        await heard.until(lambda: heard.runs == (False, BackgroundWork(shells=1, helpers=1)))
+        await daemon.say(status({"type": "notLoaded"}, HELPER), status(IDLE, NESTED))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+
+
+@pytest.mark.parametrize("parent", [None, OTHER, "unknown"])
+async def test_another_threads_work_is_not_the_sessions(parent) -> None:
+    """Codex's own thread, which names a session, and another session's helper."""
+    daemon = WorkingDaemon()
+    daemon.others = {HELPER: (ACTIVE, parent), OTHER: (ACTIVE, None)}
+    daemon.commands = {HELPER: ["call_9"], OTHER: ["call_8"]}
+    async with working(daemon) as heard:
+        await daemon.say(status(ACTIVE, HELPER), item("started", thread=HELPER))
+        await daemon.say(status(ACTIVE, OTHER), item("started", "call_2", thread=OTHER))
+        await daemon.say(started(), ended())
+        await heard.until(lambda: len(heard.events) == 2 and heard.runs == (False, NOTHING))
+        assert all(each.work == NOTHING for each in heard.working)
+
+
+async def test_a_listener_that_begins_asks_what_runs_already() -> None:
+    daemon = WorkingDaemon()
+    daemon.others = {HELPER: (ACTIVE, THREAD), NESTED: (IDLE, HELPER), OTHER: (ACTIVE, None)}
+    daemon.commands = {THREAD: ["call_1"], NESTED: ["call_2"], OTHER: ["call_3"]}
+    async with working(daemon) as heard:
+        assert heard.runs == (False, BackgroundWork(shells=2, helpers=1))
+        await daemon.say(status(IDLE, HELPER), item("completed"))
+        await daemon.say(item("completed", "call_2", NESTED))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+
+
+async def test_what_a_daemon_cannot_say_is_taken_as_over() -> None:
+    """After a restart the owner is told a finish too early rather than never."""
+    daemon = WorkingDaemon()
+    daemon.offers_commands, daemon.commands = False, {THREAD: ["call_1"]}
+    async with working(daemon) as heard:
+        assert heard.runs == (False, NOTHING)
+
+
+async def test_work_that_ends_while_the_connection_is_away_is_found_over() -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started"), item("started", "call_2"), ended())
+        await heard.until(lambda: heard.runs == (False, BackgroundWork(shells=2)))
+        daemon.commands = {THREAD: ["call_2"]}
+        await daemon.hang_up()
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        daemon.commands = {}
+        await daemon.hang_up()
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+
+
+async def test_work_is_over_for_a_session_that_shows_another_conversation() -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(item("started"))
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        daemon.others = {OTHER: (IDLE, None)}
+        heard.present = OTHER
+        await heard.until(lambda: heard.working[-1].conversation == OTHER)
+        told = [(each.conversation, each.work) for each in heard.working[-3:]]
+        assert told == [(THREAD, SHELL), (THREAD, NOTHING), (OTHER, NOTHING)]
+
+
+@pytest.mark.parametrize("gone", ["unloaded", "no conversation", "no daemon"])
+async def test_work_nobody_can_ask_about_is_over_after_a_while(gone, monkeypatch) -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(item("started"))
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        if gone == "unloaded":
+            daemon.state = {"type": "notLoaded"}
+        elif gone == "no conversation":
+            heard.present = None
+        else:
+            daemon.path.unlink()
+        await daemon.hang_up()
+        await heard.until(lambda: any(isinstance(each, Lost) for each in heard.events))
+        await asyncio.sleep(0.05)
+        assert heard.runs == (False, SHELL), "a lost connection says nothing of the work"
+        monkeypatch.setattr(thread_watch, "_GIVE_UP_SECONDS", 0.1)
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+
+
+async def test_a_session_nobody_ever_listened_to_is_told_to_have_no_work(monkeypatch) -> None:
+    """Or a pause from before a restart would stand for ever."""
+    monkeypatch.setattr(thread_watch, "_GIVE_UP_SECONDS", 0.05)
+    async with WorkingDaemon() as daemon, listening(daemon, present=None) as heard:
+        await heard.until(lambda: heard.working)
+        await asyncio.sleep(0.1)
+        assert heard.working == [Working(None, AT, False, NOTHING)], "and once"
+
+
+@pytest.mark.parametrize("what", ["agentMessage", "commandExecution"])
+async def test_an_item_too_long_to_take_costs_nothing_else(what) -> None:
+    """One of 2.1 MB was sent when a command had printed 3 MB (0.180.0, 2026-12-31)."""
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started"))
+        await daemon.say(item("completed", kind=what, output='"' * (3 << 19)), ended())
+        await heard.until(lambda: heard.runs is not None and len(heard.events) == 2)
+        left = NOTHING if what == "commandExecution" else SHELL
+        await heard.until(lambda: heard.runs == (False, left))
+        assert heard.events == [
+            TurnStarted(THREAD, TURN, AT),
+            TurnEnded(THREAD, TURN, AT, answered=True),
+        ]
+        assert daemon.connections == 1
+
+
+async def test_a_turns_end_too_long_to_take_is_asked_for_again() -> None:
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started())
+        await heard.until(lambda: heard.events)
+        long = ended()
+        long["params"]["turn"]["items"][0]["text"] = "x" * (2 << 20)
+        daemon.turns = [{"id": TURN, "status": "completed", "items": [{"type": "agentMessage"}]}]
+        with contextlib.suppress(ConnectionError):  # it is hung up on while it sends
+            await daemon.say(long)
+        await heard.until(lambda: any(isinstance(each, TurnEnded) for each in heard.events))
+        assert heard.events[1:] == [Lost(THREAD, AT), TurnEnded(THREAD, TURN, AT, answered=True)]
+
+
+async def test_work_that_seems_to_run_for_long_is_asked_about_again(monkeypatch) -> None:
+    """No end of a command was seen to go untold, but one would keep the session paused."""
+    monkeypatch.setattr(thread_watch, "_ASK_AGAIN_SECONDS", 0.05)
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(item("started"))
+        await heard.until(lambda: heard.runs == (False, SHELL))
+        await heard.until(lambda: heard.runs == (False, NOTHING))
+        assert heard.events == [], "it left by itself, and lost nothing"
+        assert heard.pauses == []
+
+
+async def test_a_turn_that_runs_long_is_not_left(monkeypatch) -> None:
+    monkeypatch.setattr(thread_watch, "_ASK_AGAIN_SECONDS", 0.02)
+    daemon = WorkingDaemon()
+    async with working(daemon) as heard:
+        await daemon.say(started(), item("started"))
+        await asyncio.sleep(0.15)
+        assert daemon.connections == 1
+        assert heard.runs == (True, SHELL)
+
+
+async def test_a_thread_whose_answer_ends_the_connection_is_asked_about_once() -> None:
+    daemon = WorkingDaemon()
+    daemon.others = {HELPER: (ACTIVE, "x" * (2 << 20))}
+    async with working(daemon) as heard:
+        assert daemon.connections == 2
+        assert heard.runs == (False, NOTHING)

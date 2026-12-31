@@ -10,6 +10,12 @@ sessions. A second source of the same facts must not tell them twice (DEC-031):
 - **A wait that stood when a listener began** was there for the hook or the title to tell.
 - **The title** says a wait too, a moment later: `CodexApprovalWatcher` is told of each one here.
 
+**A turn that ends while work of its session runs is a pause**, whichever source told of the end:
+the hook does not know what runs, and the server does. Such an agent starts no turn when the work
+ends, so the end of the work is told here (`AgentActivity.ends_pause`). It is read from what stands
+and not from the moment it came: it is told in a later look than the pause, never in the same one,
+and as long as a pause may stand. The service drops it where none does.
+
 A connection that is lost says nothing about the turn, and nothing is made of it: the hooks and the
 title report as they do without a listener. Nothing here ends a turn's marker (DEC-104).
 """
@@ -19,11 +25,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
-from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, BackgroundWork
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.thread_watch import (
     ThreadEvent,
@@ -31,12 +38,14 @@ from remote_agents.ports.thread_watch import (
     TurnEnded,
     Waiting,
     WaitKind,
+    Working,
 )
 
 _LOG = logging.getLogger(__name__)
 
-type Heard = Sequence[tuple[str, TurnEnded | Waiting]]
-"""What was heard, each with the session it is about."""
+type Heard = Sequence[tuple[str, TurnEnded | Waiting | Working]]
+"""What was heard, each with the session it is about. A `Working` is of a session where nothing runs
+any more and a pause may stand."""
 
 #: What a wait is about, as the token `ask_class` reads.
 _ASKS: Mapping[WaitKind, str] = MappingProxyType(
@@ -53,6 +62,30 @@ _SAME_ASK = timedelta(seconds=60)
 """How long before the request its report may be: the agent runs every hook of the owner's first."""
 _REQUEST_ARRIVES_SECONDS = 1.0
 """How long a request may take to be heard here after the pane has drawn it."""
+_END_ARRIVES_SECONDS = 1.0
+"""How long a turn's end may take to be heard here after its hook has written it."""
+
+
+@dataclass(slots=True)
+class _Session:
+    now: Working | None = None
+    """What its server said last; None before a listener has begun."""
+    paused: bool | None = None
+    """Whether the last end told of it was a pause, or None while that is not known: a pause may
+    stand from before the service began."""
+    cut_short: bool = False
+    """Whether a turn was interrupted or failed since that pause. The turn's marker may still stand
+    then, and hides the pause and the end of its work, until a look at the screen removes it. So the
+    end is told at each look, until a turn is answered."""
+
+    @property
+    def work(self) -> BackgroundWork:
+        return BackgroundWork() if self.now is None else self.now.work
+
+    @property
+    def over(self) -> bool:
+        idle = self.now is not None and not self.now.in_turn and not self.now.work.total
+        return idle and self.paused is not False
 
 
 class CodexWatchPass:
@@ -71,7 +104,8 @@ class CodexWatchPass:
         self._wake = wake
         self._sleep = sleep
         self._listening: dict[SessionId, asyncio.Task[None]] = {}
-        self._heard: list[tuple[str, TurnEnded | Waiting]] = []
+        self._heard: list[tuple[str, TurnEnded | Waiting | Working]] = []
+        self._known: dict[str, _Session] = {}
         #: When the hook reported the asks no request has come for yet.
         self._reported: dict[str, list[datetime]] = {}
 
@@ -97,24 +131,54 @@ class CodexWatchPass:
 
     def take(self) -> Heard:
         """What was heard since the last look. Taken **before** the hooks' records are read, so
-        that the report of each request in it is among them or was read before."""
+        that the report of each request in it is among them or was read before. So is the report of
+        a turn that ended before the session's work did."""
         heard, self._heard = self._heard, []
-        return heard
+        over = [(each, known.now) for each, known in self._known.items() if known.over]
+        return [*heard, *((each, now) for each, now in over if now is not None)]
 
-    def told_once(self, heard: Heard, reported: Sequence[AgentActivity]) -> list[AgentActivity]:
+    async def told_once(
+        self, heard: Heard, reported: Sequence[AgentActivity]
+    ) -> list[AgentActivity]:
         """What the hooks `reported`, and what of `heard` they did not, oldest first."""
+        if any(_ends_a_turn(each) and self._in_turn(each.session_id) for each in reported):
+            # The hook is ahead of what its server says, and that may still say what runs.
+            await self._sleep(_END_ARRIVES_SECONDS)
         for activity in reported:
             if activity.kind is ActivityKind.NEEDS_ANSWER:
                 self._reported.setdefault(activity.session_id, []).append(activity.observed_at)
-        told = list(reported)
+        told = [self._end(each) if _ends_a_turn(each) else each for each in reported]
         for session_id, event in heard:
+            if isinstance(event, Working):
+                continue
             if isinstance(event, TurnEnded):
-                told.append(_activity(session_id, event, ActivityKind.COMPLETED))
+                told.append(self._end(_activity(session_id, event, ActivityKind.COMPLETED)))
             elif event.kind not in _HOOKED or not self._was_reported(session_id, event.at):
                 ask = _ASKS[event.kind]
                 told.append(_activity(session_id, event, ActivityKind.NEEDS_ANSWER, ask))
+        for session_id, event in heard:
+            known = self._known.get(session_id)
+            # Not one that has gone on since, nor one whose turn was told of in this look.
+            if isinstance(event, Working) and known and known.over and known.now is event:
+                known.paused = known.cut_short
+                over = _activity(session_id, event, ActivityKind.COMPLETED)
+                told.append(replace(over, ends_pause=True))
         self._forget_old_reports()
         return sorted(told, key=lambda activity: activity.observed_at)
+
+    def _in_turn(self, session_id: str) -> bool:
+        known = self._known.get(session_id)
+        return known is not None and known.now is not None and known.now.in_turn
+
+    def _end(self, activity: AgentActivity) -> AgentActivity:
+        """A turn's end as it is told: a pause while the session's own work runs."""
+        known = self._known.get(activity.session_id)
+        if known is None:
+            return activity
+        known.paused, known.cut_short = known.work.total > 0, False
+        if not known.paused:
+            return activity
+        return replace(activity, kind=ActivityKind.PAUSED, background=known.work)
 
     def asked(self, heard: Heard) -> frozenset[str]:
         """The sessions a request of which is in `heard`, whoever told of it."""
@@ -146,11 +210,19 @@ class CodexWatchPass:
         }
 
     async def _listen(self, session_id: SessionId, watch: ThreadWatch) -> None:
+        known = self._known.setdefault(str(session_id), _Session())
+
         async def tell(event: ThreadEvent) -> None:
+            if isinstance(event, Working):
+                known.now = event
+                if known.over:
+                    self._wake()
+                return
             if isinstance(event, TurnEnded):
-                if not event.answered or not await asyncio.to_thread(
-                    self._finished_first, str(session_id), event.turn
-                ):
+                if not event.answered:
+                    known.cut_short = known.cut_short or known.paused is True
+                    return
+                if not await asyncio.to_thread(self._finished_first, str(session_id), event.turn):
                     return
             elif not isinstance(event, Waiting) or event.stood:
                 return
@@ -164,10 +236,19 @@ class CodexWatchPass:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for each in sessions:
+            self._known.pop(str(each), None)
+
+
+def _ends_a_turn(activity: AgentActivity) -> bool:
+    return activity.kind is ActivityKind.COMPLETED and not activity.ends_pause
 
 
 def _activity(
-    session_id: str, event: TurnEnded | Waiting, kind: ActivityKind, ask: str | None = None
+    session_id: str,
+    event: TurnEnded | Waiting | Working,
+    kind: ActivityKind,
+    ask: str | None = None,
 ) -> AgentActivity:
     # `exact`: a listener hears only the conversation the session's pane has proven.
     return AgentActivity(session_id, kind, None, event.at, ask=ask, exact=True)

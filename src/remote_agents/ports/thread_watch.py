@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from remote_agents.domain.models import SessionId
+from remote_agents.ports.agent_activity import BackgroundWork
 from remote_agents.ports.turn_interrupt import PresentConversation
 
 
@@ -63,7 +64,23 @@ class Lost:
     at: datetime
 
 
-type ThreadEvent = TurnStarted | TurnEnded | Waiting | Lost
+@dataclass(frozen=True, slots=True)
+class Working:
+    """What runs in the conversation from now on. Told when a listener begins and at each change,
+    and after the turn's end it goes with.
+
+    With nothing in it, it is also what is told once nobody can say what runs: the session shows
+    another conversation, or none could be listened to for a while. A finish that comes too early
+    is better there than a session that stays paused for ever."""
+
+    conversation: str | None
+    at: datetime
+    in_turn: bool
+    work: BackgroundWork
+    """The commands and helper agents that run, those of a turn that goes on among them."""
+
+
+type ThreadEvent = TurnStarted | TurnEnded | Waiting | Lost | Working
 type TellEvent = Callable[[ThreadEvent], Awaitable[None]]
 
 
