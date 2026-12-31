@@ -12,6 +12,22 @@ from remote_agents.adapters.agents.hook_settings import _HookProvider
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
 from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
 
+STEP_EVENTS = {
+    "PreToolUse": "tool-begins",
+    "PostToolUse": "tool-ends",
+    "PostToolUseFailure": "tool-ends",
+    "SubagentStart": "helper-begins",
+    "SubagentStop": "helper-ends",
+    "Interrupt": "interrupted",
+}
+"""What Claude does now, heard by a command of its own (`remote_agents.step_event`), and the word
+each event is told to it by.
+
+Installed because one costs a tool call 22 ms (docs/acceptance-claude-live-steps.md); the spool's
+command would cost 137. `Interrupt` is all that comes after Escape or a refused question. A host
+that has not run the installer again shows no such line and loses nothing it had. Claude reads its
+hooks when a session starts, so a running one gains them once it is relaunched."""
+
 INSTALLED_EVENTS = (
     "Stop",
     "StopFailure",
@@ -19,6 +35,7 @@ INSTALLED_EVENTS = (
     "PermissionRequest",
     "UserPromptSubmit",
     "SessionStart",
+    *STEP_EVENTS,
 )
 """`PermissionRequest` joined 2026-09-19 (DEC-098).
 
@@ -78,6 +95,9 @@ ASK_TIMEOUT_SECONDS = 86_400
 """How long Claude lets the hook of a permission ask run: it waits there for the owner's answer.
 Past Claude's own ten minutes, which a hook that waited 700 s was measured outliving with this."""
 
+#: Claude waits for a step's hook before it runs the tool, so one that hangs is given up on soon.
+_STEP_TIMEOUT_SECONDS = 5
+
 #: Flagless: claude's hook commands predate `--provider` and a flagged reinstall would add a
 #: second entry beside every existing one instead of replacing it.
 PROVIDER = _HookProvider(
@@ -86,7 +106,11 @@ PROVIDER = _HookProvider(
     INSTALLED_EVENTS,
     RETIRED_EVENTS,
     flagless=True,
-    timeouts=(("PermissionRequest", ASK_TIMEOUT_SECONDS),),
+    timeouts=(
+        ("PermissionRequest", ASK_TIMEOUT_SECONDS),
+        *((event, _STEP_TIMEOUT_SECONDS) for event in STEP_EVENTS),
+    ),
+    step_events=tuple(STEP_EVENTS.items()),
 )
 
 #: What every Claude event other than an ask may keep: the field that discriminates it into a
@@ -250,6 +274,8 @@ HOOK_LICENCE = HookLicence(
             ),
             # Starts the marker; the hook reads the event name and never the prompt (DEC-104).
             "UserPromptSubmit": EventLicence(turn=TurnEdge.STARTS),
+            # Shown while it lasts and never recorded.
+            **{event: EventLicence(means_nothing=True) for event in STEP_EVENTS},
         }
     ),
     source=ActivitySource.HOOK_EXCLUSIVE,

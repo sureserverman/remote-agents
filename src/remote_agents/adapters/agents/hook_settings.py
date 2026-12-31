@@ -149,7 +149,12 @@ class _HookProvider:
     """
 
     timeouts: tuple[tuple[str, int], ...] = ()
-    """Events whose hook may run longer than the agent's default, each with its seconds."""
+    """Events whose hook may run longer than the agent's default, or not as long, each with its
+    seconds."""
+
+    step_events: tuple[tuple[str, str], ...] = ()
+    """The installed events heard by `remote_agents.step_event` and not by the spool's command,
+    each with the word that tells it what happened."""
 
     retired_files: tuple[_HookProvider, ...] = ()
     """Whole files an older release installed into, each with the shape its entry had there.
@@ -435,8 +440,22 @@ def _write_atomically(
 # before 0.95.0 wrote the command without it, and that command is still ours to replace or remove.
 ISOLATED = "-I"
 _COMMAND_TAIL = ("-m", "remote_agents", "agent-event")
+_STEP_TAIL = ("-m", "remote_agents.step_event")
 _ACTIVITY_DIRECTORY_OPTION = "--activity-dir"
 _PROVIDER_OPTION = "--provider"
+
+
+def hook_command_for(event: str, command: str, provider: _HookProvider) -> str:
+    """The command `event` is installed with, given the spool's own `command`.
+
+    A step's command is the same interpreter and the same folder, with another module.
+    """
+    happened = dict(provider.step_events).get(event)
+    if happened is None:
+        return command
+    words = shlex.split(command)
+    at = words.index(_COMMAND_TAIL[0])
+    return shlex.join([*words[:at], *_STEP_TAIL, happened, *words[at + len(_COMMAND_TAIL) :]])
 
 
 def _with_our_groups(
@@ -452,9 +471,9 @@ def _with_our_groups(
         assert plugin_key is not None
         entries = list(document.get(plugin_key) or ())
         return {**document, plugin_key: [*entries, ours]}
-    command = ours
     hooks = dict(document.get("hooks") or {})
     for event in provider.installed_events:
+        command = hook_command_for(event, ours, provider)
         entry: dict[str, Any] = {"type": "command", "command": command}
         if (seconds := dict(provider.timeouts).get(event)) is not None:
             entry["timeout"] = seconds
@@ -610,6 +629,8 @@ def _mentions_our_subcommand(group: Any, provider: _HookProvider) -> bool:
         # The parsed words, exactly as `_runs_our_command` reads them -- so a command that
         # merely *mentions* the subcommand in an echo or a grep is no more a near-miss here
         # than it is one there.
+        if provider.step_events and _words_after(words, _STEP_TAIL) is not None:
+            return True
         tail = _words_after(words, _COMMAND_TAIL)
         if tail is None:
             continue
@@ -685,13 +706,19 @@ def _runs_our_command(command: str, provider: _HookProvider) -> bool:
     except ValueError:
         # Unbalanced quoting. Not something this installer wrote, so not ours to touch.
         return False
-    rest = _words_after(words, _COMMAND_TAIL)
-    if rest is None:
-        return False
-    prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
-    if rest[: len(prefix)] != prefix:
-        return False
-    remaining = rest[len(prefix) :]
+    step = _words_after(words, _STEP_TAIL)
+    if step is not None:
+        if step[:1] not in ([happened] for _, happened in provider.step_events):
+            return False
+        remaining = step[1:]
+    else:
+        rest = _words_after(words, _COMMAND_TAIL)
+        if rest is None:
+            return False
+        prefix = [] if provider.flagless else [_PROVIDER_OPTION, provider.name]
+        if rest[: len(prefix)] != prefix:
+            return False
+        remaining = rest[len(prefix) :]
     return not remaining or (len(remaining) == 2 and remaining[0] == _ACTIVITY_DIRECTORY_OPTION)
 
 

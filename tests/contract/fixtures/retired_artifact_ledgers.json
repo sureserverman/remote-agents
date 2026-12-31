@@ -6,7 +6,13 @@
     "SessionEnd",
     "PermissionRequest",
     "UserPromptSubmit",
-    "SessionStart"
+    "SessionStart",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "SubagentStart",
+    "SubagentStop",
+    "Interrupt"
   ],
   "agent_hook_files": [
     ".claude/settings.json",

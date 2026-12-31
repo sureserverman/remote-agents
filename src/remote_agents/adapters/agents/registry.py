@@ -127,6 +127,7 @@ from remote_agents.adapters.agents.hook_settings import (
     _write_owned_file,
     _write_plugin,
     embedded_command,
+    hook_command_for,
     read_hook_document,
     read_settings_document,
 )
@@ -1714,14 +1715,16 @@ def hook_state(provider: str, path: Path) -> HookState:
         ours.get(event) for event in selected.retired_events
     ):
         return HookState.STALE
-    entries = [group["hooks"] for groups in ours.values() for group in groups]
-    if any(len(entry) != 1 for entry in entries):
+    entries = {event: group["hooks"] for event, groups in ours.items() for group in groups}
+    if any(len(entry) != 1 for entry in entries.values()):
         return HookState.STALE
     if any(ours[event][0]["hooks"][0].get("timeout") != s for event, s in selected.timeouts):
         return HookState.STALE
     written = agent_event_command(Path(sys.executable), provider=provider)
-    commands = {shlex.join(shlex.split(entry[0]["command"])) for entry in entries}
-    current = commands == {written} and os.access(sys.executable, os.X_OK)
+    current = os.access(sys.executable, os.X_OK) and all(
+        shlex.join(shlex.split(entry[0]["command"])) == hook_command_for(event, written, selected)
+        for event, entry in entries.items()
+    )
     return HookState.INSTALLED if current else HookState.STALE
 
 
@@ -1767,7 +1770,10 @@ def _runs_ours_unclaimed(group: object, provider: _HookProvider) -> bool:
         for entry in (entries if isinstance(entries, list) else ())
         if isinstance(entry, dict)
     ]
-    return any(isinstance(c, str) and "-m remote_agents agent-event" in c for c in commands)
+    runs = ["-m remote_agents agent-event"]
+    if provider.step_events:
+        runs.append("-m remote_agents.step_event")
+    return any(isinstance(c, str) and any(each in c for each in runs) for c in commands)
 
 
 def install_agent_hooks(

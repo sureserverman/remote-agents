@@ -7,7 +7,7 @@ told, so each one is pinned by name.
 
 from __future__ import annotations
 
-from remote_agents.adapters.agents.claude.hooks import AGENTS_VIEW
+from remote_agents.adapters.agents.claude.hooks import AGENTS_VIEW, STEP_EVENTS
 from remote_agents.adapters.agents.claude.hooks import HOOK_LICENCE as CLAUDE
 from remote_agents.adapters.agents.codex.hooks import HOOK_LICENCE as CODEX
 from remote_agents.adapters.agents.cursor.grok_hooks import HOOK_LICENCE as GROK
@@ -37,6 +37,23 @@ def test_claude_events_mean_what_the_drain_said_they_meant() -> None:
     assert events["UserPromptSubmit"].turn is TurnEdge.STARTS
     assert events["UserPromptSubmit"].kind is None
     assert CLAUDE.starts_turn_marker
+
+
+def test_claudes_tool_events_say_what_it_does_now_and_nothing_else() -> None:
+    """They are heard by a command of their own, and none is news or moves a turn."""
+    assert set(STEP_EVENTS) == {
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "SubagentStart",
+        "SubagentStop",
+        "Interrupt",
+    }
+    for event in STEP_EVENTS:
+        licence = CLAUDE.events[event]
+        assert licence.means_nothing
+        assert licence.kind is None and not licence.kinds_by_reason and licence.turn is None
+        assert licence.detail_fields == licence.ask_fields == licence.discriminating_fields == ()
 
 
 def test_codex_events_mean_what_the_drain_said_they_meant() -> None:

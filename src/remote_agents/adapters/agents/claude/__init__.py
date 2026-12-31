@@ -141,6 +141,7 @@ def descriptor(
         remote_control_default=REMOTE_CONTROL_DEFAULT,
         hooks="claude",
         activity=HOOK_LICENCE,
+        step_source="a hook of its own",
         # **Measured on Claude Code 2.1.358 (2026-12-26)**, in a throwaway home: 2.1.358
         # reworded the dialog and dropped the "Accessing workspace:" and "Quick safety check"
         # lines (`docs/acceptance-2026-09-09-trust-dialogs.md` §10; capture in

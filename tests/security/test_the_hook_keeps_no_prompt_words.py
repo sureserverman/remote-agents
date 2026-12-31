@@ -27,6 +27,7 @@ from remote_agents.adapters.agents.activity_spool import (
     _write_privately,
     spool_agent_event,
 )
+from remote_agents.adapters.agents.claude.hooks import STEP_EVENTS
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.application.activity import drain_activity
 from remote_agents.ports.provider_descriptor import HookLicence
@@ -202,3 +203,30 @@ def test_antigravity_sends_the_prompt_with_every_event_and_none_of_it_is_kept(
     assert answer == 0
     assert _SENTINEL.encode() not in _every_byte_under(directory)
     assert _SENTINEL not in repr(drain_activity(directory))
+
+
+@pytest.mark.parametrize("event", STEP_EVENTS)
+def test_a_tool_event_given_to_the_spool_leaves_no_file(event: str, tmp_path: Path) -> None:
+    """Claude's tool events go to a command of their own (`step_event`). One that reaches the spool
+    all the same, by a hook written by hand, is no record and no news."""
+    directory = _spool(tmp_path)
+    payload = _SUBMIT | {
+        "hook_event_name": event,
+        "tool_name": "Bash",
+        "tool_input": {"command": f"echo {_SENTINEL}", "description": _SENTINEL},
+        "tool_response": {"stdout": _SENTINEL},
+        "last_assistant_message": _SENTINEL,
+        "error": _SENTINEL,
+        "reason": "stop",
+    }
+
+    spooled = spool_agent_event(
+        io.BytesIO(json.dumps(payload).encode()),
+        activity_directory=directory,
+        environment={SESSION_ID_VARIABLE: "s-42"},
+        licence=lambda: _licence("claude"),
+    )
+
+    assert spooled == 0
+    assert [path for path in directory.rglob("*") if path.is_file()] == []
+    assert drain_activity(directory) == ()

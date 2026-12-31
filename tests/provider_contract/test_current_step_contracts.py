@@ -15,8 +15,9 @@ from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, 
 from remote_agents.adapters.agents.registry import profiles_telling_steps, provider_descriptors
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
-#: Whoever writes a step names one of these: the store, or the folder a generated file writes in.
-_WRITERS = ("FileCurrentSteps", "STEPS_DIRECTORY", "CurrentStep(")
+#: Whoever writes a step names one of these: the store, the folder a generated file writes in, or
+#: the events that a hook of its own hears for it.
+_WRITERS = ("FileCurrentSteps", "STEPS_DIRECTORY", "CurrentStep(", "STEP_EVENTS")
 
 
 def _package(descriptor: ProviderDescriptor) -> Path:

@@ -18,6 +18,7 @@ _PACKAGE = _ROOT / "src" / "remote_agents"
 _STARTED_BY_NAME = {
     "remote_agents.__main__": "pyproject.toml",
     "remote_agents.adapters.tmux.session_runner": "src/remote_agents/adapters/tmux/gateway.py",
+    "remote_agents.step_event": "src/remote_agents/adapters/agents/hook_settings.py",
     "remote_agents.service_probe": "systemd/remote-agents-test.service",
 }
 

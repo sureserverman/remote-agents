@@ -27,7 +27,11 @@ from pathlib import Path
 import pytest
 
 from remote_agents.adapters.agents import registry as hook_install
-from remote_agents.adapters.agents.claude.hooks import INSTALLED_EVENTS, RETIRED_EVENTS
+from remote_agents.adapters.agents.claude.hooks import (
+    INSTALLED_EVENTS,
+    RETIRED_EVENTS,
+    STEP_EVENTS,
+)
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.hook_settings import (
     HookInstallError,
@@ -89,6 +93,7 @@ def _installed_commands(path: Path, event: str) -> list[str]:
         for group in groups
         for entry in group["hooks"]
         if "remote_agents agent-event" in entry["command"]
+        or "remote_agents.step_event" in entry["command"]
     ]
 
 
@@ -106,7 +111,7 @@ def test_install_adds_every_installed_event_and_preserves_everything_unrelated(
     assert {key: value for key, value in document.items() if key not in owned} == {
         key: value for key, value in _LIVED_IN_SETTINGS.items() if key not in owned
     }
-    assert document["hooks"]["PostToolUse"] == _LIVED_IN_SETTINGS["hooks"]["PostToolUse"]
+    assert document["hooks"]["PostToolUse"][:1] == _LIVED_IN_SETTINGS["hooks"]["PostToolUse"]
     assert document["hooks"]["SessionEnd"][0] == _LIVED_IN_SETTINGS["hooks"]["SessionEnd"][0]
     for event in INSTALLED_EVENTS:
         assert len(_installed_commands(path, event)) == 1
@@ -118,9 +123,10 @@ def test_install_names_the_running_interpreter_and_the_package_entry_point(tmp_p
     install_agent_hooks(path, executable=Path("/opt/venv/bin/python3"))
 
     for event in INSTALLED_EVENTS:
-        assert _installed_commands(path, event) == [
-            "/opt/venv/bin/python3 -I -m remote_agents agent-event"
-        ]
+        runs = "remote_agents agent-event"
+        if event in STEP_EVENTS:
+            runs = f"remote_agents.step_event {STEP_EVENTS[event]}"
+        assert _installed_commands(path, event) == [f"/opt/venv/bin/python3 -I -m {runs}"]
     assert agent_event_command(Path("/opt/venv/bin/python3")).endswith("agent-event")
 
 
@@ -1118,6 +1124,7 @@ def test_only_the_permission_hook_is_given_a_day_to_wait_and_doctor_names_an_old
         for entry in group["hooks"]
     }
     assert given.pop("PermissionRequest") == 86_400
+    assert {given.pop(event) for event in STEP_EVENTS} == {5}, "Claude waits for these"
     assert set(given.values()) == {None}
     assert hook_install.hook_state("claude", settings).value == "installed"
 
@@ -1129,6 +1136,61 @@ def test_only_the_permission_hook_is_given_a_day_to_wait_and_doctor_names_an_old
     assert hook_install.hook_state("claude", settings).value == "installed"
     remove_agent_hooks(settings)
     assert json.loads(settings.read_text(encoding="utf-8")) == {}
+
+
+def test_the_hook_before_a_tool_can_never_refuse_it_by_failing(tmp_path: Path) -> None:
+    """Claude reads an exit of 2 before a tool as "refuse the tool", for every session on the host.
+
+    So the command names a module and not a word of `remote_agents`: a release that does not have
+    it, after a downgrade, exits 1, which stops nothing. A word its parser does not know exits 2.
+    """
+    settings = tmp_path / "settings.json"
+    install_agent_hooks(settings, activity_directory=tmp_path / "spool")
+    (command,) = _installed_commands(settings, "PreToolUse")
+    assert "-m remote_agents.step_event tool-begins --activity-dir" in command
+
+    missing = command.replace("remote_agents.step_event", "remote_agents.no_such_module")
+    for run, code in ((command, 0), (missing, 1)):
+        ran = subprocess.run(["sh", "-c", run], input=b"{}", capture_output=True, timeout=30)
+        assert ran.returncode == code
+
+
+def test_hooks_from_before_the_steps_are_stale_and_installing_again_adds_them_once(
+    tmp_path: Path,
+) -> None:
+    settings = tmp_path / "settings.json"
+    install_agent_hooks(settings)
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    current = settings.read_bytes()
+    for event in STEP_EVENTS:
+        del document["hooks"][event]
+    settings.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    assert hook_install.hook_state("claude", settings).value == "stale"
+
+    install_agent_hooks(settings)
+    assert settings.read_bytes() == current
+    assert hook_install.hook_state("claude", settings).value == "installed"
+
+
+def test_a_step_command_under_the_wrong_event_is_not_called_installed(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    install_agent_hooks(settings)
+    text = settings.read_text(encoding="utf-8")
+    settings.write_text(text.replace("step_event tool-begins", "step_event tool-ends", 1))
+    assert hook_install.hook_state("claude", settings).value == "stale"
+
+
+def test_an_owner_s_narrowed_copy_of_the_step_hook_is_told_and_left(tmp_path: Path) -> None:
+    command = f"{sys.executable} -I -m remote_agents.step_event tool-begins"
+    narrowed = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [narrowed]}}, indent=2) + "\n")
+    before = settings.read_bytes()
+
+    assert "PreToolUse already runs" in install_agent_hooks(settings).summary
+    assert hook_install.hook_state("claude", settings) is hook_install.HookState.EDITED
+    remove_agent_hooks(settings)
+    assert settings.read_bytes() == before
 
 
 def test_claude_installs_the_user_prompt_submit_event_beside_the_owners_own(tmp_path: Path) -> None:
