@@ -195,10 +195,13 @@ def test_a_form_ask_carries_its_question_and_no_answer_menu() -> None:
     assert observed.ask is None, "a form is not one of the tool classes this table names"
 
 
-def test_a_start_and_a_failure_move_the_marker_and_write_no_record() -> None:
-    """Neither is an observation: a start is not a result and a failure is not yet reported."""
-    for event in ("session.execution.started", "session.execution.failed"):
-        assert _opencode({"hook_event_name": event}) is None
+def test_a_start_writes_no_record_and_a_failure_only_ends_a_pause() -> None:
+    """A start is not a result. A failure is told of a paused session alone, whose pause would
+    stand for ever otherwise."""
+    assert _opencode({"hook_event_name": "session.execution.started"}) is None
+    failed = _opencode({"hook_event_name": "session.execution.failed"})
+    assert failed is not None and failed.detail is None
+    assert (failed.kind, failed.ends_pause) == (ActivityKind.INTERRUPTED, True)
 
 
 def test_an_interrupt_is_an_observation_with_no_words() -> None:

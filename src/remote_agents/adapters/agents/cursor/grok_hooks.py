@@ -128,7 +128,9 @@ HOOK_LICENCE = HookLicence(
             "StopCancelled": EventLicence(kind=ActivityKind.INTERRUPTED, turn=TurnEdge.ENDS),
             # Runs instead of `Stop` when an API error ended the turn (Grok's own hook document,
             # 2.0.25). Without it the turn read as running until the screen ended it.
-            "StopFailure": EventLicence(turn=TurnEdge.ENDS),
+            "StopFailure": EventLicence(
+                turn=TurnEdge.ENDS, kind_when_paused=ActivityKind.INTERRUPTED
+            ),
             # Moves no turn: the card holds the turn open, so nothing is typed into it.
             "Notification": EventLicence(
                 kinds_by_reason=MappingProxyType({"permission_prompt": ActivityKind.NEEDS_ANSWER}),

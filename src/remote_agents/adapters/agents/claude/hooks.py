@@ -158,7 +158,8 @@ def _sent_by_grok(document: Mapping[str, object]) -> bool:
 
 #: Only the reasons that answer "why did it stop". Every other value -- authentication_failed,
 #: and whatever upstream adds next -- is absent on purpose, and a `StopFailure` carrying one
-#: writes no record. (Moved here from `application.activity._STOP_FAILURES`, BL-131.)
+#: tells only that a paused session's turn is over. (Moved here from
+#: `application.activity._STOP_FAILURES`, BL-131.)
 _STOP_FAILURES = MappingProxyType(
     {
         "rate_limit": ActivityKind.LIMIT_REACHED,
@@ -227,6 +228,7 @@ HOOK_LICENCE = HookLicence(
             ),
             "StopFailure": EventLicence(
                 kinds_by_reason=_STOP_FAILURES,
+                kind_when_paused=ActivityKind.INTERRUPTED,
                 turn=TurnEdge.ENDS,
                 discriminating_fields=_RECORD.discriminating_fields,
                 detail_fields=_RECORD.detail_fields,
@@ -255,6 +257,7 @@ HOOK_LICENCE = HookLicence(
         {
             ActivityKind.COMPLETED,
             ActivityKind.PAUSED,
+            ActivityKind.INTERRUPTED,
             ActivityKind.LIMIT_REACHED,
             ActivityKind.OUTPUT_LIMIT,
             ActivityKind.NEEDS_ANSWER,

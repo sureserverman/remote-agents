@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from owner_channels import channels_over
 
-from remote_agents.adapters.agents.activity_spool import spool_agent_event
+from remote_agents.adapters.agents.activity_spool import _observed, spool_agent_event
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
@@ -150,3 +150,30 @@ async def test_a_paused_turn_is_a_paused_row_and_never_a_finish(
         assert delivered == [ActivityKind.PAUSED, ActivityKind.COMPLETED]
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize(
+    ("profile", "payload"),
+    [
+        ("claude", {"hook_event_name": "StopFailure", "error": "server_error"}),
+        ("cursor-agent", {"hook_event_name": "StopFailure", "promptId": "another"}),
+        ("opencode", {"hook_event_name": "session.execution.failed"}),
+    ],
+)
+def test_a_turn_that_failed_ends_a_pause_and_is_no_finish(
+    profile: str, payload: dict[str, object]
+) -> None:
+    """An event with no meaning of its own, but for a session that is paused: the woken turn is
+    over, and nothing else would say so."""
+    observed = _observed(payload, _SESSION, _NOW, _declaring()[profile])
+
+    assert observed is not None
+    assert (observed.kind, observed.ends_pause) == (ActivityKind.INTERRUPTED, True)
+
+
+def test_a_failure_that_has_a_meaning_is_told_paused_or_not() -> None:
+    payload = {"hook_event_name": "StopFailure", "error": "rate_limit"}
+    observed = _observed(payload, _SESSION, _NOW, _declaring()["claude"])
+
+    assert observed is not None
+    assert (observed.kind, observed.ends_pause) == (ActivityKind.LIMIT_REACHED, False)

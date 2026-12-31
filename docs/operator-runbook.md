@@ -2607,12 +2607,12 @@ notifications are still delivered and the menu simply stays where it was.
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
 | `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished`; Antigravity's `Stop`, without last words | reported |
-| `paused` | ⏸️ **Paused: background work still running**, with the counts where the agent gives them: "Paused: 2 shells and 1 helper agent still running". It never rings | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Antigravity's `Stop` with `fullyIdle: false` (since 7.2.0). Time never turns it into `completed` | reported |
+| `paused` | ⏸️ **Paused: background work still running**, with the counts where the agent gives them: "Paused: 2 shells and 1 helper agent still running". It never rings | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Grok's `Stop` with entries in `backgroundTasks`; OpenCode 2's `session.execution.succeeded` while its plugin knows of a running job; Codex's turn end while its server says that a command or a helper runs; Antigravity's `Stop` with `fullyIdle: false`, without counts (since 7.2.0). Time never turns it into `completed` | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213) | reported |
 | `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
-| `interrupted` | ⏹️ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn | reported |
+| `interrupted` | ⏹️ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn. Of a session that is `paused`, also a turn that failed: Claude's and Grok's `StopFailure`, OpenCode 2's `session.execution.failed` (since 7.2.0) | reported |
 | `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
 
 OpenCode reports its own kinds through the generated plugin: `completed` on OpenCode 2 carries
@@ -2620,8 +2620,8 @@ bounded final words from `session.text.ended`, `needs_answer` carries the permis
 the form question, and `interrupted` is its own non-completion kind (nothing queued is typed
 into it). OpenCode 1's completion is wordless permanently because `session.idle` carries only
 its session id. Neither OpenCode generation reports `limit_reached` or `output_limit`, and
-OpenCode 2's `session.execution.failed` ends its turn marker without producing a notice —
-terminal failure remains unclaimed, and retries are not failures.
+OpenCode 2's `session.execution.failed` ends its turn marker without producing a notice, but for
+a paused session, which it says was interrupted (since 7.2.0). Retries are not failures.
 
 The four sentences this table used to quote ("The agent has finished its work.") were replaced
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is

@@ -48,6 +48,8 @@ _KIND_BY_EVENT = {
     "permission.asked": ActivityKind.NEEDS_ANSWER,
     "form.created": ActivityKind.NEEDS_ANSWER,
     "session.model.selected": ActivityKind.MODEL_CHANGED,
+    # The plugin's own: the last job ended and no turn followed.
+    "remote-agents.work.ended": ActivityKind.COMPLETED,
 }
 
 
@@ -63,7 +65,12 @@ def test_the_reported_kinds_are_exactly_what_the_declared_events_can_carry() -> 
 
     kind_events = {name for name, entry in HOOK_LICENCE.events.items() if entry.kind is not None}
     assert kind_events == set(_KIND_BY_EVENT), "a kind-bearing event was added or removed"
-    assert reported_kinds_of("opencode") == {_KIND_BY_EVENT[event] for event in kind_events}
+    carried = {_KIND_BY_EVENT[event] for event in kind_events}
+    # A completion with its jobs running is a pause, and a failure is told of a paused session.
+    carried |= {ActivityKind.PAUSED}
+    carried |= {entry.kind_when_paused for entry in HOOK_LICENCE.events.values()} - {None}
+    assert HOOK_LICENCE.paused is not None
+    assert reported_kinds_of("opencode") == carried
 
 
 def test_the_turn_events_move_the_marker_and_record_nothing() -> None:

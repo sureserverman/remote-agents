@@ -32,6 +32,7 @@ def test_codex_is_hybrid_until_its_hook_reports() -> None:
     assert activity_source_of("codex") is ActivitySource.HYBRID
     assert reported_kinds_of("codex") == {
         ActivityKind.COMPLETED,
+        ActivityKind.PAUSED,
         ActivityKind.NEEDS_ANSWER,
     }
     assert ActivityKind.LIMIT_REACHED not in reported_kinds_of("codex")
@@ -53,6 +54,7 @@ def test_opencode_reports_through_its_own_plugin() -> None:
     assert activity_source_of("opencode") is ActivitySource.HOOK_EXCLUSIVE
     assert reported_kinds_of("opencode") == {
         ActivityKind.COMPLETED,
+        ActivityKind.PAUSED,
         ActivityKind.INTERRUPTED,
         ActivityKind.NEEDS_ANSWER,
         ActivityKind.MODEL_CHANGED,
@@ -73,7 +75,12 @@ def test_grok_reports_a_finished_turn_a_cancelled_one_and_an_ask() -> None:
     """
     assert activity_source_of("cursor-agent") is ActivitySource.HOOK_EXCLUSIVE
     assert reported_kinds_of("cursor-agent") == frozenset(
-        {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+        {
+            ActivityKind.COMPLETED,
+            ActivityKind.PAUSED,
+            ActivityKind.INTERRUPTED,
+            ActivityKind.NEEDS_ANSWER,
+        }
     )
 
 
@@ -101,22 +108,31 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
             {
                 ActivityKind.COMPLETED,
                 ActivityKind.PAUSED,
+                ActivityKind.INTERRUPTED,
                 ActivityKind.LIMIT_REACHED,
                 ActivityKind.OUTPUT_LIMIT,
                 ActivityKind.NEEDS_ANSWER,
             }
         ),
-        "codex": frozenset({ActivityKind.COMPLETED, ActivityKind.NEEDS_ANSWER}),
+        "codex": frozenset(
+            {ActivityKind.COMPLETED, ActivityKind.PAUSED, ActivityKind.NEEDS_ANSWER}
+        ),
         "opencode": frozenset(
             {
                 ActivityKind.COMPLETED,
+                ActivityKind.PAUSED,
                 ActivityKind.INTERRUPTED,
                 ActivityKind.NEEDS_ANSWER,
                 ActivityKind.MODEL_CHANGED,
             }
         ),
         "cursor-agent": frozenset(
-            {ActivityKind.COMPLETED, ActivityKind.INTERRUPTED, ActivityKind.NEEDS_ANSWER}
+            {
+                ActivityKind.COMPLETED,
+                ActivityKind.PAUSED,
+                ActivityKind.INTERRUPTED,
+                ActivityKind.NEEDS_ANSWER,
+            }
         ),
         "pi": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
         # Its question is seen on the pane, and no hook tells of it.

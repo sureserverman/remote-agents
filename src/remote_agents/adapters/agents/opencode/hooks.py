@@ -162,7 +162,8 @@ HOOK_LICENCE = HookLicence(
         {
             # The turn's two edges. `started` begins the marker and writes no record; the three
             # endings end it, and only a completion is announced. An interrupted or failed turn
-            # is not "finished": nothing is queued into it and nothing is announced yet. v1's
+            # is not "finished": nothing is queued into it, and a failed one is announced only
+            # where it ends a pause. v1's
             # `session.idle` is the same ending on the older generation's name for it, and both
             # completions name the conversation a restart resumes.
             "session.execution.started": EventLicence(turn=TurnEdge.STARTS),
@@ -175,7 +176,9 @@ HOOK_LICENCE = HookLicence(
             "session.execution.interrupted": EventLicence(
                 kind=ActivityKind.INTERRUPTED, turn=TurnEdge.ENDS
             ),
-            "session.execution.failed": EventLicence(turn=TurnEdge.ENDS),
+            "session.execution.failed": EventLicence(
+                turn=TurnEdge.ENDS, kind_when_paused=ActivityKind.INTERRUPTED
+            ),
             "session.idle": EventLicence(kind=ActivityKind.COMPLETED, turn=TurnEdge.ENDS),
             "permission.asked": EventLicence(
                 kind=ActivityKind.NEEDS_ANSWER,

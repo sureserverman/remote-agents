@@ -124,7 +124,7 @@ class ObservedAgentEvent:
     """What of the agent's own work still runs, where the licence names this event a pause rather
     than an end: three counts, and no field of what runs. The record says `paused` beside them."""
     ends_pause: bool = False
-    """Whether the licence names this event the end of the work a paused turn left running."""
+    """Whether the licence gives this event a meaning only for a session that is paused."""
     exact: bool | None = None
     """Whether the payload thread that filed this record is the session's own (BL-169).
 
@@ -465,7 +465,9 @@ def spool_agent_event(
                 except Exception:
                     pass
             if found is not None and found.once_per_turn_field is not None:
-                if document is None or entry is None or entry.kind is None:
+                if document is None or entry is None:
+                    return 0
+                if entry.kind is None and entry.kind_when_paused is None:
                     return 0
                 if found.admits is not None and not found.admits(document):
                     return 0
@@ -757,6 +759,9 @@ def _observed(
     kind = fields.kind
     if kind is None and reason is not None:
         kind = fields.kinds_by_reason.get(reason)
+    ends_pause = fields.ends_pause
+    if kind is None:
+        kind, ends_pause = fields.kind_when_paused, True
     if kind is None:
         return None
     if licence.admits is not None and not licence.admits(document):
@@ -774,7 +779,7 @@ def _observed(
         kind=kind,
         ask=_first(document, fields.ask_fields, _plain_token),
         background=None if licence.paused is None else licence.paused(document),
-        ends_pause=fields.ends_pause,
+        ends_pause=ends_pause,
         exact=exact,
     )
 

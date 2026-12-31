@@ -267,12 +267,14 @@ def test_a_refused_grok_question_is_retired_by_the_turn_it_cancelled(tmp_path: P
     assert markers.sessions() == (_SESSION,), "the next prompt starts a turn and asks nothing"
 
 
-def test_a_failed_grok_turn_ends_and_says_nothing(tmp_path: Path) -> None:
+def test_a_failed_grok_turn_ends_and_only_ends_a_pause(tmp_path: Path) -> None:
+    """The service drops it unless the session is paused (`test_paused_turn_hold.py`)."""
     _heard(tmp_path, "grok", *_GROK_TURN[:2])
 
     failure = {**_GROK, "hook_event_name": "StopFailure", "error": "server_error"}
 
-    assert _heard(tmp_path, "grok", failure) == ()
+    (told,) = _heard(tmp_path, "grok", failure)
+    assert (told.kind, told.detail, told.ends_pause) == (ActivityKind.INTERRUPTED, None, True)
     assert FileTurnMarkers(tmp_path).sessions() == ()
 
 

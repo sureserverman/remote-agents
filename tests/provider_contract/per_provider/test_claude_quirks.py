@@ -31,7 +31,11 @@ import pytest
 
 from remote_agents.adapters.agents.activity_spool import _observed_event
 from remote_agents.adapters.agents.claude.hooks import AGENTS_VIEW, HOOK_LICENCE
-from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS, BackgroundWork
+from remote_agents.ports.agent_activity import (
+    MAXIMUM_DETAIL_CHARACTERS,
+    ActivityKind,
+    BackgroundWork,
+)
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "claude"
 
@@ -188,13 +192,15 @@ def test_a_punctuated_reason_degrades_to_none_rather_than_reaching_disk() -> Non
     """A discriminating field is an enumerated token, not a sentence: anything outside the
     unpunctuated documented form is refused by `_plain_token`. A `Stop` still spools, degraded,
     because its meaning does not turn on its reason; a `StopFailure` whose reason is refused
-    means nothing and writes nothing (BL-131).
+    names no limit, and only says that a paused session's turn is over.
     """
     observed = _claude({**_fixture("stop.json"), "error": "rate limit: try later!"})
 
     assert observed is not None and observed.event == "Stop"
     assert observed.reason is None
-    assert _claude({**_fixture("stop_failure.json"), "error": "rate limit: try later!"}) is None
+    failed = _claude({**_fixture("stop_failure.json"), "error": "rate limit: try later!"})
+    assert failed is not None and failed.reason is None
+    assert (failed.kind, failed.ends_pause) == (ActivityKind.INTERRUPTED, True)
 
 
 def test_an_event_claude_s_licence_does_not_list_writes_nothing() -> None:

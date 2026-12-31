@@ -284,6 +284,21 @@ async def test_the_end_of_the_work_itself_finishes_a_paused_session(tmp_path, st
     assert await service.kinds() == [ActivityKind.PAUSED, ActivityKind.COMPLETED]
 
 
+async def test_a_failed_wake_ends_the_pause_as_a_stopped_turn(tmp_path, store) -> None:
+    """The woken turn may fail, on an error of the model's for one. Nothing runs then and no later
+    turn comes, so the row would say "paused" for ever. It has not finished, and says no words."""
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    service.hook(kind="interrupted", after=60, detail=None, ends_pause=True)
+
+    (told,) = await service.look()
+
+    assert (told.kind, told.detail) == (ActivityKind.INTERRUPTED, None)
+    service.hook(kind="interrupted", after=61, detail=None, ends_pause=True)
+    assert await service.look() == [], "a failed turn of a session that is not paused is not told"
+
+
 @pytest.mark.parametrize("before", [(), (_activity(),), (_PAUSE, _activity(after=30))])
 async def test_the_end_of_work_of_a_session_that_is_not_paused_is_not_told(before) -> None:
     told, _quiet = await _follow_pauses(_composition(), [*before, _WORK_ENDED])

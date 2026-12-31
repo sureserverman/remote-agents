@@ -1570,8 +1570,6 @@ def test_a_claude_record_carries_what_its_event_means(
 @pytest.mark.parametrize(
     "payload",
     [
-        {"hook_event_name": "StopFailure", "error": "authentication_failed"},
-        {"hook_event_name": "StopFailure"},
         {"hook_event_name": "Notification", "notification_type": "permission_prompt"},
         {"hook_event_name": "Notification", "notification_type": "idle_prompt"},
         {"hook_event_name": "SessionEnd", "reason": "logout"},
@@ -1586,6 +1584,19 @@ def test_an_event_its_licence_gives_no_meaning_writes_no_record(
     _run(_stream(payload), directory)
 
     assert _records(directory) == []
+
+
+@pytest.mark.parametrize("error", [{"error": "authentication_failed"}, {}])
+def test_a_failure_that_names_no_limit_only_ends_a_pause(
+    error: dict[str, Any], tmp_path: Path
+) -> None:
+    """The service drops it unless the session is paused (`test_paused_turn_hold.py`)."""
+    directory = _spool(tmp_path)
+
+    _run(_stream({"hook_event_name": "StopFailure", **error}), directory)
+
+    record = _record(directory)
+    assert (record["kind"], record["ends_pause"]) == ("interrupted", True)
 
 
 def test_the_agents_view_notice_is_led_by_where_it_came_from(tmp_path: Path) -> None:

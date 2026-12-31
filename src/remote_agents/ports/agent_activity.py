@@ -387,10 +387,11 @@ class AgentActivity:
     """What still ran when the turn ended, on a `PAUSED`; None where the agent could not count it,
     and on every other kind."""
     ends_pause: bool = False
-    """A `COMPLETED` told by the end of the work a turn left running, not by a turn's own end.
+    """A `COMPLETED` told by the end of the work a turn left running, not by a turn's own end, or
+    an `INTERRUPTED` told by a turn that failed.
 
-    It finishes a session that is paused, and says nothing of any other: the service drops it
-    there. Not stored."""
+    It ends the pause of a session that is paused, and says nothing of any other: the service drops
+    it there. Not stored."""
     exact: bool | None = None
     """Whether a thread-filed record's thread is the session's own (BL-169).
 

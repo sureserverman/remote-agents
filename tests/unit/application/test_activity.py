@@ -106,11 +106,12 @@ def test_counts_that_are_not_three_numbers_are_a_pause_with_none_known(
         ({"ends_pause": True}, True),
         ({"ends_pause": 1}, False),
         ({}, False),
+        ({"ends_pause": True, "kind": "interrupted"}, True),
         ({"ends_pause": True, "kind": "needs_answer"}, False),
         ({"ends_pause": True, "paused": True}, False),
     ],
 )
-def test_only_a_finish_that_says_so_is_the_end_of_paused_work(
+def test_only_an_end_that_says_so_is_the_end_of_a_pause(
     fields: dict[str, object], ends: bool, tmp_path: Path
 ) -> None:
     _spool(tmp_path, **fields)

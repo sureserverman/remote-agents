@@ -392,6 +392,11 @@ class EventLicence:
     """Whether the event is the end of work that a paused turn left running, and no turn's end.
     Told as a finish while the session is paused, and as nothing at any other time."""
 
+    kind_when_paused: ActivityKind | None = None
+    """What the event means for a session that is paused, where it means nothing by itself or for
+    its reason. A turn that failed: the agent woke, nothing else would say that the pause is over,
+    and it is no finish. Dropped, as `ends_pause` is, when the session is not paused."""
+
     means_nothing: bool = False
     """The declared answer "this installed event means nothing", which no event declares today.
     Kept so a licence can say it rather than leave the meaning out."""

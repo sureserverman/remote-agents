@@ -174,7 +174,9 @@ def test_every_installed_event_declares_what_it_means(descriptor) -> None:
     notes = any(event.notes_ask for event in licence.events.values())
     assert notes == (licence.ask_card is not None)
     # Every kind it can write is one it says it reports.
-    written = {event.kind for event in licence.events.values()} - {None}
+    written = {event.kind for event in licence.events.values()}
+    written |= {event.kind_when_paused for event in licence.events.values()}
+    written -= {None}
     for event in licence.events.values():
         written |= set(event.kinds_by_reason.values())
     assert written <= licence.reports, (

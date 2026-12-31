@@ -1724,7 +1724,8 @@ async def _follow_pauses(
     two things finish a paused session. One is a later turn that ends with nothing running, an
     ordinary `COMPLETED`. The other is the end of the work itself (`ends_pause`), for an agent that
     does not wake: it passes while the pause stands, with the paused turn's words where it has none
-    of its own, and is dropped when the session is not paused or a turn has started since.
+    of its own, and is dropped when the session is not paused or a turn has started since. A turn
+    that failed ends a pause the same way, as `INTERRUPTED` and without those words.
 
     The waiting message is due after `_PAUSED_QUIET_SECONDS` in which the session did nothing else.
     A session in `waiting` is not quiet: a subagent's question outlives the main turn. The two
@@ -1745,7 +1746,7 @@ async def _follow_pauses(
             )
             if pause is None or _turn_started_since(composition, session_id, pause.observed_at):
                 continue
-            if activity.detail is None:
+            if activity.detail is None and activity.kind is ActivityKind.COMPLETED:
                 activity = replace(activity, detail=pause.detail)
         if activity.kind is ActivityKind.PAUSED:
             held[session_id] = PausedTurn(activity.observed_at, moment)

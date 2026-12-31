@@ -326,7 +326,8 @@ def _activity(record: dict) -> AgentActivity | _NoMeaning | None:
         # `MAXIMUM_DETAIL_CHARACTERS` is written down for).
         ask=_ask_token(record.get("ask")),
         background=background_work(record.get("background")) if paused else None,
-        ends_pause=kind is ActivityKind.COMPLETED and record.get("ends_pause") is True,
+        ends_pause=kind in (ActivityKind.COMPLETED, ActivityKind.INTERRUPTED)
+        and record.get("ends_pause") is True,
         # A thread-filed record's yes-or-no about its thread (BL-169); absent or any non-boolean
         # is no claim, and reads as not exact.
         exact=_exact_mark(record.get("exact")),
