@@ -119,6 +119,7 @@ from remote_agents.application.session_views import (
     screen_reading_line,
     server_line,
     waiting_sessions,
+    work_lines,
 )
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.profiles import PermissionPreset
@@ -2137,6 +2138,10 @@ class SessionDetailScreen(ChoiceScreen):
             and permission is None
             and await reconnect_offered(self.services.backend.pane_reconnect, record)
         )
+        # A page that asks says no step: the call it would name has not been allowed yet.
+        waits_on_owner = asks or not (waits is None and form is None and permission is None)
+        busy = turn_running and paused is None and not waits_on_owner
+        doing = await work_lines(self.services.backend.current_work, record, busy=busy)
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -2194,6 +2199,7 @@ class SessionDetailScreen(ChoiceScreen):
             screen_reading,
             family_running=family_running,
             way=way,
+            doing=doing,
         )
         # The git and agent-said rows are facts: the cursor rests on the first row that does
         # something, so enter on a fresh detail copies the attach command as it always did.
@@ -2291,6 +2297,7 @@ class SessionDetailScreen(ChoiceScreen):
         screen_reading: str | None = None,
         family_running: tuple[str, ...] | None = None,
         way: str | None = None,
+        doing: tuple[str, ...] = (),
     ) -> tuple[tuple[str, str | Content], ...]:
         """The actions this session offers, taken from the policy and not decided here.
 
@@ -2342,6 +2349,8 @@ class SessionDetailScreen(ChoiceScreen):
         # to fill), so the row says so rather than offering a press that would refuse itself.
         if form is not None and not answerable_form(form):
             entries.append((FORM_PANE_ENTRY, "waits on a question - answer it in its pane"))
+        # What the agent does now, in the bot's words. Plain content: a command is its own text.
+        entries.extend((key, Content(line)) for key, line in zip(WORK_ENTRIES, doing, strict=False))
         entries.extend(git_entries(git))
         server = server_line(self._shared_server(record))
         if server is not None:
@@ -3490,8 +3499,12 @@ PERMISSION_KEYS = {
 }
 """The rows that answer a drawn permission request, and the answer each sends."""
 
+WORK_ENTRIES = ("work.0", "work.1")
+"""The rows of `session_views.work_lines`: the step, the plan, or the one of them there is."""
+
 FACT_ENTRIES = frozenset(
     {
+        *WORK_ENTRIES,
         GIT_ENTRY,
         AGENT_SAID_ENTRY,
         SCREEN_READING_ENTRY,

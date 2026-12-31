@@ -2314,3 +2314,35 @@ def test_a_row_names_the_key_that_gave_its_figures_and_no_other() -> None:
 )
 def test_the_paused_line_counts_each_kind_that_runs(runs, line) -> None:
     assert paused_line(runs) == line
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "seconds", "line"),
+    [
+        ("command", "make test", 12, "Now: running `make test` (12 s)"),
+        ("command", "", 0, "Now: running a command (0 s)"),
+        ("file", "service.py and 2 more", 75, "Now: editing service.py and 2 more (1 m)"),
+        ("file", "", 3, "Now: editing a file (3 s)"),
+        ("tool", "grep", 7300, "Now: using grep (2 h)"),
+        ("tool", "", 3, "Now: using a tool (3 s)"),
+        ("helper", "what it was told", 3, "Now: a helper agent (3 s)"),
+        ("command", "ahead of our clock", -60, "Now: running `ahead of our clock` (0 s)"),
+    ],
+)
+def test_a_step_is_said_in_one_line(kind: str, text: str, seconds: int, line: str) -> None:
+    from remote_agents.application.session_views import step_line
+    from remote_agents.ports.current_step import CurrentStep, StepKind
+
+    began = datetime.now(UTC) - timedelta(seconds=seconds, milliseconds=300)
+    assert step_line(CurrentStep(StepKind(kind), text, began)) == line
+
+
+@pytest.mark.parametrize(
+    ("done", "total", "line"),
+    [(3, 7, "Plan: 3 of 7 steps done"), (0, 1, "Plan: 0 of 1 step done")],
+)
+def test_a_plan_is_said_as_how_much_is_done(done: int, total: int, line: str) -> None:
+    from remote_agents.application.session_views import plan_line
+    from remote_agents.ports.current_step import PlanProgress
+
+    assert plan_line(PlanProgress(done, total)) == line

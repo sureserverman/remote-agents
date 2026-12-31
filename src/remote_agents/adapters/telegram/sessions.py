@@ -150,6 +150,7 @@ from remote_agents.application.session_views import (
     steered_sentence,
     usage_lines,
     waiting_sessions,
+    work_lines,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, execute_stop
 from remote_agents.domain.models import (
@@ -937,6 +938,10 @@ class SessionScreens(ScreenActions):
             head.append(escape(explain_state(record.state, record.orphan_provenance)))
         elif paused is not None:
             head.append(escape(paused))
+        # A page that asks says no step: the call it would name has not been allowed yet.
+        waits_on_owner = asks or waits is not None or bool(ask_block)
+        busy = turn_running and paused is None and not waits_on_owner
+        head.extend(map(escape, await work_lines(self.backend.current_work, record, busy=busy)))
         detail = (
             notice_line(notice)
             + "\n\n".join("\n".join(block) for block in (head, body) if block)

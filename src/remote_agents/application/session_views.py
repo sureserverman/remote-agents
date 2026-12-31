@@ -50,6 +50,7 @@ from remote_agents.ports.agent_usage import (
     ResetInventory,
     UsageWindow,
 )
+from remote_agents.ports.current_step import CurrentStep, CurrentWork, PlanProgress, StepKind
 from remote_agents.ports.git_checkout import GitSummary
 from remote_agents.ports.limit_account import AccountLimits, Count, KeyFileFault, Money, RowLayout
 from remote_agents.ports.rollover_store import (
@@ -1046,6 +1047,48 @@ async def paused_lines(read: _PausedTurns | None, session_ids: Sequence[str]) ->
         _LOG.debug("the paused sessions could not be read", exc_info=True)
         return {}
     return {session: paused_line(runs) for session, runs in paused.items()}
+
+
+def step_line(step: CurrentStep) -> str:
+    """What the agent does now, and for how long: "Now: running `make test` (12 s)"."""
+    if step.kind is StepKind.COMMAND:
+        doing = f"running `{step.text}`" if step.text else "running a command"
+    elif step.kind is StepKind.FILE:
+        doing = f"editing {step.text or 'a file'}"
+    elif step.kind is StepKind.TOOL:
+        doing = f"using {step.text or 'a tool'}"
+    else:
+        doing = "a helper agent"
+    lasted = age_short(step.began_at)
+    return f"Now: {doing} ({lasted[:-1]} {lasted[-1]})"
+
+
+def plan_line(plan: PlanProgress) -> str:
+    return f"Plan: {plan.done} of {plan.total} step{'' if plan.total == 1 else 's'} done"
+
+
+async def work_lines(
+    read: Callable[[SessionId], Awaitable[CurrentWork | None]] | None,
+    record: SessionRecord,
+    *,
+    busy: bool,
+) -> tuple[str, ...]:
+    """What a session's agent does now and how far its plan is, or nothing.
+
+    `busy` is the page's own word that a turn runs and waits for nobody: an agent names a call
+    before the owner has allowed it, so a page that asks draws no step. Total: a read that fails
+    costs the lines, never the page. Neither line is logged: the words are the owner's."""
+    if read is None or not busy or record.state is not SessionState.RUNNING:
+        return ()
+    try:
+        work = await read(record.session_id)
+    except Exception:
+        _LOG.debug("what a session is doing could not be read", exc_info=True)
+        return ()
+    if work is None:
+        return ()
+    step = () if work.step is None else (step_line(work.step),)
+    return step if work.plan is None else (*step, plan_line(work.plan))
 
 
 def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:

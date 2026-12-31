@@ -119,6 +119,7 @@ def test_every_annotation_resolves_to_a_type_in_application_ports_or_domain() ->
 #: this set may not grow: a frontend's test double reading a `Backend` pulls in no more.
 #: `ports.limit_account` is `session_views`' own, not a field's: a limits row holds a `RowLayout`.
 #: `ports.session_compact` is `session_actions`' own: what a press on Compact came to.
+#: `ports.current_step` is `session_views`' own: it words the kinds of a step.
 _LOADED_BEFORE = frozenset(
     {
         "remote_agents",
@@ -145,6 +146,7 @@ _LOADED_BEFORE = frozenset(
         "remote_agents.ports.agent_activity",
         "remote_agents.ports.agent_server",
         "remote_agents.ports.agent_usage",
+        "remote_agents.ports.current_step",
         "remote_agents.ports.git_checkout",
         "remote_agents.ports.handoff_envelopes",
         "remote_agents.ports.hook_review",
