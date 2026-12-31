@@ -23,6 +23,7 @@ from pathlib import Path
 
 from remote_agents import __version__
 from remote_agents.adapters.agents.ask_notes import FileAskNotes
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.evidence_files import FileEvidence, add_screens
 from remote_agents.adapters.agents.hook_identity import thread_created_at
 from remote_agents.adapters.agents.mode_changes import FileModeChanges
@@ -2685,6 +2686,7 @@ def compose_service(
             ),
             FileFinishedTurns(paths.activity_directory).first,
             activity_wake.set,
+            FileCurrentSteps(paths.activity_directory),
         ),
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),

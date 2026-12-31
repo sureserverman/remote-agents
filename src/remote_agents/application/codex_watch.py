@@ -16,6 +16,9 @@ ends, so the end of the work is told here (`AgentActivity.ends_pause`). It is re
 and not from the moment it came: it is told in a later look than the pause, never in the same one,
 and as long as a pause may stand. The service drops it where none does.
 
+**What the agent does now** is put where a page reads it (`CurrentSteps`), and told to nobody. No
+listener, no step.
+
 A connection that is lost says nothing about the turn, and nothing is made of it: the hooks and the
 title report as they do without a listener. Nothing here ends a turn's marker (DEC-104).
 """
@@ -31,8 +34,10 @@ from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, BackgroundWork
+from remote_agents.ports.current_step import CurrentStep, CurrentSteps
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.thread_watch import (
+    Doing,
     ThreadEvent,
     ThreadWatch,
     TurnEnded,
@@ -96,6 +101,7 @@ class CodexWatchPass:
         watches: Mapping[ProfileId, ThreadWatch],
         finished_first: Callable[[str, str], bool],
         wake: Callable[[], None],
+        steps: CurrentSteps,
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -103,6 +109,7 @@ class CodexWatchPass:
         self._watches = dict(watches)
         self._finished_first = finished_first
         self._wake = wake
+        self._steps = steps
         self._sleep = sleep
         self._listening: dict[SessionId, asyncio.Task[None]] = {}
         self._heard: list[tuple[str, TurnEnded | Waiting | Working]] = []
@@ -218,8 +225,16 @@ class CodexWatchPass:
 
     async def _listen(self, session_id: SessionId, watch: ThreadWatch) -> None:
         known = self._known.setdefault(str(session_id), _Session())
+        # One from before is of a listener that never heard its end.
+        self._steps.clear(str(session_id))
+        shown: CurrentStep | None = None
 
         async def tell(event: ThreadEvent) -> None:
+            nonlocal shown
+            if isinstance(event, Doing):
+                before, shown = shown, event.step
+                await asyncio.to_thread(self._show, str(session_id), event, before)
+                return
             if isinstance(event, Working):
                 known.now = event
                 if known.over:
@@ -238,6 +253,17 @@ class CodexWatchPass:
 
         await watch.listen(session_id, tell)
 
+    def _show(self, session_id: str, now: Doing, before: CurrentStep | None) -> None:
+        if now.step is None and now.plan is None:
+            self._steps.clear(session_id)
+            return
+        if now.plan is not None:
+            self._steps.put(session_id, now.plan)
+        if now.step is not None:
+            self._steps.put(session_id, now.step)
+        elif before is not None:
+            self._steps.clear(session_id, call=before.call)
+
     async def _leave(self, sessions: Sequence[SessionId]) -> None:
         tasks = [self._listening.pop(each) for each in sessions]
         for task in tasks:
@@ -245,6 +271,7 @@ class CodexWatchPass:
         await asyncio.gather(*tasks, return_exceptions=True)
         for each in sessions:
             self._known.pop(str(each), None)
+            await asyncio.to_thread(self._steps.clear, str(each))
 
 
 def _ends_a_turn(activity: AgentActivity) -> bool:

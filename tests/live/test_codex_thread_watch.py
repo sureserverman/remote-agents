@@ -95,6 +95,7 @@ async def _drill(model: _Model, hooks: bool) -> dict[str, Any]:
 
     from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions
     from remote_agents.adapters.agents.codex.thread_watch import RESUME
+    from remote_agents.adapters.agents.current_steps import FileCurrentSteps
     from remote_agents.adapters.agents.registry import profiles_watched_by_title, thread_watches
     from remote_agents.adapters.agents.turn_markers import FileFinishedTurns
     from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
@@ -132,7 +133,11 @@ async def _drill(model: _Model, hooks: bool) -> dict[str, Any]:
             feed,
             activity_wake=wake,
             codex_watch=CodexWatchPass(
-                service.store, watches, FileFinishedTurns(service.activity).first, wake.set
+                service.store,
+                watches,
+                FileFinishedTurns(service.activity).first,
+                wake.set,
+                FileCurrentSteps(service.activity),
             ),
         )
         read = 0

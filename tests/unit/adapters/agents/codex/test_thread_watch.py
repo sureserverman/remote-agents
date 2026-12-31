@@ -7,8 +7,10 @@ import asyncio
 import contextlib
 import dataclasses
 import inspect
+import re
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from codex_daemon import THREAD, TURN, ListenedDaemon, _client
@@ -17,7 +19,9 @@ from remote_agents.adapters.agents.codex import thread_watch
 from remote_agents.adapters.agents.codex.thread_watch import CodexThreadWatch
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import BackgroundWork
+from remote_agents.ports.current_step import CurrentStep, PlanProgress, StepKind
 from remote_agents.ports.thread_watch import (
+    Doing,
     Lost,
     TurnEnded,
     TurnStarted,
@@ -77,8 +81,9 @@ class Heard:
 
     def __init__(self, daemon: ListenedDaemon) -> None:
         self.events: list[object] = []
-        """All it told but what runs."""
+        """All it told but what runs, and what the agent does."""
         self.working: list[Working] = []
+        self.doing: list[Doing] = []
         self.present: str | None | Exception = THREAD
         self.pauses: list[float] = []
         self.refuses: tuple[type, ...] = ()
@@ -98,7 +103,15 @@ class Heard:
     async def tell(self, event: object) -> None:
         if isinstance(event, self.refuses):
             raise OSError("the disk is full")
+        if isinstance(event, Doing):
+            self.doing.append(event)
+            return
         (self.working if isinstance(event, Working) else self.events).append(event)
+
+    @property
+    def does(self) -> tuple[CurrentStep | None, PlanProgress | None]:
+        """What the agent does now, by the last word of it."""
+        return self.doing[-1].step, self.doing[-1].plan
 
     @property
     def runs(self) -> tuple[bool, BackgroundWork] | None:
@@ -734,3 +747,212 @@ async def test_a_helper_whose_parent_was_not_told_in_time_is_asked_about_again(m
     daemon.others = {HELPER: (ACTIVE, THREAD)}
     async with working(daemon) as heard:
         assert heard.runs == (False, HELPS)
+
+
+# --- what the agent does now ------------------------------------------------------------------
+
+RECORD = Path(__file__).parents[5] / "docs" / "acceptance-codex-live-items.md"
+BEGAN_MS = 1798718400250
+BEGAN = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=BEGAN_MS)
+
+
+def step(what: str, identity: str = "c1", thread: str = THREAD, ms: int = 0, **about) -> dict:
+    """An item with the keys docs/acceptance-codex-live-items.md names."""
+    about = {"type": "commandExecution", "status": "inProgress", "source": "agent", **about}
+    when = {"startedAtMs": BEGAN_MS + ms} if what == "started" else {"completedAtMs": BEGAN_MS}
+    params = {"item": {"id": identity, **about}, "threadId": thread, "turnId": TURN, **when}
+    return {"method": f"item/{what}", "params": params}
+
+
+def runs(command: str, identity: str = "c1", **about) -> dict:
+    return step("started", identity, command=command, **about)
+
+
+def plan(*statuses: str, thread: str = THREAD) -> dict:
+    steps = [{"step": SECRET, "status": each} for each in statuses]
+    params = {"threadId": thread, "turnId": TURN, "explanation": SECRET, "plan": steps}
+    return {"method": "turn/plan/updated", "params": params}
+
+
+def command(text: str, identity: str = "c1", ms: int = 0) -> CurrentStep:
+    return CurrentStep(StepKind.COMMAND, text, BEGAN + timedelta(milliseconds=ms), identity)
+
+
+def test_the_plan_is_heard_only_while_the_record_says_the_pane_does_not_change() -> None:
+    (verdict,) = re.findall(r"^Verdict \(pane unchanged\): (\w+)", RECORD.read_text(), re.M)
+    assert ("turn/plan/updated" not in thread_watch._UNHEARD) is (verdict == "yes")
+    assert {"item/commandExecution/outputDelta", "item/fileChange/outputDelta"} <= set(
+        thread_watch._UNHEARD
+    ), "what a command prints is not asked for"
+
+
+@pytest.mark.parametrize(
+    ("said", "text"),
+    [
+        ("/bin/bash -lc 'make test'", "make test"),
+        ("/bin/bash -c 'make test'", "make test"),
+        ('/usr/bin/zsh -lc "echo \\"a b\\""', 'echo "a b"'),
+        ("/bin/bash -lc 'echo '\\''it'\\'' | wc'", "echo 'it' | wc"),
+        ("/bin/bash -lc 'cat <<E\nsome text\nE'", "cat <<E\nsome text\nE"),
+        ("make test", "make test"),
+        ("python -c 'print(1)' again", "python -c 'print(1)' again"),
+        ("echo 'never closed", "echo 'never closed"),
+        ("", ""),
+    ],
+)
+async def test_a_command_is_a_step_with_the_text_the_agent_wrote(said: str, text: str) -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        assert heard.does == (None, None), "what an earlier listener left is over"
+        await daemon.say(started(), runs(said))
+        await heard.until(lambda: heard.does[0])
+        assert heard.does == (command(text), None)
+        assert heard.doing[-1].conversation == THREAD
+
+
+async def test_a_command_that_holds_a_whole_file_is_cut_and_not_split_whole() -> None:
+    long = "cat > notes.txt <<E " + "word " * 40_000
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs(f"/bin/bash -lc '{long}'"))
+        await heard.until(lambda: heard.does[0])
+        text = heard.does[0].text
+        assert long.startswith(text) and 160 < len(text) < 5000
+
+
+@pytest.mark.parametrize(
+    ("paths", "text"),
+    [
+        (["/w/src/service.py"], "service.py"),
+        (["/w/a.py", "/w/b.py", "/w/c.py"], "a.py and 2 more"),
+        ([], ""),
+        ([None], ""),
+    ],
+)
+async def test_a_change_of_files_names_the_first_and_counts_the_rest(paths, text) -> None:
+    changes = [{"path": each, "kind": {"type": "update"}, "diff": SECRET} for each in paths]
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), step("started", type="fileChange", changes=changes))
+        await heard.until(lambda: heard.does[0])
+        assert heard.does == (CurrentStep(StepKind.FILE, text, BEGAN, "c1"), None)
+        assert SECRET not in f"{heard.doing}{heard.does[0].text}"
+
+
+async def test_a_helper_is_a_step_while_the_agent_waits_for_it_and_not_as_it_is_started() -> None:
+    call = {"type": "collabAgentToolCall", "prompt": SECRET}
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), step("started", "c0", **call, tool="spawnAgent"))
+        await daemon.say(step("started", "c1", **call, tool="wait"))
+        await heard.until(lambda: heard.does[0])
+        assert [each.step for each in heard.doing if each.step] == [
+            CurrentStep(StepKind.HELPER, "", BEGAN, "c1")
+        ]
+        await daemon.say(step("completed", "c1", **call, tool="wait"))
+        await heard.until(lambda: heard.does == (None, None))
+
+
+async def test_an_end_clears_its_own_step_and_no_newer_one() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs("one", "c1"), step("started", "c2", ms=5, command="two"))
+        await heard.until(lambda: heard.does[0] == command("two", "c2", 5))
+        told = len(heard.doing)
+        await daemon.say(step("completed", "c1"), plan("pending"))
+        await heard.until(lambda: heard.does[1])
+        assert heard.does[0] == command("two", "c2", 5) and len(heard.doing) == told + 1
+        await daemon.say(runs("three", "c3"), step("completed", "c3"), step("completed", "c2"))
+        await heard.until(lambda: heard.does[0] is None)
+
+
+async def test_the_older_of_two_steps_stands_again_when_the_newer_ends() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs("one", "c1"), step("started", "c2", ms=5, command="two"))
+        await daemon.say(step("completed", "c2"))
+        await heard.until(lambda: len(heard.doing) == 4)
+        assert heard.does[0] == command("one")
+
+
+async def test_a_plan_is_how_much_of_it_is_done() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), plan("completed", "completed", "inProgress", "pending"))
+        await heard.until(lambda: heard.does == (None, PlanProgress(2, 4)))
+        await daemon.say(plan())
+        await heard.until(lambda: heard.does == (None, None))
+        assert SECRET not in repr(heard.doing)
+
+
+@pytest.mark.parametrize("how", ["completed", "interrupted"])
+async def test_a_turns_end_ends_its_step_and_its_plan(how: str) -> None:
+    """Escape sends the end of the turn, and the command's own end much later or never."""
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs("sleep 20"), plan("pending"))
+        await heard.until(lambda: heard.does == (command("sleep 20"), PlanProgress(0, 1)))
+        await daemon.say(ended(status=how))
+        await heard.until(lambda: heard.does == (None, None))
+        await daemon.say(started("next"), step("completed", "c1"))
+        await heard.until(lambda: len(heard.events) == 3)
+        assert heard.does == (None, None)
+        assert [type(each) for each in heard.events] == [TurnStarted, TurnEnded, TurnStarted]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        step("started", thread=OTHER, command="theirs"),
+        plan("completed", thread=OTHER),
+        runs("theirs", source="userShell"),
+        step("started", type="agentMessage", text=SECRET),
+        step("started", type="reasoning"),
+        step("started", type="subAgentActivity", kind="started"),
+        {"method": "item/started", "params": {"item": SECRET, "threadId": THREAD}},
+        {"method": "item/started", "params": {"item": {"type": "fileChange", "id": "c9"}}},
+        {"method": "turn/plan/updated", "params": {"threadId": THREAD, "plan": SECRET}},
+    ],
+)
+async def test_what_is_no_step_of_the_agents_is_told_as_none(said: dict) -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), said, runs("make test", "own"))
+        await heard.until(lambda: heard.does[0])
+        assert heard.does == (command("make test", "own"), None)
+        assert len(heard.doing) == 2
+
+
+async def test_a_lost_connection_leaves_no_step_and_what_still_runs_is_told_again() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs("sleep 20"), plan("completed", "pending"))
+        await heard.until(lambda: heard.does[1])
+        daemon.state, daemon.turns = ACTIVE, [{"id": TURN, "status": "inProgress"}]
+        daemon.asks = [runs("sleep 20")]
+        told = len(heard.doing)
+        await daemon.hang_up()
+        await heard.until(lambda: len(heard.doing) == told + 2)
+        assert [(each.step, each.plan) for each in heard.doing[told:]] == [
+            (None, None),
+            (command("sleep 20"), None),
+        ], "the plan is not told again, so it is unknown"
+
+
+async def test_a_session_that_shows_another_conversation_does_nothing_of_the_first() -> None:
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), runs("sleep 20"))
+        await heard.until(lambda: heard.does[0])
+        heard.present = None
+        await heard.until(lambda: heard.does == (None, None))
+
+
+async def test_a_step_with_no_time_of_its_own_begins_when_it_is_heard() -> None:
+    said = runs("make test")
+    said["params"]["startedAtMs"] = 10**30
+    async with ListenedDaemon() as daemon, listening(daemon) as heard:
+        await heard.until(lambda: heard.doing)
+        await daemon.say(started(), said)
+        await heard.until(lambda: heard.does[0])
+        assert heard.does[0].began_at == AT

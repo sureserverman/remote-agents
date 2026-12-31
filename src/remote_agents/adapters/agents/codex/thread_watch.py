@@ -20,27 +20,35 @@ conversation and for each helper below it:
 
 When a listener begins, nobody told it what already runs, so it asks.
 
+What the agent does now is told too (`Doing`), of the session's own conversation: the newest of its
+items that has begun and not ended, and how many steps of its plan are done
+(`docs/acceptance-codex-live-items.md`). A turn's end ends both, whatever still runs.
+
 A listener keeps the thread loaded for as long as it stays, and resuming one that is not loaded
 loads it. So a thread is looked at first, and is left when the session shows another. The daemon is
 asked to leave out what holds the agent's words and its work. What it still sends of those, in an
 item, in a request and at a turn's end, is dropped here: of an item only its id, its type, its
-status and whether the owner ran it are read.
+status, when it began, whether the owner ran it, and the command, the paths or the tool are read.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from types import MappingProxyType
 
 from remote_agents.adapters.agents.codex.thread_settings import CodexThreadPermissions, DaemonLine
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import BackgroundWork
+from remote_agents.ports.current_step import CurrentStep, PlanProgress, StepKind
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 from remote_agents.ports.thread_watch import (
+    Doing,
     Lost,
     TellEvent,
     ThreadEvent,
@@ -94,13 +102,17 @@ _UNHEARD = (
     "thread/tokenUsage/updated",
     "turn/diff/updated",
     "turn/moderationMetadata",
-    "turn/plan/updated",
     "warning",
 )
 """The notifications that hold the agent's words or its work, or that nobody here reads.
 
 `item/started` and `item/completed` hold them too, and are heard: nothing else tells that a command
-runs on after its turn."""
+runs on after its turn, or what it is. So is `turn/plan/updated`. The pane is drawn the same, and as
+fast, with a listener that hears them as with none (`docs/acceptance-codex-live-items.md`)."""
+
+#: How much of a command is looked at: many times what a page shows of one, and little to split.
+_COMMAND_CHARACTERS = 2048
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 #: How often the session is asked which conversation it shows.
 _LOOK_AGAIN_SECONDS = 5.0
@@ -147,10 +159,24 @@ class _Thread:
     """The threads whose answer did not come in time. Each is asked about once more."""
     told: tuple[bool, BackgroundWork] | None = None
     """What `Working` said last on this connection."""
+    steps: dict[str, CurrentStep] = field(default_factory=dict)
+    """What the agent does in this turn, by the item's id: begun, and not heard to end."""
+    plan: PlanProgress | None = None
+    doing: tuple[CurrentStep | None, PlanProgress | None] | None = None
+    """What `Doing` said last."""
 
     @property
     def work(self) -> BackgroundWork:
         return BackgroundWork(shells=len(self.shells), helpers=len(self.helpers))
+
+    @property
+    def step(self) -> CurrentStep | None:
+        """The one that began last."""
+        return max(reversed(self.steps.values()), key=lambda step: step.began_at, default=None)
+
+    def does_nothing(self) -> None:
+        self.steps.clear()
+        self.plan = None
 
 
 class CodexThreadWatch:
@@ -205,12 +231,17 @@ class CodexThreadWatch:
                         since = clock()
                         await self._find_work(line, known)
                         await self._tell_work(known, tell)
+                        await self._tell_doing(known, tell)
                         await self._hear(line, session_id, known, tell)
                         unheard = clock()
+                        known.does_nothing()
+                        await self._tell_doing(known, tell)
                         continue  # another conversation, or this one to be asked again
             except ThreadPermissionsError:
                 if since is not None:
                     unheard = clock()
+                    known.does_nothing()  # what still runs is told again, and the plan is not
+                    await self._tell_doing(known, tell)
                     await tell(Lost(shown, self._now()))
             if since is not None and clock() - since >= _STEADY_SECONDS:
                 pause = _FIRST_PAUSE_SECONDS
@@ -265,6 +296,7 @@ class CodexThreadWatch:
                     # What it says may make this ask it something, so nobody else reads meanwhile.
                     await self._told(line, said.result(), thread, tell)
                     await self._tell_work(thread, tell)
+                    await self._tell_doing(thread, tell)
                     said = asyncio.ensure_future(line.next())
                 if clock() >= look:
                     if await self._shown(session_id, thread.identity) != thread.identity:
@@ -299,6 +331,12 @@ class CodexThreadWatch:
             thread.told = now
             await tell(Working(thread.identity, self._now(), *now))
 
+    async def _tell_doing(self, thread: _Thread, tell: TellEvent) -> None:
+        now = (thread.step, thread.plan)
+        if now != thread.doing:
+            thread.doing = now
+            await tell(Doing(thread.identity, self._now(), *now))
+
     async def _tell_nothing_runs(self, thread: _Thread | None, tell: TellEvent) -> None:
         identity = None if thread is None else thread.identity
         await tell(Working(identity, self._now(), False, BackgroundWork()))
@@ -314,6 +352,7 @@ class CodexThreadWatch:
         if not isinstance(params, dict):
             return
         if method in ("item/started", "item/completed"):
+            _note_step(thread, params, self._now(), ended=method == "item/completed")
             await _count_command(line, thread, params, ended=method == "item/completed")
             return
         if params.get("threadId") != thread.identity:  # the connection hears of other threads too
@@ -323,8 +362,12 @@ class CodexThreadWatch:
         turn = params.get("turn")
         if method == "turn/started" and isinstance(turn, dict) and isinstance(turn.get("id"), str):
             thread.running = turn["id"]
+            thread.does_nothing()
             await tell(TurnStarted(thread.identity, turn["id"], self._now()))
+        elif method == "turn/plan/updated":
+            thread.plan = _progress(params.get("plan"))
         elif method == "turn/completed" and isinstance(turn, dict):
+            thread.does_nothing()
             if turn.get("id") != thread.ended:
                 thread.running, thread.stood = None, False
                 await _tell_end(thread, turn, tell, self._now())
@@ -336,6 +379,76 @@ class CodexThreadWatch:
         elif "id" in message and method in _ASKS and isinstance(params.get("turnId"), str):
             kind = _ASKS[str(method)]
             await tell(Waiting(thread.identity, params["turnId"], self._now(), kind, thread.stood))
+
+
+def _note_step(thread: _Thread, params: Mapping[str, object], at: datetime, *, ended: bool) -> None:
+    """What the session's own agent has begun to do, or no longer does. A helper's is not it."""
+    item = params.get("item")
+    identity = item.get("id") if isinstance(item, dict) else None
+    if not isinstance(item, dict) or not isinstance(identity, str):
+        return
+    if ended:
+        thread.steps.pop(identity, None)  # one that was skimmed names no thread
+        return
+    said = _said_to_do(item) if params.get("threadId") == thread.identity else None
+    if said is None:
+        return
+    began = params.get("startedAtMs")
+    if type(began) is int:
+        try:
+            at = _EPOCH + timedelta(milliseconds=began)
+        except OverflowError:
+            pass
+    thread.steps[identity] = CurrentStep(*said, at, identity)
+
+
+def _said_to_do(item: Mapping[str, object]) -> tuple[StepKind, str] | None:
+    """The kind and the words of a step, or None for an item that is none."""
+    match item.get("type"):
+        case "commandExecution" if item.get("source") != "userShell":  # the owner's own `!`
+            return StepKind.COMMAND, _own_command(item.get("command"))
+        case "fileChange":
+            return StepKind.FILE, _changed(item.get("changes"))
+        # The item that starts a helper is over at once; the one that waits for it stays open.
+        case "collabAgentToolCall" if item.get("tool") == "wait":
+            return StepKind.HELPER, ""
+    return None
+
+
+def _own_command(said: object) -> str:
+    """The command as the agent wrote it, out of the shell call Codex wraps it in."""
+    if not isinstance(said, str):
+        return ""
+    said = said[:_COMMAND_CHARACTERS]
+    words = shlex.shlex(said, posix=True, punctuation_chars=False)
+    words.whitespace_split, words.commenters = True, ""
+    try:
+        words.get_token()
+        if words.get_token() not in ("-lc", "-c"):
+            return said
+    except ValueError:
+        return said
+    try:
+        command = words.get_token() or ""
+        return command if words.get_token() is None else said
+    except ValueError:  # it was cut above, inside its quotes
+        return words.token
+
+
+def _changed(changes: object) -> str:
+    """The first file's name, and how many more there are."""
+    changes = changes if isinstance(changes, list) else []
+    paths = [each.get("path") for each in changes if isinstance(each, dict)]
+    names = [PurePosixPath(path).name for path in paths if isinstance(path, str)]
+    if not names:
+        return ""
+    return names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+
+
+def _progress(plan: object) -> PlanProgress | None:
+    steps = [each for each in plan if isinstance(each, dict)] if isinstance(plan, list) else []
+    done = sum(each.get("status") == "completed" for each in steps)
+    return PlanProgress(done, len(steps)) if steps else None
 
 
 async def _count_command(

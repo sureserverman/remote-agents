@@ -1,8 +1,9 @@
 """Hearing from an agent's shared server when a session's turns start and end, and when it waits.
 
 An agent whose server tells a second client declares it as `ProviderDescriptor.thread_watch`. A
-watch only listens: it answers nothing the agent asks, and nothing of what the agent says or does
-comes out of it. The conversation is the one the session's pane has proven, or none.
+watch only listens: it answers nothing the agent asks, and nothing of what the agent says comes out
+of it. Of what the agent does, only the step it is at does (`Doing`). The conversation is the one
+the session's pane has proven, or none.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Protocol
 
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import BackgroundWork
+from remote_agents.ports.current_step import CurrentStep, PlanProgress
 from remote_agents.ports.turn_interrupt import PresentConversation
 
 
@@ -80,7 +82,18 @@ class Working:
     """The commands and helper agents that run, those of a turn that goes on among them."""
 
 
-type ThreadEvent = TurnStarted | TurnEnded | Waiting | Lost | Working
+@dataclass(frozen=True, slots=True)
+class Doing:
+    """What the agent does from now on, the whole of it. Told when a listener begins and at each
+    change. With nothing in it: no turn runs, or nobody can say."""
+
+    conversation: str
+    at: datetime
+    step: CurrentStep | None
+    plan: PlanProgress | None
+
+
+type ThreadEvent = TurnStarted | TurnEnded | Waiting | Lost | Working | Doing
 type TellEvent = Callable[[ThreadEvent], Awaitable[None]]
 
 

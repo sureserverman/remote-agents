@@ -133,6 +133,7 @@ def descriptor() -> ProviderDescriptor:
         thread_watch=lambda context: CodexThreadWatch(
             CodexThreadPermissions(timeout=5.0), context.present_conversation
         ),
+        step_source="its daemon",
         # The shared daemon runs every turn and outlives the tmux server, keeping the label of
         # the pane it started from; `doctor` reads it (BL-147, DEC-140).
         daemon=AgentDaemon(

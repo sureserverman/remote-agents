@@ -19,6 +19,7 @@ import pytest
 
 from remote_agents.adapters.agents.activity_spool import spool_agent_event
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.hook_licences import hook_licence
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.agents.turn_markers import FileFinishedTurns, FileTurnMarkers
@@ -36,8 +37,10 @@ from remote_agents.ports.agent_activity import (
     BackgroundWork,
     ask_class,
 )
+from remote_agents.ports.current_step import CurrentStep, PlanProgress, StepKind
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
 from remote_agents.ports.thread_watch import (
+    Doing,
     Lost,
     TurnEnded,
     TurnStarted,
@@ -94,6 +97,7 @@ class _Rig:
             {ProfileId("codex"): self.watch},
             FileFinishedTurns(directory).first,
             self._wake,
+            FileCurrentSteps(directory),
             sleep=self._sleep,
         )
         self.titles = CodexApprovalWatcher(
@@ -143,6 +147,17 @@ class _Rig:
     async def runs(self, work: BackgroundWork, in_turn: bool = False) -> None:
         self.work = work
         await self.watch.tell(Working(_THREAD, self.now, in_turn, work))
+
+    async def does(self, step: str | None, plan: PlanProgress | None = None) -> None:
+        said = None if step is None else CurrentStep(StepKind.COMMAND, step, _AT, f"id of {step}")
+        await self.watch.tell(Doing(_THREAD, self.now, said, plan))
+
+    def shown(self) -> tuple[str | None, PlanProgress | None]:
+        """What a page would read of the session now."""
+        work = FileCurrentSteps(self.directory).read(_SESSION)
+        if work is None:
+            return None, None
+        return (None if work.step is None else work.step.text), work.plan
 
     async def look(self, after: float = 0.0) -> list[AgentActivity]:
         """One pass of the service, `after` seconds later."""
@@ -773,3 +788,57 @@ async def test_a_question_beside_the_work_of_a_paused_turn_leaves_the_pause(paus
     await paused.runs(_NOTHING)
 
     assert _kinds(await paused.look(5)) == [_FINISHED]
+
+
+# --- what the agent does now ------------------------------------------------------------------
+
+
+async def test_what_the_agent_does_is_shown_and_told_to_nobody(rig) -> None:
+    await rig.does("make test")
+    assert rig.shown() == ("make test", None)
+    await rig.does("make test", PlanProgress(1, 3))
+    assert rig.shown() == ("make test", PlanProgress(1, 3))
+    await rig.does(None, PlanProgress(2, 3))
+    assert rig.shown() == (None, PlanProgress(2, 3))
+    await rig.does("ls", PlanProgress(2, 3))
+    assert rig.shown() == ("ls", PlanProgress(2, 3))
+    await rig.does(None)
+    assert rig.shown() == (None, None)
+
+    assert rig.wakes == 0
+    assert await rig.look() == []
+
+
+async def test_an_end_with_steps_before_it_is_told_once(rig) -> None:
+    rig.hook("UserPromptSubmit", turn_id="t1")
+    await rig.does("make test")
+    rig.hook("Stop", turn_id="t1", last_assistant_message="done")
+    assert rig.shown() == (None, None), "the hook ends the step before the server says anything"
+    await rig.does(None)
+    await rig.ended()
+
+    assert _kinds(await rig.look()) == [ActivityKind.COMPLETED]
+    assert await rig.look(30) == []
+
+
+async def test_a_plan_a_queued_message_took_away_is_back_with_the_next_step(rig) -> None:
+    await rig.does("one", PlanProgress(1, 3))
+    FileCurrentSteps(rig.directory).clear(_SESSION)
+    await rig.does("two", PlanProgress(1, 3))
+    assert rig.shown() == ("two", PlanProgress(1, 3))
+
+
+async def test_a_step_ends_with_its_listener_and_before_a_new_one(rig) -> None:
+    await rig.does("make test")
+    rig.records.clear()
+    await rig.watching.run_once()
+    assert rig.shown() == (None, None)
+
+    left = CurrentStep(StepKind.COMMAND, "from before", _AT, "old")
+    FileCurrentSteps(rig.directory).put(_SESSION, left)
+    again = _Rig(rig.directory)
+    await again.start()
+    try:
+        assert again.shown() == (None, None), "nobody could have told its end"
+    finally:
+        await again.watching.close()
