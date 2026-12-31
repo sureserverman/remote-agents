@@ -63,7 +63,8 @@ _SAME_ASK = timedelta(seconds=60)
 _REQUEST_ARRIVES_SECONDS = 1.0
 """How long a request may take to be heard here after the pane has drawn it."""
 _END_ARRIVES_SECONDS = 1.0
-"""How long a turn's end may take to be heard here after its hook has written it."""
+"""How long a turn's end may take to be heard here after its hook has written it, and what runs
+after a listener was begun."""
 
 
 @dataclass(slots=True)
@@ -141,7 +142,7 @@ class CodexWatchPass:
         self, heard: Heard, reported: Sequence[AgentActivity]
     ) -> list[AgentActivity]:
         """What the hooks `reported`, and what of `heard` they did not, oldest first."""
-        if any(_ends_a_turn(each) and self._in_turn(each.session_id) for each in reported):
+        if any(_ends_a_turn(each) and self._may_say_more(each.session_id) for each in reported):
             # The hook is ahead of what its server says, and that may still say what runs.
             await self._sleep(_END_ARRIVES_SECONDS)
         for activity in reported:
@@ -166,9 +167,10 @@ class CodexWatchPass:
         self._forget_old_reports()
         return sorted(told, key=lambda activity: activity.observed_at)
 
-    def _in_turn(self, session_id: str) -> bool:
+    def _may_say_more(self, session_id: str) -> bool:
+        """Whether its server has not said yet what runs, or still calls the turn unfinished."""
         known = self._known.get(session_id)
-        return known is not None and known.now is not None and known.now.in_turn
+        return known is not None and (known.now is None or known.now.in_turn)
 
     def _end(self, activity: AgentActivity) -> AgentActivity:
         """A turn's end as it is told: a pause while the session's own work runs."""

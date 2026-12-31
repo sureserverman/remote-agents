@@ -178,7 +178,9 @@ HOOK_LICENCE = HookLicence(
             # ran, and was its last (`docs/acceptance-agy-hooks.md`, "Background work"). An end
             # that comes before it finds no pause and tells nothing: that `Stop` then has nothing
             # of the subagent's left to wait for. Antigravity does not say what runs, so the first
-            # of two subagents to end finishes the pause for both.
+            # of two subagents to end finishes the pause for both, and one that ends beside a
+            # command finishes it while the command runs. The command's wake then ends in a second
+            # finish.
             _SUBAGENT_IDLE: EventLicence(kind=ActivityKind.COMPLETED, ends_pause=True),
         }
     ),

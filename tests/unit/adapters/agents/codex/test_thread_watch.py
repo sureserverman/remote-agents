@@ -698,3 +698,39 @@ async def test_a_thread_whose_answer_ends_the_connection_is_asked_about_once() -
     async with working(daemon) as heard:
         assert daemon.connections == 2
         assert heard.runs == (False, NOTHING)
+
+
+async def test_every_page_of_what_runs_already_is_read() -> None:
+    class Paging(WorkingDaemon):
+        def _answered(self, message):
+            answers = super()._answered(message)
+            if message.get("method") in ("thread/loaded/list", "thread/backgroundTerminals/list"):
+                rows = answers[0]["result"]["data"]
+                at = int(message["params"].get("cursor", 0))
+                more = str(at + 1) if at + 1 < len(rows) else None
+                answers[0]["result"] = {"data": rows[at : at + 1], "nextCursor": more}
+            return answers
+
+    daemon = Paging()
+    daemon.others = {OTHER: (ACTIVE, None), HELPER: (ACTIVE, THREAD)}
+    daemon.commands = {THREAD: ["call_1", "call_2"]}
+    async with working(daemon) as heard:
+        assert heard.runs == (False, BackgroundWork(shells=2, helpers=1))
+
+
+async def test_a_helper_whose_parent_was_not_told_in_time_is_asked_about_again(monkeypatch) -> None:
+    class Slow(WorkingDaemon):
+        silent = 1
+
+        def _answered(self, message):
+            asked = message.get("params", {}).get("threadId")
+            if message.get("method") == "thread/read" and asked == HELPER and self.silent:
+                self.silent -= 1
+                return ()
+            return super()._answered(message)
+
+    monkeypatch.setattr(thread_watch, "_ANSWER_SECONDS", 0.05)
+    daemon = Slow()
+    daemon.others = {HELPER: (ACTIVE, THREAD)}
+    async with working(daemon) as heard:
+        assert heard.runs == (False, HELPS)

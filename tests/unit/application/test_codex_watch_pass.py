@@ -681,6 +681,23 @@ async def test_a_pause_from_before_a_restart_is_finished(paused, tmp_path, left)
         await again.watching.close()
 
 
+async def test_an_end_read_before_the_listener_knows_what_runs_waits_for_it(
+    paused, tmp_path
+) -> None:
+    """The turn ended while the service was away, and its command runs on."""
+    paused.hook("Stop", turn_id="t1", last_assistant_message="the suite runs")
+    again = _Rig(paused.directory)
+    again.feed, again.now = paused.feed, paused.now
+    await again.start()
+    again.meanwhile = lambda: again.runs(_SHELL)
+    try:
+        assert _kinds(await again.look()) == [_PAUSED]
+        await again.runs(_NOTHING)
+        assert _kinds(await again.look(1)) == [_FINISHED]
+    finally:
+        await again.watching.close()
+
+
 async def test_a_session_nobody_listens_to_reports_each_end_as_before(tmp_path: Path) -> None:
     directory = tmp_path / "activity"
     directory.mkdir(mode=0o700)

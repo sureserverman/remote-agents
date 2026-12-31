@@ -110,6 +110,8 @@ _FIRST_PAUSE_SECONDS, _LONGEST_PAUSE_SECONDS = 1.0, 60.0
 _STEADY_SECONDS = 60.0
 #: How long the daemon has to answer the questions a listener begins with.
 _ANSWER_SECONDS = 10.0
+#: Pages of one list read before the rest is left.
+_MAX_PAGES = 100
 #: How far back an end that nobody heard is looked for.
 _TURNS_BACK = 5
 #: How long nobody has to be listening before what ran is taken as over. The first tries to connect
@@ -141,6 +143,8 @@ class _Thread:
     """The helper agents at work."""
     kin: dict[str, bool] = field(default_factory=dict)
     """Of each other thread that was asked about, whether it is a helper's."""
+    late: set[str] = field(default_factory=set)
+    """The threads whose answer did not come in time. Each is asked about once more."""
     told: tuple[bool, BackgroundWork] | None = None
     """What `Working` said last on this connection."""
 
@@ -280,15 +284,12 @@ class CodexThreadWatch:
         thread.told = None
         thread.shells.clear()
         thread.helpers.clear()
-        loaded = (await _asked(line, "thread/loaded/list", {})).get("data")
-        for other in loaded if isinstance(loaded, list) else ():
+        for other in await _listed(line, "thread/loaded/list", {}):
             if other != thread.identity and await _is_kin(line, thread, other):
                 if (await _about(line, other))[0] == "active":
                     thread.helpers.add(other)
         for each in (thread.identity, *(other for other, kin in thread.kin.items() if kin)):
-            listed = await _asked(line, "thread/backgroundTerminals/list", {"threadId": each})
-            rows = listed.get("data")
-            for row in rows if isinstance(rows, list) else ():
+            for row in await _listed(line, "thread/backgroundTerminals/list", {"threadId": each}):
                 if isinstance(row, dict) and isinstance(row.get("itemId"), str):
                     thread.shells[row["itemId"]] = each
 
@@ -373,12 +374,19 @@ async def _is_kin(line: DaemonLine, thread: _Thread, other: object) -> bool:
     """Whether `other` is the thread listened to, or a helper's below it.
 
     One is asked about once, and is taken as no helper's before the answer: an answer too large to
-    take ends the connection, and would end the next one too."""
+    take ends the connection, and would end the next one too. One that was only late is asked about
+    a second time."""
     asked: list[str] = []
     while isinstance(other, str) and other != thread.identity and other not in thread.kin:
         asked.append(other)
         thread.kin[other] = False
-        _status_now, other = await _about(line, other)
+        try:
+            _status_now, other = await _about(line, other)
+        except TimeoutError:
+            for each in set(asked) - thread.late:
+                del thread.kin[each]
+            thread.late.update(asked)
+            raise
     found = other == thread.identity or (isinstance(other, str) and thread.kin[other])
     thread.kin.update(dict.fromkeys(asked, found))
     return found
@@ -389,6 +397,20 @@ async def _about(line: DaemonLine, identity: str) -> tuple[str | None, object]:
     read = await _asked(line, "thread/read", {"threadId": identity, "includeTurns": False})
     about = read.get("thread")
     return _status(read)[0], about.get("parentThreadId") if isinstance(about, dict) else None
+
+
+async def _listed(line: DaemonLine, method: str, params: Mapping[str, object]) -> list[object]:
+    """The rows of every page; those read so far when the daemon refuses one."""
+    rows: list[object] = []
+    cursor: Mapping[str, object] = {}
+    for _page in range(_MAX_PAGES):
+        listed = await _asked(line, method, {**params, **cursor})
+        data, following = listed.get("data"), listed.get("nextCursor")
+        rows.extend(data if isinstance(data, list) else ())
+        if not isinstance(following, str) or not following or {"cursor": following} == cursor:
+            break
+        cursor = {"cursor": following}
+    return rows
 
 
 async def _asked(line: DaemonLine, method: str, params: Mapping[str, object]) -> dict:
