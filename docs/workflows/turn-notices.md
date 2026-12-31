@@ -30,7 +30,7 @@ documents, so each end of its turn is a finish. Human review is still required b
   - "Finished" is told when the agent says that nothing of its own runs. No timer makes a finish.
   - Of a paused session it is told at least two seconds after that, and only if the agent did not wake
     again: other work may have ended during that very turn. Grok's hooks do not tell of a wake, so its
-    pane is looked at.
+    pane is looked at. Codex does not wake by itself, so its finish is told at once.
   - An agent that wakes itself sends no notice for the wake, only for how that turn ends.
 - **See also:** DEC-031, DEC-104, DEC-222, DEC-230; WF-TURN-002; WF-OC-002 for OpenCode's own events; the
   runbook's table of notice kinds.
