@@ -53,3 +53,22 @@ reject (type to add feedback)` under it. Task 2.4's test holds the matcher to ev
   is then text, or nothing.
 - **At 34 columns** `No, reject (type to add feedback)` is cut.
 - **An answered card gives its place to the input box**, while the command still runs too.
+
+## What else is reported while a card waits (2026-12-31, Grok 2.0.31, stand-in model, throwaway home)
+
+In always-approve, with an `ask` rule for `cp`. A helper agent ran a command every two seconds, and
+Grok approved each one itself.
+
+| What waited | For | Reports besides its own |
+|---|---|---|
+| The conversation's own command card | 22 s | none |
+| The same card without its keys (after `Esc`) | 31 s | none |
+| The conversation's question (`elicitation_dialog`) | 31 s | none |
+| A helper's card, the main turn over, a second helper at work | 26 s | 13 `permission_prompt` |
+
+So only a helper's card has other reports beside it. Such a card starts with
+`Subagent "<name>" (<type>):`, and its rows do not change while it waits
+(`helper_card_100.txt`, `helper_card_later_100.txt`, 14 seconds apart). The service tells it once
+while it is on the pane. A report beside the conversation's own card is a new question.
+
+Not measured: a plan card with a helper at work. In plan mode Grok asks before it starts one.

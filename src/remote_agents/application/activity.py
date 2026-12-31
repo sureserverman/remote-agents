@@ -45,7 +45,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -415,7 +415,7 @@ def observe_codex_action_required(
 
 
 #: How long after a wait was told by another source its title may still be undrawn.
-_TITLE_DRAWN_SECONDS = 10.0
+TITLE_DRAWN_SECONDS = 10.0
 
 #: How old a report is before its pane is looked at: the hook runs beside the drawing of the card.
 _CARD_DRAWN_SECONDS = 2.0
@@ -430,6 +430,11 @@ class SelfAnsweredAsks:
     For an agent whose hook reports those too, with nothing in the event to tell them by (Grok,
     DEC-213). The pane tells: a card that waits is on it. **Only a pane that was read and asks
     nothing drops one.** Any doubt, a failed look included, leaves the report to be told.
+
+    An ask that is told is marked `still_asked` while the pane shows the card told before it, for an
+    agent that can tell its cards apart (`cards`). A card seen gone is forgotten, and each pass
+    looks, so that the same question asked again is a new one. Missed is one asked again, by the
+    same helper in the same words, between two looks.
     """
 
     def __init__(
@@ -441,7 +446,13 @@ class SelfAnsweredAsks:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         limit: float = _LOOK_SECONDS,
+        cards: Mapping[str, Callable[[str], str | None]] | None = None,
+        screen: Callable[[SessionId], Awaitable[str | None]] | None = None,
     ) -> None:
+        self._cards = cards or {}
+        self._screen = screen
+        #: The card each session was last told of, by its digest, until it is seen gone.
+        self._told: dict[str, str] = {}
         self._store = store
         self._profiles = profiles
         self._asks_nothing = asks_nothing
@@ -474,18 +485,46 @@ class SelfAnsweredAsks:
                 last = asked.get(activity.session_id, activity.observed_at)
                 asked[activity.session_id] = max(last, activity.observed_at)
         over: set[str] = set()
+        still: set[str] = set()
         try:
             async with asyncio.timeout(self._limit):
                 for session, last in asked.items():
                     if await self._over(session, last):
                         over.add(session)
+                        self._told.pop(session, None)
+                        continue
+                    before, card = self._told.pop(session, None), await self._card(session)
+                    if card is not None:
+                        self._told[session] = card
+                        if card == before:
+                            still.add(session)
+                # Nothing was reported here. Another card's report is still to come, and to be told.
+                for session in [one for one in self._told if one not in asked]:
+                    if await self._card(session) != self._told[session]:
+                        del self._told[session]
         except TimeoutError:
             _LOG.warning("looking for the questions sessions reported took too long; they are told")
         return [
-            activity
+            replace(activity, still_asked=True)
+            if _reported_ask(activity) and activity.session_id in still
+            else activity
             for activity in activities
             if not (_reported_ask(activity) and activity.session_id in over)
         ]
+
+    async def _card(self, session: str) -> str | None:
+        """The card on this session's pane, by its digest. None for any doubt."""
+        try:
+            session_id = SessionId.parse(session)
+            record = await self._store.get(session_id)
+            read = None if record is None else self._cards.get(str(record.profile_id))
+            if read is None or self._screen is None:
+                return None
+            screen = await self._screen(session_id)
+            return None if screen is None else read(screen)
+        except Exception:
+            _LOG.warning("could not read the question on a pane; the next report of one is told")
+            return None
 
     async def _declares_it(self, session: str) -> bool:
         try:
@@ -592,7 +631,8 @@ class CodexApprovalWatcher:
         self._action_required: dict[str, bool] = {}
         self._title_observed: set[str] = set()
         self._reported_needs_answer_session_ids: frozenset[str] = frozenset()
-        #: When another source told of a wait whose title may not be drawn yet.
+        #: When another source told of a wait, until its title was seen: waiting, or clear once it
+        #: must have been drawn.
         self._told_by_another: dict[str, datetime] = {}
 
     def mark_needs_answer_reported(self, session_ids: Collection[str]) -> None:
@@ -603,10 +643,15 @@ class CodexApprovalWatcher:
         """Take the title these sessions show, or are about to show, as one already told of.
 
         For a wait heard as it begins: the pane draws its title a moment later, and by the next
-        pass that would read as a new wait. The next one is told once the title was seen clear."""
+        pass that would read as a new wait. That ends when the title was seen waiting, or was seen
+        clear after `TITLE_DRAWN_SECONDS`: the wait is over then, and the next one is told."""
         for key in session_ids:
             self._action_required[key] = True
             self._told_by_another[key] = self._now()
+
+    def undecided(self) -> bool:
+        """Whether a look soon would tell a wait told by another source from one still to come."""
+        return bool(self._told_by_another)
 
     def waiting(self) -> frozenset[str]:
         """The sessions whose question still stood at the last look, or could not be looked at."""
@@ -635,9 +680,7 @@ class CodexApprovalWatcher:
         self._told = {key: value for key, value in self._told.items() if key in live}
         self._asked.intersection_update(live)
         self._told_by_another = {
-            key: at
-            for key, at in self._told_by_another.items()
-            if key in live and (self._now() - at).total_seconds() < _TITLE_DRAWN_SECONDS
+            key: at for key, at in self._told_by_another.items() if key in live
         }
         if self._noted is not None:
             # What an agent was about to run is nobody's business once its session is over.
@@ -662,6 +705,7 @@ class CodexApprovalWatcher:
                 # notice can duplicate the old prompt, but silently missing the new one would
                 # strand the owner with no actionable alert.
                 self._action_required[key] = False
+                self._told_by_another.pop(key, None)
                 _LOG.warning("could not read a pane title while watching activity")
                 continue
             had_successful_title = key in self._title_observed
@@ -672,6 +716,11 @@ class CodexApprovalWatcher:
                 now=self._now(),
                 pattern=self._watched_profiles[str(record.profile_id)],
             )
+            told_at = self._told_by_another.get(key)
+            if told_at is not None and (
+                action_required or (self._now() - told_at).total_seconds() >= TITLE_DRAWN_SECONDS
+            ):
+                del self._told_by_another[key]
             self._action_required[key] = action_required or key in self._told_by_another
             self._title_observed.add(key)
             card_on = None if self._noted is None else self._noted.cards.get(str(record.profile_id))

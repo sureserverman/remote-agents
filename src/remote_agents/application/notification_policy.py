@@ -316,10 +316,11 @@ def unheard(
     A pause is never news: it is told without a sound, and "finished" alerts at the end.
 
     Two exceptions, each a second fact the kind does not carry. A new question is news (DEC-048).
-    One without words cannot be compared, so a hook's later report of one counts as new: Grok
-    sends exactly one per card. A later *inferred* one does not, since a watch may only be seeing
-    the same question again -- unless the watch knows that it is another one (`asked_anew`), which
-    is news whatever its words. So is a limit stop on a window the message does not already name
+    One without words cannot be compared, so a hook's later report of one counts as new, unless
+    the service saw the question told before it still on the pane (`still_asked`). A later
+    *inferred* one does not, since a watch may only be seeing the same question again -- unless the
+    watch knows that it is another one (`asked_anew`), which is news whatever its words. So is a
+    limit stop on a window the message does not already name
     (BL-110): a session stopped by its 5-hour window and then by its weekly one is told twice,
     because the second wait is a different length. Only a window both sides name counts -- a stop
     with no window never alerts, and neither does any stop while the message names no window, so a
@@ -364,6 +365,7 @@ def unheard(
             activity.kind is ActivityKind.NEEDS_ANSWER
             and activity.detail is None
             and activity.confidence is ActivityConfidence.REPORTED
+            and not activity.still_asked
             and wordless_heard is not None
             and activity.observed_at > wordless_heard
         )

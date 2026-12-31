@@ -100,7 +100,12 @@ def _notices(agent: ProviderDescriptor) -> str | None:
     if agent.action_required_title is not None:
         heard.append("its pane's title")
     *first, last = heard
-    return f"yes, from {', '.join(first)} and {last}" if first else f"yes, from {last}"
+    told = f"yes, from {', '.join(first)} and {last}" if first else f"yes, from {last}"
+    if agent.activity.paused is not None or agent.thread_watch is not None:
+        told += "; says when it paused on its own work"
+    if agent.standing_card is not None:
+        told += "; a helper's waiting card alerts once"
+    return told
 
 
 def _answers(agent: ProviderDescriptor) -> str | None:
@@ -222,7 +227,7 @@ ROWS = (
     ),
     Row(
         "Told when it finishes or asks",
-        ("hooks", "activity", "action_required_title", "thread_watch"),
+        ("hooks", "activity", "action_required_title", "thread_watch", "standing_card"),
         _notices,
     ),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),

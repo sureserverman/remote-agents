@@ -1033,6 +1033,12 @@ class ProviderDescriptor:
     """Hears from the agent's shared server when a session's turns start and end and when it waits,
     or None for an agent whose server does not tell a second client. It answers nothing."""
 
+    standing_card: Callable[[str], str | None] | None = None
+    """What tells the question on a styled capture from the next one, as a digest, for an agent
+    that reports other asks while one question waits. None, as an answer, where a later report can
+    only be a new question or the card cannot be told from another. None, as the field, for an agent
+    whose every wordless report is a new question (DEC-190)."""
+
     thread_permissions: ThreadPermissions | None = None
     """Applies a permission preset to a running thread on the provider's shared server, or None
     when the provider takes no preset after launch.

@@ -2882,6 +2882,43 @@ async def test_the_activity_loop_wakes_promptly_for_the_fast_checks_session(tmp_
     assert relay.retried == [session]
 
 
+async def test_an_undecided_title_is_looked_at_again_before_the_interval(monkeypatch) -> None:
+    """A wait its server told of, not seen drawn: the next look tells it from a new one (BL-233)."""
+    monkeypatch.setattr("remote_agents.composition.service.TITLE_DRAWN_SECONDS", 0.01)
+    looked = asyncio.Event()
+    looks = 0
+
+    class _Titles:
+        def mark_needs_answer_reported(self, _sessions) -> None: ...
+
+        def undecided(self) -> bool:
+            return looks == 1
+
+        def waiting(self) -> tuple[str, ...]:
+            return ()
+
+        async def poll(self):
+            nonlocal looks
+            looks += 1
+            if looks == 2:
+                looked.set()
+            return ()
+
+    composition = ServiceComposition(
+        recording_channels(), _SilentTerminal(), _SilentReconciler(), _Titles()
+    )
+    composition.activity_wake.set()
+    loop = asyncio.create_task(_watch_activity_periodically(composition, 3600.0))
+    try:
+        await asyncio.wait_for(looked.wait(), timeout=5.0)
+        await asyncio.sleep(0.05)
+    finally:
+        loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop
+    assert looks == 2, "decided: back to the interval"
+
+
 class _DroppingThenRaisingRelay(_WaitingRelay):
     """A retry that settled the message -- so it is gone -- and then raised (BL-107)."""
 

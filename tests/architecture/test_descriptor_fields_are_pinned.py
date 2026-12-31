@@ -142,6 +142,10 @@ import typing
 #: (`2026-12-29-message-routes-sub-06-state-from-events-plan.md`, Task 2.2), which grew the
 #: capability half: `thread_watch` hears a session's turns and waits from the agent's shared
 #: server. A real `None`: an agent whose server does not tell a second client.
+#: It moved 39 -> 40 on 2026-12-31 by the plan `2026-12-31-agent-state-sub-01-honest-finish-plan.md`
+#: (Task 4.3, BL-219), which grew the capability half: `standing_card` tells the question on the
+#: screen from the next one, for an agent that reports other asks while one waits. A real `None`:
+#: only Grok reports such asks.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -175,6 +179,7 @@ _CAPABILITY_FIELDS = (
     "message_route",
     "compact",
     "thread_watch",
+    "standing_card",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")

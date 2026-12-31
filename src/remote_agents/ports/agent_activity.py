@@ -383,6 +383,9 @@ class AgentActivity:
     asked_anew: bool = False
     """A `NEEDS_ANSWER` known to be another question than the one told before it, by a watch that
     tells each once (DEC-194). Not stored: after a restart nobody knows it any more."""
+    still_asked: bool = False
+    """A `NEEDS_ANSWER` reported while the pane still showed the question told before it, for an
+    agent that reports other asks meanwhile. The owner has heard of that question. Not stored."""
     background: BackgroundWork | None = None
     """What still ran when the turn ended, on a `PAUSED`; None where the agent could not count it,
     and on every other kind."""

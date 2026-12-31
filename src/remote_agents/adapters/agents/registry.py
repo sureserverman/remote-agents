@@ -1102,6 +1102,19 @@ def profiles_answering_their_own_asks(
     )
 
 
+def standing_cards(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> Mapping[str, Callable[[str], str | None]]:
+    """The curated profiles that can tell a standing question from a new one on their screen."""
+    return MappingProxyType(
+        {
+            name: descriptor.standing_card
+            for name, descriptor in _profile_descriptors(descriptors).items()
+            if descriptor.standing_card is not None
+        }
+    )
+
+
 def ask_cards(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> Mapping[str, Callable[[str], AskCard | None]]:

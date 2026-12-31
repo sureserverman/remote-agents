@@ -52,6 +52,10 @@ _SPACE = "\ue000"
 #: `\u{a0}`. What the owner would read is then not the command, so the card is left to the pane.
 _ODD = "\ue001"
 
+#: A card, with the keys or without them, and the heading of one that a helper agent raised.
+_ANY_CARD = re.compile(r"(?P<card>(?:^  ┃[^\n]*\n)+)\s*^  \S[^\n]*\s*\Z", re.MULTILINE)
+_HELPERS = re.compile(r'Subagent ".*')
+
 _ANSWER = re.compile(r"(?:(?P<digit>\d) | {2})\([●○]\) (?P<words>.*)")
 _YES = "Yes, proceed"
 _NO = "No, reject (type to add feedback)"
@@ -106,6 +110,30 @@ def command_card(screen: str) -> Card | None:
     if digits is None or not command.strip() or {_SPACE, _ODD, "\x1b"} & set(command):
         return None
     return Card(command, digits)
+
+
+def standing_card(screen: str) -> str | None:
+    """`ProviderDescriptor.standing_card`: the digest of a helper agent's whole card.
+
+    Only a helper's. While one waits, Grok goes on reporting the requests that it approves for
+    other helpers. While the conversation's own card or question waits it reports nothing more, so
+    a report there is a new question, though it may ask for the same command again
+    (`docs/acceptance-2026-12-21-grok-ask-answer.md`, 2.0.31, 2026-12-31).
+    """
+    found = _ANY_CARD.search(_drawn(screen))
+    rows = [] if found is None else [line[3:].strip() for line in found["card"].splitlines()]
+    rows = [row for row in rows if row]
+    if not rows or _HELPERS.match(rows[0]) is None:
+        return None
+    asks: list[str] = []
+    for row in rows:
+        if _ANSWER.fullmatch(row) or _ANSWER.fullmatch("  " + row):
+            return sha256("\n".join(asks).encode("utf-8")).hexdigest()
+        if row.startswith("…"):  # drawn in part: another command may start the same way
+            return None
+        if _SCOPE.fullmatch(row) is None:
+            asks.append(row)
+    return None
 
 
 def _asks_for_a_file(screen: str) -> bool:

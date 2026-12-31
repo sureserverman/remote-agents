@@ -17,7 +17,10 @@ import pytest
 from interrupt_pane import FIXTURES, InterruptPane
 from owner_channels import channels_over
 
-from remote_agents.adapters.agents.registry import profiles_answering_their_own_asks
+from remote_agents.adapters.agents.registry import (
+    profiles_answering_their_own_asks,
+    standing_cards,
+)
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import (
     open_database,
@@ -39,7 +42,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
 from remote_agents.production import ProductionPaths
 
 _NOW = datetime(2026, 12, 29, 19, 16, tzinfo=UTC)
@@ -300,5 +303,90 @@ async def test_the_composed_service_looks_before_it_tells(
     assert told == ([] if asks_nothing else [ActivityKind.NEEDS_ANSWER])
 
 
+class _Cards:
+    """One Grok session, looked at pass after pass, with whatever its pane shows by then."""
+
+    def __init__(self, tmp_path) -> None:
+        self.host = _Host(tmp_path, "")
+        self.session = str(self.host.pane.session_id)
+        self.shown: str | None = None
+        self.asks = SelfAnsweredAsks(
+            self.host,
+            profiles_answering_their_own_asks(),
+            self._asks_nothing,
+            now=lambda: _NOW,
+            sleep=self.host.sleep,
+            cards=standing_cards(),
+            screen=self._screen,
+        )
+
+    async def _asks_nothing(self, _session) -> bool:
+        return self.shown == IDLE
+
+    async def _screen(self, _session) -> str | None:
+        return self.shown
+
+    async def rings(self, screen: str | None, *, reported: bool = True) -> list[bool]:
+        """Whether each report told in this pass is a question the owner has not heard of."""
+        self.shown = screen
+        ask = AgentActivity(self.session, ActivityKind.NEEDS_ANSWER, None, _NOW)
+        told = await self.asks.dropped([ask] if reported else [])
+        return [not one.still_asked for one in told]
+
+
+CARD, LATER = _screen("helper_card_100"), _screen("helper_card_later_100")
+OWN, IDLE = _screen("permission_card_command_100"), _screen("signed_in_idle_100")
+
+
+async def test_a_helpers_standing_card_is_told_once(tmp_path) -> None:
+    """Measured on 2.0.31: 13 more reports in 26 seconds while one helper's card waited."""
+    pane = _Cards(tmp_path)
+    assert await pane.rings(CARD) == [True]
+    assert await pane.rings(LATER) == [False]
+    assert await pane.rings(LATER.replace("1/3:select", "Tab:permission")) == [False]
+
+
+@pytest.mark.parametrize(
+    "between",
+    (IDLE, OWN, None, CARD.replace("made.txt", "next.txt"), CARD.replace("asker", "other")),
+    ids=("answered", "the session's own", "unreadable", "another command", "another helper"),
+)
+async def test_another_card_and_the_same_one_after_it_are_told(tmp_path, between) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    assert await pane.rings(between) == ([] if between == IDLE else [True])
+    assert await pane.rings(CARD) == [True]
+
+
+async def test_a_card_seen_gone_with_no_report_is_new_when_it_comes_back(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    assert await pane.rings(IDLE, reported=False) == []
+    assert await pane.rings(CARD) == [True]
+
+
+async def test_a_card_seen_before_its_report_is_still_told(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    another = CARD.replace("made.txt", "next.txt")
+    await pane.rings(another, reported=False)
+    assert await pane.rings(another) == [True]
+
+
+async def test_the_sessions_own_card_is_told_each_time(tmp_path) -> None:
+    """Grok reports nothing else while it waits, so the second report is a second question."""
+    pane = _Cards(tmp_path)
+    assert await pane.rings(OWN) == [True]
+    assert await pane.rings(OWN) == [True]
+
+
+async def test_an_agent_that_cannot_tell_its_cards_apart_is_told_each_time(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    pane.asks._cards = {}
+    assert await pane.rings(CARD) == [True]
+    assert await pane.rings(CARD) == [True]
+
+
 def test_only_grok_declares_it() -> None:
     assert profiles_answering_their_own_asks() == {"cursor-agent"}
+    assert set(standing_cards()) == {"cursor-agent"}

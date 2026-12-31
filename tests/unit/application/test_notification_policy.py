@@ -507,6 +507,22 @@ def test_an_inferred_wordless_question_seen_again_is_not_news() -> None:
     assert unheard((ask(0, fact),), (ask(5, fact),)) == (ActivityKind.NEEDS_ANSWER,)
 
 
+def test_a_report_made_while_the_told_question_still_stands_is_not_news() -> None:
+    from dataclasses import replace
+
+    from remote_agents.application.notification_policy import merged, unheard
+
+    told = AgentActivity("s", ActivityKind.NEEDS_ANSWER, None, datetime(2026, 12, 31, tzinfo=UTC))
+    later = replace(told, observed_at=told.observed_at + timedelta(minutes=5))
+    noise = replace(later, still_asked=True)
+
+    assert unheard((told,), merged((told,), (noise,))) == ()
+    assert merged((told,), (noise,)) == (noise,), "it is written into the message"
+    assert unheard((told,), merged((told,), (later,))) == (ActivityKind.NEEDS_ANSWER,)
+    # A message that carries no question has not told of one, whatever the pane shows.
+    assert unheard((), (noise,)) == (ActivityKind.NEEDS_ANSWER,)
+
+
 def _stop(window: str | None, *, minute: int = 0) -> AgentActivity:
     from dataclasses import replace
 

@@ -45,6 +45,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_with_finished_events,
     program_table,
     provider_descriptors,
+    standing_cards,
     thread_watches,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
@@ -84,6 +85,7 @@ from remote_agents.adapters.workflow.handoff_envelopes import FileHandoffEnvelop
 from remote_agents.adapters.workflow.handoff_notes import FileHandoffNotes
 from remote_agents.adapters.workflow.roots import acceptable_root, handoff_root
 from remote_agents.application.activity import (
+    TITLE_DRAWN_SECONDS,
     CodexApprovalWatcher,
     NotedAsks,
     SelfAnsweredAsks,
@@ -1704,8 +1706,11 @@ async def _watch_activity_periodically(composition: ServiceComposition, interval
     # since (DEC-126). Publishing is not polling, so the watcher's restart baseline is untouched.
     await _publish_hook_roster(composition)
     while True:
+        watcher = composition.approval_watcher
+        soon = watcher is not None and watcher.undecided()
+        wait = min(interval, TITLE_DRAWN_SECONDS) if soon else interval
         try:
-            await asyncio.wait_for(composition.activity_wake.wait(), timeout=interval)
+            await asyncio.wait_for(composition.activity_wake.wait(), timeout=wait)
         except TimeoutError:
             pass
         composition.activity_wake.clear()
@@ -1899,7 +1904,10 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
         except Exception:
             _LOG.exception("the limit-screen watch failed")
     await _record_and_tell(composition, activities, due)
-    if composition.self_answered_asks is None or not to_look_at:
+    if composition.self_answered_asks is None:
+        return
+    if not to_look_at:
+        await composition.self_answered_asks.dropped(())
         return
     # Last, for the look waits: what it is not about is recorded and told by now, so a service
     # stopped here loses only what these sessions reported.
@@ -2612,7 +2620,11 @@ def compose_service(
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),
         self_answered_asks=SelfAnsweredAsks(
-            store, profiles_answering_their_own_asks(descriptors), terminal.asks_nothing
+            store,
+            profiles_answering_their_own_asks(descriptors),
+            terminal.asks_nothing,
+            cards=standing_cards(descriptors),
+            screen=terminal.screen,
         ),
         # The limits read both surfaces share, and each vertical's own limit sentence: a limit
         # stop is given the window that stopped it before it is recorded or delivered.

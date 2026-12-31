@@ -88,6 +88,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
         "compact": (UNSUPPORTED, "only by its own `/compact`"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its hooks tell"),
+        "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -133,6 +134,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             SUPPORTED,
             "a second client hears turns and requests, measured 2026-12-30",
         ),
+        "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },
     "opencode": {
         "runtime": (
@@ -193,6 +195,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "message_route": (SUPPORTED, "a prompt posted to its server, measured 2026-12-29"),
         "compact": (SUPPORTED, "`POST …/compact` on its server, measured 2026-12-30"),
         "thread_watch": (UNSUPPORTED, "its plugin tells turns and asks as events"),
+        "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -253,6 +256,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
         "compact": (UNSUPPORTED, "only by its own `/compact`"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its hooks tell"),
+        "standing_card": (SUPPORTED, "a helper's card, by its words, measured 2026-12-31"),
     },
     "pi": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -295,6 +299,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "message_route": (SUPPORTED, "through its extension, 1.12.0, measured 2026-12-30"),
         "compact": (UNSUPPORTED, "its extension delivers messages only"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its extension tells"),
+        "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
@@ -337,5 +342,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "message_route": (UNSUPPORTED, "its messages are typed into its pane"),
         "compact": (UNSUPPORTED, "only by its own `/compact`"),
         "thread_watch": (UNSUPPORTED, "its sessions run apart from its shared server (DEC-196)"),
+        "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },
 }

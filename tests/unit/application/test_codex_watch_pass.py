@@ -389,6 +389,42 @@ async def test_a_wait_the_server_does_not_name_is_told_by_the_title(rig) -> None
     assert told.confidence is ActivityConfidence.INFERRED
 
 
+async def test_a_title_wait_right_after_an_answered_one_is_told(rig) -> None:
+    """The server told of the first and the owner answered it. The second is an MCP server's own
+    question, which only the title shows (BL-233)."""
+    await rig.waits(WaitKind.COMMAND)
+    rig.title = _WAITS
+    assert len(await rig.look()) == 1
+    rig.title = _CLEAR
+    assert await rig.look(4) == []
+    rig.title = _WAITS
+
+    assert _kinds(await rig.look(2)) == [ActivityKind.NEEDS_ANSWER]
+    assert await rig.look(30) == []
+
+
+async def test_a_title_wait_after_one_that_was_never_seen_drawn_is_told(rig) -> None:
+    await rig.waits(WaitKind.COMMAND)
+    assert len(await rig.look()) == 1  # answered at once: the title is clear at every look
+    assert await rig.look(4) == []
+    assert rig.titles.undecided()
+    assert await rig.look(7) == []
+    assert not rig.titles.undecided()
+    rig.title = _WAITS
+
+    assert _kinds(await rig.look(1)) == [ActivityKind.NEEDS_ANSWER]
+
+
+async def test_a_title_drawn_late_is_still_the_wait_that_was_told(rig) -> None:
+    await rig.waits(WaitKind.COMMAND)
+    assert len(await rig.look()) == 1
+    assert await rig.look(4) == []
+    rig.title = _WAITS
+
+    assert await rig.look(3) == []
+    assert await rig.look(30) == []
+
+
 async def test_the_title_tells_the_next_wait_once_it_was_seen_clear(rig) -> None:
     await rig.waits(WaitKind.QUESTION)
     assert len(await rig.look()) == 1

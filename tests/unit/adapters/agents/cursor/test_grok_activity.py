@@ -491,3 +491,43 @@ def test_finished_turns_older_than_a_week_are_pruned_at_most_hourly(tmp_path):
     assert turns.first("session-a", "p3")
     assert not old.exists()
     assert not turns.first("session-a", "p3")
+
+
+def _screen(name: str) -> str:
+    return (_FIXTURE.parent / f"{name}.txt").read_text(encoding="utf-8")
+
+
+def test_a_helpers_card_has_one_mark_while_it_stands() -> None:
+    from remote_agents.adapters.agents.cursor.ask_answer import standing_card
+
+    card = _screen("helper_card_100")
+    mark = standing_card(card)
+    assert mark is not None and len(mark) == 64
+    assert "hostname" not in mark
+    assert standing_card(_screen("helper_card_later_100")) == mark
+    assert standing_card(card.replace("made.txt", "next.txt")) != mark
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "permission_card_command_100",
+        "permission_card_unfocused_100",
+        "signed_in_plan_approval_100",
+        "signed_in_idle_100",
+        "signed_in_busy_100",
+    ),
+)
+def test_no_other_screen_has_a_mark(name: str) -> None:
+    from remote_agents.adapters.agents.cursor.ask_answer import standing_card
+
+    assert standing_card(_screen(name)) is None
+
+
+def test_a_helpers_card_drawn_in_part_has_none() -> None:
+    """The rest of a long command is not on the screen, and may be another one."""
+    from remote_agents.adapters.agents.cursor.ask_answer import standing_card
+
+    whole = _screen("helper_card_100")
+    row = next(row for row in whole.split("\n") if "always-approve leaves" in row)
+    assert standing_card(whole.replace(row, "  ┃  … Ctrl+F to expand")) is None

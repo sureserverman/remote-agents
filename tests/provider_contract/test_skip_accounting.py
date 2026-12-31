@@ -144,7 +144,9 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 77 -> 82 the same day: `thread_watch` joined the capability set (Sub-plan 6 Task 2.2),
     # declared by Codex alone. No kit test drives it -- the reader's own unit tests do -- so the
     # five add no SKIPPED test.
-    assert expected_skips() == 82, (
+    # 82 -> 87 on 2026-12-31: `standing_card` joined the capability set (agent-state Sub-plan 1
+    # Task 4.3), declared by Grok alone and driven by its own unit tests.
+    assert expected_skips() == 87, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )
