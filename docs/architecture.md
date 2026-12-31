@@ -327,6 +327,14 @@ action on managed panes, and is built so the bot never decides anything about a 
   running session, makes of what it hears what a hook would write, and tells each edge once: a
   finished turn by its id, which the hook takes in the same store (`FileFinishedTurns`,
   `HookLicence.watched_turn_field`), and a wait by the report that came just before it.
+- A turn that ends while the agent's own work runs is `ActivityKind.PAUSED`, with three counts
+  (`BackgroundWork`). A vertical says so in its hook licence (`HookLicence.paused`), and Codex's watch from
+  what its daemon tells. `composition/service.py: _follow_pauses` is the one rule: no timer makes a finish.
+  A later turn that ends with nothing running does, or the end of the work itself (`ends_pause`) for an
+  agent that does not wake (DEC-230).
+- Before a pass looks at a Grok pane, it has stored and told every other session's activities. The look
+  is bounded by ten seconds. `ProviderDescriptor.standing_card` says which card of a helper agent stands, so
+  that one card rings once (`SelfAnsweredAsks`, DEC-213, DEC-231).
 - How full a Pi session's context is comes from a file its extension writes in the session's inbox
   (`adapters/agents/pi/reported_context.py`, DEC-221), and from Pi's footer where there is none. The
   shared rule is `composition/backend.py: _usage_reader`: an agent's own reader before its screen.

@@ -138,11 +138,14 @@ required before these become canonical.
   - Nothing says which answer was given in the pane, since that is not known.
   - A new question gets a new message, so the phone rings, also when the bot cannot read it. One that
     was only guessed from the pane, or repeats the very words the notice has, may not.
-  - A Grok question that is over before the service first looks, about half a minute at most, is not
-    told and leaves no row in the feed. Grok reports a helper agent's request also when it approved it
+  - A Grok question that is over before the service next looks, normally within half a minute, longer
+    after an outage, is not told and leaves no row in the feed. Grok reports a helper agent's request also when it approved it
     itself, and only its pane tells the two apart. A pane that cannot be read is told (DEC-213).
-- **See also:** DEC-213, DEC-220; DEC-189 for the row's `waiting for input`.
-- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for a Codex question
+  - While a Grok helper agent's card that was told still stands, further reports ring no second time. A
+    report beside the conversation's own card is a new question, and rings (DEC-231).
+- **See also:** DEC-213, DEC-220, DEC-231; DEC-189 for the row's `waiting for input`.
+- **Last verified:** 2026-12-31 on branch `agent-state` (agent-state Sub-plan 1) for Grok's reports, by
+  `tests/integration/test_self_answered_asks.py`. Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for a Codex question
   that the pane answered first, by `tests/live/test_codex_questions.py`. Before that: 2026-12-27 on
   branch `backlog-sweep` (backlog-sweep Sub-plan 3, Task 3.4),
   by `tests/live/test_claude_helper_ask.py`, `docs/acceptance-claude-helper-ask.md` and

@@ -64,6 +64,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
         "project-sessions.md",
         "session-continuation.md",
         "settings.md",
+        "turn-notices.md",
     ]
     for name in documents:
         assert f"]({name})" in index, f"workflow index does not link {name}"
@@ -75,6 +76,7 @@ def test_the_workflow_index_names_every_workflow_document_and_id_range() -> None
     assert "WF-AGY-001 through WF-AGY-002" in index
     assert "WF-GROK-001 through WF-GROK-002" in index
     assert "WF-SET-001" in index
+    assert "WF-TURN-001 through WF-TURN-002" in index
     assert "WF-LIM-001 through WF-LIM-003" in index
 
     assert _workflow_ids(_OPENCODE) == [f"WF-OC-{number:03d}" for number in range(1, 7)]

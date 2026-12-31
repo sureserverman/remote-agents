@@ -10,6 +10,8 @@
   running turn, and Compact.
 - [Answering a permission ask](ask-answers.md) — WF-ASK-001 through WF-ASK-003: from the bot, in the
   pane, and with a stale button.
+- [Turn notices](turn-notices.md) — WF-TURN-001 through WF-TURN-002: a turn finishes, and a turn pauses
+  on the agent's own work.
 - [Project sessions](project-sessions.md) — WF-PROJ-001 through WF-PROJ-004: what a project opens
   on, a new session, a resume from the history, and a typed step that keeps the bot's keyboard.
 - [Antigravity's Remote Control](antigravity-remote-control.md) — WF-AGY-001 through WF-AGY-002: switch

@@ -103,9 +103,13 @@ failure alert remains unclaimed.
      attached only to that turn's `succeeded` record.
   2. `started` leaves a turn marker and, under the owner guard, the content-free conversation
      mark naming the provider session to resume. `succeeded` records a `completed` notice with
-     the bounded final words (blank text carries no quotation); `interrupted` records an
+     the bounded final words (blank text carries no quotation), or a `paused` one with three counts
+     while a job of the session or of its helper agents runs (WF-TURN-002). The plugin follows the
+     jobs from `experimental.job.updated`. When the last one ends and no turn follows within 3
+     seconds, it sends `remote-agents.work.ended`, and that is the finish. `interrupted` records an
      `interrupted` notice and is not a completion; `failed` ends the marker and announces
-     nothing (retries are not failures; a terminal failed notice is unclaimed). Neither limit
+     nothing, unless the session was paused: then it records `interrupted` (retries are not failures;
+     a terminal failed notice is unclaimed). Neither limit
      kind is claimed. A `permission.asked` or `form.created` carries its ask class and bounded
      question detail into the same activity pipeline. A `session.model.selected` that names another
      model records `model_changed` with both names, and with both providers where the provider
@@ -151,7 +155,8 @@ failure alert remains unclaimed.
   tmux pane; bounded activity records and content-free markers/marks; one restart decision row.
 - **Failure states and unavailable paths:** An old plugin or a session with no conversation
   mark is skipped on restart with `no-conversation`; a plugin that predates the start mark is
-  skipped likewise. `session.execution.failed` never becomes a terminal-failure notice; an
+  skipped likewise. `session.execution.failed` never becomes a terminal-failure notice; a server
+  that sends no job events tells each end as a finish; an
   unreadable or ambiguous server/active/folder answer holds; a wrong folder or failed sibling
   probe holds before any launch; a failed server start holds the launch; a plugin version mismatch is reported as `OpenCode plugin out of date`. The
   unsent draft is lost with a lost tmux server (OD-13, 2026-12-16): OpenCode keeps drafts in

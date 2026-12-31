@@ -2277,6 +2277,11 @@ at most ten seconds.
 > whose extension also says how full the context is. After each of them, start every Pi session that was
 > already running again: until then its messages are typed, and its context is read off Pi's footer.
 
+> **Upgrading to 7.2.0 or later: run the `opencode` line again.** Its plugin now follows the jobs that a
+> session started. Until it is re-run, `doctor` reads `OpenCode plugin out of date`, and a turn that ends
+> while a shell or a helper agent runs still says "finished". A running OpenCode loads the new plugin by
+> itself within its next turn. The other agents' hooks are the same lines as before.
+
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
 anything else standing at that path is left alone. For claude the same install also wraps the
@@ -2610,7 +2615,7 @@ notifications are still delivered and the menu simply stays where it was.
 | `paused` | ⏸️ **Paused: background work still running**, with the counts where the agent gives them: "Paused: 2 shells and 1 helper agent still running". It never rings | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Grok's `Stop` with entries in `backgroundTasks`; OpenCode 2's `session.execution.succeeded` while its plugin knows of a running job; Codex's turn end while its server says that a command or a helper runs; Antigravity's `Stop` with `fullyIdle: false`, without counts (since 7.2.0). Time never turns it into `completed` | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
-| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213) | reported |
+| `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213). While a helper's card that was told still stands, more of them ring no second time (DEC-231) | reported |
 | `needs_answer` | the same | Antigravity's title `needs you`, with its hook's words when its screen shows that very question (DEC-194) | inferred |
 | `interrupted` | ⏹️ **Interrupted** | OpenCode 2's `session.execution.interrupted` (2026-12-16); Grok's `StopCancelled` (since 0.91.0), also after "No, reject"; Pi's `agent_settled` with the outcome `interrupted`; Antigravity's `Stop` after an error, or any other end but a finished one; it sends nothing for a cancelled turn. Of a session that is `paused`, also a turn that failed: Claude's and Grok's `StopFailure`, OpenCode 2's `session.execution.failed` (since 7.2.0) | reported |
 | `model_changed` | 🔀 **Changed its model** (never sent: it is a line in the console's Feed) | OpenCode 2's `session.model.selected` (2026-12-26) | reported |
@@ -2622,6 +2627,15 @@ into it). OpenCode 1's completion is wordless permanently because `session.idle`
 its session id. Neither OpenCode generation reports `limit_reached` or `output_limit`, and
 OpenCode 2's `session.execution.failed` ends its turn marker without producing a notice, but for
 a paused session, which it says was interrupted (since 7.2.0). Retries are not failures.
+
+What each agent reports at such an end, and what wakes it, was measured on 2026-12-31:
+[Claude](acceptance-paused-turns-claude.md), [OpenCode](acceptance-paused-turns-opencode.md), and
+[Codex, Grok, Pi and Antigravity](acceptance-paused-turns-others.md). A session left on a dev server says
+"paused" until its next turn ends with nothing running (DEC-230).
+
+A Codex question that only the pane's title shows is told too when it comes right after one that the
+daemon told. After a daemon-told question the service looks again within ten seconds, until it has seen
+the title settle.
 
 The four sentences this table used to quote ("The agent has finished its work.") were replaced
 by these headlines on 2026-09-02; the table kept the old wording until 2026-09-06, which is
