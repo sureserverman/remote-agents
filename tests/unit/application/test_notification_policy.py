@@ -519,6 +519,11 @@ def test_a_report_made_while_the_told_question_still_stands_is_not_news() -> Non
     assert unheard((told,), merged((told,), (noise,))) == ()
     assert merged((told,), (noise,)) == (noise,), "it is written into the message"
     assert unheard((told,), merged((told,), (later,))) == (ActivityKind.NEEDS_ANSWER,)
+    # One that Telegram held back still rings when the noise joins it in the queue.
+    (group,) = grouped_for_delivery(
+        (later, replace(noise, observed_at=later.observed_at + timedelta(minutes=1)))
+    )
+    assert unheard((told,), merged((told,), group.activities)) == (ActivityKind.NEEDS_ANSWER,)
     # A message that carries no question has not told of one, whatever the pane shows.
     assert unheard((), (noise,)) == (ActivityKind.NEEDS_ANSWER,)
 

@@ -29,7 +29,15 @@ def drill() -> Iterator[Callable[..., subprocess.Popen[str]]]:
 
     def start(command: str, name: str = "demo", **options) -> subprocess.Popen[str]:
         argv = [os.fspath(_SCRIPTS / "drill_tmux.sh"), name, "bash", "-c", command]
-        started.append(subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, **options))
+
+        # A script's background job starts deaf to SIGINT, and so does all it starts. Bash cannot
+        # trap a signal that was ignored at its own start, so there the drill would not hear it.
+        def hears() -> None:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+        started.append(
+            subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, preexec_fn=hears, **options)
+        )
         return started[-1]
 
     yield start

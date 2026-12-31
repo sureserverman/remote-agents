@@ -141,8 +141,10 @@ required before these become canonical.
   - A Grok question that is over before the service next looks, normally within half a minute, longer
     after an outage, is not told and leaves no row in the feed. Grok reports a helper agent's request also when it approved it
     itself, and only its pane tells the two apart. A pane that cannot be read is told (DEC-213).
-  - While a Grok helper agent's card that was told still stands, further reports ring no second time. A
-    report beside the conversation's own card is a new question, and rings (DEC-231).
+  - While a Grok helper agent's card that was told still stands, further reports ring no second time. One
+    of them may be of a question that waits behind that card: it rings when its own card comes and the
+    service next looks. A report beside the conversation's own card is a new question, and rings
+    (DEC-231).
 - **See also:** DEC-213, DEC-220, DEC-231; DEC-189 for the row's `waiting for input`.
 - **Last verified:** 2026-12-31 on branch `agent-state` (agent-state Sub-plan 1) for Grok's reports, by
   `tests/integration/test_self_answered_asks.py`. Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for a Codex question

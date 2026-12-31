@@ -71,4 +71,9 @@ So only a helper's card has other reports beside it. Such a card starts with
 (`helper_card_100.txt`, `helper_card_later_100.txt`, 14 seconds apart). The service tells it once
 while it is on the pane. A report beside the conversation's own card is a new question.
 
+Two helpers that ask one behind the other: the second one's report came at once, 6 seconds after the
+first card was drawn and while it was still up. The first was answered 14 seconds later, and the second
+card took its place within half a second, with no report of its own. So a report made while a card stands
+may be of a question that waits behind it, and the service tells of that one when its card comes.
+
 Not measured: a plan card with a helper at work. In plan mode Grok asks before it starts one.

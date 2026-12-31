@@ -310,6 +310,7 @@ class _Cards:
         self.host = _Host(tmp_path, "")
         self.session = str(self.host.pane.session_id)
         self.shown: str | None = None
+        self.fails = False
         self.asks = SelfAnsweredAsks(
             self.host,
             profiles_answering_their_own_asks(),
@@ -321,16 +322,20 @@ class _Cards:
         )
 
     async def _asks_nothing(self, _session) -> bool:
+        if self.fails:
+            raise RuntimeError("no pane")
         return self.shown == IDLE
 
     async def _screen(self, _session) -> str | None:
+        if self.fails:
+            raise RuntimeError("no pane")
         return self.shown
 
-    async def rings(self, screen: str | None, *, reported: bool = True) -> list[bool]:
+    async def rings(self, screen: str | None, *, reported: int = 1) -> list[bool]:
         """Whether each report told in this pass is a question the owner has not heard of."""
         self.shown = screen
         ask = AgentActivity(self.session, ActivityKind.NEEDS_ANSWER, None, _NOW)
-        told = await self.asks.dropped([ask] if reported else [])
+        told = await self.asks.dropped([ask] * reported)
         return [not one.still_asked for one in told]
 
 
@@ -361,7 +366,7 @@ async def test_another_card_and_the_same_one_after_it_are_told(tmp_path, between
 async def test_a_card_seen_gone_with_no_report_is_new_when_it_comes_back(tmp_path) -> None:
     pane = _Cards(tmp_path)
     await pane.rings(CARD)
-    assert await pane.rings(IDLE, reported=False) == []
+    assert await pane.rings(IDLE, reported=0) == []
     assert await pane.rings(CARD) == [True]
 
 
@@ -369,8 +374,71 @@ async def test_a_card_seen_before_its_report_is_still_told(tmp_path) -> None:
     pane = _Cards(tmp_path)
     await pane.rings(CARD)
     another = CARD.replace("made.txt", "next.txt")
-    await pane.rings(another, reported=False)
+    await pane.rings(another, reported=0)
     assert await pane.rings(another) == [True]
+
+
+NEXT = CARD.replace("made.txt", "next.txt").replace("asker", "other")
+
+
+@pytest.mark.parametrize("next_card", (NEXT, OWN), ids=("a helper's", "the session's own"))
+async def test_a_question_that_waited_behind_the_card_is_told_when_it_comes(
+    tmp_path, next_card
+) -> None:
+    """Measured on 2.0.31: the second question is reported while the first one's card is up, and
+    not again when its own card comes."""
+    pane = _Cards(tmp_path)
+    assert await pane.rings(CARD) == [True]
+    assert await pane.rings(CARD) == [False]
+    assert await pane.rings(CARD, reported=0) == []
+    assert await pane.rings(next_card, reported=0) == [True]
+    assert await pane.rings(next_card, reported=0) == []
+    assert await pane.rings(IDLE, reported=0) == []
+    assert await pane.rings(next_card, reported=0) == [], "nothing waits behind it any more"
+
+
+async def test_the_service_tells_of_it_in_a_pass_with_no_report(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    await pane.rings(CARD)
+    pane.shown = NEXT
+    composition = ServiceComposition(
+        channels_over(SimpleNamespace(notifier=pane.host)),
+        None,
+        None,
+        activity_directory=pane.host.spool,
+        self_answered_asks=pane.asks,
+    )
+    await _watch_activity_once(composition)
+    await _watch_activity_once(composition)
+    assert [(one.session_id, one.kind) for one in pane.host.delivered] == [
+        (pane.session, ActivityKind.NEEDS_ANSWER)
+    ]
+
+
+async def test_two_questions_of_one_pass_and_a_third_are_told_one_by_one(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    assert await pane.rings(CARD, reported=3) == [True] * 3  # one message
+    assert await pane.rings(NEXT, reported=0) == [True]
+    assert await pane.rings(CARD.replace("made.txt", "last.txt"), reported=0) == [True]
+
+
+async def test_reports_grok_answered_itself_leave_nothing_to_tell(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    await pane.rings(CARD, reported=5)
+    assert await pane.rings(IDLE, reported=0) == []
+    assert await pane.rings(NEXT, reported=0) == []
+
+
+async def test_a_pane_that_cannot_be_read_tells_nothing_and_forgets_nothing(tmp_path) -> None:
+    pane = _Cards(tmp_path)
+    await pane.rings(CARD)
+    await pane.rings(CARD)
+    pane.fails = True
+    assert await pane.rings(NEXT, reported=0) == []
+    pane.fails = False
+    assert await pane.rings(NEXT, reported=0) == [True]
 
 
 async def test_the_sessions_own_card_is_told_each_time(tmp_path) -> None:

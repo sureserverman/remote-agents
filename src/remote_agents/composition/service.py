@@ -1906,12 +1906,12 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
     await _record_and_tell(composition, activities, due)
     if composition.self_answered_asks is None:
         return
-    if not to_look_at:
-        await composition.self_answered_asks.dropped(())
-        return
     # Last, for the look waits: what it is not about is recorded and told by now, so a service
-    # stopped here loses only what these sessions reported.
+    # stopped here loses only what these sessions reported. With nothing to look at it may still
+    # find a question that waited behind another.
     activities, due = await composition.self_answered_asks.dropped(to_look_at), ()
+    if not activities and not to_look_at:
+        return
     try:
         activities, due = await _follow_pauses(composition, activities, waiting=waiting)
     except Exception:

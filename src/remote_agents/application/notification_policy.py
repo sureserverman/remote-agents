@@ -29,7 +29,7 @@ opinion about a number the surface owns (DEC-034 accepted cost 4).
 from __future__ import annotations
 
 from collections.abc import Iterable, MutableMapping, MutableSequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from remote_agents.application.schedules import FireOutcome
@@ -126,6 +126,10 @@ def grouped_for_delivery(activities: Iterable[AgentActivity]) -> tuple[SessionGr
             # Assignment to an existing key keeps its position, so replacing a duplicate does
             # not move the survivor to the back of its group -- the collapse order stays first
             # appearance, which is what the stable sort below falls back on.
+            #
+            # A question not told yet stays one: the report after it must not make it silent.
+            if held is not None and activity.still_asked and not held.still_asked:
+                activity = replace(activity, still_asked=False)
             seen[key] = activity
     return tuple(
         SessionGroup(

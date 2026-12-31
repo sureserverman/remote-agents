@@ -435,6 +435,10 @@ class SelfAnsweredAsks:
     agent that can tell its cards apart (`cards`). A card seen gone is forgotten, and each pass
     looks, so that the same question asked again is a new one. Missed is one asked again, by the
     same helper in the same words, between two looks.
+
+    A question that waits behind that card was reported then, and is not reported again when its
+    own card comes (measured on Grok 2.0.31). So a look that finds another question in its place
+    tells of it, until the pane is seen to ask nothing.
     """
 
     def __init__(
@@ -453,6 +457,9 @@ class SelfAnsweredAsks:
         self._screen = screen
         #: The card each session was last told of, by its digest, until it is seen gone.
         self._told: dict[str, str] = {}
+        #: The sessions that reported more than the card they show. For these `_told` holds "" while
+        #: the pane shows a question that has no digest.
+        self._behind: set[str] = set()
         self._store = store
         self._profiles = profiles
         self._asks_nothing = asks_nothing
@@ -480,28 +487,37 @@ class SelfAnsweredAsks:
         All looks share one time limit. An ask not judged when it runs out is told.
         """
         asked: dict[str, datetime] = {}
+        several: set[str] = set()
         for activity in activities:
             if _reported_ask(activity):
+                if activity.session_id in asked:
+                    several.add(activity.session_id)
                 last = asked.get(activity.session_id, activity.observed_at)
                 asked[activity.session_id] = max(last, activity.observed_at)
         over: set[str] = set()
         still: set[str] = set()
+        come: list[AgentActivity] = []
         try:
             async with asyncio.timeout(self._limit):
                 for session, last in asked.items():
                     if await self._over(session, last):
                         over.add(session)
-                        self._told.pop(session, None)
+                        self._forget(session)
                         continue
                     before, card = self._told.pop(session, None), await self._card(session)
                     if card is not None:
                         self._told[session] = card
                         if card == before:
                             still.add(session)
-                # Nothing was reported here. Another card's report is still to come, and to be told.
+                        if card == before or session in several:
+                            self._behind.add(session)
+                    elif session in self._behind:
+                        self._told[session] = ""
                 for session in [one for one in self._told if one not in asked]:
-                    if await self._card(session) != self._told[session]:
-                        del self._told[session]
+                    if await self._has_come(session):
+                        come.append(
+                            AgentActivity(session, ActivityKind.NEEDS_ANSWER, None, self._now())
+                        )
         except TimeoutError:
             _LOG.warning("looking for the questions sessions reported took too long; they are told")
         return [
@@ -510,7 +526,33 @@ class SelfAnsweredAsks:
             else activity
             for activity in activities
             if not (_reported_ask(activity) and activity.session_id in over)
-        ]
+        ] + come
+
+    async def _has_come(self, session: str) -> bool:
+        """Whether a question that waited behind the told card is on the pane now.
+
+        Nothing was reported in this pass. A card with nothing behind it is only forgotten when it
+        is gone: another's report is still to come, and to be told.
+        """
+        card = await self._card(session) or ""
+        if card and card == self._told[session]:
+            return False
+        if session in self._behind:
+            try:
+                nothing = await self._asks_nothing(SessionId.parse(session))
+            except Exception:
+                _LOG.warning("could not look for a question that waited; the next look does")
+                return False
+            if not nothing:
+                new = card != self._told[session]
+                self._told[session] = card
+                return new
+        self._forget(session)
+        return False
+
+    def _forget(self, session: str) -> None:
+        self._told.pop(session, None)
+        self._behind.discard(session)
 
     async def _card(self, session: str) -> str | None:
         """The card on this session's pane, by its digest. None for any doubt."""
