@@ -454,8 +454,8 @@ def current_work_reader(
 ) -> Callable[[SessionId], Awaitable[CurrentWork | None]]:
     """What a running session's agent is doing now, for the agents that tell it.
 
-    A file older than the session's last turn end is of a turn that is over: whoever ended that
-    turn could not remove it, or a late writer put it back."""
+    A file older than the session's last turn end is of a turn that is over, and whoever ended
+    that turn did not remove it."""
 
     async def read(session_id: SessionId) -> CurrentWork | None:
         record = await store.get(session_id)

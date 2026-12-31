@@ -6,10 +6,15 @@ and Pi, which write the same JSON themselves:
     {"step": {"kind": "command", "text": "make test", "began_ms": 1798751700250, "call": "c1"},
      "plan": {"done": 3, "total": 7}}
 
-Either half may be missing. So nothing a file says is believed as it stands: the text is cleaned
-and cut again as it is read, and a file that makes no sense is no step. The rules of the turn
-markers (`turn_markers`) hold for every open: no link is followed and nothing waits. A turn's end
-removes the file there, in `FileTurnMarkers.end`.
+Either half may be missing. A program that writes it cuts the text to 160 characters first,
+because a file over `_FILE_BYTES` is not read at all. It writes under a name that starts with
+`.pending-` and renames that, because only those are collected when it is killed. Each session
+has one writer.
+
+Nothing a file says is believed as it stands: the text is cleaned and cut again as it is read, and
+a file that makes no sense is no step. The rules of the turn markers (`turn_markers`) hold for
+every open: no link is followed and nothing waits. A turn's end removes the file there, in
+`FileTurnMarkers.end`, and so does the start of the next turn.
 """
 
 from __future__ import annotations

@@ -220,6 +220,36 @@ def test_the_turns_end_removes_the_file(tmp_path: Path) -> None:
     assert not _file(tmp_path).exists()
 
 
+def _age(activity: Path, seconds: float) -> None:
+    written = datetime.now(UTC).timestamp() - seconds
+    os.utime(_file(activity), (written, written))
+
+
+def test_a_turn_cut_off_with_no_hook_leaves_nothing_to_the_next_one(tmp_path: Path) -> None:
+    steps = FileCurrentSteps(tmp_path)
+    _hook(tmp_path, "UserPromptSubmit")
+    steps.put(_SESSION, PlanProgress(3, 7))
+    steps.put(_SESSION, _command())
+    _age(tmp_path, 60)
+
+    _hook(tmp_path, "UserPromptSubmit", conversation="nested")
+    assert steps.read(_SESSION) is not None, "an agent inside the turn ended its parent's step"
+
+    _hook(tmp_path, "UserPromptSubmit")
+    assert steps.read(_SESSION) is None
+    steps.put(_SESSION, _command("ls"))
+    work = steps.read(_SESSION)
+    assert work is not None and work.plan is None, "the plan of the turn before came back"
+
+
+def test_a_step_told_before_the_hook_of_its_own_turn_ran_stays(tmp_path: Path) -> None:
+    """The plugin writes its step at once, and its hook command takes a moment to start."""
+    steps = FileCurrentSteps(tmp_path)
+    steps.put(_SESSION, _command())
+    _hook(tmp_path, "UserPromptSubmit")
+    assert steps.read(_SESSION) is not None
+
+
 def test_the_screens_end_of_a_turn_removes_the_file_with_no_marker_there(tmp_path: Path) -> None:
     steps = FileCurrentSteps(tmp_path)
     steps.put(_SESSION, _command())

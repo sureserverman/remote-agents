@@ -162,6 +162,15 @@ async def test_an_agents_text_is_drawn_as_it_is(surface: str, page) -> None:
     assert f"Now: running `{said}` (12 m)" in drawn, (surface, drawn)
 
 
+async def test_the_bot_sends_an_agents_link_as_text() -> None:
+    """Telegram fetches a link for its preview, and one in a command may work only once."""
+    sessions = _Sessions(_record())
+    read = _reads(_step(StepKind.COMMAND, "curl https://example.org/once"))
+    boundary = _bot(sessions, read)
+    text = (await boundary.sessions._detail_reply(str(sessions.record.session_id))).text
+    assert "<code>Now: running `curl https://example.org/once` (12 m)</code>" in text
+
+
 async def _broken(_session_id: SessionId) -> CurrentWork | None:
     raise RuntimeError("the state folder is gone")
 

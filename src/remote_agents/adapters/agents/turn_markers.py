@@ -58,6 +58,10 @@ EVENTS_DIRECTORY = "events"
 CONVERSATION_OWNERS_DIRECTORY = "owners"
 STEPS_DIRECTORY = "steps"
 
+#: How old a session's step must be for the start of a turn to end it. A step younger than this can
+#: be the new turn's own: an agent's plugin writes it at once, and its hook takes a moment to start.
+_OWN_STEP_SECONDS = 2.0
+
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
 #: and a hook waiting there hangs the owner's live session. On a regular file it changes nothing.
 _FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -103,6 +107,10 @@ class FileTurnMarkers:
                     said = f"{recorded}\n{terminal}"
                 os.ftruncate(descriptor, 0)
                 os.pwrite(descriptor, said.encode("ascii"), 0)
+                # A turn cut off with a key may have ended with no hook. A message sent into a
+                # running turn takes its step too: better no line until the next step than a
+                # wrong one.
+                self._forget_step(name, older_than=_OWN_STEP_SECONDS)
             # Refreshed, not merely created: the relay trusts a young marker over the screen,
             # and "young" is measured from the latest submit, not from the first one.
             os.utime(descriptor)
@@ -133,18 +141,26 @@ class FileTurnMarkers:
         name = safe_session_id(session_id)
         if name is None:
             return
-        # What the turn was doing goes with it (`current_steps`), marker or none.
-        if _is_real_directory(self._steps):
-            try:
-                os.unlink(self._steps / name)
-            except OSError:
-                pass
+        self._forget_step(name)
         if not self._is_real_directory():
             return
         try:
             # `unlink` removes a link rather than what it points at, so a planted one is only
             # ever deleted, never followed.
             os.unlink(self._directory / name)
+        except OSError:
+            return
+
+    def _forget_step(self, name: str, *, older_than: float | None = None) -> None:
+        """What a turn was doing goes with it (`current_steps`), whether it had a marker or not."""
+        if not _is_real_directory(self._steps):
+            return
+        try:
+            if older_than is not None:
+                written = os.lstat(self._steps / name).st_mtime
+                if datetime.now(UTC).timestamp() - written < older_than:
+                    return
+            os.unlink(self._steps / name)
         except OSError:
             return
 

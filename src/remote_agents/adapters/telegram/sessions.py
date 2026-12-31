@@ -941,7 +941,10 @@ class SessionScreens(ScreenActions):
         # A page that asks says no step: the call it would name has not been allowed yet.
         waits_on_owner = asks or waits is not None or bool(ask_block)
         busy = turn_running and paused is None and not waits_on_owner
-        head.extend(map(escape, await work_lines(self.backend.current_work, record, busy=busy)))
+        # `<code>`, as the facts are: Telegram fetches a bare link for its preview, and one in a
+        # command may work only once.
+        doing = await work_lines(self.backend.current_work, record, busy=busy)
+        head.extend(f"<code>{escape(line)}</code>" for line in doing)
         detail = (
             notice_line(notice)
             + "\n\n".join("\n".join(block) for block in (head, body) if block)
