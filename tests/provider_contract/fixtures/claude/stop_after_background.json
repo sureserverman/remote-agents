@@ -1,0 +1,16 @@
+{
+  "_provenance": "Keys and kinds of `background_tasks` as Claude Code 2.1.358 sent them on 2026-12-31 (docs/acceptance-paused-turns-claude.md); every value is synthetic, and the rest is stop.json's. The wake's own end: the list is there and empty.",
+  "session_id": "provider-session-not-ours",
+  "transcript_path": "/home/owner/.claude/projects/secret-project/rollout-secret.jsonl",
+  "cwd": "/home/owner/secret-project",
+  "prompt_id": "prompt-not-ours",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Ran the suite and pushed the branch.",
+  "background_tasks": [],
+  "session_crons": []
+}

@@ -32,7 +32,8 @@ from remote_agents.application.activity import drain_activity
 from remote_agents.ports.provider_descriptor import HookLicence
 
 _SENTINEL = "zq-sentinel-7c1e5b-never-persist"
-_ANTIGRAVITY = Path(__file__).parents[1] / "provider_contract" / "fixtures" / "agy"
+_FIXTURES = Path(__file__).parents[1] / "provider_contract" / "fixtures"
+_ANTIGRAVITY, _CLAUDE = _FIXTURES / "agy", _FIXTURES / "claude"
 
 #: As Claude Code 2.1.282 sends it (hooks reference; measured 2026-09-24), with the sentinel as
 #: the owner's prompt. Codex 0.155.1 sends the same event name and a `prompt` field.
@@ -155,6 +156,28 @@ def test_the_sentinel_detector_can_fire(tmp_path: Path) -> None:
     (directory / "planted.json").write_text(json.dumps(_SUBMIT), encoding="utf-8")
 
     assert _SENTINEL.encode() in _every_byte_under(directory)
+
+
+def test_nothing_of_what_runs_in_the_background_is_kept_but_its_kind(tmp_path: Path) -> None:
+    """Claude's `Stop` names each piece of work still running, its command among the names."""
+    payload = json.loads((_CLAUDE / "stop_background.json").read_text("utf-8"))
+    for entry in payload["background_tasks"]:
+        for name in entry.keys() - {"type"}:
+            entry[name] = f"{_SENTINEL} {name}"
+    directory = _spool(tmp_path)
+
+    spool_agent_event(
+        io.BytesIO(json.dumps(payload).encode("utf-8")),
+        activity_directory=directory,
+        environment={SESSION_ID_VARIABLE: "s-42"},
+        now=lambda: datetime(2026, 12, 31, tzinfo=UTC),
+        licence=lambda: _licence("claude"),
+    )
+
+    kept = _every_byte_under(directory)
+    assert b'"shells"' in kept
+    assert _SENTINEL.encode() not in kept
+    assert _SENTINEL not in repr(drain_activity(directory))
 
 
 @pytest.mark.parametrize("path", sorted(_ANTIGRAVITY.glob("*.json")), ids=lambda path: path.stem)

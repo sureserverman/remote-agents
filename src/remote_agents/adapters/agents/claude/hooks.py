@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
+from remote_agents.adapters.agents.background_tasks import counted_tasks
 from remote_agents.adapters.agents.hook_settings import _HookProvider
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
 from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
@@ -129,18 +130,18 @@ def _paused_on_background_work(document: Mapping[str, object]) -> BackgroundWork
     ask, 2026-10-17). The payload's `background_tasks` lists what is still in flight, and is
     empty when nothing is: measured on Claude Code 2.1.302, a `Stop` with a `sleep` running in
     the background carried one `shell` entry, and the `Stop` after its wake-up carried `[]`.
+    Measured again on 2.1.358 with a helper agent and a monitor
+    (docs/acceptance-paused-turns-claude.md). A helper's own `SubagentStop` still lists the
+    helper that is ending, so only the `Stop` is read.
 
-    Only that list is read, and only for its length; no entry reaches disk. An absent list is
-    an older Claude that cannot say, so its `Stop` is an end, as it always was.
+    Of an entry only its kind is read, to be counted. An absent list is an older Claude that
+    cannot say, so its `Stop` is an end, as it always was.
     `session_crons` is not consulted: a session waiting on a schedule has finished what it was
     doing, and a looping one would otherwise never say "finished".
     """
     if document.get("hook_event_name") != "Stop":
         return None
-    pending = document.get("background_tasks")
-    if not isinstance(pending, list) or not pending:
-        return None
-    return BackgroundWork(other=len(pending))
+    return counted_tasks(document.get("background_tasks"))
 
 
 def _sent_by_grok(document: Mapping[str, object]) -> bool:

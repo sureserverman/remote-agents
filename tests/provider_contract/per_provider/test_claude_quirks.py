@@ -31,7 +31,7 @@ import pytest
 
 from remote_agents.adapters.agents.activity_spool import _observed_event
 from remote_agents.adapters.agents.claude.hooks import AGENTS_VIEW, HOOK_LICENCE
-from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS
+from remote_agents.ports.agent_activity import MAXIMUM_DETAIL_CHARACTERS, BackgroundWork
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "claude"
 
@@ -74,6 +74,31 @@ def test_a_stop_that_waits_on_background_work_is_recorded_as_paused() -> None:
         observed = _claude({**_fixture("stop.json"), "background_tasks": [task]})
         assert observed is not None and observed.background is not None, observed
         assert "secret" not in json.dumps(observed.document()), observed.document()
+
+
+def test_a_pause_says_how_many_shells_and_helpers_run() -> None:
+    """The three kinds measured on 2.1.358 (docs/acceptance-paused-turns-claude.md)."""
+    observed = _claude(_fixture("stop_background.json"))
+    assert observed is not None
+    assert observed.background == BackgroundWork(shells=2, helpers=1)
+    assert "secret" not in json.dumps(observed.document()), observed.document()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**_RUNNING_SHELL, "type": "monitor"},
+        {**_RUNNING_SHELL, "type": "some_future_kind"},
+        {**_RUNNING_SHELL, "type": ["shell"]},
+        {"id": "no-type"},
+        "not an entry",
+    ],
+)
+def test_work_of_a_kind_nobody_counts_by_name_is_other_work(entry: object) -> None:
+    payload = {**_fixture("stop.json"), "background_tasks": [_RUNNING_SHELL, entry]}
+    observed = _claude(payload)
+    assert observed is not None
+    assert observed.background == BackgroundWork(shells=1, other=1)
 
 
 def test_a_stop_with_nothing_in_flight_is_finished() -> None:
