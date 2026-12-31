@@ -25,7 +25,11 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind
+from remote_agents.ports.agent_activity import (
+    ActivityConfidence,
+    ActivityKind,
+    BackgroundWork,
+)
 
 _OBSERVED_AT = "2026-08-11T07:30:00+00:00"
 
@@ -63,13 +67,57 @@ def test_a_finished_turn_is_completed_and_carries_what_the_agent_last_said(
     assert activity.confidence is ActivityConfidence.REPORTED
 
 
-def test_a_paused_stop_drains_as_a_paused_completion(tmp_path: Path) -> None:
-    """DEC-129: the hook marks it, and the drain keeps the mark for the service to hold."""
-    _spool(tmp_path, event="Stop", paused=True)
+def test_a_paused_stop_drains_as_a_pause_with_what_still_runs(tmp_path: Path) -> None:
+    _spool(tmp_path, paused=True, background={"shells": 2, "helpers": 1, "other": 0})
 
     (activity,) = drain_activity(tmp_path)
 
-    assert activity.kind is ActivityKind.COMPLETED and activity.paused
+    assert activity.kind is ActivityKind.PAUSED
+    assert activity.background == BackgroundWork(shells=2, helpers=1)
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        None,
+        3,
+        "2 shells",
+        {},
+        {"shells": 1},
+        {"shells": True, "helpers": 0, "other": 0},
+        {"shells": -1, "helpers": 0, "other": 0},
+        {"shells": "1", "helpers": 0, "other": 0},
+    ],
+)
+def test_counts_that_are_not_three_numbers_are_a_pause_with_none_known(
+    counts: object, tmp_path: Path
+) -> None:
+    """An older hook writes no counts, and the far end of the spool is bounded again here."""
+    _spool(tmp_path, paused=True, background=counts)
+
+    (activity,) = drain_activity(tmp_path)
+
+    assert (activity.kind, activity.background) == (ActivityKind.PAUSED, None)
+
+
+@pytest.mark.parametrize(
+    ("fields", "ends"),
+    [
+        ({"ends_pause": True}, True),
+        ({"ends_pause": 1}, False),
+        ({}, False),
+        ({"ends_pause": True, "kind": "needs_answer"}, False),
+        ({"ends_pause": True, "paused": True}, False),
+    ],
+)
+def test_only_a_finish_that_says_so_is_the_end_of_paused_work(
+    fields: dict[str, object], ends: bool, tmp_path: Path
+) -> None:
+    _spool(tmp_path, **fields)
+
+    (activity,) = drain_activity(tmp_path)
+
+    assert activity.ends_pause is ends
 
 
 @pytest.mark.parametrize(
@@ -95,19 +143,14 @@ def test_only_a_boolean_exact_mark_is_kept(
     assert activity.exact is exact
 
 
-@pytest.mark.parametrize(
-    ("fields", "paused"),
-    [({}, False), ({"paused": "yes"}, False), ({"paused": 1}, False), ({"paused": False}, False)],
-)
-def test_only_a_true_paused_mark_counts(
-    fields: dict[str, object], paused: bool, tmp_path: Path
-) -> None:
+@pytest.mark.parametrize("fields", [{}, {"paused": "yes"}, {"paused": 1}, {"paused": False}])
+def test_only_a_true_paused_mark_counts(fields: dict[str, object], tmp_path: Path) -> None:
     """A record from an older build has no mark, and anything but `True` is no mark."""
-    _spool(tmp_path, event="Stop", **fields)
+    _spool(tmp_path, event="Stop", background={"shells": 1, "helpers": 0, "other": 0}, **fields)
 
     (activity,) = drain_activity(tmp_path)
 
-    assert activity.paused is paused
+    assert (activity.kind, activity.background) == (ActivityKind.COMPLETED, None)
 
 
 def test_a_paused_mark_on_anything_but_a_finished_turn_is_ignored(tmp_path: Path) -> None:
@@ -115,7 +158,7 @@ def test_a_paused_mark_on_anything_but_a_finished_turn_is_ignored(tmp_path: Path
 
     (activity,) = drain_activity(tmp_path)
 
-    assert activity.kind is ActivityKind.LIMIT_REACHED and not activity.paused
+    assert activity.kind is ActivityKind.LIMIT_REACHED
 
 
 def test_a_rate_limit_is_a_limit_reached(tmp_path: Path) -> None:

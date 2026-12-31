@@ -7,6 +7,7 @@ state in memory, and nothing here changes that — a row says "this was observed
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Sequence
@@ -17,7 +18,9 @@ from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
+    BackgroundWork,
     LimitHit,
+    background_work,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -38,6 +41,9 @@ _MAXIMUM_SCAN = 500
 FEED_ONLY_VALUES = tuple(sorted(kind.value for kind in FEED_ONLY))
 FEED_ONLY_MARKS = ",".join("?" * len(FEED_ONLY_VALUES))
 
+#: The kinds that end a turn of the agent's own accord.
+_TURN_ENDS = (ActivityKind.COMPLETED.value, ActivityKind.PAUSED.value)
+
 
 class SQLiteActivityStore:
     """Append observations and read the newest few; nothing here is ever updated."""
@@ -51,9 +57,9 @@ class SQLiteActivityStore:
                 """
                 INSERT INTO agent_activity(
                     session_id, kind, detail, confidence, observed_at, ask,
-                    limit_window, limit_resets_at, exact
+                    limit_window, limit_resets_at, exact, background
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     activity.session_id,
@@ -77,6 +83,10 @@ class SQLiteActivityStore:
                     # NULL is "no claim": an agent not filed by thread, or a row from before
                     # migration 30. Only a boolean the hook wrote is stored (BL-169).
                     None if activity.exact is None else int(activity.exact),
+                    # Three counts, and never what runs (migration 32).
+                    None
+                    if activity.background is None
+                    else json.dumps(activity.background.counts()),
                 ),
             )
 
@@ -109,7 +119,7 @@ class SQLiteActivityStore:
                 rows = self._connection.execute(
                     """
                     SELECT activity_id, session_id, kind, detail, confidence, observed_at, ask,
-                        limit_window, limit_resets_at, exact
+                        limit_window, limit_resets_at, exact, background
                     FROM agent_activity ORDER BY activity_id DESC LIMIT ?
                     """,
                     (batch,),
@@ -118,7 +128,7 @@ class SQLiteActivityStore:
                 rows = self._connection.execute(
                     """
                     SELECT activity_id, session_id, kind, detail, confidence, observed_at, ask,
-                        limit_window, limit_resets_at, exact
+                        limit_window, limit_resets_at, exact, background
                     FROM agent_activity WHERE activity_id < ?
                     ORDER BY activity_id DESC LIMIT ?
                     """,
@@ -148,6 +158,7 @@ class SQLiteActivityStore:
                             # NULL reads as not exact: an old row or an agent not filed by
                             # thread carries no claim about whose thread this turn was.
                             exact=_exact_flag(row[9]),
+                            background=_background(row[10]),
                         )
                     )
                 except ValueError:
@@ -181,11 +192,35 @@ class SQLiteActivityStore:
         except ValueError:
             return None
 
+    async def standing_pause(self, session_id: str) -> AgentActivity | None:
+        """The session's pause, while no later row says that it did anything else, or None.
+
+        A question does not end a pause: a helper can ask while the main turn is over. A turn
+        started since writes no row, so the caller asks the session's turn marker for that."""
+        passed = (*FEED_ONLY_VALUES, ActivityKind.NEEDS_ANSWER.value)
+        row = self._connection.execute(
+            "SELECT kind, detail, confidence, observed_at, background FROM agent_activity"
+            f" WHERE session_id = ? AND kind NOT IN ({','.join('?' * len(passed))})"
+            " ORDER BY activity_id DESC LIMIT 1",
+            (session_id, *passed),
+        ).fetchone()
+        if row is None or row[0] != ActivityKind.PAUSED.value:
+            return None
+        return AgentActivity(
+            session_id,
+            ActivityKind.PAUSED,
+            row[1],
+            _instant(row[3]),
+            ActivityConfidence(row[2]),
+            background=_background(row[4]),
+        )
+
     async def last_words(self, session_ids: Sequence[str]) -> dict[str, str]:
         """Each session's newest finished-turn words the agent itself reported, in one query.
 
-        A finished turn is a `COMPLETED` row; only `REPORTED` ones count, because an inferred
-        row is this service's guess and the line these feed is the agent's own claim (BL-122).
+        A finished turn is a `COMPLETED` row, or a `PAUSED` one, whose turn ended too. Only
+        `REPORTED` ones count, because an inferred row is this service's guess and the line these
+        feed is the agent's own claim (BL-122).
         A later question or limit stop does not hide the last finished turn's words. The newest
         finished turn is the one read even when it carried no words, so an older turn's words
         are never shown as the latest: such a session is absent from the answer. The detail
@@ -203,57 +238,66 @@ class SQLiteActivityStore:
                 SELECT session_id, MAX(activity_id) AS newest
                 FROM agent_activity
                 WHERE session_id IN ({marks})
-                    AND kind = ? AND confidence = ?
+                    AND kind IN (?, ?) AND confidence = ?
                 GROUP BY session_id
             ) AS latest ON activity.activity_id = latest.newest
             """,  # noqa: S608 -- only `?` placeholders are interpolated, one per session id
-            (*wanted, ActivityKind.COMPLETED.value, ActivityConfidence.REPORTED.value),
+            (*wanted, *_TURN_ENDS, ActivityConfidence.REPORTED.value),
         ).fetchall()
         return {row[0]: row[1] for row in rows if isinstance(row[1], str) and row[1].strip()}
 
-    async def finished_turn_since(self, session_id: str, since: datetime) -> bool:
+    async def finished_turn_since(
+        self, session_id: str, since: datetime, *, quiet_before: datetime | None = None
+    ) -> bool:
         """Whether the agent itself reported a finished turn of `session_id` at or after `since`.
 
         A note rollover's adoption (BL-119): the successor finished the turn its first message
-        began. Only `REPORTED` `COMPLETED` rows count -- the record's own meaning (DEC-143), never
-        this service's guess. For an agent whose hooks are filed by thread, only an exact turn
+        began. Only `REPORTED` rows count -- the record's own meaning (DEC-143), never this
+        service's guess. For an agent whose hooks are filed by thread, only an exact turn
         counts (BL-169): one the folder-and-time fallback placed here is not the session's own.
         A row with no claim (`exact` NULL: another agent, or a row from before migration 30)
         counts as before. Compared as instants, not as text: the stored form drops a zero
         microsecond part. The newest rows are the ones after a typing, so a bounded few are read.
         """
-        rows = self._connection.execute(
-            "SELECT observed_at FROM agent_activity WHERE session_id = ? AND kind = ?"
-            " AND confidence = ? AND (exact IS NULL OR exact = 1)"
-            " ORDER BY activity_id DESC LIMIT 20",
-            (session_id, ActivityKind.COMPLETED.value, ActivityConfidence.REPORTED.value),
-        ).fetchall()
-        for (observed_at,) in rows:
-            try:
-                if datetime.fromisoformat(observed_at) >= since:
-                    return True
-            except (TypeError, ValueError):
-                continue
-        return False
+        ends = self._turn_ends(session_id, quiet_before, " AND (exact IS NULL OR exact = 1)")
+        return any(ended >= since for ended in ends)
 
-    async def newest_finished_turn(self, session_id: str) -> datetime | None:
+    async def newest_finished_turn(
+        self, session_id: str, *, quiet_before: datetime | None = None
+    ) -> datetime | None:
         """When the agent itself last reported a finished turn of `session_id`, or None.
 
         The rollover's idle look (R8): its predecessor's own Stop hook after `ready` decides
-        over a screen that reads busy. Only `REPORTED` `COMPLETED` rows count, as in
-        `finished_turn_since`; newest by insertion, since that is the order the hook wrote them.
+        over a screen that reads busy. Only `REPORTED` rows count, as in `finished_turn_since`;
+        newest by insertion, since that is the order the hook wrote them.
         """
-        row = self._connection.execute(
-            "SELECT observed_at FROM agent_activity WHERE session_id = ? AND kind = ?"
-            " AND confidence = ? ORDER BY activity_id DESC LIMIT 1",
-            (session_id, ActivityKind.COMPLETED.value, ActivityConfidence.REPORTED.value),
-        ).fetchone()
-        if row is None:
-            return None
-        try:
-            return _instant(row[0])
-        except (TypeError, ValueError):
-            return None
+        return next(iter(self._turn_ends(session_id, quiet_before)), None)
+
+    def _turn_ends(
+        self, session_id: str, quiet_before: datetime | None, also: str = ""
+    ) -> list[datetime]:
+        """The session's last reported turn ends, newest first by insertion.
+
+        A `COMPLETED` row is one. A `PAUSED` one is too, once it is the newest and older than
+        `quiet_before`: a rollover does not wait for good on a server its agent left running."""
+        rows = self._connection.execute(
+            "SELECT kind, observed_at FROM agent_activity WHERE session_id = ?"
+            f" AND kind IN (?, ?) AND confidence = ?{also}"  # noqa: S608 -- our own clause
+            " ORDER BY activity_id DESC LIMIT 20",
+            (session_id, *_TURN_ENDS, ActivityConfidence.REPORTED.value),
+        ).fetchall()
+        ends = []
+        for index, (kind, observed_at) in enumerate(rows):
+            try:
+                ended = _instant(observed_at)
+            except (TypeError, ValueError):
+                continue
+            if kind == ActivityKind.PAUSED.value and (
+                index or quiet_before is None or ended > quiet_before
+            ):
+                continue
+            ends.append(ended)
+        return ends
 
     async def newest_stop_detail(self, session_id: str) -> str | None:
         """The words of the session's newest recorded limit stop, or `None` with none."""
@@ -268,6 +312,16 @@ class SQLiteActivityStore:
 def _instant(value: str) -> datetime:
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _background(stored: str | None) -> BackgroundWork | None:
+    """The counts a paused row holds; one that cannot be read is a pause with none known."""
+    if stored is None:
+        return None
+    try:
+        return background_work(json.loads(stored))
+    except ValueError:
+        return None
 
 
 def _exact_flag(value: object) -> bool | None:

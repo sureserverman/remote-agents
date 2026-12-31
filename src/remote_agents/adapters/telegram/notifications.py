@@ -141,6 +141,7 @@ keeps `_HEDGE`: one hedge covers a group, and the weaker claim is the one it mus
 _HEADLINES: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "Waiting for an answer",
     ActivityKind.COMPLETED: "Finished its work",
+    ActivityKind.PAUSED: "Paused",
     ActivityKind.INTERRUPTED: "Interrupted",
     ActivityKind.LIMIT_REACHED: "Hit a usage limit",
     ActivityKind.OUTPUT_LIMIT: "Hit its output ceiling",
@@ -180,6 +181,7 @@ application hands over the key, this surface words it). Appended to the retired 
 _KIND_EMOJI: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "\u2753",  # ❓
     ActivityKind.COMPLETED: "\u2705",  # ✅
+    ActivityKind.PAUSED: "\u23f8\ufe0f",  # ⏸️
     ActivityKind.INTERRUPTED: "\u23f9\ufe0f",  # ⏹️
     ActivityKind.LIMIT_REACHED: "\u26fd",  # ⛽
     ActivityKind.OUTPUT_LIMIT: "\U0001f4cf",  # 📏

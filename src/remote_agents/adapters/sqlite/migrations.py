@@ -653,6 +653,14 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         UPDATE session_permission_state SET model_decided = 1;
         """,
     ),
+    (
+        32,
+        # What of a session's own work still ran when a turn paused: three counts as JSON, NULL
+        # for every other kind, for an agent that cannot count, and for every row written before
+        # 7.2.0. An older build ignores the column and skips the `paused` rows themselves;
+        # rolling back below 7.2.0 drops it (docs/database-recovery.md).
+        "ALTER TABLE agent_activity ADD COLUMN background TEXT;",
+    ),
 )
 """Migration 14 takes the surface's bookkeeping out of the watched store.
 

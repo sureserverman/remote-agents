@@ -18,7 +18,12 @@ import pytest
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
-from remote_agents.ports.agent_activity import ActivityConfidence, ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import (
+    ActivityConfidence,
+    ActivityKind,
+    AgentActivity,
+    BackgroundWork,
+)
 
 
 @pytest.fixture
@@ -110,7 +115,7 @@ def test_the_migration_count_is_pinned_by_hand() -> None:
     """`len(MIGRATIONS)` comparisons elsewhere are conveniences; this literal is the one
     assertion an accidentally dropped migration cannot pass. Bump this — and only this —
     when adding a migration."""
-    assert len(MIGRATIONS) == 31  # 31: whether a session was given its stored default model
+    assert len(MIGRATIONS) == 32  # 32: what still ran when a turn paused
 
 
 async def test_a_retired_kind_among_the_newest_rows_does_not_shorten_the_glance(store) -> None:
@@ -421,3 +426,39 @@ async def test_R8_the_newest_finished_turn_is_the_agent_s_own_and_newest_by_inse
     )
 
     assert await store.newest_finished_turn("s1") == ended
+
+
+async def test_the_round_trip_keeps_what_still_ran_at_a_pause(store) -> None:
+    at = datetime(2026, 12, 31, 19, 11, tzinfo=UTC)
+    counts = BackgroundWork(shells=2, helpers=1, other=3)
+    for background in (counts, None):
+        await store.append(
+            AgentActivity("s1", ActivityKind.PAUSED, None, at, background=background)
+        )
+
+    assert [row.background for row in await store.recent(limit=5)] == [None, counts]
+
+
+async def test_a_pause_stands_until_another_turn_ends(store) -> None:
+    at = datetime(2026, 12, 31, 19, 11, tzinfo=UTC)
+
+    async def then(kind: ActivityKind, detail: str | None = None) -> AgentActivity | None:
+        await store.append(AgentActivity("s1", kind, detail, at))
+        return await store.standing_pause("s1")
+
+    assert await store.standing_pause("s1") is None
+    assert await then(ActivityKind.COMPLETED) is None
+    pause = await then(ActivityKind.PAUSED, "a shell runs")
+    assert pause is not None and pause.detail == "a shell runs"
+    assert await then(ActivityKind.MODEL_CHANGED) == pause
+    assert await then(ActivityKind.NEEDS_ANSWER) == pause, "a helper can ask while it stands"
+    assert await store.standing_pause("s2") is None
+    assert await then(ActivityKind.LIMIT_REACHED) is None
+
+
+async def test_a_paused_turns_words_are_the_agents_last_words(store) -> None:
+    at = datetime(2026, 12, 31, 19, 11, tzinfo=UTC)
+    await store.append(AgentActivity("s1", ActivityKind.COMPLETED, "earlier", at))
+    await store.append(AgentActivity("s1", ActivityKind.PAUSED, "the suite runs", at))
+
+    assert await store.last_words(("s1",)) == {"s1": "the suite runs"}

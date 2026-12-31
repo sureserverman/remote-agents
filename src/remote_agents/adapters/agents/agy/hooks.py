@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from remote_agents.adapters.agents.agy.ask_card import card_on
 from remote_agents.adapters.agents.hook_settings import _HookProvider, _NamedEntry
-from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
 from remote_agents.ports.provider_descriptor import EventLicence, HookLicence, TurnEdge
 from remote_agents.ports.session_identity import safe_session_id
 
@@ -174,14 +174,15 @@ HOOK_LICENCE = HookLicence(
     oversized=_past_the_bound,
     prefix_fields=_BEFORE_THE_CUT,
     foreign=_of_a_subagent,
-    paused=lambda fields: fields.get("paused") is True,
+    # It says that something runs, and neither what nor how much.
+    paused=lambda fields: BackgroundWork(other=1) if fields.get("paused") is True else None,
     conversation_events=("SessionStart", "PreInvocation"),
     ask_card=card_on,
     noted_aside=_by_another,
     # A cancelled turn and a refused card tell no end, and `/clear` may come next.
     keeps_its_terminal=True,
     # Never an ask: the hook tells of calls, and the title watch of those that wait.
-    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
+    reports=frozenset({ActivityKind.COMPLETED, ActivityKind.PAUSED, ActivityKind.INTERRUPTED}),
 )
 
 #: `⚑ 1 needs you · Antigravity CLI · <title>`: the number counts what waits.

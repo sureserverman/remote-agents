@@ -74,7 +74,7 @@ async def test_a_turn_is_told_an_interrupted_one_ends_and_a_broken_report_costs_
         await begun
         finished = await _told(drill)
         assert (finished.session_id, finished.kind) == (name, ActivityKind.COMPLETED)
-        assert (finished.detail, finished.paused) == (None, False)
+        assert (finished.kind, finished.detail) == (ActivityKind.COMPLETED, None)
         await _within(10, lambda: started() is None or None, "the turn is still marked as running")
         await drill.screen(session_id, _answered("pear"))
         # Its list has the conversation a moment after the turn's end is told.

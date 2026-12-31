@@ -39,7 +39,7 @@ from typing import Literal
 from remote_agents.domain.models import ProfileId
 from remote_agents.domain.profiles import LaunchPermissions, ModelDefaults, PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlDefault
-from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
+from remote_agents.ports.agent_activity import ActivityKind, ActivitySource, BackgroundWork
 from remote_agents.ports.agent_control import AgentControl
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import ContextWindow
@@ -388,6 +388,10 @@ class EventLicence:
     `claude agents` view raises for a background session it lists (DEC-037, DEC-098 as amended
     2026-11-18). At the front, because a surface cuts a detail at its own width."""
 
+    ends_pause: bool = False
+    """Whether the event is the end of work that a paused turn left running, and no turn's end.
+    Told as a finish while the session is paused, and as nothing at any other time."""
+
     means_nothing: bool = False
     """The declared answer "this installed event means nothing", which no event declares today.
     Kept so a licence can say it rather than leave the meaning out."""
@@ -525,11 +529,12 @@ class HookLicence:
     None for every provider without such an event.
     """
 
-    paused: Callable[[Mapping[str, object]], bool] | None = None
-    """A predicate naming an admitted event that only paused the agent, or None for none.
+    paused: Callable[[Mapping[str, object]], BackgroundWork | None] | None = None
+    """What of the agent's own work still runs at an admitted event that ends a turn, or None for
+    an event that is an end. None as the field: the agent does not say, and every end is one.
 
-    Claude's alone: a `Stop` while its own background work is still in flight (DEC-129). Its
-    record says `paused`, and the service holds it back until the session stays quiet.
+    Such a turn has paused: its record says `paused` with the three counts, and the owner is told
+    "finished" by a later end.
     """
 
     admits: Callable[[Mapping[str, object]], bool] | None = None

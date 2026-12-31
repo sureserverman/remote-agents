@@ -17,7 +17,7 @@ from contextlib import (
     nullcontext,
 )
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -282,11 +282,19 @@ _HELPER_ACK_POLL_SECONDS = 1.0
 #: marker, so without this the message would wait for another turn.
 _JUST_FINISHED_SECONDS = 15.0
 
-#: How long a turn that paused for its own background work must stay quiet before its "finished"
-#: is delivered (DEC-129, owner's choice 2026-10-17). A shell or subagent that reports back wakes
-#: the session well inside it; a dev server left running never does, and must not silence the
-#: session for good.
+#: How long a session whose turn paused for its own background work must stay quiet before the
+#: owner's waiting message is typed into it, and before a rollover takes that turn as ended. It
+#: finishes nothing: "finished" is told by the agent alone.
 _PAUSED_QUIET_SECONDS = 120.0
+
+
+@dataclass(slots=True)
+class PausedTurn:
+    """A pause whose quiet spell still runs."""
+
+    observed_at: datetime
+    quiet_since: float
+    """Monotonic, and started again while the session waits on an answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,12 +351,9 @@ class ServiceComposition:
     """Which sessions' hooks said a turn started (DEC-104), for the fast check, or None where no
     relay is wired."""
 
-    paused_turns: dict[str, tuple[AgentActivity, float]] = field(
-        default_factory=dict, repr=False, compare=False
-    )
-    """Each session's held "finished" from a turn that paused for background work, with when it
-    was drained (monotonic), for `_hold_paused_turns` (DEC-129). In memory only: a restart loses
-    a held one, and that session says "finished" at its next real end."""
+    paused_turns: dict[str, PausedTurn] = field(default_factory=dict, repr=False, compare=False)
+    """The sessions paused on their own work whose waiting message is not due yet. In memory only:
+    a restart leaves the message for the session's next finish, and the pause itself is a row."""
 
     relay_rechecks: dict[str, float] = field(default_factory=dict, repr=False, compare=False)
     """Sessions whose retry on a "finished" activity still queued (busy or a dialog), by when
@@ -1615,7 +1620,9 @@ def _finished_turn(
     """The feed's answer to "did this session finish a turn since?", keyed as the pass keys."""
 
     async def finished(session_id: SessionId, since: datetime) -> bool:
-        return await activity.finished_turn_since(str(session_id), since)
+        return await activity.finished_turn_since(
+            str(session_id), since, quiet_before=_quiet_before()
+        )
 
     return finished
 
@@ -1626,9 +1633,14 @@ def _turn_ends(
     """When the session's agent last reported a finished turn, keyed as the pass keys (R8)."""
 
     async def ended(session_id: SessionId) -> datetime | None:
-        return await activity.newest_finished_turn(str(session_id))
+        return await activity.newest_finished_turn(str(session_id), quiet_before=_quiet_before())
 
     return ended
+
+
+def _quiet_before() -> datetime:
+    """How old a pause must be for a rollover to take its turn as ended."""
+    return datetime.now(UTC) - timedelta(seconds=_PAUSED_QUIET_SECONDS)
 
 
 def reported_roots_reader(
@@ -1700,51 +1712,70 @@ async def _watch_activity_periodically(composition: ServiceComposition, interval
         await _watch_activity_once(composition)
 
 
-def _hold_paused_turns(
+async def _follow_pauses(
     composition: ServiceComposition,
     activities: Sequence[AgentActivity],
     now: float | None = None,
-    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     waiting: Collection[str] = frozenset(),
-) -> list[AgentActivity]:
-    """Hold back each paused "finished", and release it once its session has stayed quiet.
+) -> tuple[list[AgentActivity], tuple[str, ...]]:
+    """This pass's activities, and the paused sessions whose waiting message is now due.
 
-    A turn that ended with background work still in flight (DEC-129) usually wakes again when
-    that work reports back, so its "finished" is held rather than delivered. The hold is dropped
-    when the session does anything else -- any later activity, or a turn its hook marked after
-    the pause -- and released as an ordinary `COMPLETED` after `_PAUSED_QUIET_SECONDS` of
-    neither. Returns this pass's other activities, in order, with any released ones after them.
+    A pause passes as it is: it is stored and told at once, and no time makes it a finish. Only
+    two things finish a paused session. One is a later turn that ends with nothing running, an
+    ordinary `COMPLETED`. The other is the end of the work itself (`ends_pause`), for an agent that
+    does not wake: it passes while the pause stands, with the paused turn's words where it has none
+    of its own, and is dropped when the session is not paused or a turn has started since.
 
-    A session in `waiting` is not quiet: a subagent's question outlives the main turn, and a
-    "finished" said beside it would retire the owner's line about it. The two minutes start again
-    when it is answered.
-
-    **A released one is stamped with its release.** The feed lists rows in the order they were
-    stored and ages each by its stamp, so one stored two minutes late under its pause's stamp
-    sat above newer rows with an older age (seen live on 2026-10-17). The words are still the
-    paused turn's own.
+    The waiting message is due after `_PAUSED_QUIET_SECONDS` in which the session did nothing else.
+    A session in `waiting` is not quiet: a subagent's question outlives the main turn. The two
+    minutes start again when it is answered.
     """
     moment = time.monotonic() if now is None else now
     held = composition.paused_turns
     passing: list[AgentActivity] = []
+    #: What this pass says of each session's pause, which the store does not hold yet.
+    pauses: dict[str, AgentActivity | None] = {}
     for activity in activities:
-        if activity.paused:
-            held[activity.session_id] = (activity, moment)
-        else:
-            if activity.kind not in FEED_ONLY:
-                held.pop(activity.session_id, None)
-            passing.append(activity)
-    markers = composition.turn_markers
-    for session_id, (paused, since) in list(held.items()):
-        started = markers.started_at(session_id) if markers is not None else None
-        if started is not None and started > paused.observed_at:
+        session_id = activity.session_id
+        if activity.ends_pause:
+            pause = (
+                pauses[session_id]
+                if session_id in pauses
+                else await _stored_pause(composition, session_id)
+            )
+            if pause is None or _turn_started_since(composition, session_id, pause.observed_at):
+                continue
+            if activity.detail is None:
+                activity = replace(activity, detail=pause.detail)
+        if activity.kind is ActivityKind.PAUSED:
+            held[session_id] = PausedTurn(activity.observed_at, moment)
+            pauses[session_id] = activity
+        elif activity.kind not in FEED_ONLY:
+            held.pop(session_id, None)
+            if activity.kind is not ActivityKind.NEEDS_ANSWER:
+                pauses[session_id] = None
+        passing.append(activity)
+    due: list[str] = []
+    for session_id, turn in list(held.items()):
+        if _turn_started_since(composition, session_id, turn.observed_at):
             del held[session_id]
         elif session_id in waiting:
-            held[session_id] = (paused, moment)
-        elif moment - since >= _PAUSED_QUIET_SECONDS:
+            turn.quiet_since = moment
+        elif moment - turn.quiet_since >= _PAUSED_QUIET_SECONDS:
             del held[session_id]
-            passing.append(replace(paused, paused=False, observed_at=clock()))
-    return passing
+            due.append(session_id)
+    return passing, tuple(due)
+
+
+async def _stored_pause(composition: ServiceComposition, session_id: str) -> AgentActivity | None:
+    store = composition.activity_store
+    return None if store is None else await store.standing_pause(session_id)
+
+
+def _turn_started_since(composition: ServiceComposition, session_id: str, moment: datetime) -> bool:
+    markers = composition.turn_markers
+    started = markers.started_at(session_id) if markers is not None else None
+    return started is not None and started > moment
 
 
 async def _publish_hook_roster(composition: ServiceComposition) -> None:
@@ -1837,14 +1868,14 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
             asks = tuple(await watch.unexplained(asks))
         except Exception:
             _LOG.exception("could not tell a title's wait from one its server names; it is told")
+    due: tuple[str, ...] = ()
     try:
         waiting = (
             () if composition.approval_watcher is None else composition.approval_watcher.waiting()
         )
-        activities = _hold_paused_turns(composition, activities, waiting=waiting)
+        activities, due = await _follow_pauses(composition, activities, waiting=waiting)
     except Exception:
-        _LOG.exception("holding paused turns failed; they are delivered as they arrived")
-        activities = [replace(activity, paused=False) for activity in activities]
+        _LOG.exception("following paused turns failed; they are delivered as they arrived")
     activities.extend(asks)
     if composition.limit_evidence is not None:
         try:
@@ -1880,17 +1911,17 @@ async def _watch_activity_once(composition: ServiceComposition) -> None:
         await composition.channels.deliver([a for a in activities if a.kind not in FEED_ONLY])
     except Exception:
         _LOG.exception("delivering activity notifications failed")
-    await _retry_waiting_messages(composition, activities)
+    await _retry_waiting_messages(composition, activities, due)
 
 
 async def _retry_waiting_messages(
-    composition: ServiceComposition, activities: list[AgentActivity]
+    composition: ServiceComposition, activities: list[AgentActivity], due: Sequence[str] = ()
 ) -> None:
     """Deliver each finished session's waiting message, then drop those of ended sessions.
 
-    Only a COMPLETED activity retries -- the one "finished" event (Claude and Codex `Stop`,
-    OpenCode `session.idle`, Grok `Stop`, Pi `agent_settled`); a session waiting on an answer is
-    exactly the one not to type into.
+    A COMPLETED activity retries -- the one "finished" event (Claude and Codex `Stop`, OpenCode
+    `session.idle`, Grok `Stop`, Pi `agent_settled`) -- and so does a pause that stayed quiet
+    (`due`); a session waiting on an answer is exactly the one not to type into.
     The relay checks the pane again before typing (DEC-099), so a retry that finds it still busy
     leaves the message waiting for the next one. Guarded per session, like every step here: one
     failure costs that session one pass.
@@ -1900,7 +1931,7 @@ async def _retry_waiting_messages(
         return
     await _flush_channels(composition)
     finished = dict.fromkeys(
-        activity.session_id for activity in activities if activity.kind is ActivityKind.COMPLETED
+        (*(one.session_id for one in activities if one.kind is ActivityKind.COMPLETED), *due)
     )
     for session_id in finished:
         # Asked before the retry, so a retry that raises can be judged against it: most finished

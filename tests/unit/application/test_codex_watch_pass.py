@@ -171,7 +171,7 @@ async def test_a_turn_no_hook_reports_is_told_as_a_hook_would_tell_it(rig) -> No
 
     assert (told.session_id, told.kind) == (_SESSION, ActivityKind.COMPLETED)
     assert told.confidence is ActivityConfidence.REPORTED
-    assert (told.detail, told.ask, told.paused) == (None, None, False)
+    assert (told.detail, told.ask, told.background) == (None, None, None)
     assert told.exact is True, "the conversation is the one the pane has proven"
     assert told.observed_at == _AT
     assert rig.wakes == 1, "it is told now, and not at the next look"

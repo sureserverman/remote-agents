@@ -21,6 +21,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
     LimitHit,
+    background_work,
 )
 from remote_agents.ports.standing_notification import StandingNotification
 
@@ -117,6 +118,7 @@ def _encoded(activities: tuple[AgentActivity, ...]) -> str:
                 "ask": activity.ask,
                 "limit": _encoded_limit(activity.limit),
                 "exact": activity.exact,
+                "background": None if activity.background is None else activity.background.counts(),
             }
             for activity in activities
         ]
@@ -148,6 +150,7 @@ def _notification(row: tuple) -> StandingNotification | None:
                 line.get("ask"),
                 limit=_decoded_limit(ActivityKind(line["kind"]), line.get("limit")),
                 exact=line.get("exact") if isinstance(line.get("exact"), bool) else None,
+                background=background_work(line.get("background")),
             )
             for line in lines
         )

@@ -92,6 +92,7 @@ def _ask_words(activity: AgentActivity) -> str | None:
 
 KIND_WORDS = {
     ActivityKind.COMPLETED: "finished",
+    ActivityKind.PAUSED: "paused",
     ActivityKind.INTERRUPTED: "interrupted",
     ActivityKind.LIMIT_REACHED: "usage limit",
     ActivityKind.OUTPUT_LIMIT: "output limit",

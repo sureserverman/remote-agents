@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -103,6 +104,14 @@ class ActivityKind(Enum):
     Not a completion: nothing is queued into it and nothing is retried (only `COMPLETED`
     releases a waiting message), and it carries no words. Measured 2026-12-16 on OpenCode
     2.5.1: `session.execution.interrupted` reports `reason: "user"`.
+    """
+    PAUSED = "paused"
+    """A turn that ended while the agent's own background work still runs.
+
+    Not a finish, and time never makes it one: the session wakes when the work reports back, or
+    the end of the work is told (`AgentActivity.ends_pause`). The one kind that fails the second
+    bar above on purpose. It is told without a sound, so that its silence is not read as work
+    (owner, 2026-12-31: "Silent line, alert at the end").
     """
     LIMIT_REACHED = "limit_reached"
     OUTPUT_LIMIT = "output_limit"
@@ -317,6 +326,37 @@ class LimitHit:
 
 
 @dataclass(frozen=True, slots=True)
+class BackgroundWork:
+    """How much of a session's own work still runs, by kind: three counts and nothing else.
+
+    What runs is the agent's own words (a command, a description), and none of it is kept."""
+
+    shells: int = 0
+    helpers: int = 0
+    other: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.shells + self.helpers + self.other
+
+    def counts(self) -> dict[str, int]:
+        return {"shells": self.shells, "helpers": self.helpers, "other": self.other}
+
+
+def background_work(counts: object) -> BackgroundWork | None:
+    """The three counts as `BackgroundWork.counts` wrote them, or None for anything else.
+
+    Read back by the drain and by both stores, each from a file another process may have written.
+    """
+    if not isinstance(counts, Mapping):
+        return None
+    read = [counts.get(name) for name in ("shells", "helpers", "other")]
+    if not all(type(count) is int and count >= 0 for count in read):
+        return None
+    return BackgroundWork(*read)
+
+
+@dataclass(frozen=True, slots=True)
 class AgentActivity:
     """One observation about one session, bounded and ready to render."""
 
@@ -343,12 +383,14 @@ class AgentActivity:
     asked_anew: bool = False
     """A `NEEDS_ANSWER` known to be another question than the one told before it, by a watch that
     tells each once (DEC-194). Not stored: after a restart nobody knows it any more."""
-    paused: bool = False
-    """A `COMPLETED` whose turn only paused for the agent's own background work (DEC-129).
+    background: BackgroundWork | None = None
+    """What still ran when the turn ended, on a `PAUSED`; None where the agent could not count it,
+    and on every other kind."""
+    ends_pause: bool = False
+    """A `COMPLETED` told by the end of the work a turn left running, not by a turn's own end.
 
-    Never stored, delivered or shown as it is: the service holds it back, drops it when the
-    session does anything else, and releases it as an ordinary `COMPLETED` after a quiet spell.
-    """
+    It finishes a session that is paused, and says nothing of any other: the service drops it
+    there. Not stored."""
     exact: bool | None = None
     """Whether a thread-filed record's thread is the session's own (BL-169).
 

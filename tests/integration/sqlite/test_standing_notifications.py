@@ -19,6 +19,7 @@ from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
+    BackgroundWork,
     LimitHit,
 )
 from remote_agents.ports.standing_notification import StandingNotification
@@ -228,6 +229,7 @@ def test_every_rendered_field_of_an_observation_round_trips(tmp_path) -> None:
         "bash",
         LimitHit("5h", _OBSERVED),
         exact=True,
+        background=BackgroundWork(shells=1, helpers=2, other=3),
     )
     # The fixture has to exercise every field, or the equality below proves less than it looks:
     # a value left at its default is indistinguishable from one the encoder never wrote.

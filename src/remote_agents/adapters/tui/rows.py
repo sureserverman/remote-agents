@@ -95,6 +95,7 @@ GROUP_STATUS_WORD: dict[StateGroup, str] = {
 KIND_GLYPH: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "?",
     ActivityKind.COMPLETED: "✓",
+    ActivityKind.PAUSED: "‖",
     ActivityKind.INTERRUPTED: "⊘",
     ActivityKind.LIMIT_REACHED: "!",
     ActivityKind.OUTPUT_LIMIT: "!",
@@ -104,6 +105,7 @@ KIND_GLYPH: dict[ActivityKind, str] = {
 KIND_STYLE: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "$accent",
     ActivityKind.COMPLETED: "$success",
+    ActivityKind.PAUSED: "$primary",
     ActivityKind.INTERRUPTED: "$warning",
     ActivityKind.LIMIT_REACHED: "$warning",
     ActivityKind.OUTPUT_LIMIT: "$warning",

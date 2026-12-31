@@ -26,6 +26,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
     AskClass,
+    BackgroundWork,
     ask_class,
 )
 from remote_agents.ports.session_identity import SESSION_ID_VARIABLE
@@ -256,8 +257,9 @@ def test_a_finished_turn_is_paused_while_its_work_runs_on(
 ) -> None:
     (told,) = host.hook(_in_a_turn(host, saved(name)))
 
-    assert _told(told) == (ActivityKind.COMPLETED, None, ActivityConfidence.REPORTED)
-    assert told.paused is paused
+    kind = ActivityKind.PAUSED if paused else ActivityKind.COMPLETED
+    assert _told(told) == (kind, None, ActivityConfidence.REPORTED)
+    assert told.background == (BackgroundWork(other=1) if paused else None)
     assert host.turn_since is None
 
 
@@ -266,7 +268,7 @@ def test_a_cancelled_turn_is_interrupted_with_no_words(host: Host) -> None:
 
     (told,) = host.hook(_in_a_turn(host, end))
 
-    assert (told.kind, told.detail, told.paused) == (ActivityKind.INTERRUPTED, None, False)
+    assert (told.kind, told.detail) == (ActivityKind.INTERRUPTED, None)
     assert host.turn_since is None
 
 
@@ -286,7 +288,7 @@ def test_a_turn_that_ended_otherwise_says_why(
 
     (told,) = host.hook(_in_a_turn(host, end))
 
-    assert (told.kind, told.detail, told.paused) == (ActivityKind.INTERRUPTED, words, False)
+    assert (told.kind, told.detail) == (ActivityKind.INTERRUPTED, words)
     assert host.turn_since is None
 
 
@@ -369,11 +371,11 @@ def test_a_payload_past_the_bound_still_starts_and_ends_its_turn(host: Host) -> 
 
     end = saved("stop_finished", conversationId=host.conversation)
     (told,) = host.hook(_long(end))
-    assert (told.kind, told.detail, told.paused) == (ActivityKind.COMPLETED, None, False)
+    assert (told.kind, told.detail) == (ActivityKind.COMPLETED, None)
     assert host.turn_since is None
 
     (told,) = host.hook(_long(end | {"fullyIdle": False}))
-    assert told.paused
+    assert told.kind is ActivityKind.PAUSED
     (told,) = host.hook(_long(end | {"error": SECRET}))
     assert (told.kind, told.detail) == (ActivityKind.INTERRUPTED, None)
     assert SECRET.encode() not in b"".join(host.files().values())

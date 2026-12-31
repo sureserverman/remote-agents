@@ -158,26 +158,42 @@ def merged(
     dropping it would hide a question that may still be open. Shown beside newer news, it is
     retired by the next arrival instead.
     """
-    newest_arrival = max((activity.observed_at for activity in arrived), default=None)
     still_current = tuple(
-        activity
-        for activity in carried
-        if activity.kind not in _OBSOLETED_BY_LATER_NEWS
-        or newest_arrival is None
-        or activity.observed_at >= newest_arrival
+        activity for activity in carried if not any(_retires(later, activity) for later in arrived)
     )
     groups = grouped_for_delivery((*still_current, *current(arrived)))
     return groups[0].activities if groups else ()
 
 
-_OBSOLETED_BY_LATER_NEWS = frozenset({ActivityKind.NEEDS_ANSWER, ActivityKind.LIMIT_REACHED})
+_OBSOLETED_BY_LATER_NEWS = frozenset(
+    {ActivityKind.NEEDS_ANSWER, ActivityKind.LIMIT_REACHED, ActivityKind.PAUSED}
+)
 """The kinds that describe a state the session is *in*, rather than something it did.
 
-A question is open until the agent does anything else, and a limit stop holds until the agent
-moves again. Either one followed by any newer observation of the same session describes a state
-that has ended. `completed` and `output_limit` are events: a later one does not make them
-untrue, so they are only ever replaced by a newer copy of themselves.
+A question is open until the agent does anything else, a limit stop holds until the agent moves
+again, and a pause until the session's next news. Each followed by any newer observation of the
+same session describes a state that has ended. `completed` and `output_limit` are events: a later
+one does not make them untrue, so they are only ever replaced by a newer copy of themselves --
+but for a `completed` before a pause (`_retires`).
 """
+
+
+def _retires(later: AgentActivity, activity: AgentActivity) -> bool:
+    """Whether `later` makes the line of `activity` obsolete. A tie retires nothing.
+
+    A pause differs twice. The session works on, so "finished" is no longer true, and the finish
+    after the pause is news again. And a question may be a helper's, which outlives the main turn:
+    it is kept unless only shells run, since a turn cannot end over a question of its own.
+    """
+    if later.observed_at <= activity.observed_at:
+        return False
+    if later.kind is ActivityKind.PAUSED:
+        if activity.kind is ActivityKind.COMPLETED:
+            return True
+        if activity.kind is ActivityKind.NEEDS_ANSWER:
+            runs = later.background
+            return runs is not None and not runs.helpers and not runs.other
+    return activity.kind in _OBSOLETED_BY_LATER_NEWS
 
 
 def current(activities: tuple[AgentActivity, ...]) -> tuple[AgentActivity, ...]:
@@ -202,11 +218,10 @@ def current(activities: tuple[AgentActivity, ...]) -> tuple[AgentActivity, ...]:
     for a session that is not live), and the standing message's store only
     ever receives what this left.
     """
-    newest = max((activity.observed_at for activity in activities), default=None)
     return tuple(
         activity
         for activity in activities
-        if activity.kind not in _OBSOLETED_BY_LATER_NEWS or activity.observed_at == newest
+        if not any(_retires(later, activity) for later in activities)
     )
 
 
@@ -298,6 +313,8 @@ def unheard(
     once until it stops meaning it. Comparing the observations themselves instead would make
     every repeat an alert again, which is the shape the owner asked to be rid of.
 
+    A pause is never news: it is told without a sound, and "finished" alerts at the end.
+
     Two exceptions, each a second fact the kind does not carry. A new question is news (DEC-048).
     One without words cannot be compared, so a hook's later report of one counts as new: Grok
     sends exactly one per card. A later *inferred* one does not, since a watch may only be seeing
@@ -310,6 +327,7 @@ def unheard(
     (`merged`), so this is always one window against one. The cost is that a 5h -> week -> 5h
     sequence alerts on each change.
     """
+    shown_news = tuple(one for one in shown if one.kind is not ActivityKind.PAUSED)
     known = {activity.kind for activity in standing}
     heard_questions = {
         activity.detail for activity in standing if activity.kind is ActivityKind.NEEDS_ANSWER
@@ -339,7 +357,7 @@ def unheard(
     }
     return tuple(
         activity.kind
-        for activity in shown
+        for activity in shown_news
         if activity.kind not in known
         or (activity.kind is ActivityKind.NEEDS_ANSWER and activity.detail not in heard_questions)
         or (

@@ -69,16 +69,16 @@ _RUNNING_SHELL = {
 
 def test_a_stop_that_waits_on_background_work_is_recorded_as_paused() -> None:
     """A turn that ended with a shell or subagent still in flight usually wakes again when it
-    reports back, so its record says `paused` and the service holds it back (DEC-129)."""
+    reports back, so its record says `paused`, and it is told as a pause."""
     for task in (_RUNNING_SHELL, {"id": "a-task", "type": "subagent", "status": "running"}):
         observed = _claude({**_fixture("stop.json"), "background_tasks": [task]})
-        assert observed is not None and observed.paused, observed
+        assert observed is not None and observed.background is not None, observed
         assert "secret" not in json.dumps(observed.document()), observed.document()
 
 
 def test_a_stop_with_nothing_in_flight_is_finished() -> None:
     observed = _claude({**_fixture("stop.json"), "background_tasks": []})
-    assert observed is not None and not observed.paused
+    assert observed is not None and observed.background is None
 
 
 @pytest.mark.parametrize("value", [None, "shell", {"id": "b"}])
@@ -91,14 +91,14 @@ def test_a_stop_without_a_readable_list_is_finished(value: object) -> None:
     else:
         payload["background_tasks"] = value
     observed = _claude(payload)
-    assert observed is not None and not observed.paused
+    assert observed is not None and observed.background is None
 
 
 def test_a_scheduled_wakeup_does_not_pause_the_stop() -> None:
     """A looping session waits on its schedule between iterations, and has finished each one."""
     cron = {"id": "c", "schedule": "*/5 * * * *", "recurring": True, "prompt": "check"}
     observed = _claude({**_fixture("stop.json"), "session_crons": [cron]})
-    assert observed is not None and not observed.paused
+    assert observed is not None and observed.background is None
 
 
 def test_background_work_pauses_only_the_stop() -> None:
@@ -108,7 +108,7 @@ def test_background_work_pauses_only_the_stop() -> None:
         "background_tasks": [_RUNNING_SHELL],
     }
     observed = _claude(payload)
-    assert observed is not None and not observed.paused
+    assert observed is not None and observed.background is None
 
 
 @pytest.mark.parametrize(

@@ -59,6 +59,7 @@ from remote_agents.adapters.agents.turn_markers import (
 from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
+    BackgroundWork,
     bounded_detail_line,
 )
 from remote_agents.ports.private_directory import open_private_directory
@@ -119,9 +120,11 @@ class ObservedAgentEvent:
     owner decision living only in a code comment is exactly the unrecorded decision this project
     treats as reversible by the next edit. A Tier-1 review found it.
     """
-    paused: bool = False
-    """Whether the licence names this event a pause rather than an end (DEC-129): the service
-    holds the record back until the session stays quiet. A boolean, never a payload field."""
+    background: BackgroundWork | None = None
+    """What of the agent's own work still runs, where the licence names this event a pause rather
+    than an end: three counts, and no field of what runs. The record says `paused` beside them."""
+    ends_pause: bool = False
+    """Whether the licence names this event the end of the work a paused turn left running."""
     exact: bool | None = None
     """Whether the payload thread that filed this record is the session's own (BL-169).
 
@@ -137,12 +140,16 @@ class ObservedAgentEvent:
             "detail": self.detail,
             "observed_at": self.observed_at.isoformat(),
             "ask": self.ask,
-            "paused": self.paused,
+            "paused": self.background is not None,
             "kind": self.kind.value,
             "confidence": self.confidence.value,
         }
         if self.exact is not None:
             document["exact"] = self.exact
+        if self.background is not None:
+            document["background"] = self.background.counts()
+        if self.ends_pause:
+            document["ends_pause"] = True
         return document
 
 
@@ -480,7 +487,7 @@ def spool_agent_event(
         if edge is TurnEdge.ENDS and found is not None and found.ask_card is not None:
             # A turn paused for work of its own can still ask about the call that was noted.
             # Nor does another agent's end, inside a turn that goes on, take its calls away.
-            idle = found.paused is None or not found.paused(document)
+            idle = found.paused is None or found.paused(document) is None
             if idle and turns.started_at(session_id) is None:
                 from remote_agents.adapters.agents.ask_notes import FileAskNotes
 
@@ -766,7 +773,8 @@ def _observed(
         observed_at=moment.astimezone(UTC),
         kind=kind,
         ask=_first(document, fields.ask_fields, _plain_token),
-        paused=licence.paused is not None and licence.paused(document),
+        background=None if licence.paused is None else licence.paused(document),
+        ends_pause=fields.ends_pause,
         exact=exact,
     )
 

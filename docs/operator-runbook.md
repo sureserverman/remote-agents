@@ -2607,6 +2607,7 @@ notifications are still delivered and the menu simply stays where it was.
 | Kind | Headline the owner sees | Source | Reported or inferred |
 |---|---|---|---|
 | `completed` | ✅ **Finished its work** | Claude's `Stop` hook; Pi's `agent_settled` with the outcome `finished`; Antigravity's `Stop`, without last words | reported |
+| `paused` | ⏸️ **Paused** (never rings) | a turn that ended while the agent's own work still runs: Claude's `Stop` with entries in `background_tasks`; Antigravity's `Stop` with `fullyIdle: false` (since 7.2.0). Time never turns it into `completed` | reported |
 | `limit_reached` | ⛽ **Hit a usage limit** | Claude's `StopFailure` hook, `error: rate_limit` | reported |
 | `output_limit` | 📏 **Hit its output ceiling** | Claude's `StopFailure` hook, `error: max_output_tokens` | reported |
 | `needs_answer` | ❓ **Waiting for an answer** | Claude's `PermissionRequest` hook (since 2026-09-19); `Notification` with `notification_type: agent_needs_input`; OpenCode 2's `permission.asked`/`form.created`; Grok's `Notification` with `notification_type: permission_prompt` (since 0.91.0), without the command, and only when its pane may show a question: Grok also sends it for a helper agent's request that it approved itself (DEC-213) | reported |
@@ -3691,6 +3692,9 @@ Rolling the *code* back is the upgrade path run at the earlier tag, down to
 nothing: an older version opens it, and its `doctor` reports `database_ready` false after any
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
+
+**Rolling back below 7.2.0 brings the "finished" two minutes after a pause back**, and an older version skips
+the `paused` rows in the feed. Nothing has to be undone first.
 
 **Rolling back below 0.112.0 leaves Codex's turns and questions to its hooks and its pane's title, and
 Pi's context to its footer.** Nothing has to be undone first. For Pi, run `remote-agents

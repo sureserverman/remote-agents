@@ -1,19 +1,18 @@
-"""A Claude turn that paused for its own background work says "finished" only after a quiet spell.
+"""A turn that ends with its own work still running is told as paused, and never as finished.
 
-DEC-129, with the owner's choice of 2026-10-17: the hook marks a `Stop` whose `background_tasks`
-still lists work in flight, and the service holds that "finished" back. The session waking again
--- any later activity, or a turn its hook marked after the pause -- drops the hold; two quiet
-minutes release it as an ordinary `COMPLETED`, so a dev server left running cannot silence the
-session for good.
+The owner, 2026-12-31: "too many notifications that session has stopped even though it still
+works". The pause is one stored row at once. "Finished" comes from the agent only: a later turn's
+end with nothing running, or the end of the work itself. Time releases one thing alone, the
+owner's waiting message, 120 quiet seconds after the pause, as it did before.
 """
 
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
 from owner_channels import channels_over
 
 from remote_agents.adapters.sqlite.activity_store import SQLiteActivityStore
@@ -23,129 +22,66 @@ from remote_agents.composition.service import (
     _PAUSED_QUIET_SECONDS,
     ServiceComposition,
     _check_waiting_turns_once,
-    _hold_paused_turns,
+    _follow_pauses,
     _watch_activity_once,
 )
 from remote_agents.domain.models import SessionId
-from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, BackgroundWork
 
 _SESSION = "0b6f2c1e-5d7a-4c3b-9e8f-1a2b3c4d5e6f"
 _OTHER = "1c7a3d2f-6e8b-4d4c-8f9a-2b3c4d5e6f70"
-_PAUSED_AT = datetime(2026, 10, 17, 19, 11, tzinfo=UTC)
+_PAUSED_AT = datetime(2026, 12, 31, 19, 11, tzinfo=UTC)
+_WORK = BackgroundWork(shells=2, helpers=1)
 
 
 def _activity(
-    kind: ActivityKind = ActivityKind.COMPLETED, *, paused: bool = False, session: str = _SESSION
+    kind: ActivityKind = ActivityKind.COMPLETED,
+    *,
+    session: str = _SESSION,
+    after: float = 0.0,
+    detail: str | None = "The shell is running.",
+    ends_pause: bool = False,
 ) -> AgentActivity:
-    return AgentActivity(session, kind, "The shell is running.", _PAUSED_AT, paused=paused)
+    return AgentActivity(
+        session,
+        kind,
+        detail,
+        _PAUSED_AT + timedelta(seconds=after),
+        background=_WORK if kind is ActivityKind.PAUSED else None,
+        ends_pause=ends_pause,
+    )
+
+
+_PAUSE = _activity(ActivityKind.PAUSED)
+_WORK_ENDED = _activity(after=60, detail=None, ends_pause=True)
 
 
 class _Markers:
     def __init__(self, started: dict[str, datetime] | None = None) -> None:
-        self._started = started or {}
+        self.started = started or {}
 
     def started_at(self, session_id: str) -> datetime | None:
-        return self._started.get(session_id)
+        return self.started.get(session_id)
+
+    def sessions(self) -> tuple[str, ...]:
+        return tuple(self.started)
 
 
-def _composition(markers: _Markers | None = None) -> SimpleNamespace:
-    return SimpleNamespace(paused_turns={}, turn_markers=markers)
+class _Relay:
+    def __init__(self) -> None:
+        self.retried: list[str] = []
 
+    def waiting_sessions(self):
+        return (SessionId.parse(_SESSION),)
 
-def test_a_paused_finish_is_held_back() -> None:
-    composition = _composition()
+    def pending(self, _session_id):
+        return None
 
-    assert _hold_paused_turns(composition, [_activity(paused=True)], now=0.0) == []
-    assert _SESSION in composition.paused_turns
+    async def retry(self, session_id):
+        self.retried.append(str(session_id))
 
-
-def test_it_is_released_as_an_ordinary_finish_after_the_quiet_spell() -> None:
-    composition = _composition()
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-
-    assert _hold_paused_turns(composition, [], now=_PAUSED_QUIET_SECONDS - 1) == []
-    released_at = _PAUSED_AT + timedelta(seconds=_PAUSED_QUIET_SECONDS)
-    (released,) = _hold_paused_turns(
-        composition, [], now=_PAUSED_QUIET_SECONDS, clock=lambda: released_at
-    )
-
-    assert released.kind is ActivityKind.COMPLETED and not released.paused
-    assert released.detail == "The shell is running."
-    assert composition.paused_turns == {}
-    # Stamped with its release: the feed orders by storage and ages by stamp, so the pause's
-    # stamp put a late row above newer ones with an older age.
-    assert released.observed_at == released_at
-
-
-def test_a_real_finish_replaces_the_hold_and_is_delivered_at_once() -> None:
-    composition = _composition()
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-
-    (finished,) = _hold_paused_turns(composition, [_activity()], now=30.0)
-
-    assert not finished.paused
-    assert _hold_paused_turns(composition, [], now=_PAUSED_QUIET_SECONDS * 2) == []
-
-
-def test_an_ask_after_the_pause_drops_the_hold() -> None:
-    composition = _composition()
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-
-    (ask,) = _hold_paused_turns(composition, [_activity(ActivityKind.NEEDS_ANSWER)], now=5.0)
-
-    assert ask.kind is ActivityKind.NEEDS_ANSWER
-    assert _hold_paused_turns(composition, [], now=_PAUSED_QUIET_SECONDS * 2) == []
-
-
-def test_a_pause_then_a_finish_in_one_pass_delivers_only_the_finish() -> None:
-    composition = _composition()
-
-    (finished,) = _hold_paused_turns(composition, [_activity(paused=True), _activity()], now=0.0)
-
-    assert not finished.paused and composition.paused_turns == {}
-
-
-def test_a_turn_marked_after_the_pause_means_the_session_woke() -> None:
-    """The wake-up turn's `UserPromptSubmit` starts a marker, and its own `Stop` will decide."""
-    composition = _composition(_Markers({_SESSION: _PAUSED_AT + timedelta(seconds=40)}))
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-
-    assert _hold_paused_turns(composition, [], now=_PAUSED_QUIET_SECONDS) == []
-    assert composition.paused_turns == {}
-
-
-def test_a_marker_from_before_the_pause_does_not_count_as_waking() -> None:
-    composition = _composition(_Markers({_SESSION: _PAUSED_AT - timedelta(seconds=40)}))
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-
-    (released,) = _hold_paused_turns(composition, [], now=_PAUSED_QUIET_SECONDS)
-
-    assert released.kind is ActivityKind.COMPLETED
-
-
-def test_one_sessions_hold_leaves_the_others_activity_alone() -> None:
-    composition = _composition()
-
-    passing = _hold_paused_turns(
-        composition, [_activity(paused=True), _activity(session=_OTHER)], now=0.0
-    )
-
-    assert [activity.session_id for activity in passing] == [_OTHER]
-    assert list(composition.paused_turns) == [_SESSION]
-
-
-def test_a_waiting_session_is_not_quiet() -> None:
-    """A subagent's question outlives the main turn. "Finished" beside it would retire the line
-    that asks, and the two minutes start again when it is answered."""
-    composition = _composition()
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-    late = _PAUSED_QUIET_SECONDS * 3
-
-    assert _hold_paused_turns(composition, [], now=late, waiting={_SESSION}) == []
-    assert _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS - 1) == []
-    (released,) = _hold_paused_turns(composition, [], now=late + _PAUSED_QUIET_SECONDS)
-
-    assert released.kind is ActivityKind.COMPLETED
+    async def sweep(self) -> None:
+        return None
 
 
 class _Notifier:
@@ -156,77 +92,279 @@ class _Notifier:
         self.delivered.extend(activities)
 
 
-async def test_the_activity_pass_holds_a_paused_record_and_releases_it_later(tmp_path) -> None:
-    """End to end from the spool: nothing on the pass that drains it, a finish once it is quiet."""
-    spool = tmp_path / "activity"
-    spool.mkdir()
-    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
-        json.dumps(
-            {
-                "session_id": _SESSION,
-                "event": "Stop",
-                "reason": None,
-                "detail": "The shell is running.",
-                "observed_at": _PAUSED_AT.isoformat(),
-                "ask": None,
-                "paused": True,
-                "kind": "completed",
-                "confidence": "reported",
-            }
-        ),
-        encoding="utf-8",
-    )
-    notifier = _Notifier()
-    composition = ServiceComposition(
-        channels_over(SimpleNamespace(notifier=notifier)), None, None, activity_directory=spool
-    )
-
-    await _watch_activity_once(composition)
-    assert notifier.delivered == []
-
-    held, _since = composition.paused_turns[_SESSION]
-    composition.paused_turns[_SESSION] = (held, time.monotonic() - _PAUSED_QUIET_SECONDS)
-    await _watch_activity_once(composition)
-
-    (finished,) = notifier.delivered
-    assert finished.kind is ActivityKind.COMPLETED and not finished.paused
+def _composition(markers: _Markers | None = None) -> SimpleNamespace:
+    return SimpleNamespace(paused_turns={}, turn_markers=markers, activity_store=None)
 
 
-async def test_a_session_closed_while_its_finish_is_held_gets_no_feed_row(tmp_path) -> None:
-    """The release passes the same liveness gate as any activity (DEC-031), so a session the
-    owner closed during the quiet spell is not told "finished" in the feed. The bot declines it
-    at send time too (`_display_for`; `test_live_service.py`'s
-    `test_a_session_that_stops_while_its_notification_waits_is_not_notified`)."""
+@pytest.fixture
+def store(tmp_path):
     connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
-    live = {_SESSION: True}
-
-    async def live_session(session_id: str) -> bool:
-        return live.get(session_id, False)
-
-    composition = ServiceComposition(
-        channels_over(SimpleNamespace(notifier=_Notifier())),
-        None,
-        None,
-        activity_store=SQLiteActivityStore(connection),
-        live_session=live_session,
-    )
-    composition.paused_turns[_SESSION] = (
-        _activity(paused=True),
-        time.monotonic() - _PAUSED_QUIET_SECONDS,
-    )
-    live[_SESSION] = False
-
-    await _watch_activity_once(composition)
-
-    assert composition.paused_turns == {}
-    assert await SQLiteActivityStore(connection).recent(limit=5) == ()
+    yield SQLiteActivityStore(connection)
     connection.close()
 
 
-async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) -> None:
-    """The title is read before the hold is judged, so the pass that first sees the question does
-    not also say "finished"."""
-    ask = _activity(ActivityKind.NEEDS_ANSWER)
+class _Service:
+    """The service's own pass over a spool, a store, a relay and a notifier."""
+
+    def __init__(self, tmp_path, store, **parts) -> None:
+        self.spool = tmp_path / "activity"
+        self.spool.mkdir(exist_ok=True)
+        self.store = store
+        self.notifier = _Notifier()
+        self.relay = _Relay()
+        self.markers = _Markers()
+        self._written = 0
+        self.composition = ServiceComposition(
+            channels_over(SimpleNamespace(notifier=self.notifier)),
+            None,
+            None,
+            activity_directory=self.spool,
+            activity_store=store,
+            prompt_relay=self.relay,
+            turn_markers=self.markers,
+            **parts,
+        )
+
+    def hook(self, *, after: float = 0.0, **fields: object) -> None:
+        self._written += 1
+        name = f"{_SESSION}-20261231T1911{self._written:08d}Z.json"
+        record = {
+            "session_id": _SESSION,
+            "event": "Stop",
+            "reason": None,
+            "detail": "The shell is running.",
+            "observed_at": (_PAUSED_AT + timedelta(seconds=after)).isoformat(),
+            "ask": None,
+            "paused": False,
+            "kind": "completed",
+            "confidence": "reported",
+            **fields,
+        }
+        (self.spool / name).write_text(json.dumps(record), encoding="utf-8")
+
+    def pause(self, **fields: object) -> None:
+        self.hook(paused=True, background={"shells": 2, "helpers": 1, "other": 0}, **fields)
+
+    def wait(self, seconds: float) -> None:
+        for held in self.composition.paused_turns.values():
+            held.quiet_since -= seconds
+
+    async def look(self) -> list[AgentActivity]:
+        """What one pass tells the owner's channels."""
+        self.notifier.delivered.clear()
+        await _watch_activity_once(self.composition)
+        return list(self.notifier.delivered)
+
+    async def kinds(self) -> list[ActivityKind]:
+        """The feed, oldest first."""
+        return [row.kind for row in reversed(await self.store.recent(limit=20))]
+
+
+async def test_a_pause_is_one_row_at_once_with_what_still_runs(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+
+    (told,) = await service.look()
+
+    assert (told.kind, told.background) == (ActivityKind.PAUSED, _WORK)
+    (row,) = await store.recent(limit=5)
+    assert (row.kind, row.background, row.detail) == (
+        ActivityKind.PAUSED,
+        _WORK,
+        "The shell is running.",
+    )
+
+
+async def test_no_finish_comes_of_time_however_long_the_work_runs(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+
+    for _ in range(5):
+        service.wait(_PAUSED_QUIET_SECONDS * 10)
+        assert await service.look() == []
+
+    assert await service.kinds() == [ActivityKind.PAUSED]
+
+
+async def test_the_turn_that_ends_with_nothing_running_is_told_as_finished_once(
+    tmp_path, store
+) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    service.hook(after=300)
+
+    (told,) = await service.look()
+    service.wait(_PAUSED_QUIET_SECONDS * 2)
+
+    assert told.kind is ActivityKind.COMPLETED and told.background is None
+    assert await service.look() == []
+    assert await service.kinds() == [ActivityKind.PAUSED, ActivityKind.COMPLETED]
+
+
+async def test_a_wake_makes_the_pause_old_news_and_tells_nothing(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    assert service.composition.paused_turns
+    service.markers.started[_SESSION] = _PAUSED_AT + timedelta(seconds=40)
+    service.wait(_PAUSED_QUIET_SECONDS)
+
+    assert await service.look() == []
+
+    assert service.composition.paused_turns == {}
+    assert service.relay.retried == [], "the woken turn runs, so nothing is typed into it"
+
+
+async def test_a_waiting_message_is_still_typed_after_the_quiet_spell_and_once(
+    tmp_path, store
+) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    service.wait(_PAUSED_QUIET_SECONDS - 5)
+    await service.look()
+    assert service.relay.retried == []
+
+    service.wait(5)
+    await service.look()
+    await service.look()
+
+    assert service.relay.retried == [_SESSION]
+    assert await service.kinds() == [ActivityKind.PAUSED]
+
+
+async def test_the_pause_survives_a_restart_of_the_service(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+
+    restarted = _Service(tmp_path, store)
+    assert await restarted.look() == []
+
+    pause = await store.standing_pause(_SESSION)
+    assert pause is not None and pause.background == _WORK
+    restarted.hook(after=60, detail=None, ends_pause=True)
+    (told,) = await restarted.look()
+    assert told.kind is ActivityKind.COMPLETED
+
+
+async def test_a_session_closed_while_paused_gets_no_row_and_no_message(tmp_path, store) -> None:
+    """The store's own gate (DEC-031). The bot declines it at send time too (`_display_for`;
+    `test_live_service.py`'s
+    `test_a_session_that_stops_while_its_notification_waits_is_not_notified`)."""
+
+    async def closed(_session_id: str) -> bool:
+        return False
+
+    service = _Service(tmp_path, store, live_session=closed)
+    service.pause()
+    await service.look()
+    service.wait(_PAUSED_QUIET_SECONDS)
+    assert await service.look() == []
+
+    assert await service.kinds() == []
+
+
+async def test_the_end_of_the_work_itself_finishes_a_paused_session(tmp_path, store) -> None:
+    """Codex never wakes, and a job cancelled quietly in OpenCode or Antigravity's subagent is
+    followed by no turn of the main conversation (docs/acceptance-paused-turns-others.md,
+    docs/acceptance-paused-turns-opencode.md). The words are the paused turn's own."""
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    service.hook(after=60, detail=None, ends_pause=True)
+
+    (told,) = await service.look()
+
+    assert (told.kind, told.detail) == (ActivityKind.COMPLETED, "The shell is running.")
+    service.hook(after=61, detail=None, ends_pause=True)
+    assert await service.look() == [], "a second end of work finds no pause"
+    assert await service.kinds() == [ActivityKind.PAUSED, ActivityKind.COMPLETED]
+
+
+@pytest.mark.parametrize("before", [(), (_activity(),), (_PAUSE, _activity(after=30))])
+async def test_the_end_of_work_of_a_session_that_is_not_paused_is_not_told(before) -> None:
+    told, _quiet = await _follow_pauses(_composition(), [*before, _WORK_ENDED])
+
+    assert told == list(before)
+
+
+async def test_the_end_of_work_inside_a_woken_turn_is_not_told() -> None:
+    markers = _Markers({_SESSION: _PAUSED_AT + timedelta(seconds=40)})
+
+    told, _quiet = await _follow_pauses(_composition(markers), [_PAUSE, _WORK_ENDED])
+
+    assert told == [_PAUSE]
+
+
+async def test_a_helpers_question_does_not_end_the_pause(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.pause()
+    service.hook(after=10, event="PermissionRequest", kind="needs_answer", detail="May I?")
+    await service.look()
+    service.hook(after=60, detail=None, ends_pause=True)
+
+    (told,) = await service.look()
+
+    assert told.kind is ActivityKind.COMPLETED
+
+
+async def test_a_marker_from_before_the_pause_does_not_count_as_waking() -> None:
+    composition = _composition(_Markers({_SESSION: _PAUSED_AT - timedelta(seconds=40)}))
+    await _follow_pauses(composition, [_PAUSE], now=0.0)
+
+    assert await _follow_pauses(composition, [], now=_PAUSED_QUIET_SECONDS) == ([], (_SESSION,))
+
+
+@pytest.mark.parametrize(
+    "later", [_activity(after=5), _activity(ActivityKind.NEEDS_ANSWER, after=5)]
+)
+async def test_whatever_the_session_does_next_stops_the_wait_for_quiet(later) -> None:
+    composition = _composition()
+    await _follow_pauses(composition, [_PAUSE], now=0.0)
+
+    assert await _follow_pauses(composition, [later], now=5.0) == ([later], ())
+    assert await _follow_pauses(composition, [], now=_PAUSED_QUIET_SECONDS * 2) == ([], ())
+
+
+async def test_a_model_change_does_not_wake_a_paused_session() -> None:
+    composition = _composition()
+    await _follow_pauses(composition, [_PAUSE], now=0.0)
+    change = _activity(ActivityKind.MODEL_CHANGED, after=1)
+
+    assert await _follow_pauses(composition, [change], now=1.0) == ([change], ())
+    assert _SESSION in composition.paused_turns
+
+
+async def test_one_sessions_pause_leaves_the_others_activity_alone() -> None:
+    composition = _composition()
+    other = _activity(session=_OTHER)
+
+    told, _quiet = await _follow_pauses(composition, [_PAUSE, other], now=0.0)
+
+    assert told == [_PAUSE, other]
+    assert list(composition.paused_turns) == [_SESSION]
+
+
+async def test_a_waiting_session_is_not_quiet() -> None:
+    """A subagent's question outlives the main turn: nothing is typed beside it, and the two
+    minutes start again when it is answered."""
+    composition = _composition()
+    await _follow_pauses(composition, [_PAUSE], now=0.0)
+    late = _PAUSED_QUIET_SECONDS * 3
+
+    assert await _follow_pauses(composition, [], now=late, waiting={_SESSION}) == ([], ())
+    soon = late + _PAUSED_QUIET_SECONDS
+    assert await _follow_pauses(composition, [], now=soon - 1) == ([], ())
+    assert await _follow_pauses(composition, [], now=soon) == ([], (_SESSION,))
+
+
+async def test_a_question_seen_as_the_quiet_runs_out_holds_the_message(tmp_path, store) -> None:
+    """The title is read before the quiet is judged, so the pass that first sees the question does
+    not also type the owner's message."""
+    ask = _activity(ActivityKind.NEEDS_ANSWER, after=130)
 
     class Watcher:
         def mark_needs_answer_reported(self, _sessions) -> None: ...
@@ -237,119 +375,81 @@ async def test_a_question_seen_as_the_quiet_runs_out_holds_the_finish(tmp_path) 
         def waiting(self) -> frozenset[str]:
             return frozenset({_SESSION})
 
-    notifier = _Notifier()
-    composition = ServiceComposition(
-        channels_over(SimpleNamespace(notifier=notifier)), None, None, approval_watcher=Watcher()
-    )
-    composition.paused_turns[_SESSION] = (
-        _activity(paused=True),
-        time.monotonic() - _PAUSED_QUIET_SECONDS,
-    )
+    service = _Service(tmp_path, store)
+    service.pause()
+    await service.look()
+    service.wait(_PAUSED_QUIET_SECONDS)
+    object.__setattr__(service.composition, "approval_watcher", Watcher())
 
-    await _watch_activity_once(composition)
-
-    assert notifier.delivered == [ask]
-    assert _SESSION in composition.paused_turns
+    assert await service.look() == [ask]
+    assert service.relay.retried == []
 
 
-async def test_a_paused_record_wakes_the_activity_pass_and_nothing_is_typed(tmp_path) -> None:
+async def test_a_paused_record_wakes_the_activity_pass_and_nothing_is_typed(
+    tmp_path, store
+) -> None:
     """BL-185: a paused Stop is a record of its own, so the fast check asks for the pass to
-    drain it; the hold keeps the "finished" back and no message is typed on this tick."""
-    spool = tmp_path / "activity"
-    spool.mkdir()
-    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
-        json.dumps(
-            {
-                "session_id": _SESSION,
-                "event": "Stop",
-                "reason": None,
-                "detail": "The shell is running.",
-                "observed_at": _PAUSED_AT.isoformat(),
-                "ask": None,
-                "paused": True,
-                "kind": "completed",
-                "confidence": "reported",
-            }
-        ),
-        encoding="utf-8",
+    drain it, and no message is typed on this tick."""
+    service = _Service(tmp_path, store)
+    service.pause()
+
+    await _check_waiting_turns_once(service.composition)
+
+    assert service.composition.activity_wake.is_set()
+    await service.look()
+    assert service.relay.retried == []
+
+
+async def test_a_record_of_an_older_hook_is_a_pause_with_no_counts(tmp_path, store) -> None:
+    service = _Service(tmp_path, store)
+    service.hook(paused=True)
+
+    (told,) = await service.look()
+
+    assert (told.kind, told.background) == (ActivityKind.PAUSED, None)
+
+
+async def test_a_pause_that_cannot_be_followed_is_still_told_as_a_pause(
+    tmp_path, store, monkeypatch
+) -> None:
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr("remote_agents.composition.service._follow_pauses", broken)
+    service = _Service(tmp_path, store)
+    service.pause()
+
+    assert [told.kind for told in await service.look()] == [ActivityKind.PAUSED]
+
+
+async def test_a_rollover_counts_a_pause_as_a_turns_end_after_the_same_quiet(store) -> None:
+    """What it did before: the held finish was stored after two quiet minutes."""
+    await store.append(_PAUSE)
+    young, old = _PAUSED_AT - timedelta(seconds=1), _PAUSED_AT + timedelta(seconds=1)
+
+    assert await store.newest_finished_turn(_SESSION, quiet_before=young) is None
+    assert not await store.finished_turn_since(_SESSION, _PAUSED_AT, quiet_before=young)
+    assert await store.newest_finished_turn(_SESSION, quiet_before=old) == _PAUSED_AT
+    assert await store.finished_turn_since(_SESSION, _PAUSED_AT, quiet_before=old)
+    assert await store.newest_finished_turn(_SESSION) is None
+
+    await store.append(_activity(ActivityKind.PAUSED, after=10))
+    between = _PAUSED_AT + timedelta(seconds=5)
+    assert await store.newest_finished_turn(_SESSION, quiet_before=between) is None, (
+        "the session woke from the older pause"
     )
 
-    class Relay:
-        def __init__(self) -> None:
-            self.retried: list[str] = []
 
-        def waiting_sessions(self):
-            return (SessionId.parse(_SESSION),)
-
-        async def retry(self, session_id):
-            self.retried.append(str(session_id))
-
-        async def sweep(self) -> None:
-            return None
-
-    relay = Relay()
-    notifier = _Notifier()
-    composition = ServiceComposition(
-        channels_over(SimpleNamespace(notifier=notifier)),
-        None,
-        None,
-        activity_directory=spool,
-        prompt_relay=relay,
-    )
-
-    await _check_waiting_turns_once(composition)
-
-    assert composition.activity_wake.is_set()
-    assert relay.retried == []
-
-    await _watch_activity_once(composition)
-
-    assert notifier.delivered == []
-    assert _SESSION in composition.paused_turns
-    assert relay.retried == []
-
-
-def test_a_model_change_does_not_wake_a_paused_session() -> None:
-    composition = _composition()
-    _hold_paused_turns(composition, [_activity(paused=True)], now=0.0)
-    change = _activity(ActivityKind.MODEL_CHANGED)
-
-    assert _hold_paused_turns(composition, [change], now=1.0) == [change]
-    assert _SESSION in composition.paused_turns
-
-
-async def test_a_model_change_is_stored_for_the_feed_and_not_sent_to_the_owner(tmp_path) -> None:
+async def test_a_model_change_is_stored_for_the_feed_and_not_sent_to_the_owner(
+    tmp_path, store
+) -> None:
     """It is one line in the Feed (BL-200). The phone is for what waits on the owner."""
-    spool = tmp_path / "activity"
-    spool.mkdir()
-    (spool / f"{_SESSION}-20261017T191100000001Z.json").write_text(
-        json.dumps(
-            {
-                "session_id": _SESSION,
-                "event": "session.model.selected",
-                "kind": "model_changed",
-                "confidence": "reported",
-                "detail": "deepseek \u2192 kimi",
-                "observed_at": _PAUSED_AT.isoformat(),
-            }
-        ),
-        encoding="utf-8",
+    service = _Service(tmp_path, store)
+    service.hook(
+        event="session.model.selected", kind="model_changed", detail="deepseek \u2192 kimi"
     )
-    connection = open_database(tmp_path / "state.sqlite3", migrations=MIGRATIONS)
-    notifier = _Notifier()
-    try:
-        store = SQLiteActivityStore(connection)
-        composition = ServiceComposition(
-            channels_over(SimpleNamespace(notifier=notifier)),
-            None,
-            None,
-            activity_directory=spool,
-            activity_store=store,
-        )
-        await _watch_activity_once(composition)
-        (row,) = await store.recent(limit=5)
-    finally:
-        connection.close()
 
+    assert await service.look() == []
+
+    (row,) = await store.recent(limit=5)
     assert (row.kind, row.detail) == (ActivityKind.MODEL_CHANGED, "deepseek \u2192 kimi")
-    assert notifier.delivered == []

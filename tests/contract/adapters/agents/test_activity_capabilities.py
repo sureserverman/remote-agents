@@ -92,7 +92,7 @@ def test_the_title_watch_is_handed_exactly_the_hybrid_profiles() -> None:
 def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
     """What composition gives `LimitScreenWatcher`, pinned as values, not against itself.
 
-    Claude's four kinds are the ones that matter most here: `LIMIT_REACHED` among them is what
+    Claude's kinds are the ones that matter most here: `LIMIT_REACHED` among them is what
     keeps the watch off Claude's pane, whose hook reports its own limit stops. Codex and Cursor
     claim no limit kind, so their limit is read off the pane.
     """
@@ -100,6 +100,7 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
         "claude": frozenset(
             {
                 ActivityKind.COMPLETED,
+                ActivityKind.PAUSED,
                 ActivityKind.LIMIT_REACHED,
                 ActivityKind.OUTPUT_LIMIT,
                 ActivityKind.NEEDS_ANSWER,
@@ -119,5 +120,5 @@ def test_the_limit_watch_is_handed_each_profile_s_own_reported_kinds() -> None:
         ),
         "pi": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
         # Its question is seen on the pane, and no hook tells of it.
-        "agy": frozenset({ActivityKind.COMPLETED, ActivityKind.INTERRUPTED}),
+        "agy": frozenset({ActivityKind.COMPLETED, ActivityKind.PAUSED, ActivityKind.INTERRUPTED}),
     }

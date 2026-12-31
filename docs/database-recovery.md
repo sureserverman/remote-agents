@@ -105,14 +105,15 @@ snapshot first, `sessions.sqlite3.pre-split-<stamp>.bak`.
 Such a snapshot may still be on a host that upgraded through 0.42.0. `restore-database` refuses it,
 like any backup two or more schemas behind. Keep or delete it as you wish: nothing reads it.
 
-## Rolling back below 0.103.0 or 0.100.0
+## Rolling back below 7.2.0, 0.103.0 or 0.100.0
 
-Two migrations each add one column that an older build ignores but whose schema number it refuses:
+Three migrations each add one column that an older build ignores but whose schema number it refuses:
 
 | Migration | Release | Column |
 |---|---|---|
 | 30 | 0.100.0 | `agent_activity.exact`: whether a hook record's thread was the session's own; NULL for every row written earlier |
 | 31 | 0.103.0 | `session_permission_state.model_decided`: whether the session's default model was settled |
+| 32 | 7.2.0 | `agent_activity.background`: how much still ran when a turn paused; NULL for every other row |
 
 On an older build `doctor` reports the store not ready, because the recorded schema is newer than
 it knows, and `restore-database` refuses to move a newer store back. So a rollback sets the
@@ -126,7 +127,7 @@ systemctl --user stop remote-agents.service
 ```
 
 Then run this whole block. The number after `python3 -` is the schema to go back to: `29` for a
-release below 0.100.0, `30` for 0.100.0 up to 0.102.x.
+release below 0.100.0, `30` for 0.100.0 up to 0.102.x, `31` for 0.103.0 up to 7.1.x.
 
 ```bash
 python3 - 29 <<'PY'
@@ -135,8 +136,12 @@ import sqlite3
 import sys
 from pathlib import Path
 
-NEWEST = 31
-COLUMNS = {31: ("session_permission_state", "model_decided"), 30: ("agent_activity", "exact")}
+NEWEST = 32
+COLUMNS = {
+    32: ("agent_activity", "background"),
+    31: ("session_permission_state", "model_decided"),
+    30: ("agent_activity", "exact"),
+}
 
 target = int(sys.argv[1])
 store = Path.home() / ".local/state/remote-agents/sessions.sqlite3"
@@ -147,7 +152,7 @@ if sqlite3.sqlite_version_info < (3, 35):
     raise SystemExit(f"SQLite {sqlite3.sqlite_version} is too old, 3.35 is needed; nothing was changed")
 connection = sqlite3.connect(store, isolation_level=None)
 version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
-if target not in (29, 30) or not target < version <= NEWEST:
+if target not in (29, 30, 31) or not target < version <= NEWEST:
     raise SystemExit(f"cannot go from schema {version} to {target} with this guide; nothing was changed")
 try:
     os.close(os.open(copy, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))

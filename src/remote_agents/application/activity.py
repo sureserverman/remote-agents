@@ -58,6 +58,7 @@ from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
+    background_work,
     bounded_detail_line,
 )
 from remote_agents.ports.ask_notes import AskCard, AskNote
@@ -308,6 +309,12 @@ def _activity(record: dict) -> AgentActivity | _NoMeaning | None:
     if kind is None or confidence is None:
         return _NO_MEANING
     detail = bounded_detail_line(record.get("detail"))
+    # Only a finished turn can have paused, and only `True` itself counts: the far end bounds what
+    # it finds, and a record from an older build carries no such key. The hook keeps writing the
+    # turn's own kind beside the mark, so an older service still reads the record.
+    paused = kind is ActivityKind.COMPLETED and record.get("paused") is True
+    if paused:
+        kind = ActivityKind.PAUSED
     return AgentActivity(
         session_id=session_id,
         kind=kind,
@@ -318,9 +325,8 @@ def _activity(record: dict) -> AgentActivity | _NoMeaning | None:
         # file, so the far end bounds again rather than trusting what it finds (the argument
         # `MAXIMUM_DETAIL_CHARACTERS` is written down for).
         ask=_ask_token(record.get("ask")),
-        # Only a finished turn can have paused, and only `True` itself counts: the far end
-        # bounds what it finds, and a record from an older build carries no such key.
-        paused=kind is ActivityKind.COMPLETED and record.get("paused") is True,
+        background=background_work(record.get("background")) if paused else None,
+        ends_pause=kind is ActivityKind.COMPLETED and record.get("ends_pause") is True,
         # A thread-filed record's yes-or-no about its thread (BL-169); absent or any non-boolean
         # is no claim, and reads as not exact.
         exact=_exact_mark(record.get("exact")),

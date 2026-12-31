@@ -14,7 +14,7 @@ from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, current_version
 
 _GUIDE = Path(__file__).resolve().parents[3] / "docs" / "database-recovery.md"
-_HEADING = "## Rolling back below 0.103.0 or 0.100.0"
+_HEADING = "## Rolling back below 7.2.0, 0.103.0 or 0.100.0"
 _NEWEST = MIGRATIONS[-1][0]
 _WHEN = "2026-12-29T00:00:00+00:00"
 
@@ -79,7 +79,7 @@ def _version(path: Path) -> int:
         return current_version(connection)
 
 
-@pytest.mark.parametrize("target", [29, 30])
+@pytest.mark.parametrize("target", [29, 30, 31])
 def test_a_rolled_back_store_migrates_up_again_with_its_rows(tmp_path: Path, target: int) -> None:
     path = _store(tmp_path)
 
@@ -87,8 +87,9 @@ def test_a_rolled_back_store_migrates_up_again_with_its_rows(tmp_path: Path, tar
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert _version(path) == target
-    assert "model_decided" not in _columns(path, "session_permission_state")
-    assert ("exact" in _columns(path, "agent_activity")) is (target == 30)
+    assert "background" not in _columns(path, "agent_activity")
+    assert ("model_decided" in _columns(path, "session_permission_state")) is (target >= 31)
+    assert ("exact" in _columns(path, "agent_activity")) is (target >= 30)
     copy = tmp_path / "sessions.sqlite3.before-rollback"
     assert _version(copy) == _NEWEST
     assert copy.stat().st_mode & 0o077 == 0, "the copy holds what the private store holds"

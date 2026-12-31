@@ -41,6 +41,7 @@ from remote_agents.ports.agent_activity import (
     ActivityConfidence,
     ActivityKind,
     AgentActivity,
+    BackgroundWork,
 )
 
 SESSION_A = "0191f2c2-0000-7000-8000-00000000aaaa"
@@ -536,3 +537,59 @@ def test_an_unknown_limit_window_is_silent(standing: str | None, shown: str | No
     from remote_agents.application.notification_policy import unheard
 
     assert unheard((_stop(standing),), (_stop(shown, minute=5),)) == ()
+
+
+def _at(kind: ActivityKind, minute: int, **fields: object) -> AgentActivity:
+    return AgentActivity(SESSION_A, kind, None, OBSERVED + timedelta(minutes=minute), **fields)
+
+
+_SHELL_RUNS = _at(ActivityKind.PAUSED, 5, background=BackgroundWork(shells=1))
+
+
+@pytest.mark.parametrize(
+    "standing", [(), (_at(ActivityKind.COMPLETED, 0),), (_at(ActivityKind.PAUSED, 0),)]
+)
+def test_a_pause_never_alerts(standing: tuple[AgentActivity, ...]) -> None:
+    shown = merged(standing, (_SHELL_RUNS,))
+
+    assert shown == (_SHELL_RUNS,)
+    assert notification_policy.unheard(standing, shown) == ()
+
+
+def test_the_finish_after_a_pause_alerts_though_an_older_one_was_told() -> None:
+    """The pause took the older "finished" off the message: it is no longer true."""
+    paused = merged((_at(ActivityKind.COMPLETED, 0),), (_SHELL_RUNS,))
+    finish = _at(ActivityKind.COMPLETED, 9)
+
+    shown = merged(paused, (finish,))
+
+    assert shown == (finish,), "the session's next news drops the paused line"
+    assert notification_policy.unheard(paused, shown) == (ActivityKind.COMPLETED,)
+
+
+def test_a_pause_and_the_finish_after_it_in_one_pass_leave_the_finish() -> None:
+    finish = _at(ActivityKind.COMPLETED, 9)
+
+    assert current((_SHELL_RUNS, finish)) == (finish,)
+    assert current((_at(ActivityKind.COMPLETED, 0), _SHELL_RUNS)) == (_SHELL_RUNS,)
+
+
+@pytest.mark.parametrize(
+    ("background", "kept"),
+    [
+        (BackgroundWork(shells=2), False),
+        (BackgroundWork(helpers=1), True),
+        (BackgroundWork(shells=1, other=1), True),
+        (None, True),
+    ],
+)
+def test_a_question_stands_through_a_pause_only_where_a_helper_may_have_asked_it(
+    background: BackgroundWork | None, kept: bool
+) -> None:
+    """The main conversation cannot end its turn over a question of its own, so with only shells
+    running the question was answered. A helper's may still be open, and it is never hidden."""
+    ask = _at(ActivityKind.NEEDS_ANSWER, 0)
+    pause = _at(ActivityKind.PAUSED, 5, background=background)
+
+    assert (ask in merged((ask,), (pause,))) is kept
+    assert (ask in current((ask, pause))) is kept
