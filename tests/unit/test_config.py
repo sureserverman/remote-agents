@@ -2315,3 +2315,37 @@ def test_model_default_profiles_and_levels_match_the_vertical_declarations() -> 
         profile: declaration.effort_levels for profile, declaration in declared.items()
     }
     assert MODEL_DEFAULT_OWN == OWN_DEFAULT == "own"
+
+
+# --- [telegram.agent_icons]: a custom emoji for an agent ----------------------------------------
+
+
+def test_agent_icons_load_by_profile_and_their_absence_is_not_drift(tmp_path: Path) -> None:
+    plain = write_config(tmp_path, example(tmp_path))
+    assert load_config(plain).agent_icons == {}
+    assert describe_schema_drift(plain)["missing"] == []
+    icons = '\n[telegram.agent_icons]\nclaude = "5368324170671202286"\n'
+    assert load_config(write_config(tmp_path, example(tmp_path) + icons)).agent_icons == {
+        "claude": "5368324170671202286"
+    }
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        '[telegram.agent_icons]\nnobody = "1"\n',
+        "[telegram.agent_icons]\nclaude = 5368324170671202286\n",
+        '[telegram.agent_icons]\nclaude = "✳️"\n',
+        '[telegram]\nagent_icons = "x"\n',
+    ],
+)
+def test_an_agent_icon_that_is_no_emoji_id_is_refused_by_name(tmp_path: Path, table: str) -> None:
+    with pytest.raises(ConfigError, match="telegram.agent_icons maps a profile id"):
+        load_config(write_config(tmp_path, example(tmp_path) + "\n" + table))
+
+
+def test_an_unknown_telegram_key_is_refused(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path) + "\n[telegram]\nicons = 1\n")
+    with pytest.raises(ConfigError, match="telegram has unknown or missing keys"):
+        load_config(path)
+    assert describe_schema_drift(path)["unknown"] == ["icons"]

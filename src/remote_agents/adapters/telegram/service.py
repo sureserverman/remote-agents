@@ -43,7 +43,7 @@ from remote_agents.adapters.telegram.callbacks import (
 )
 from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.inspection import inspect_capture
-from remote_agents.adapters.telegram.labels import _MESSAGE_EMOJI
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
 from remote_agents.adapters.telegram.launch_resume import (
@@ -55,7 +55,7 @@ from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
 from remote_agents.adapters.telegram.live_view import ChatViewStore, LiveView
-from remote_agents.adapters.telegram.navigation import DESTINATIONS
+from remote_agents.adapters.telegram.navigation import DESTINATIONS, destination_of
 from remote_agents.adapters.telegram.navigation import flow_of as _flow_of
 from remote_agents.adapters.telegram.notifications import (
     NOTIFIED_DETAIL_ACTION as _NOTIFIED_DETAIL,
@@ -419,6 +419,9 @@ class PrivateBotBoundary:
     registry at all: a profile with no mark renders exactly the label drawn before this
     field existed.
     """
+    agent_icons: Mapping[str, str] = field(default_factory=dict)
+    """A custom emoji for an agent, by profile id, as the owner's config names them. An agent
+    without one is drawn with its glyph."""
     held_relay_notices: list[str] = field(default_factory=list, repr=False)
     """Queued-message notices the chat's flood hold stopped, oldest first (BL-107).
 
@@ -802,8 +805,8 @@ class PrivateBotBoundary:
         bot = message.get_bot()
         value = message.text or ""
         entry = self._awaiting_text.get(self._entry_key)
-        if value in DESTINATIONS:
-            await self._navigate(message, value)
+        if (destination := destination_of(value)) is not None:
+            await self._navigate(message, destination)
             return
         reply = getattr(message, "reply_to_message", None)
         # A quoted answer is one when it quotes the question: the live view, or the input box a
@@ -816,7 +819,7 @@ class PrivateBotBoundary:
             return
         if entry is None or entry.suspended:
             return
-        if value.startswith("=") and value[1:] in DESTINATIONS:
+        if value.startswith("=") and destination_of(value[1:]) is not None:
             value = value[1:]
         if value.casefold() in {"cancel", "back"}:
             # Back to the screen the step was opened from, not out of the flow entirely.
@@ -1208,6 +1211,10 @@ class PrivateBotBoundary:
         self._drawing_screen = screen
 
     @property
+    def icons(self) -> AgentIcons:
+        return AgentIcons(self.glyphs, self.agent_icons)
+
+    @property
     def sessions(self) -> SessionScreens:
         return SessionScreens(
             self.backend,
@@ -1225,7 +1232,7 @@ class PrivateBotBoundary:
             _record=self._record,
             _named=self._named,
             _session_name=self._session_name,
-            glyphs=self.glyphs,
+            icons=self.icons,
             names=self.names,
             profiles=self.profiles,
             trust_dialogs=self.trust_dialogs,
@@ -1249,7 +1256,7 @@ class PrivateBotBoundary:
             self._callback,
             _project_views=self._project_views,
             _project_place=self._project_place,
-            glyphs=self.glyphs,
+            icons=self.icons,
             get_catalogue=lambda: self.catalogue,
             profiles=self.profiles,
             project_page_size=self.project_page_size,
@@ -1951,32 +1958,33 @@ class PrivateBotBoundary:
             return
         name = await self._session_name(session_value)
         why = _RELAY_REASON_WORDS.get(result.reason, "") if result.reason else ""
+        mark = MARKS["session.message"].glyph
         late = (
             " It was already being sent when you cancelled or replaced it."
             if result.overtaken
             else ""
         )
         if result.outcome is RelayOutcome.SENT:
-            text = f"{_MESSAGE_EMOJI} Sent queued message to {name}.{late}"
+            text = f"{mark} Sent queued message to {name}.{late}"
         elif result.reason is PromptReason.NOT_CONFIRMED:
             text = (
-                f"{_MESSAGE_EMOJI} Handed queued message to {name}, but not confirmed — {why}. "
+                f"{mark} Handed queued message to {name}, but not confirmed — {why}. "
                 f"It may have arrived; check the session before sending it again.{late}"
             )
         elif result.outcome is RelayOutcome.UNCONFIRMED:
             text = (
-                f"{_MESSAGE_EMOJI} Typed queued message into {name}, but not confirmed — {why}. "
+                f"{mark} Typed queued message into {name}, but not confirmed — {why}. "
                 f"The text may still be in the agent's input.{late}"
             )
         elif why:
-            text = f"{_MESSAGE_EMOJI} Dropped queued message for {name} — {why}."
+            text = f"{mark} Dropped queued message for {name} — {why}."
         else:
             # The service's own report of a retry that raised after the message was gone
             # (BL-107). The retry settles a message that *may* have been typed, so "dropped"
             # would be a claim nobody can make -- and one that invites a re-send, which types
             # it twice (DEC-099).
             text = (
-                f"{_MESSAGE_EMOJI} Queued message for {name} failed partway through delivery, "
+                f"{mark} Queued message for {name} failed partway through delivery, "
                 "so it may have been typed. Check the session before sending it again."
             )
         self.held_relay_notices.append(text)

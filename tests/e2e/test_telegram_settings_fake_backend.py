@@ -393,7 +393,7 @@ async def test_two_settings_survive_recomposition_and_a_bound_button_still_works
         await bot.text(chat.message_update("Settings"), None)
         await bot.callback(chat.press(_button(anchor, "Usage limits")), None)
         await bot.callback(chat.press(_row(anchor, EARLY_RESET_TITLE)), None)
-        await bot.callback(chat.press(_button(anchor, "‹ Back to Settings")), None)
+        await bot.callback(chat.press(_button(anchor, "Back to Settings")), None)
         await bot.callback(chat.press(_button(anchor, "Recovery")), None)
         token = _row(anchor, RESUME_TITLE)
     first.close()

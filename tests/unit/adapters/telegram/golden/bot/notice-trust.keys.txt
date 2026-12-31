@@ -1,0 +1,3 @@
+✅ Trust this project {success}
+🚫 Don't trust — close it
+↗ Open #3

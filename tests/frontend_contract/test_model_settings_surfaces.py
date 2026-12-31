@@ -359,7 +359,7 @@ async def test_a_stale_agents_own_clear_returns_to_the_page_with_a_back_button()
 
     assert (await settings.read(claude)).model == "model-y"
     labels = _labels(chat.messages[anchor])
-    assert "‹ Back to Settings" in labels
+    assert "Back to Settings" in labels
     assert "Claude model: model-y" in labels
     assert "Could not clear the model default" in chat.messages[anchor].text
 
@@ -374,7 +374,7 @@ async def test_a_no_level_effort_press_on_the_bot_writes_nothing() -> None:
 
     assert store.writes == []
     assert "declares no effort levels to choose here." in chat.messages[anchor].text
-    assert "‹ Back to Settings" in _labels(chat.messages[anchor])
+    assert "Back to Settings" in _labels(chat.messages[anchor])
 
 
 async def test_the_console_has_no_model_or_effort_row_for_an_agent_taking_no_default() -> None:

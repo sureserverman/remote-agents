@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_goldens import golden_keys, keys
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import profile_names
@@ -1252,10 +1253,10 @@ async def test_bottom_keyboard_and_board_have_separate_deliveries(with_resume):
     keyboard = carriers[0].reply_markup
     assert keyboard.is_persistent and keyboard.resize_keyboard
     assert [[(b.text, b.style) for b in row] for row in keyboard.keyboard] == [
-        [("Sessions", "primary"), ("Limits", "primary")],
-        [("Projects", "success")],
-        [("Settings", None)],
+        [("🗂️ Sessions", None), ("📊 Limits", None)],
+        [("📁 Projects", None), ("⚙️ Settings", None)],
     ]
+    assert keys(keyboard.keyboard) == golden_keys("reply-keyboard")
     assert carriers[0].message_id != boundary.view.anchor()
     assert all("Sessions" not in row for row in _rows(chat.messages[boundary.view.anchor()]))
 

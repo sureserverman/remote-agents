@@ -89,9 +89,8 @@ async def test_an_upgraded_bot_replaces_the_old_keyboard_once_at_start(
     (sent,) = _keyboards(chat)
     keyboard = chat.messages[sent].reply_markup.keyboard
     assert [[button.text for button in row] for row in keyboard] == [
-        ["Sessions", "Limits"],
-        ["Projects"],
-        ["Settings"],
+        ["🗂️ Sessions", "📊 Limits"],
+        ["📁 Projects", "⚙️ Settings"],
     ]
     assert "bot.delete_message 55" in bot.log
 

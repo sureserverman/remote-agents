@@ -195,7 +195,7 @@ def _tokens(keyboard) -> list[tuple[str, str]]:  # noqa: ANN001
 
 def _token(keyboard, starts: str) -> str:  # noqa: ANN001
     for label, token in _tokens(keyboard):
-        if label.startswith(starts):
+        if label.startswith(unmarked(starts)):
             return token
     raise AssertionError(f"no button starting {starts!r} among {_tokens(keyboard)}")
 

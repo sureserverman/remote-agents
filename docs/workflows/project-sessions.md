@@ -133,6 +133,7 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
 - **Invariants:**
   - The bot sends one reply markup only, the navigation keyboard. It never sends `ForceReply` or
     `ReplyKeyboardRemove`.
-  - The keyboard reads Sessions and Limits, then Projects, then Settings, on every host.
+  - The keyboard is two rows of two on every host: Sessions and Limits, then Projects and Settings, each
+    behind its mark and none in a colour. A label opens its screen with its mark or typed without it.
   - A screen Telegram refuses to draw loses neither the typed answer nor the step.
 - **Last verified:** 2026-12-22 against commit `f9e828b4`

@@ -1,0 +1,6 @@
+📁 remote-agents | 📁 dotfiles
+📁 homelab | 📁 api-gateway
+📁 notes-site | 📁 infra-scripts
+📁 backup-tools | 📁 status-page
+Next ›
+🔎 Search | ➕ Add project

@@ -40,6 +40,16 @@ class ScreenActions:
     _callback: CreateCallback
 
 
+def inline_button(button: Button) -> InlineKeyboardButton:
+    """Telegram's own button. The one place a style or an icon reaches the wire."""
+    return InlineKeyboardButton(
+        button.text,
+        callback_data=button.callback_data,
+        style=button.style,
+        icon_custom_emoji_id=button.icon,
+    )
+
+
 def reply_arguments(
     message: RenderedMessage, *, protect_content: bool = False
 ) -> dict[str, object]:
@@ -56,10 +66,7 @@ def reply_arguments(
         # has to remember it and no test of a screen's *content* is reading padding.
         "reply_markup": InlineKeyboardMarkup(
             [
-                [
-                    InlineKeyboardButton(button.text, callback_data=button.callback_data)
-                    for button in row
-                ]
+                [inline_button(button) for button in row]
                 for row in uniform_keyboard(message.keyboard)
             ]
         ),

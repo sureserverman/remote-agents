@@ -1,0 +1,5 @@
+✅ Allow once {success} | ♾️ Always allow
+🚫 Deny
+✉️ Send message | 📄 Inspect
+⏹️ Stop and close | ⋯ More
+‹ Sessions

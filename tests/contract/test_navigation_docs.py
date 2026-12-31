@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.telegram.navigation import DESTINATIONS, navigation_keyboard
+from remote_agents.adapters.telegram.navigation import (
+    DESTINATIONS,
+    destination_of,
+    navigation_keyboard,
+)
 from remote_agents.adapters.telegram.service import _OWNER_COMMANDS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +49,7 @@ def test_the_readme_draws_the_keyboard_the_bot_sends() -> None:
     drawn = " / ".join(" · ".join(row) for row in rows)
 
     assert f"**{drawn}**" in README
-    assert {label for row in rows for label in row} == set(DESTINATIONS)
+    assert [destination_of(label) for row in rows for label in row] == list(DESTINATIONS)
 
 
 @pytest.mark.parametrize("document", [README, RUNBOOK], ids=["readme", "runbook"])

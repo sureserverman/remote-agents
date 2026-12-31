@@ -1,0 +1,3 @@
+✅ Allow once {success} | ♾️ Always allow
+🚫 Deny
+↗ Open #8

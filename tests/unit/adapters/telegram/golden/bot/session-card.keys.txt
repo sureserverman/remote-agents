@@ -1,0 +1,4 @@
+✉️ Send message | ✋ Interrupt
+📄 Inspect | 📎 Copy attach
+⏹️ Stop and close | ⋯ More
+‹ Sessions

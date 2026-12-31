@@ -263,7 +263,8 @@ remote-agents doctor --json | python -m json.tool
 
 The owner’s Telegram menu includes `/projects`, `/sessions`, `/limits`, `/settings` and `/help`.
 `/start` opens Sessions, with counts of total, active and preserved sessions. The keyboard under
-the message field stays in place and reads **Sessions · Limits / Projects / Settings**.
+the message field stays in place and reads
+**🗂️ Sessions · 📊 Limits / 📁 Projects · ⚙️ Settings**.
 **Projects** lists the projects, and a project opens on its sessions: the ones Sessions lists, then
 **New session**, then the earlier sessions of every agent, newest first. Pressing an earlier one
 resumes it at once. An agent that does not answer in time is named on a line of its own, and the

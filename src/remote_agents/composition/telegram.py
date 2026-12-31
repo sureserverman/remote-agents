@@ -80,6 +80,7 @@ def telegram_channel(
             # and the bot is one that may import none, so the mapping is built on this side of
             # that line and handed over — the same shape `usage_readers` is folded in with.
             glyphs=profile_glyphs(parts.descriptors),
+            agent_icons=parts.config.agent_icons,
             # Each curated profile's name, folded and handed over for the same reason as the
             # marks: the verticals declare it and this surface imports none of them (BL-101).
             names=profile_names(parts.descriptors),

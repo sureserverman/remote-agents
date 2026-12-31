@@ -407,6 +407,10 @@ class AppConfig:
     efforts: Mapping[str, str] = field(default_factory=dict)
     """`[efforts]`: each profile id mapped to its stored default effort, `own` or a level."""
 
+    agent_icons: Mapping[str, str] = field(default_factory=dict)
+    """`[telegram.agent_icons]`: a profile id mapped to the custom emoji the bot draws for it.
+    One left out is drawn with the agent's own glyph."""
+
     path: Path | None = None
     """The file this configuration was loaded from, or `None` for one built in memory.
 
@@ -446,6 +450,7 @@ _OPTIONAL_TOP_LEVEL_KEYS = frozenset(
         "limit_accounts",
         "models",
         "efforts",
+        "telegram",
     }
 )
 _TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
@@ -577,6 +582,12 @@ _OPTIONAL_REMOTE_CONTROL_KEYS = frozenset(_REMOTE_CONTROL_KEYS)
 
 _WORKTREE_KEYS = {"copy", "projects"}
 
+_TELEGRAM_KEYS = {"agent_icons"}
+_OPTIONAL_TELEGRAM_KEYS = frozenset(_TELEGRAM_KEYS)
+"""Every `[telegram]` key is optional: a bot without icons draws each agent's own glyph."""
+
+_CUSTOM_EMOJI = re.compile(r"[0-9]{1,32}")
+
 _ACCOUNT_KEY = re.compile(r"[a-z0-9-]+")
 """The form of a `[limit_accounts]` key: an account id. The ids themselves are not listed here,
 so that a file naming an account of a later release still loads."""
@@ -591,6 +602,7 @@ _KEYS = frozenset().union(
     _PERMISSION_KEYS,
     _REMOTE_CONTROL_KEYS,
     _WORKTREE_KEYS,
+    _TELEGRAM_KEYS,
     MODEL_DEFAULT_PROFILES,
 )
 """Every name this schema has, of a table or a key: what a message may repeat from the file."""
@@ -750,6 +762,7 @@ def _schema_sections(
         ("codex", _CODEX_KEYS, _OPTIONAL_CODEX_KEYS),
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
         ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
+        ("telegram", _TELEGRAM_KEYS, _OPTIONAL_TELEGRAM_KEYS),
     ):
         section = raw.get(name)
         if isinstance(section, dict):
@@ -791,6 +804,9 @@ def load_config(path: Path) -> AppConfig:
     _require_exact_keys(
         remote_control, _REMOTE_CONTROL_KEYS, "remote_control", _OPTIONAL_REMOTE_CONTROL_KEYS
     )
+    telegram = _mapping(raw.get("telegram", {}), "telegram")
+    _require_exact_keys(telegram, _TELEGRAM_KEYS, "telegram", _OPTIONAL_TELEGRAM_KEYS)
+    agent_icons = _agent_icons(telegram.get("agent_icons", {}))
     models = _model_defaults(_mapping(raw.get("models", {}), "models"), "models")
     efforts = _effort_defaults(_mapping(raw.get("efforts", {}), "efforts"), "efforts")
     limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
@@ -899,6 +915,7 @@ def load_config(path: Path) -> AppConfig:
         worktree_copy_by_project=worktree_copy_by_project,
         models=models,
         efforts=efforts,
+        agent_icons=agent_icons,
     )
 
 
@@ -1057,6 +1074,20 @@ def _mark_at(value: object) -> dict[str, int]:
             raise ConfigError(f"{rule}; rollover.mark_at.{profile} is not one")
         thresholds[profile] = figure
     return thresholds
+
+
+def _agent_icons(value: object) -> dict[str, str]:
+    """`[telegram.agent_icons]` as a profile-to-emoji table, refused by name otherwise."""
+    rule = "telegram.agent_icons maps a profile id to a custom emoji id, digits in quotes"
+    if not isinstance(value, dict):
+        raise ConfigError(f"{rule}, as a table")
+    for profile, emoji in value.items():
+        if profile not in MARK_AT_PROFILES:
+            known = ", ".join(sorted(MARK_AT_PROFILES))
+            raise ConfigError(f"{rule}; {profile!r} is not a profile ({known})")
+        if not isinstance(emoji, str) or _CUSTOM_EMOJI.fullmatch(emoji) is None:
+            raise ConfigError(f"{rule}; telegram.agent_icons.{profile} is not one")
+    return dict(value)
 
 
 def _flag(value: object, name: str) -> bool:

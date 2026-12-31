@@ -88,3 +88,9 @@ auto_rollover = false
 # is signed in to your Google account can use that session from Antigravity's app or website for as
 # long as it runs. Off by default. Settings on either surface writes this key.
 agy_start_connected = false
+
+# The bot draws each agent with an emoji of its own. This table puts a custom emoji in its place, by
+# the emoji's id. Telegram shows a bot's custom emoji only where the account that owns the bot has
+# Telegram Premium, or the bot has a username bought on Fragment. Not a Settings row.
+# [telegram.agent_icons]
+# claude = "5368324170671202286"

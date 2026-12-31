@@ -375,7 +375,7 @@ async def test_the_remote_control_page_closes_with_back_and_the_navigation_bar()
     ).settings.remote()
 
     rows = _rows(screen)
-    assert rows[-1] == ["‹ Back to Settings"]
+    assert rows[-1] == ["Back to Settings"]
     assert all(len(row) == 1 for row in rows), f"every row is one answer wide: {rows}"
 
 
@@ -584,33 +584,13 @@ async def test_the_bot_settings_screen_carries_no_terminal_preference() -> None:
 
 
 def test_every_button_mark_this_surface_defines_is_one_unmarked_can_take_off() -> None:
-    """The set `unmarked` knows was maintained by hand, and this task's new mark was missed.
+    """Anything decoding a button goes through `unmarked`, so a mark it does not know is a label
+    no caller can match. Swept from the one table, so a mark added there cannot be missed."""
+    from remote_agents.adapters.telegram.labels import MARKS, marked
 
-    Found the ordinary way -- the limits-source row rendered correctly and every test that
-    reads a label failed, because `_row_label` compares against a label whose mark is still
-    attached. The fix is not "add 📊 to the set": it is to stop the set being a list somebody
-    has to remember. Anything decoding a button goes through `unmarked`, so a mark it does not
-    know is a label no caller can match, and that is a property over *every* mark rather than a
-    fact about this one.
+    unregistered = sorted(name for name in MARKS if unmarked(marked(name, "Label")) != "Label")
 
-    Swept from the module's own `_*_EMOJI` constants, so a seventh mark added without being
-    registered fails here rather than in whichever screen's test happens to read a label first.
-    """
-    from remote_agents.adapters.telegram import labels
-
-    marks = {
-        value
-        for name, value in vars(labels).items()
-        if name.endswith("_EMOJI") and isinstance(value, str)
-    }
-    marks |= set(labels._ACTION_EMOJI.values())
-
-    unregistered = sorted(mark for mark in marks if unmarked(f"{mark} Label") != "Label")
-
-    assert not unregistered, (
-        "these marks are put on buttons but `unmarked` cannot take them off, so any caller "
-        f"decoding such a button matches nothing: {unregistered}"
-    )
+    assert not unregistered
 
 
 async def test_help_names_the_settings_screen_for_a_host_that_wired_only_the_limits_source() -> (
@@ -1363,7 +1343,7 @@ async def test_an_unreadable_recovery_value_leaves_the_other_controls_usable():
     assert "private diagnostic" not in screen.text
     assert _row_label(screen, RESUME_TITLE)
     assert not any(label.startswith(RESTART_RESUME_TITLE) for label in _labels(screen))
-    assert "‹ Back to Settings" in _labels(screen)
+    assert "Back to Settings" in _labels(screen)
 
 
 async def test_each_settings_page_reads_only_its_own_controls_through_the_chat():

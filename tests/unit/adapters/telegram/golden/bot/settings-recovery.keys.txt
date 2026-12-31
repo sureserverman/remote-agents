@@ -1,0 +1,4 @@
+♻️ Resume after a limit lifts: on
+♻️ Resume after restart: on
+♻️ Roll over on handoff: off
+‹ Settings

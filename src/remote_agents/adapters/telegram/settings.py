@@ -14,7 +14,7 @@ from remote_agents.adapters.telegram.callbacks import (
     split_model_entity,
     split_permission_entity,
 )
-from remote_agents.adapters.telegram.labels import _LIMITS_EMOJI, _REMOTE_EMOJI
+from remote_agents.adapters.telegram.labels import MARKS
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
@@ -468,7 +468,7 @@ class SettingsScreens(ScreenActions):
         # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
             Button(
-                f"{_REMOTE_EMOJI} {HOST_REMOTE_CONTROL_LABELS[direction]}",
+                f"{MARKS['settings.remote'].glyph} {HOST_REMOTE_CONTROL_LABELS[direction]}",
                 self._callback(
                     "host.remote.set", _host_entity(profile_id, direction), mutation=True
                 ),
@@ -487,7 +487,7 @@ class SettingsScreens(ScreenActions):
         if pair_available(status, spec):
             buttons += (
                 Button(
-                    f"{_REMOTE_EMOJI} Pair a phone",
+                    f"{MARKS['settings.remote'].glyph} Pair a phone",
                     self._callback("host.remote.pair", str(profile_id), mutation=True),
                 ),
             )
@@ -605,7 +605,7 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {held}",
+                            f"{MARKS['settings.remote'].glyph} {held}",
                             # The value the press writes: the other surface may have written since.
                             self._callback(
                                 _remote_default_action(setting),
@@ -622,7 +622,7 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {title}: "
+                            f"{MARKS['settings.remote'].glyph} {title}: "
                             f"{host_remote_control_timed_word(_host_word(status), status)}",
                             self._callback("host.remote.open", str(profile_id)),
                         ),
@@ -635,7 +635,7 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_REMOTE_EMOJI} {opencode_pairing_line(reading)}",
+                            f"{MARKS['settings.remote'].glyph} {opencode_pairing_line(reading)}",
                             self._callback("pair.open", "pair"),
                         ),
                     )
@@ -675,7 +675,7 @@ class SettingsScreens(ScreenActions):
                 rows.append(
                     (
                         Button(
-                            f"{_LIMITS_EMOJI} {spec.title}: {word}",
+                            f"{MARKS['settings.limits'].glyph} {spec.title}: {word}",
                             self._callback(
                                 _LIMITS_STEP,
                                 f"{setting.account}|{_shown(chosen)}",
@@ -695,7 +695,7 @@ class SettingsScreens(ScreenActions):
             rows.append(
                 (
                     Button(
-                        f"{_LIMITS_EMOJI} {EARLY_RESET_TITLE}: "
+                        f"{MARKS['settings.limits'].glyph} {EARLY_RESET_TITLE}: "
                         f"{EARLY_RESET_LABELS.get(chosen_early, chosen_early)}",
                         self._callback("settings.early_reset", _shown(chosen_early), mutation=True),
                     ),
@@ -709,6 +709,7 @@ class SettingsScreens(ScreenActions):
         resume_interrupted: bool | None = None,
         rollover: bool | None = None,
     ) -> RenderedMessage:
+        mark = MARKS["settings.recovery"].glyph
         lines = [f"<b>{SECTION_TITLES[SectionKey.RECOVERY]}</b>"]
         rows: list[tuple[Button, ...]] = []
         switch = self.backend.resume_after_limit
@@ -719,7 +720,7 @@ class SettingsScreens(ScreenActions):
             rows.append(
                 (
                     Button(
-                        f"{_LIMITS_EMOJI} {RESUME_TITLE}: {RESUME_LABELS[chosen_resume]}",
+                        f"{mark} {RESUME_TITLE}: {RESUME_LABELS[chosen_resume]}",
                         self._callback(
                             "settings.resume_after_limit", _shown(chosen_resume), mutation=True
                         ),
@@ -737,8 +738,7 @@ class SettingsScreens(ScreenActions):
             rows.append(
                 (
                     Button(
-                        f"{_LIMITS_EMOJI} {RESTART_RESUME_TITLE}: "
-                        f"{RESTART_RESUME_LABELS[chosen_restart]}",
+                        f"{mark} {RESTART_RESUME_TITLE}: {RESTART_RESUME_LABELS[chosen_restart]}",
                         self._callback(
                             "settings.resume_interrupted", _shown(chosen_restart), mutation=True
                         ),
@@ -756,7 +756,7 @@ class SettingsScreens(ScreenActions):
             rows.append(
                 (
                     Button(
-                        f"{_LIMITS_EMOJI} {ROLLOVER_TITLE}: {ROLLOVER_LABELS[chosen_rollover]}",
+                        f"{mark} {ROLLOVER_TITLE}: {ROLLOVER_LABELS[chosen_rollover]}",
                         self._callback(
                             "settings.auto_rollover", _shown(chosen_rollover), mutation=True
                         ),

@@ -19,16 +19,7 @@ from remote_agents.adapters.telegram.ask_notice import (
     unanswerable_markup,
 )
 from remote_agents.adapters.telegram.inspection import InspectionResult
-from remote_agents.adapters.telegram.labels import (
-    _ATTACH_EMOJI,
-    _COMPACT_EMOJI,
-    _INSPECT_EMOJI,
-    _MESSAGE_EMOJI,
-    _REMOTE_EMOJI,
-    _RENAME_EMOJI,
-    _ROLLOVER_EMOJI,
-    action_button_label,
-)
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons, action_button_label
 from remote_agents.adapters.telegram.limits_block import TITLE, limits_block, limits_pages
 from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
 from remote_agents.adapters.telegram.presenters import (
@@ -398,7 +389,7 @@ class SessionScreens(ScreenActions):
     _record: Callable[[str], Awaitable[SessionRecord | None]]
     _named: Callable[[tuple[SessionRecord, ...]], Awaitable[tuple[SessionRecord, ...]]]
     _session_name: Callable[[str], Awaitable[str]]
-    glyphs: Mapping[str, str]
+    icons: AgentIcons
     names: Mapping[str, str]
     profiles: tuple[ProfileAvailability, ...]
     trust_dialogs: Mapping[str, object]
@@ -564,7 +555,7 @@ class SessionScreens(ScreenActions):
                 # composition wired without the registry, and a fifth provider until it
                 # declares one -- collapses to exactly the label drawn before this existed,
                 # separator and all, rather than to one carrying a hole where a mark goes.
-                glyph = self.glyphs.get(str(record.profile_id), "")
+                glyph = self.icons.glyphs.get(str(record.profile_id), "")
                 mark = f"{glyph} " if glyph else ""
                 pickers.append(
                     Button(
@@ -685,10 +676,16 @@ class SessionScreens(ScreenActions):
         # share the second, each present only where its gate says so. The marks in front of
         # the labels are this surface's (`_ACTION_EMOJI` and friends); the words stay shared.
         reads: list[Button] = [
-            Button(f"{_INSPECT_EMOJI} Inspect", self._callback("session.inspect", session_value)),
+            Button(
+                f"{MARKS['session.inspect'].glyph} Inspect",
+                self._callback("session.inspect", session_value),
+            ),
             # Renaming changes what the session is called and nothing about what it is doing,
             # so it sits with the reads.
-            Button(f"{_RENAME_EMOJI} Rename", self._callback("session.rename", session_value)),
+            Button(
+                f"{MARKS['session.rename'].glyph} Rename",
+                self._callback("session.rename", session_value),
+            ),
         ]
         buttons: list[tuple[Button, ...]] = [tuple(reads)]
         attachable = await self._attach_row_is_offered(record)
@@ -696,7 +693,7 @@ class SessionScreens(ScreenActions):
         if attachable:
             second.append(
                 Button(
-                    f"{_ATTACH_EMOJI} Copy attach",
+                    f"{MARKS['session.attach'].glyph} Copy attach",
                     self._callback("session.attach", session_value),
                 )
             )
@@ -706,7 +703,7 @@ class SessionScreens(ScreenActions):
         for direction in remote_control_directions(record, record.remote_control_state):
             second.append(
                 Button(
-                    f"{_REMOTE_EMOJI} {REMOTE_CONTROL_LABELS[direction]}",
+                    f"{MARKS['remote.control'].glyph} {REMOTE_CONTROL_LABELS[direction]}",
                     self._callback(
                         "remote.control", f"{session_value}|{direction.value}", mutation=True
                     ),
@@ -724,7 +721,7 @@ class SessionScreens(ScreenActions):
         ):
             relay_row.append(
                 Button(
-                    f"{_MESSAGE_EMOJI} Send message",
+                    f"{MARKS['session.message'].glyph} Send message",
                     self._callback("session.message", session_value),
                 )
             )
@@ -891,7 +888,7 @@ class SessionScreens(ScreenActions):
         # a cancel is not, for `session.unqueue`'s reason -- a second press finds nothing.
         rollover_row = tuple(
             Button(
-                f"{_ROLLOVER_EMOJI} {ROLLOVER_ACTION_LABELS[action]}",
+                f"{MARKS['session.rollover'].glyph} {ROLLOVER_ACTION_LABELS[action]}",
                 self._callback(
                     _ROLLOVER_CALLBACKS[action],
                     session_value,
@@ -907,7 +904,7 @@ class SessionScreens(ScreenActions):
             buttons.append(
                 (
                     Button(
-                        f"{_COMPACT_EMOJI} {COMPACT_LABEL}",
+                        f"{MARKS['session.compact'].glyph} {COMPACT_LABEL}",
                         self._callback("session.compact", session_value, mutation=True),
                     ),
                 )

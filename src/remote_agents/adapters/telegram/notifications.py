@@ -33,7 +33,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import RetryAfter
 
@@ -55,6 +55,7 @@ from remote_agents.adapters.telegram.presenters import (
     render_message,
     uniform_keyboard,
 )
+from remote_agents.adapters.telegram.screen import inline_button
 from remote_agents.application.limit_resume import NUDGE, NotResumed
 from remote_agents.application.notification_policy import (
     REFUSALS_BEFORE_ABANDONING,
@@ -1664,11 +1665,5 @@ def _markup(keyboard: tuple[tuple[Button, ...], ...]) -> InlineKeyboardMarkup:
     the bounding, which are the parts worth having one copy of, are not duplicated.
     """
     return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton(button.text, callback_data=button.callback_data)
-                for button in row
-            ]
-            for row in uniform_keyboard(keyboard)
-        ]
+        [[inline_button(button) for button in row] for row in uniform_keyboard(keyboard)]
     )

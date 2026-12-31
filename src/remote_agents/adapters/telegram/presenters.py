@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 
 from remote_agents.ports.terminal_text import encodable_text
@@ -17,6 +17,10 @@ class Button:
 
     text: str
     callback_data: str
+    style: str | None = None
+    """`primary`, `success` or `danger`, or none. A client that knows no styles ignores it."""
+    icon: str | None = None
+    """A custom emoji id, drawn before the text."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,9 +190,9 @@ def uniform_keyboard(
     deficit = width - sum(len(button.text) for button in last)
     share, remainder = divmod(deficit, len(last))
     padded = tuple(
-        Button(
-            button.text + KEYBOARD_PADDING * (share + (1 if index < remainder else 0)),
-            button.callback_data,
+        replace(
+            button,
+            text=button.text + KEYBOARD_PADDING * (share + (1 if index < remainder else 0)),
         )
         for index, button in enumerate(last)
     )
