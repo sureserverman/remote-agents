@@ -386,14 +386,13 @@ async def test_notice_trust(tmp_path) -> None:
     assert drawn == golden_keys("notice-trust")
 
 
-@pytest.mark.parametrize("kind", ("rollover", "schedule", "trust"))
+@pytest.mark.parametrize("kind", ("rollover", "schedule"))
 async def test_a_press_on_open_shows_the_session_and_takes_the_notice_away(
     tmp_path, kind: str
 ) -> None:
     """As the activity notice's Open does: the session is drawn on the chat's one screen, not
-    over the notice, and the notice is deleted."""
-    state = SessionState.UNTRUSTED if kind == "trust" else SessionState.RUNNING
-    record = _record(7, "remote-agents", state=state)
+    over the notice, and the notice is deleted. A trust question stays (`test_trust_notifier`)."""
+    record = _record(7, "remote-agents", state=SessionState.RUNNING)
 
     class Sessions(SessionUseCaseDouble):
         async def refresh_readiness(self):
@@ -420,12 +419,9 @@ async def test_a_press_on_open_shows_the_session_and_takes_the_notice_away(
         if kind == "rollover":
             bot.rollover_notifier.attach(chat.bot)
             await bot.rollover_notifier.notify(_rollover_report(record))
-        elif kind == "schedule":
+        else:
             bot.schedule_notifier.attach(chat.bot)
             await bot.schedule_notifier.notify(_fire_report(record))
-        else:
-            bot.trust_notifier.attach(chat.bot)
-            await bot.trust_notifier.pass_once()
         (notice_id,) = set(chat.messages) - before
         (token,) = (
             button.callback_data
