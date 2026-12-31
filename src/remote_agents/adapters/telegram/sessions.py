@@ -19,7 +19,7 @@ from remote_agents.adapters.telegram.ask_notice import (
     unanswerable_markup,
 )
 from remote_agents.adapters.telegram.inspection import InspectionResult
-from remote_agents.adapters.telegram.labels import MARKS, AgentIcons, action_button_label
+from remote_agents.adapters.telegram.labels import MARKS, action_button_label
 from remote_agents.adapters.telegram.limits_block import TITLE, limits_block, limits_pages
 from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
 from remote_agents.adapters.telegram.presenters import (
@@ -389,7 +389,6 @@ class SessionScreens(ScreenActions):
     _record: Callable[[str], Awaitable[SessionRecord | None]]
     _named: Callable[[tuple[SessionRecord, ...]], Awaitable[tuple[SessionRecord, ...]]]
     _session_name: Callable[[str], Awaitable[str]]
-    icons: AgentIcons
     names: Mapping[str, str]
     profiles: tuple[ProfileAvailability, ...]
     trust_dialogs: Mapping[str, object]

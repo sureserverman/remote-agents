@@ -5,6 +5,7 @@ from html import escape
 
 from telegram import KeyboardButton, ReplyKeyboardMarkup
 
+from remote_agents.adapters.telegram.grammar import Html
 from remote_agents.adapters.telegram.labels import button, marked
 from remote_agents.adapters.telegram.presenters import Button
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE
@@ -100,12 +101,16 @@ def navigation_keyboard() -> ReplyKeyboardMarkup:
 
 
 def notice_line(notice: str | None) -> str:
-    """The lead line, or nothing at all — never an empty line where a notice would be.
+    """The lead line and a blank one, or nothing at all — never an empty line for no notice.
+
+    A result of `grammar` is markup already; any other string is plain words and is escaped.
 
     `None` has to render byte-identically to the screen before this parameter existed,
     or every test pinning the sessions list becomes a test of this function instead.
     """
-    return "" if notice is None else f"{escape(notice)}\n"
+    if notice is None:
+        return ""
+    return f"{notice if isinstance(notice, Html) else escape(notice)}\n\n"
 
 
 def _button_rows(buttons: tuple[Button, ...], width: int = 2) -> tuple[tuple[Button, ...], ...]:

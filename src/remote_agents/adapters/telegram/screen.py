@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
+from remote_agents.adapters.telegram.labels import AgentIcons
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage, uniform_keyboard
 from remote_agents.application.backend import Backend
 from remote_agents.ports.callback_state import CallbackStatePort
@@ -38,6 +39,7 @@ class ScreenActions:
     owner_chat_id: int
     _message: RenderScreen
     _callback: CreateCallback
+    icons: AgentIcons = field(default_factory=AgentIcons, kw_only=True)
 
 
 def inline_button(button: Button) -> InlineKeyboardButton:

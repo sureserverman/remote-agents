@@ -1276,6 +1276,7 @@ class PrivateBotBoundary:
             self.owner_chat_id,
             self._message,
             self._callback,
+            icons=self.icons,
             state=self._schedule_state,
             mark_screen=self._mark_screen,
             catalogue=self.catalogue,
@@ -1292,6 +1293,7 @@ class PrivateBotBoundary:
             self.owner_chat_id,
             self._message,
             self._callback,
+            icons=self.icons,
         )
 
     async def settings_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

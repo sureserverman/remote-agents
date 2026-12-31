@@ -594,6 +594,11 @@ _READABLE_STATES = frozenset(
 )
 
 
+def session_generation(record: SessionRecord) -> str | None:
+    """The word for a pane not yet verified to run its agent, or None (DEC-177)."""
+    return _generation_label(record)
+
+
 def _generation_label(record: SessionRecord) -> str | None:
     if record.cli_generation is None and record.state not in _READABLE_STATES:
         return None

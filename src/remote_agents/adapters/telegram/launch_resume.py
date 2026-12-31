@@ -14,7 +14,6 @@ from remote_agents.adapters.telegram.callbacks import (
     picks_entity,
     split_permission_entity,
 )
-from remote_agents.adapters.telegram.labels import AgentIcons
 from remote_agents.adapters.telegram.navigation import _button_rows
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
@@ -146,7 +145,6 @@ def _with_remote_control(remote_control: bool) -> str:
 class LaunchResumeScreens(ScreenActions):
     _project_views: dict[str, tuple[CatalogProject, ...]]
     _project_place: ProjectListPlace
-    icons: AgentIcons
     get_catalogue: Callable[[], tuple[CatalogProject, ...]]
     profiles: tuple[ProfileAvailability, ...]
     project_page_size: int
