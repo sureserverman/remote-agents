@@ -26,13 +26,15 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.opencode.plugin import PLUGIN_RELATIVE_PATH, plugin_source
+from remote_agents.ports.current_step import CurrentStep, StepKind
 from remote_agents.production import ProductionPaths
 
 pytestmark = pytest.mark.requires_node
@@ -412,7 +414,7 @@ def _v2(
         else tmp_path / "spool"
     )
     path = roster_path(activity, "opencode")
-    path.parent.mkdir(parents=True, mode=0o700)
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     if roster is None:
         write_roster(
             path,
@@ -622,7 +624,14 @@ def test_v2_a_conversation_in_use_outlasts_the_idle_ones(tmp_path: Path) -> None
 
 
 _JOBS_HARNESS = """
-import { readFileSync, writeFileSync } from "node:fs";
+import fs, { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
+// How often a step was put in its place, by all the copies together.
+let puts = 0;
+const rename = fs.renameSync;
+fs.renameSync = (...paths) => { puts += 1; return rename(...paths); };
+syncBuiltinESMExports();
 const steps = JSON.parse(readFileSync("events.json", "utf8"));
 const listening = new Set();
 // Each copy hears the events published while it is subscribed, in its own queue.
@@ -643,6 +652,20 @@ const subscribe = async function* ({ types, signal }) {
   } finally { listening.delete(hear); }
 };
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// What stands in the folder of the steps, once every copy has heard what was said.
+const folder = join(dirname(dirname(process.argv[2])), "steps");
+const looks = [];
+const look = async () => {
+  await pause(20);
+  const found = {};
+  try {
+    for (const name of readdirSync(folder)) {
+      const file = join(folder, name);
+      found[name] = [lstatSync(file).mode & 0o777, readFileSync(file, "utf8")];
+    }
+  } catch (error) {}
+  return found;
+};
 const copies = [];
 const load = async () => {
   const plugin = (await import(`./index.mjs?copy=${copies.length}`)).default;
@@ -653,6 +676,7 @@ await load();
 for (const step of steps) {
   if (step.wait !== undefined) await pause(step.wait);
   else if (step.load) await load();
+  else if (step.look) looks.push(await look());
   else if (step.slow !== undefined) [...listening][step.slow].slow = true;
   else if (step.catch_up !== undefined) {
     const hear = [...listening][step.catch_up];
@@ -673,6 +697,9 @@ const held = Object.getOwnPropertySymbols(globalThis)
   .map((symbol) => globalThis[symbol]);
 writeFileSync("held.json", JSON.stringify(held, plain));
 for (const cleanup of copies) await cleanup();
+looks.push(await look());
+writeFileSync("looks.json", JSON.stringify(looks));
+writeFileSync("puts.json", JSON.stringify(puts));
 """
 
 #: How long the plugin waits for a wake in these tests, and a wait that outlasts it.
@@ -1030,6 +1057,194 @@ def test_v2_what_it_holds_of_jobs_is_bounded(tmp_path: Path) -> None:
 
     held = (tmp_path / "held.json").read_text(encoding="utf-8")
     assert '"ses_c0"' not in held and '"ses_c1099"' in held
+
+
+# --- what a session does now ------------------------------------------------------------------
+
+_LOOK = {"look": True}
+_CREATED = 1798718400250
+#: What a call may hold beside its command or its path. None of it may be written, sent or held.
+_CALL_WORDS = {"content": "secret-content", "patchText": "*** Update File: secret-patch"}
+
+
+def _call(
+    name: str, call: str = "call_0", *, session: str = "ses_root", at: int = 0, **given: object
+) -> list[dict]:
+    """A call as it begins, in its measured shape: its name first, and then its input."""
+    ids = {"id": call, "assistantMessageID": "msg_1"}
+    return [
+        _wire("session.tool.input.started", session, **ids, name=name),
+        _wire("session.tool.called", session, **ids, input=_CALL_WORDS | given)
+        | {"created": _CREATED + at},
+    ]
+
+
+def _over(call: str = "call_0", how: str = "success", *, session: str = "ses_root") -> dict:
+    return _wire(f"session.tool.{how}", session, id=call, assistantMessageID="msg_1")
+
+
+def _looks(tmp_path: Path, steps: list[dict], managed: tuple[str, ...] = ("ses_root",)) -> list:
+    """What a page reads at each look, and once the server is gone: each session's step."""
+    for old in ("events.json", "looks.json"):
+        (tmp_path / old).unlink(missing_ok=True)
+    delivered = _with_jobs(tmp_path, steps, managed)
+    assert {record["hook_event_name"].split(".")[1] for record in delivered} <= {"execution"}
+    assert "secret-" not in json.dumps(delivered)
+    seen = []
+    for number, found in enumerate(json.loads((tmp_path / "looks.json").read_text("utf-8"))):
+        folder = tmp_path / f"look-{number}" / "steps"
+        folder.mkdir(parents=True)
+        shown: dict[str, CurrentStep | None] = {}
+        for name, (mode, text) in found.items():
+            assert mode == 0o600 and "secret-" not in text and len(text) < 1024
+            (folder / name).write_text(text, encoding="utf-8")
+            (folder / name).chmod(0o600)
+            work = FileCurrentSteps(folder.parent).read(name)
+            shown[name] = None if work is None else work.step
+        seen.append(shown)
+    return seen
+
+
+def _step(kind: StepKind, text: str, call: str = "call_0", at: int = 0) -> CurrentStep:
+    began = datetime.fromtimestamp(0, UTC) + timedelta(milliseconds=_CREATED + at)
+    return CurrentStep(kind, text, began, call)
+
+
+@pytest.mark.parametrize(
+    ("name", "given", "kind", "text"),
+    [
+        ("shell", {"command": "make test"}, StepKind.COMMAND, "make test"),
+        ("bash", {"command": "make test"}, StepKind.COMMAND, "make test"),
+        ("shell", {"cmd": "make test"}, StepKind.COMMAND, ""),
+        ("shell", {"command": ["make"]}, StepKind.COMMAND, ""),
+        ("shell", {"command": "cat <<E\n\x1b[31mred\nE"}, StepKind.COMMAND, "cat <<E red E"),
+        ("shell", {"command": "x" * 300_000}, StepKind.COMMAND, "x" * 159 + "…"),
+        ("edit", {"path": "/work/src/service.py"}, StepKind.FILE, "service.py"),
+        ("write", {"path": "notes.txt"}, StepKind.FILE, "notes.txt"),
+        ("write", {"filePath": "notes.txt"}, StepKind.FILE, ""),
+        ("patch", {}, StepKind.FILE, ""),
+        ("grep", {"pattern": "secret-pattern"}, StepKind.TOOL, "grep"),
+    ],
+)
+def test_v2_a_call_is_the_sessions_step_until_it_ends(
+    tmp_path: Path, name: str, given: dict, kind: StepKind, text: str
+) -> None:
+    steps = [_start(), *_call(name, **given), _LOOK, _over(), _LOOK, _end()]
+
+    assert _looks(tmp_path, steps) == [{"managed-0": _step(kind, text)}, {}, {}]
+
+
+def test_v2_an_end_takes_its_own_step_and_no_newer_one(tmp_path: Path) -> None:
+    one, two = _call("shell", "a", command="one"), _call("shell", "b", at=5, command="two")
+    steps = [_start(), *one, *two, _over("a"), _LOOK]
+    steps += [*_call("shell", "c", at=9, command="three"), _over("c", "failed"), _LOOK]
+
+    second = {"managed-0": _step(StepKind.COMMAND, "two", "b", 5)}
+    assert _looks(tmp_path, steps) == [second, second, {}]
+
+
+def test_v2_the_same_id_in_another_message_is_another_call(tmp_path: Path) -> None:
+    again = _call("shell", command="two", at=5)
+    late = _over()
+    for event in again:
+        event["data"]["assistantMessageID"] = "msg_2"
+
+    steps = [_start(), *_call("shell", command="one"), *again, late, _LOOK]
+
+    assert _looks(tmp_path, steps)[0] == {"managed-0": _step(StepKind.COMMAND, "two", at=5)}
+
+
+@pytest.mark.parametrize("how", ["succeeded", "interrupted", "failed"])
+def test_v2_a_turns_end_leaves_no_step(tmp_path: Path, how: str) -> None:
+    steps = [_start(), *_call("shell", command="sleep 9"), _end(how=how), _LOOK, _start(), _LOOK]
+
+    assert _looks(tmp_path, steps) == [{}, {}, {}]
+
+
+def test_v2_a_turn_begins_without_what_a_stopped_server_left(tmp_path: Path) -> None:
+    left = tmp_path / "spool" / "steps"
+    left.mkdir(parents=True, mode=0o700)
+    (left / "managed-0").write_text('{"step": 1}', encoding="utf-8")
+
+    assert _looks(tmp_path, [_start(), _LOOK]) == [{}, {}]
+
+
+def test_v2_a_helpers_call_is_a_step_of_the_session_that_owns_the_helper(tmp_path: Path) -> None:
+    """The call that starts a helper is over at once, and is no step."""
+    began = [_start(), *_call("subagent", "s", agent="secret-agent"), _LOOK, _helper(), _over("s")]
+    works = [_LOOK, _start("ses_help"), *_call("shell", session="ses_help", command="ls"), _LOOK]
+    nested = [_helper(session="ses_help", child="ses_deep"), _over(session="ses_help")]
+    deep = [*_call("edit", session="ses_deep", at=7, path="/w/deep.py"), _LOOK]
+    ends = [_end("ses_deep"), _helper("completed", session="ses_help", child="ses_deep")]
+    ends += [_end("ses_help"), _helper("completed"), _LOOK]
+
+    looks = _looks(tmp_path, [*began, *works, *nested, *deep, *ends])
+
+    helper = CurrentStep(StepKind.HELPER, "", datetime.fromtimestamp(0.001, UTC), "ses_help")
+    assert looks == [
+        {},
+        {"managed-0": helper},
+        {"managed-0": _step(StepKind.COMMAND, "ls")},
+        {"managed-0": _step(StepKind.FILE, "deep.py", at=7)},
+        {},
+        {},
+    ]
+
+
+def test_v2_a_helper_that_works_on_after_the_turn_writes_nothing(tmp_path: Path) -> None:
+    steps = [_start(), _helper(), _end(), *_call("shell", session="ses_help", command="ls"), _LOOK]
+
+    assert _looks(tmp_path, steps)[0] == {}
+
+
+def test_v2_a_session_that_is_not_managed_has_no_step(tmp_path: Path) -> None:
+    steps = [_start("ses_owner"), *_call("shell", session="ses_owner", command="ls"), _LOOK]
+
+    assert _looks(tmp_path, steps) == [{}, {}]
+
+
+def test_v2_several_copies_write_one_step_and_a_slow_one_brings_none_back(tmp_path: Path) -> None:
+    steps = [{"load": True}, {"load": True}, {"slow": 0}, _start()]
+    steps += [*_call("shell", command="one"), _over(), _LOOK]
+    steps += [*_call("shell", "b", command="two"), {"catch_up": 0}, _LOOK, {"unload": 1}, _LOOK]
+
+    looks = _looks(tmp_path, steps)
+
+    second = {"managed-0": _step(StepKind.COMMAND, "two", "b")}
+    assert looks == [{}, second, second, {}]
+    assert json.loads((tmp_path / "puts.json").read_text("utf-8")) == 2, "one for each call"
+
+
+@pytest.mark.parametrize("stands", ["link", "file"])
+def test_v2_a_folder_that_is_none_of_ours_costs_the_step_alone(tmp_path: Path, stands: str) -> None:
+    (tmp_path / "spool").mkdir(mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "managed-0").write_text("the owner's", encoding="utf-8")
+    folder = tmp_path / "spool" / "steps"
+    if stands == "link":
+        folder.symlink_to(elsewhere)
+    else:
+        folder.write_text("a file", encoding="utf-8")
+
+    delivered = _with_jobs(tmp_path, [_start(), *_call("shell", command="ls"), _over(), _end()])
+
+    assert _told(delivered) == ["finished"]
+    assert [each.name for each in elsewhere.iterdir()] == ["managed-0"]
+    assert (elsewhere / "managed-0").read_text(encoding="utf-8") == "the owner's"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{}, {"id": 7}, {"id": "call_0", "input": None}, {"id": "call_0", "input": "secret-words"}],
+)
+def test_v2_a_call_it_cannot_read_costs_no_finish(tmp_path: Path, data: dict) -> None:
+    odd = [_wire(f"session.tool.{kind}", **data) for kind in ("input.started", "called", "failed")]
+    named = [_wire("session.tool.input.started", **(data | {"name": "shell"})), odd[1]]
+
+    delivered = _with_jobs(tmp_path, [_start(), *odd, *named, _end()])
+
+    assert _told(delivered) == ["finished"]
 
 
 def test_the_v1_handler_is_the_one_that_was_measured() -> None:

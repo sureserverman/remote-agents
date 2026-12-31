@@ -43,6 +43,15 @@ JavaScript** (`docs/acceptance-2026-09-06-opencode-activity.md`, measured agains
 `.status`, kept in memory to count what runs when a turn ends. Three counts are sent, and nothing
 else of a job: its `title`, `command`, `description` and `output` are never read.
 
+**And it writes down what a managed session does now**
+(`docs/acceptance-opencode-live-steps.md`, measured on 2.6.7 on 2026-12-31), as the file
+`adapters/agents/current_steps.py` describes, itself: a process for each step made a turn seven
+times as long. `session.tool.input.started` -> `data.name`; `session.tool.called` -> of
+`data.input` only `command`, or only `path`; their `data.id` and `data.assistantMessageID`, which
+an end repeats. A patch names its files inside its text, which is not read, so it is a file with
+no name. The step is the newest call that has begun and not ended, of the session or of a helper
+below it, and else a helper at work. It stands only while the session's own turn runs.
+
 A permission's `patterns`, `metadata`, `always`, `tool` and `id` are never named in the
 generated source (the ids it reads are a session's, a job's and a model's). Two of them hold the
 literal command the owner was asked to approve, which is the string this whole boundary exists
@@ -61,6 +70,8 @@ import json
 from pathlib import Path
 
 from remote_agents.adapters.agents.hook_settings import embedded_command
+from remote_agents.adapters.agents.turn_markers import STEPS_DIRECTORY
+from remote_agents.ports.current_step import MAXIMUM_STEP_CHARACTERS
 
 #: Both generations resolve the package directory to its index module.
 PLUGIN_RELATIVE_PATH = Path("remote-agents-activity/index.mjs")
@@ -124,7 +135,11 @@ _SOURCE = """// remote-agents activity plugin for OpenCode -- GENERATED FILE, do
 // record and nothing else.
 
 import { spawn, spawnSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync,
+  writeSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -250,26 +265,29 @@ const RemoteAgentsActivity = async () => ({
 // The roster beside the spool this file's own command writes to. Without `--activity-dir` the
 // command uses the service's directory under the home, so this does too.
 const named = COMMAND.indexOf("--activity-dir");
-const ROSTER = join(
-  named === -1 ? join(homedir(), ".local/state/remote-agents/activity") : COMMAND[named + 1],
-  "identity", "opencode.json",
-);
+const ACTIVITY =
+  named === -1 ? join(homedir(), ".local/state/remote-agents/activity") : COMMAND[named + 1];
+const ROSTER = join(ACTIVITY, "identity", "opencode.json");
 const ROSTER_BYTES = 262144;
 const CONVERSATIONS = 256;
 
-// Whether the service lists this conversation as a managed session's. Read again for every
+// The managed session the service lists this conversation as, if any. Read again for every
 // event, because sessions come and go while a server runs. No roster, or one that cannot be
 // read, names nobody. The type and size are checked first: opening a pipe would block the host.
-function managed(conversation) {
+function listed(conversation) {
   try {
     const found = lstatSync(ROSTER);
-    if (!found.isFile() || found.size > ROSTER_BYTES) return false;
-    return JSON.parse(readFileSync(ROSTER, "utf8")).sessions.some(
+    if (!found.isFile() || found.size > ROSTER_BYTES) return undefined;
+    return JSON.parse(readFileSync(ROSTER, "utf8")).sessions.find(
       (session) => session.conversation_id === conversation,
     );
   } catch (error) {
-    return false;
+    return undefined;
   }
+}
+
+function managed(conversation) {
+  return listed(conversation) !== undefined;
 }
 
 // A shared service loads this file several times in one process, and every copy sees every event.
@@ -291,6 +309,48 @@ const WORK_ENTRIES = 1024;
 const WORK = (globalThis[Symbol.for("remote-agents.activity.work")] ??= {
   seen: new Set(), jobs: new Map(), helpers: new Map(), paused: new Map(), copies: 0,
 });
+
+// What the sessions do now (docs/acceptance-opencode-live-steps.md). Shared as WORK is, so one
+// copy writes for all, and bounded the same way.
+//   seen     the events already followed here
+//   running  each session whose own turn runs
+//   names    each call's tool, until the call ends: only its first event says it
+//   open     each call that has begun and not ended: its session, and the step it is
+const STEPS_FOLDER = join(ACTIVITY, %(steps)s);
+const STEP_CHARACTERS = %(characters)d;
+const STEPS = (globalThis[Symbol.for("remote-agents.activity.steps")] ??= {
+  seen: new Set(), running: new Map(), names: new Map(), open: new Map(),
+});
+
+// Replace the step a page reads for this conversation, or remove it. Through a file of its own
+// name, so that no reader finds half of one. Never through a link in the folder's place.
+function showStep(conversation, step) {
+  const session = listed(conversation);
+  if (session === undefined || typeof session.session_id !== "string") return;
+  if (!SESSION_TOKEN.test(session.session_id)) return;
+  const file = join(STEPS_FOLDER, session.session_id);
+  const next = join(STEPS_FOLDER, `.pending-${randomUUID()}`);
+  try {
+    if (step !== null) {
+      try { mkdirSync(STEPS_FOLDER, { mode: 0o700 }); } catch (error) {}
+    }
+    if (!lstatSync(STEPS_FOLDER).isDirectory()) return;
+    if (step === null) {
+      rmSync(file, { force: true });
+      return;
+    }
+    const descriptor = openSync(next, "wx", 0o600);
+    try {
+      fchmodSync(descriptor, 0o600);
+      writeSync(descriptor, JSON.stringify({ step }));
+    } finally {
+      closeSync(descriptor);
+    }
+    renameSync(next, file);
+  } catch (error) {
+    try { rmSync(next, { force: true }); } catch (failed) {}
+  }
+}
 
 function keep(map, key, value, most) {
   map.delete(key);
@@ -359,7 +419,13 @@ export default {
       "session.model.selected",
       // An older server ignores a name it does not know and sends the rest (measured).
       JOB,
+      "session.tool.input.started",
+      "session.tool.called",
+      "session.tool.success",
+      "session.tool.failed",
     ];
+    const beganAt = (event) =>
+      Number.isSafeInteger(event.created) ? event.created : Date.now();
     // One turn per conversation: whether it ended, and the last text it wrote. A replay of the
     // terminal event must not deliver the same completion twice; the next start re-arms it,
     // even when two turns have identical final text. The text is held in memory for the record
@@ -473,7 +539,7 @@ export default {
         timeout: WAIT_MILLISECONDS, killSignal: "SIGKILL",
       });
     };
-    const followJob = (info, session) => {
+    const followJob = (info, session, at) => {
       if (typeof info.id !== "string" || !SESSION_TOKEN.test(info.id)) return;
       const helper =
         typeof info.childSessionID === "string" && SESSION_TOKEN.test(info.childSessionID)
@@ -488,7 +554,8 @@ export default {
         // An ended id may come back: a helper used again has the same one.
         const counts =
           info.kind === "shell" ? "shells" : info.kind === "subagent" ? "helpers" : "other";
-        keep(WORK.jobs, info.id, { session, counts, helper }, WORK_ENTRIES);
+        const since = WORK.jobs.get(info.id)?.since ?? at;
+        keep(WORK.jobs, info.id, { session, counts, helper, since }, WORK_ENTRIES);
         return;
       }
       // Any other status is an end, a new one too: a job kept for good would hold back every
@@ -536,10 +603,88 @@ export default {
           WORK.seen.add(event.id);
           if (WORK.seen.size > SENT_EVENTS) WORK.seen.delete(WORK.seen.values().next().value);
         }
-        if (event.type === JOB) followJob(event.data.info, session);
+        if (event.type === JOB) followJob(event.data.info, session, beganAt(event));
         else followTurn(event.type, session);
       }
       for (const root of lineOf(session)) if (WORK.paused.has(root)) settle(root);
+    };
+    const oneLine = (said) => {
+      if (typeof said !== "string") return "";
+      const line = said.slice(0, 4096).replace(/\\s+/g, " ").trim();
+      return line.length > STEP_CHARACTERS ? `${line.slice(0, STEP_CHARACTERS - 1)}\u2026` : line;
+    };
+    // A call as a step, or null for one that is none. The name and the input are the model's own
+    // and unchecked: `bash` runs as `shell`, and a key may be missing.
+    const doing = (name, input) => {
+      const given = input || {};
+      if (name === "shell" || name === "bash") {
+        return { kind: "command", text: oneLine(given.command) };
+      }
+      if (name === "edit" || name === "write") {
+        const path = given.path;
+        const file = typeof path === "string" ? path.split("/").pop() : "";
+        return { kind: "file", text: oneLine(file) };
+      }
+      if (name === "patch") return { kind: "file", text: "" };
+      // The call that starts a helper is over at once, while the helper works on.
+      if (name === undefined || name === "subagent") return null;
+      return { kind: "tool", text: name };
+    };
+    const stepOf = (root) => {
+      let newest = null;
+      for (const { session, step } of STEPS.open.values()) {
+        if (newest !== null && step.began_ms < newest.began_ms) continue;
+        if (lineOf(session).includes(root)) newest = step;
+      }
+      if (newest !== null) return newest;
+      for (const { session, helper, since } of WORK.jobs.values()) {
+        if (helper !== undefined && lineOf(session).includes(root)) {
+          return { kind: "helper", text: "", began_ms: since, call: helper };
+        }
+      }
+      return null;
+    };
+    const noteCall = (event, session) => {
+      const data = event.data;
+      // An id may come back in another message of the same turn.
+      const call = `${session} ${data.assistantMessageID} ${data.id}`;
+      if (event.type === "session.tool.input.started") {
+        if (typeof data.name === "string") {
+          keep(STEPS.names, call, oneLine(data.name), WORK_ENTRIES);
+        }
+      } else if (event.type === "session.tool.called") {
+        const said = doing(STEPS.names.get(call), data.input);
+        if (said === null) return;
+        const step = { ...said, began_ms: beganAt(event), call: String(data.id).slice(0, 256) };
+        keep(STEPS.open, call, { session, step }, WORK_ENTRIES);
+      } else {
+        STEPS.names.delete(call);
+        STEPS.open.delete(call);
+      }
+    };
+    const noteStep = (event, session) => {
+      if (STEPS.seen.has(event.id)) return;
+      if (typeof event.id === "string" && SESSION_TOKEN.test(event.id)) {
+        STEPS.seen.add(event.id);
+        if (STEPS.seen.size > SENT_EVENTS) STEPS.seen.delete(STEPS.seen.values().next().value);
+      }
+      if (event.type.startsWith("session.tool.")) {
+        noteCall(event, session);
+      } else if (event.type.startsWith("session.execution.")) {
+        // A turn's start and its end leave no call of it, whatever was not told to end.
+        for (const [call, open] of STEPS.open) {
+          if (open.session === session) STEPS.open.delete(call);
+        }
+        if (event.type === "session.execution.started") {
+          keep(STEPS.running, session, true, CONVERSATIONS);
+        } else {
+          STEPS.running.delete(session);
+          showStep(session, null);
+        }
+      } else if (event.type !== JOB) {
+        return;
+      }
+      for (const root of lineOf(session)) if (STEPS.running.has(root)) showStep(root, stepOf(root));
     };
     const consume = async () => {
       for await (const event of ctx.event.subscribe({types, signal: controller.signal})) {
@@ -547,7 +692,11 @@ export default {
         const root = sessionOf(event);
         if (typeof root !== "string" || !SESSION_TOKEN.test(root)) continue;
         follow(event, root);
-        if (event.type === JOB || !managed(root)) continue;
+        try {
+          noteStep(event, root);
+        } catch (error) {}  // a step that is not shown, and never a turn that is not told
+        if (event.type === JOB || event.type.startsWith("session.tool.")) continue;
+        if (!managed(root)) continue;
         const record = recordFor(event, root, turnOf(root));
         if (record === null) continue;
         // The provider's own id for this event, the same in every copy of this file that saw it.
@@ -575,6 +724,8 @@ export default {
         if (WORK.copies === 0) {
           WORK.jobs.clear();
           WORK.helpers.clear();
+          for (const root of STEPS.running.keys()) showStep(root, null);
+          for (const kept of [STEPS.running, STEPS.names, STEPS.open]) kept.clear();
         }
       }
       return consumed;
@@ -597,6 +748,8 @@ def plugin_source(command: list[str]) -> str:
         "command": json.dumps(command),
         "wait": _WAIT_MILLISECONDS,
         "settle": _SETTLE_MILLISECONDS,
+        "steps": json.dumps(STEPS_DIRECTORY),
+        "characters": MAXIMUM_STEP_CHARACTERS,
     }
 
 

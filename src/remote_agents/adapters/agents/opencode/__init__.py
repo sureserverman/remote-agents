@@ -251,4 +251,5 @@ def descriptor(
         # cannot join the owner's, so it dies "port 49374 already in use". A private server
         # draws the same screens and leaves nothing running, as Codex's daemon-off check does.
         screen_check=ScreenCheck(arguments=("--standalone",)),
+        step_source="our plugin in its server",
     )

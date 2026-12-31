@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from remote_agents.adapters.agents.opencode.plugin import (
     PLUGIN_MARKER,
     PLUGIN_RELATIVE_PATH,
@@ -74,7 +76,7 @@ def test_the_stripper_removes_the_header_that_names_the_forbidden_fields() -> No
 def test_no_unlicensed_field_is_named_in_the_generated_code() -> None:
     """For any payload, including shapes nobody has captured: the code cannot read what it
     never names."""
-    code = _code(plugin_source(_COMMAND))
+    code = _without_step_names(_code(plugin_source(_COMMAND)))
 
     assert _NAMED_IN_THE_HEADER, "the header subset emptied, so the test above proves nothing"
     for field in _UNLICENSED_FIELDS:
@@ -82,6 +84,81 @@ def test_no_unlicensed_field_is_named_in_the_generated_code() -> None:
             f"the generated plugin names {field!r}, which "
             "docs/acceptance-2026-09-06-opencode-activity.md refuses"
         )
+
+
+#: The four events of a call, and the kind of a step, hold the word `tool` and read no such field.
+_STEP_NAMES = (
+    '"session.tool.input.started"',
+    '"session.tool.called"',
+    '"session.tool.success"',
+    '"session.tool.failed"',
+    'kind: "tool"',
+    'startsWith("session.tool.")',
+)
+
+
+def _without_step_names(code: str) -> str:
+    for name in _STEP_NAMES:
+        assert name in code, f"{name} is not in the generated code, so excusing it hides nothing"
+        code = code.replace(name, "")
+    return code
+
+
+#: What a call is given (docs/acceptance-opencode-live-steps.md), of which one key is read for a
+#: command and one for a file. The rest is the agent's own text or the owner's.
+_INPUT_FIELDS = {"command", "path"}
+_CALL_FIELDS = {"id", "assistantMessageID", "name", "input"}
+_PRIVATE_INPUT = ("content", "oldString", "newString", "patchText", "prompt", "description:")
+
+
+def _step_code(code: str) -> str:
+    start = code.index("const doing = (")
+    return code[start : code.index("const consume = ", start)]
+
+
+def _step_reads(code: str) -> tuple[set[str], set[str], list[str]]:
+    """The fields read of a call and of its input, and every other use of either word."""
+    steps = _step_code(_without_step_names(code))
+    whole = [
+        line.strip()
+        for line in steps.splitlines()
+        if re.search(r"\b(data|input|given)\b(?!\.\w)", line)
+    ]
+    read = set(re.findall(r"\bgiven\.(\w+)", steps)) | set(re.findall(r"\binput\.(\w+)", steps))
+    return set(re.findall(r"\bdata\.(\w+)", steps)), read, whole
+
+
+def test_of_a_calls_input_only_the_command_and_the_path_are_read() -> None:
+    code = _code(plugin_source(_COMMAND))
+    call, given, whole = _step_reads(code)
+
+    assert call == _CALL_FIELDS
+    assert given == _INPUT_FIELDS
+    assert whole == [
+        "const doing = (name, input) => {",
+        "const given = input || {};",
+        "const data = event.data;",
+        "const said = doing(STEPS.names.get(call), data.input);",
+    ]
+    for field in _PRIVATE_INPUT:
+        assert field not in code
+
+
+@pytest.mark.parametrize(
+    ("said", "instead"),
+    [
+        ("given.command", "given.patchText"),
+        ("given.path", "given[key]"),
+        ("data.name", "data.output"),
+        ("given.command", "JSON.stringify(input)"),
+    ],
+)
+def test_the_input_sweep_fires_on_a_read_it_must_catch(said: str, instead: str) -> None:
+    code = _code(plugin_source(_COMMAND))
+    poisoned = code.replace(said, instead, 1)
+
+    assert poisoned != code, "the poison found nothing to replace, so it proves nothing"
+    assert _step_reads(poisoned) != _step_reads(code)
 
 
 def _session_idle_branch(code: str) -> str:
@@ -133,8 +210,8 @@ def test_only_the_licensed_fields_of_a_job_are_read() -> None:
     assert fields == _JOB_FIELDS
     assert whole == [
         "if (event.type === JOB) return data.info && data.info.sessionID;",
-        "const followJob = (info, session) => {",
-        "if (event.type === JOB) followJob(event.data.info, session);",
+        "const followJob = (info, session, at) => {",
+        "if (event.type === JOB) followJob(event.data.info, session, beganAt(event));",
     ]
 
 
