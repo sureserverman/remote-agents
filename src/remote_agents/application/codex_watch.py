@@ -130,6 +130,11 @@ class CodexWatchPass:
     async def close(self) -> None:
         await self._leave(list(self._listening))
 
+    def follows(self, session_id: str) -> bool:
+        """Whether this session is listened to. The reports of one are read in the look that finds
+        them, and never left for a later one (`take`)."""
+        return any(str(each) == session_id for each in self._listening)
+
     def take(self) -> Heard:
         """What was heard since the last look. Taken **before** the hooks' records are read, so
         that the report of each request in it is among them or was read before. So is the report of

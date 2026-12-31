@@ -1823,10 +1823,15 @@ async def _woken_again(composition: ServiceComposition, end: AgentActivity) -> b
 async def _settling_ends(composition: ServiceComposition, activity_directory: Path) -> list[str]:
     """The paused sessions whose newest report waits until a wake would have come after it.
 
-    The reports stay on disk, and the next pass comes as soon as they can be judged."""
+    The reports stay on disk, and the next pass comes as soon as they can be judged. Never those of
+    a session whose server is listened to: Codex does not wake by itself, and `CodexWatchPass.take`
+    relies on their being read."""
+    watch = composition.codex_watch
     left: list[str] = []
     try:
         for session in await asyncio.to_thread(settling, activity_directory):
+            if watch is not None and watch.follows(session):
+                continue
             if await _stored_pause(composition, session) is not None:
                 left.append(session)
     except Exception:

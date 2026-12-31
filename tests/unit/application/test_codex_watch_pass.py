@@ -463,8 +463,8 @@ async def test_a_command_asked_while_the_spool_is_read_is_told_once(rig, monkeyp
     """Its report came too late for this look, so the request waits for the next one with it."""
     loop, drain, asked = asyncio.get_running_loop(), service.drain_activity, []
 
-    def drained(directory: Path):
-        found = tuple(drain(directory))
+    def drained(directory: Path, *rest):
+        found = tuple(drain(directory, *rest))
         if not asked:
             asked.append(True)
             rig.hook("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"})
@@ -602,8 +602,8 @@ async def test_work_that_ends_while_the_records_are_read_waits_for_the_pause(
     await paused.runs(_SHELL, in_turn=True)
     loop, drain, late = asyncio.get_running_loop(), service.drain_activity, []
 
-    def drained(directory: Path):
-        found = tuple(drain(directory))
+    def drained(directory: Path, *rest):
+        found = tuple(drain(directory, *rest))
         if not late:
             late.append(True)
             paused.now += timedelta(seconds=1)
@@ -630,9 +630,9 @@ async def test_a_pause_told_in_the_look_that_hears_the_old_work_end_stays(paused
 
     loop = asyncio.get_running_loop()
 
-    def drained(directory: Path):
+    def drained(directory: Path, *rest):
         asyncio.run_coroutine_threadsafe(another(), loop).result(5)
-        return drain(directory)
+        return drain(directory, *rest)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(service, "drain_activity", drained)
@@ -653,6 +653,27 @@ async def test_work_that_ends_inside_the_owners_next_turn_is_not_told(paused) ->
     await _ends(paused, "t2")
 
     assert _kinds(await paused.look(5)) == [_FINISHED]
+    assert await paused.look(30) == []
+
+
+async def test_a_turns_report_that_is_just_written_is_read_before_the_end_of_the_work(
+    paused,
+) -> None:
+    """Codex does not wake by itself, so its report never waits in the spool for a wake. The end of
+    the work would be told first, with the paused turn's words, and the turn's own after it."""
+    await _ends(paused)
+    await paused.look()
+    paused.now = datetime.now(UTC)
+    paused.hook("UserPromptSubmit", turn_id="t2")
+    await paused.runs(_SHELL, in_turn=True)
+    await paused.runs(_NOTHING, in_turn=True)
+    paused.hook("Stop", turn_id="t2", last_assistant_message="all tests pass")
+    await paused.ended("t2")
+    await paused.runs(_NOTHING)
+
+    (finish,) = await paused.look()
+
+    assert (finish.kind, finish.detail) == (_FINISHED, "all tests pass")
     assert await paused.look(30) == []
 
 

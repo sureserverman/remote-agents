@@ -333,7 +333,8 @@ action on managed panes, and is built so the bot never decides anything about a 
   A later turn that ends with nothing running does, or the end of the work itself (`ends_pause`) for an
   agent that does not wake (DEC-230). An end that another wake follows is not one: the report of a paused
   session stays in the spool until it is two seconds old (`application/activity.py: settling`), and Grok's
-  pane is read for the turn no hook tells of (`HookLicence.wakes_unseen`, `UnseenWakes`).
+  pane is read for the turn no hook tells of (`HookLicence.wakes_unseen`, `UnseenWakes`). A Codex session's
+  report is read at once: Codex does not wake by itself, and its watch relies on it (`CodexWatchPass.follows`).
 - Before a pass looks at a Grok pane, it has stored and told every other session's activities. The look
   is bounded by ten seconds. `ProviderDescriptor.standing_card` says which card of a helper agent stands, so
   that one card rings once (`SelfAnsweredAsks`, DEC-213, DEC-231).
