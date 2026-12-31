@@ -697,7 +697,7 @@ def _notification(
 def _silence(heard: SessionGroup) -> dict[str, object]:
     """What a new message is sent with so that it makes no sound: only when all it brings is a
     pause. `heard` is what this pass heard, not the older lines a replacement carries."""
-    if all(activity.kind is ActivityKind.PAUSED for activity in heard.activities):
+    if all(activity.kind is ActivityKind.PAUSED for activity in current(heard.activities)):
         return {"disable_notification": True}
     return {}
 
@@ -1121,7 +1121,7 @@ class ActivityNotifier:
         # as one message, or the grouping has bought the owner nothing.
         held: list[AgentActivity] = []
         sent = 0
-        arrived_at_the_bottom = False
+        arrived_at_the_bottom = rang = False
         refused_sessions: list[str] = []
         for group in grouped_for_delivery(self._pending):
             if group.session_id in self._unsaved or sent >= _MAXIMUM_SENDS_PER_PASS:
@@ -1167,6 +1167,7 @@ class ActivityNotifier:
             delivered_before(self._refusals, group.session_id)
             sent += int(delivered)
             arrived_at_the_bottom = arrived_at_the_bottom or alerted
+            rang = rang or (alerted and not _silence(group))
             # What the message could not spell out is owed, not spent.
             held.extend(still_owed)
         if sent and refused_sessions:
@@ -1216,7 +1217,8 @@ class ActivityNotifier:
             # would delete and re-send the owner's screen -- a message arriving on their phone,
             # which is the whole cost the silent amendment was chosen to avoid.
             try:
-                await self._view.move_to_bottom(self._bot)
+                # A pause arrives without a sound, and the menu sent below it must not ring for it.
+                await self._view.move_to_bottom(self._bot, silent=not rang)
             except Exception:
                 # The notifications are delivered and that is the part that matters. A menu
                 # that stayed where it was is the behaviour of every build before this one.

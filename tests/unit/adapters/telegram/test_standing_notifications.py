@@ -63,6 +63,7 @@ class _Chat:
         self.amended: list[tuple[int, dict[str, object]]] = []
         self.deleted: list[int] = []
         self.moved = 0
+        self.moved_silently: list[bool] = []
         self._next_id = 1100
 
     async def send_apart(self, _bot: object, arguments: dict[str, object]) -> int:
@@ -86,8 +87,9 @@ class _Chat:
         self.deleted.append(message_id)
         return True
 
-    async def move_to_bottom(self, _bot: object) -> int | None:
+    async def move_to_bottom(self, _bot: object, *, silent: bool = False) -> int | None:
         self.moved += 1
+        self.moved_silently.append(silent)
         return None
 
     def standing_messages(self) -> int:
@@ -439,3 +441,26 @@ async def test_a_pause_that_must_replace_an_uneditable_message_makes_no_sound() 
     await notifier.deliver([_activity(ActivityKind.PAUSED, minutes=5)])
 
     assert chat.sent[-1]["disable_notification"] is True
+    assert chat.moved_silently == [False, True]
+
+
+async def test_the_menu_that_follows_a_pause_makes_no_sound_unless_other_news_rings() -> None:
+    """The menu is sent again below what arrived, so with a sound it would ring for the pause."""
+    chat = _Chat()
+    notifier = _notifier(chat, StandingNotificationStore(), callbacks=CallbackStateStore())
+    other = "11111111-8115-41fb-8613-160182188f40"
+    third = "22222222-8115-41fb-8613-160182188f40"
+
+    # A finish and the pause after it, drained together, are the pause alone.
+    await notifier.deliver(
+        [_activity(ActivityKind.COMPLETED), _activity(ActivityKind.PAUSED, minutes=1)]
+    )
+    assert chat.sent[-1].get("disable_notification") is True
+    await notifier.deliver(
+        [
+            _activity(ActivityKind.COMPLETED, session_id=other),
+            _activity(ActivityKind.PAUSED, session_id=third, minutes=1),
+        ]
+    )
+
+    assert chat.moved_silently == [True, False]

@@ -307,7 +307,7 @@ class LiveView:
         """
         return self._last_screen == screen
 
-    async def move_to_bottom(self, bot) -> int | None:
+    async def move_to_bottom(self, bot, *, silent: bool = False) -> int | None:
         """Redraw the current screen as the newest message in the chat, and answer where.
 
         Telegram orders a chat by send time and nothing else, so every notification lands
@@ -327,15 +327,18 @@ class LiveView:
         against the message it is bound to, so re-sending without moving them leaves the new
         keyboard entirely dead. Send, rebind, then delete: at every point between those steps
         some message in the chat carries buttons that work.
+
+        `silent` sends it without a sound, for when nothing that arrived made one.
         """
         async with self._publication:
-            return await self._move(bot)
+            return await self._move(bot, silent=silent)
 
-    async def _move(self, bot) -> int | None:
+    async def _move(self, bot, *, silent: bool) -> int | None:
         anchor = self._anchors.anchor(self._chat_id)
         if anchor is None or self._last_arguments is None:
             return None
-        message = await bot.send_message(chat_id=self._chat_id, **self._last_arguments)
+        arguments = self._last_arguments | ({"disable_notification": True} if silent else {})
+        message = await bot.send_message(chat_id=self._chat_id, **arguments)
         moved = int(message.message_id)
         self._anchors.record_anchor(self._chat_id, moved)
         self._published_anchor = moved

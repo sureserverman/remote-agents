@@ -372,7 +372,7 @@ async def test_a_pass_that_only_amends_does_not_re_send_the_owner_s_menu() -> No
     notifier, view = _notifier(clock)
     moved: list[object] = []
 
-    async def move_to_bottom(bot: object) -> int | None:
+    async def move_to_bottom(bot: object, *, silent: bool = False) -> int | None:
         moved.append(bot)
         return None
 

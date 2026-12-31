@@ -683,3 +683,14 @@ async def test_a_restore_skipped_during_a_flood_hold_is_sent_after_it() -> None:
     flood._until = 0  # noqa: SLF001 - the hold has run out
     await view.ensure_keyboard(bot)
     assert len(bot.sent) == 2, "the restore asked during the hold was never sent"
+
+
+async def test_a_menu_moved_silently_makes_no_sound_and_the_next_move_does() -> None:
+    view = _view()
+    bot = _Bot()
+    await view.render(bot, {"text": "Sessions"})
+
+    await view.move_to_bottom(bot, silent=True)
+    await view.move_to_bottom(bot)
+
+    assert [sent.get("disable_notification") for sent in bot.sent] == [None, True, None]

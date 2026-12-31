@@ -3694,7 +3694,8 @@ release that migrated. An older version refuses a config with a key it does not 
 the keys named below first.
 
 **Rolling back below 7.2.0 brings the "finished" two minutes after a pause back**, and an older version skips
-the `paused` rows in the feed. Nothing has to be undone first.
+the `paused` rows in the feed. A message in the chat that says "Paused" at the rollback is not removed
+when its session stops; delete it by hand. Nothing has to be undone first.
 
 **Rolling back below 0.112.0 leaves Codex's turns and questions to its hooks and its pane's title, and
 Pi's context to its footer.** Nothing has to be undone first. For Pi, run `remote-agents
